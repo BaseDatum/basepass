@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/*",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/BaseDatum/basepass"
+homepage = "https://basepass.app"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[workspace.dependencies]
+# Internal BasePass workspace crates
+basepass-core = { path = "crates/basepass-core" }
+basepass-crypto = { path = "crates/basepass-crypto" }
+basepass-ipc = { path = "crates/basepass-ipc" }
+basepass-theme = { path = "crates/basepass-theme" }
+basepass-agent = { path = "crates/basepass-agent" }
+
+# Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
+privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a829525fa42371256d92f010820d67c9dcf9047a" }
+agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a829525fa42371256d92f010820d67c9dcf9047a" }
+sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a829525fa42371256d92f010820d67c9dcf9047a" }
+device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a829525fa42371256d92f010820d67c9dcf9047a" }
+
+# Pinned Rune GUI crate (single exact rev from anomalyco/rune dev HEAD)
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false, features = [
+    "full-runtime",
+    "accessibility",
+    "a11y-tree",
+    "css-grid",
+    "desktop-shell",
+    "dx12-backend",
+    "icons",
+    "metal-backend",
+    "partial-damage",
+    "retained-paint",
+    "text-edit",
+    "text-full",
+    "text-selection",
+    "virtual-list",
+] }
+
+# MCP stack (exact version match with Private Base's agent-seat)
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
+
+# Core / serialization / CLI / async (aligned with Private Base versions)
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs", "signal"] }
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# Audited cryptographic primitives (aligned with Private Base versions)
+blake3 = "1.8.9"
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+
+# Mobile FFI & browser WASM bindings (aligned with Private Base versions)
+uniffi = { version = "0.31.0", features = ["tokio"] }
+wasm-bindgen = "=0.2.130"
+
+# Dev profile: Rune's line-tables + unpacked split-debuginfo keep dev builds and
+# link memory bounded, while Private Base's hot crypto crates stay at opt-level 2.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+codegen-units = 32
+
+[profile.dev.build-override]
+opt-level = 0
+debug = 0
+
+[profile.dev.package]
+"*" = { debug = false, codegen-units = 16 }
+# Measured hot at opt-level 0 in Private Base
+keccak = { opt-level = 2 }
+sha3 = { opt-level = 2 }
+ml-dsa = { opt-level = 2 }
+ml-kem = { opt-level = 2 }
+module-lattice = { opt-level = 2 }
+x-wing = { opt-level = 2 }
+hybrid-array = { opt-level = 2 }
+crypto-common = { opt-level = 2 }
+typenum = { opt-level = 2 }
+argon2 = { opt-level = 2 }
+blake2 = { opt-level = 2 }
+blake3 = { opt-level = 2 }
+zeroize = { opt-level = 2 }
+const-oid = { opt-level = 2 }
+pem-rfc7468 = { opt-level = 2 }
+base64ct = { opt-level = 2 }
+der = { opt-level = 2 }
+ctutils = { opt-level = 2 }
+curve25519-dalek = { opt-level = 2 }
+fiat-crypto = { opt-level = 2 }
+chacha20 = { opt-level = 2 }
+poly1305 = { opt-level = 2 }
+# Handshake / envelope primitives
+chacha20poly1305 = { opt-level = 2 }
+ed25519-dalek = { opt-level = 2 }
+x25519-dalek = { opt-level = 2 }
+signature = { opt-level = 2 }
+hpke = { opt-level = 2 }
+sha2 = { opt-level = 2 }
+hkdf = { opt-level = 2 }
+hmac = { opt-level = 2 }
+digest = { opt-level = 2 }
+block-buffer = { opt-level = 2 }
+subtle = { opt-level = 2 }
+cipher = { opt-level = 2 }
+inout = { opt-level = 2 }
+aes = { opt-level = 2 }
+aes-gcm = { opt-level = 2 }
+aes-gcm-siv = { opt-level = 2 }
+polyval = { opt-level = 2 }
+ghash = { opt-level = 2 }
+universal-hash = { opt-level = 2 }
+# Linux Secret Service session (dbus-secret-service: DH key exchange, AES-CBC)
+num-bigint = { opt-level = 2 }
+cbc = { opt-level = 2 }
+
+# Opt-in size-optimised release profile for mobile extensions and WASM.
+# Preserves `panic = "unwind"` so UniFFI panic boundaries remain intact.
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

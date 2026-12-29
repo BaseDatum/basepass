@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>BasePass — Concept 1: Eclipse Keyhole</title>
+  <path fill="#1a1612" fill-rule="evenodd" d="M6.00 32.00 A26.00 26.00 0 1 1 58.00 32.00 A26.00 26.00 0 1 1 6.00 32.00 Z M14.50 32.00 A20.00 20.00 0 1 0 54.50 32.00 A20.00 20.00 0 1 0 14.50 32.00 Z"/>
+  <path fill="#0b5d63" d="M36.30 33.25 A6.00 6.00 0 1 0 31.30 33.25 L29.73 42.82 Q29.50 44.20 30.90 44.20 L36.70 44.20 Q38.10 44.20 37.87 42.82 Z"/>
+</svg>

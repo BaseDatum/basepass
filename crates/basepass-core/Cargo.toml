@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "basepass-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Portable, I/O-free domain model for BasePass vaults, items, passkeys, TOTP, SSH keys, and notes"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { workspace = true, features = ["js"] }

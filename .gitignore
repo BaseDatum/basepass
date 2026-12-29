@@ -1,0 +1,10 @@
+# Build artifacts
+target/
+/dist
+
+# OS & profiling
+.DS_Store
+*.profraw
+
+# Node / browser extension / web portals
+node_modules/

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "basepass-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Rune-free command-line interface for BasePass vault access, secret injection, and sync"
+
+[[bin]]
+name = "basepass"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+basepass-ipc.workspace = true
+clap.workspace = true

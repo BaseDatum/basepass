@@ -1,0 +1,655 @@
+{
+  "items": [
+    {
+      "id": "I1",
+      "name": "Workspace, Design Tokens & Cross-Platform CI",
+      "outcome": "A Rust edition-2024 workspace compiles and validates cleanly across all 5 OS targets plus WASM with canonical Faience design tokens and a tested Rune theme crate.",
+      "tasks": [
+        {
+          "id": "T1",
+          "title": "Scaffold Cargo workspace & 5-target CI",
+          "brief": "Initialize the Rust workspace at /Users/sky/Develop/skymoore/basepass (edition = \"2024\", resolver = \"3\", rust-version = \"1.94\") with crates/ members: basepass-core, basepass-crypto, basepass-store, basepass-platform, basepass-ipc, basepass-theme, basepass-app, basepass-cli, basepass-ffi, basepass-native-host, basepass-wasm, and basepass-win-plugin. Pin single exact git revs for anomalyco/rune and BaseDatum/privatebase, copy Rune's [profile.dev] line-tables/split-debuginfo + Private Base's crypto opt-level=2 and [profile.release-small] profiles, enforce #![forbid(unsafe_code)] on pure crates, and add GitHub Actions CI building Linux/macOS/Windows/iOS/Android/wasm32 targets with a cargo tree -d duplicate-graph check.",
+          "done_when": "1. cargo check --workspace succeeds on Linux, macOS, and Windows.\n2. CI compiles basepass-core/basepass-ffi for all 5 OS targets plus wasm32-unknown-unknown.\n3. cargo tree -d asserts single rune/uniffi/rusqlite graphs and zero rune deps outside basepass-app and basepass-theme.",
+          "blockers": [],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T2",
+          "title": "Author canonical Faience tokens & multi-target codegen",
+          "brief": "Create tokens/basepass.tokens.json using BaseDatum mineral grounds (Dark Ink #12100e, Obsidian Ink #1a1612, Bone #e8dcc8, Parchment #f2eadb), binding Faience accent (#0b5d63 light / #44c4c0 dark — zero Carnelian brand tokens), Report 04 status tokens (success #246334/#5bc277, warning #825106/#e5ab3c, danger #a32428/#eb5e63, info #435366/#8fa8c2), and secret syntax tints (alpha, digit, plum symbol #783366/#d684be). Add an xtask generator emitting CSS custom properties (extension/ and web/), BasePassTokens.swift (platforms/apple/), and BasePassTokens.kt (platforms/android/) plus CI WCAG AA/AAA & APCA contrast assertions.",
+          "done_when": "1. tokens/basepass.tokens.json parses cleanly via rune::Theme::from_json for light and dark.\n2. cargo xtask tokens emits deterministic CSS, Swift, and Kotlin token files.\n3. CI contrast test verifies >=4.5:1 AA on all surfaces, >=7.0:1 AAA under increased contrast, and >=3.0:1 on control borders.",
+          "blockers": [
+            "T1"
+          ],
+          "size": "S",
+          "phase": "mvp"
+        },
+        {
+          "id": "T3",
+          "title": "Implement basepass-theme Rune crate",
+          "brief": "Implement #![forbid(unsafe_code)] crates/basepass-theme modeled on rune-theme-opencode and theuth-rune exposing kit_theme() (KitTheme with Kit::increased_contrast().legible_text() and BasePassExt for secret syntax, eclipse glow, and top specular rim), bundled SIL OFL WOFF2 variable fonts (Inter Variable, Space Grotesk Variable, JetBrains Mono Variable with rune woff2 feature), critically damped springs, and a code-generated Lucide rune::Icon vector subset (zero Unicode UI emojis).",
+          "done_when": "1. Unit tests assert kit.text_short_of_floor().is_empty() across light, dark, and increased-contrast KitEnvs.\n2. Headless rune-headless smoke test renders bundled Inter, Space Grotesk, JetBrains Mono (slashed zero), and Lucide icons.\n3. Zero raw hex literals exist outside tokens/basepass.tokens.json.",
+          "blockers": [
+            "T1",
+            "T2"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T4",
+          "title": "Build brand asset pipeline & 5-OS icon packs",
+          "brief": "Once the owner selects the round-2 logo, promote it into assets/brand/ and add cargo xtask brand using resvg 0.51.0 to generate L (64+ px), 4-unit pixel-snapped XS (16-48 px), and Mono (currentColor) SVGs (plain filled paths only; zero masks/strokes/text), outlined Space Grotesk lowercase basepass wordmarks, macOS .icns/.icon, Windows .ico (Dark Ink tile for light+dark taskbars), Linux hicolor PNG/SVG, iOS AppIcon.appiconset (light/dark/tinted), Android Adaptive Icon XML (foreground/background/monochrome), and web favicons.",
+          "done_when": "1. cargo xtask brand runs reproducibly and lint-checks SVGs for zero masks, clipPaths, strokes, or text elements.\n2. Generated icon packs pass manifest/size checks for macOS, Windows, Linux, iOS, Android, and Web.\n3. Rasterized 16 px and 1024 px checks confirm legibility on both Bone and Dark Ink backgrounds.",
+          "blockers": [
+            "T2",
+            "LOGO-CHOSEN"
+          ],
+          "size": "M",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I2",
+      "name": "Vault Cryptography, Domain Core & Private Base Store",
+      "outcome": "A Rune-free, WASM-clean domain core and Private Base-backed vault store deliver per-item AEAD, true key-evicting lock, multi-method unlock, Sends, Requests, Watchtower, portability, and Shared Vaults.",
+      "tasks": [
+        {
+          "id": "T5",
+          "title": "Implement basepass-crypto per-item AEAD & secret types",
+          "brief": "Build #![forbid(unsafe_code)] crates/basepass-crypto over Private Base's chacha20poly1305 0.11.0, blake3 1.8.9, sealed-envelope, zeroize 1.9.2, and secrecy 0.10.3. Implement VaultItemKey derivation, random 256-bit per-item ItemKey wrapping (XChaCha20-Poly1305 with AAD vault_id||item_id||key_ver), item payload AEAD (AAD vault_id||item_id||item_type||rev), optional per-attachment key derivation, and SecretBox/SecretString wrappers with redacted Debug/Display.",
+          "done_when": "1. Unit and proptest suites verify wrap/unwrap and encrypt/decrypt round-trips on native and wasm32.\n2. Negative tests fail closed on cross-item, cross-vault, cross-type, and cross-revision ciphertext transplant.\n3. Debug/Display tests prove zero secret byte exposure.",
+          "blockers": [
+            "T1"
+          ],
+          "size": "L",
+          "phase": "mvp"
+        },
+        {
+          "id": "T6",
+          "title": "Implement basepass-core models, URI matching, generator & TOTP",
+          "brief": "Build #![forbid(unsafe_code)] crates/basepass-core (zero I/O, wasm32-clean) with typed item schemas (Login, Secure Note, Card, Identity, SSH Key, API Credential, Passkey, Custom Fields, Attachments), 6-mode URI matching (url 2.5.9 + psl 2.1.280 + bounded regex), unbiased getrandom password/PIN/eff-wordlist 1.0.3 passphrase generator, zxcvbn 3.1.2 offline strength estimator, totp-rs 6.0.0 (zeroize, SHA1/256/512, Steam, otpauth://), and fast_qr 0.15.0 QR matrix output.",
+          "done_when": "1. Unit tests pass all 6 URI match modes (incl. multi-label eTLD+1, punycode, and ReDoS bounds) and RFC 6238/4226/Steam TOTP vectors.\n2. Generator tests verify unbiased character/wordlist distribution and minimum character-class constraints.\n3. cargo check --target wasm32-unknown-unknown -p basepass-core succeeds.",
+          "blockers": [
+            "T1",
+            "T5"
+          ],
+          "size": "L",
+          "phase": "mvp"
+        },
+        {
+          "id": "T7",
+          "title": "Integrate stored passkey authenticator engine",
+          "brief": "Implement a BasePass CredentialStore adapter inside crates/basepass-core over 1Password's passkey-authenticator 0.6.1 and passkey-types 0.6.1 supporting discoverable ES256/Ed25519/RS256 credentials, make_credential, get_assertion, monotone sign_count updates, synced passkey backup flags (BE=1, BS=1), and CTAP2 hmac-secret/PRF evaluation for third-party sites.",
+          "done_when": "1. Registration and assertion test vectors pass for ES256 and Ed25519 on native and wasm32.\n2. Private keys and PRF seeds stay wrapped in SecretBox and serialize only into encrypted item payloads.\n3. RP ID matching validates against psl/origin rules.",
+          "blockers": [
+            "T5",
+            "T6"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T8",
+          "title": "Build basepass-store CRDT schema, VaultedDatabase & blobs",
+          "brief": "Implement crates/basepass-store over PrivateBase (blocked on vault-facade and facade-blobs-kdf merged to privatebase main per privatebase/docs/contracts/). Register all 9-rule-compliant synced SQLite tables (vault_meta, folders, vault_items, item_custom_fields, item_uris, item_passkeys, item_attachments, tags, item_tags, send_payloads, sends, data_requests, data_request_submissions, activity_events) with UUIDv7 TEXT PKs, explicit MergeRules (Counter/Max/Ranked), Secret Columns, Column History depths, BlobStorageMode::Sealed (Eager desktop / OnDemand mobile), watch() reactive streams, in-memory unlocked search index, and 30-day trash auto-purge.",
+          "done_when": "1. All synced tables pass Private Base validate_table_for_sync with zero violations.\n2. Locking evicts keys from RAM, invalidates SecretHandles (E7201), and preserves ReceiveAndPark spooling.\n3. Two-device sync test merges concurrent edits and preserves losing password history in privatebase_col_history.",
+          "blockers": [
+            "T5",
+            "T6",
+            "PB-1",
+            "PB-6"
+          ],
+          "size": "L",
+          "phase": "mvp"
+        },
+        {
+          "id": "T9",
+          "title": "Wire multi-method unlock, Recovery Kit & desktop OS adapters",
+          "brief": "Build crates/basepass-platform (blocked on vault-facade, native-os-adapters, and facade-blobs-kdf merged to privatebase main) wiring Master Password (64 MiB desktop / 19 MiB mobile Argon2id), Private Base Recovery Kit (24-word BIP-39, 3-word confirm, PDF/QR, offline reset_lock_with_kit, 72 h delayed device removal), desktop BiometricProvider/PasskeyAuthenticator/PlatformKeyStore via PB-5 (macOS Touch ID via objc2-local-authentication/objc2-security 0.3.2, Windows Hello KeyCredentialManager via windows 0.101.0, Linux Master Password + FIDO2 hmac-secret via webauthn-authenticator-rs 0.6.3 and oo7 0.6.0/headless fallback; no Linux fingerprint in v1), M22 PasskeyPrfKeyGate double-ceremony + 90-day self-test, and process dump hardening (RLIMIT_CORE=0, PR_SET_DUMPABLE=0, PT_DENY_ATTACH, SetErrorMode).",
+          "done_when": "1. Vault unlocks and locks cleanly via password, recovery kit, and mocked/live platform gates on Linux, macOS, and Windows.\n2. M22 tests reject non-reproducible PRF (E2006) and removing the last non-passkey factor (E2007).\n3. Headless Linux without Secret Service degrades cleanly without crashing.",
+          "blockers": [
+            "T8",
+            "PB-1",
+            "PB-5",
+            "PB-6"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T10",
+          "title": "Implement BasePass Sends over share_link",
+          "brief": "Implement Send creation, listing, expiry cleanup, and revocation in crates/basepass-store (blocked on link-open-counter merged to privatebase main): copy explicitly selected text/credential fields and optional BlobRef files into ephemeral send_payloads (non-secret-column table so share_link includes it in rows.json, hard-deleted on expiry/revocation), create LinkMode::View links with #1 fragment keys, optional Argon2id/BIP-39 passwords, and offline VD atomic max_opens via PB-3 (falling back to LinkReach::Devices guard on raw S3 stores).",
+          "done_when": "1. Text, credential, and file attachment Sends decrypt cleanly through link-core tests.\n2. VD-backed max_opens=1 enforces burn-after-first-open (E7806) while sender is offline.\n3. Revoking a Send deletes both the send_payloads row and remote store object.",
+          "blockers": [
+            "T8",
+            "PB-3"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T11",
+          "title": "Implement BasePass Requests over LinkMode::Collect",
+          "brief": "Implement sensitive-data Requests in crates/basepass-store (blocked on request-links merged to privatebase main): create data_requests with custom prompt field schemas, keep ephemeral X-Wing sk_req strictly inside requester's encrypted vault, poll/fetch sealed submissions from VD/relay, unwrap payloads and chunked attachments into data_request_submissions.payload_secret, convert approved submissions into typed vault_items, and auto-revoke fulfilled links when configured.",
+          "done_when": "1. Simulated responder seals credentials + file to pk_req from CollectManifestV1.\n2. Adversarial test proves possession of the full request URL (#fragment included) cannot decrypt submissions without sk_req.\n3. Requester unwraps submission and imports it into vault_items cleanly.",
+          "blockers": [
+            "T8",
+            "PB-2"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T12",
+          "title": "Implement Watchtower & padded HIBP breach engine",
+          "brief": "Build Watchtower health analysis in crates/basepass-core and crates/basepass-store: offline checks for weak passwords (zxcvbn 3.1.2 with user_inputs), reused passwords (salted local BLAKE3 digest), aged credentials, insecure http:// login URIs, expiring payment cards, and 2FA-capable domains (bundled static directory JSON), plus opt-in HIBP Range API checks using reqwest 0.13.5 (rustls) and isolated sha1 0.11.0 with 5-char prefixes, Add-Padding: true header, and :0 dummy filtering.",
+          "done_when": "1. Offline audit detects all 6 hygiene issues with zero network calls.\n2. Mocked HIBP tests verify only 5-char SHA-1 prefixes are sent, Add-Padding: true is set, and :0 padded hashes are ignored.\n3. sha1 dependency usage is confined strictly to the hibp module.",
+          "blockers": [
+            "T6",
+            "T8"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T13",
+          "title": "Implement full importers & exporters (KDBX, 1PUX, BW, CXF)",
+          "brief": "Implement complete vault portability in crates/basepass-core and crates/basepass-store: KeePass .kdb/.kdbx v3/v4 import & export via keepass 0.18.9 (including history and attachments), 1Password .1pux & Proton Pass ZIP via zip 9.10.1 + serde_json, Bitwarden JSON/encrypted JSON, Dashlane JSON/CSV, Chrome/Safari/Firefox/Edge CSV via csv 1.4.0, Private Base .privatebase-backup, and FIDO CXF JSON (including stored passkeys).",
+          "done_when": "1. Fixture tests import all 7 competitor formats preserving TOTP, URIs, custom fields, and attachments.\n2. KDBX and FIDO CXF exports round-trip cleanly back into BasePass without field loss.\n3. Malformed/truncated archives fail gracefully with actionable errors.",
+          "blockers": [
+            "T6",
+            "T7",
+            "T8"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T14",
+          "title": "Implement Shared Vaults, RBAC & Enterprise Tenant hooks",
+          "brief": "Extend crates/basepass-store for multi-vault sharing: map each Shared Vault/Collection (<=50 members) to a dedicated share-bound encrypted DB using Private Base shares-v1 + roles-v1 (owner/admin/editor/custom/viewer), manage personal.db + shared vault DBs under a single LockGroup for atomic lock/unlock, rotate VaultItemKey on member removal, support optional tenant-v1 share anchoring (never escrowing personal.db), and expose .pbevidence audit export.",
+          "done_when": "1. Two-account test creates a shared vault, enforces viewer read-only and editor write permissions, and rotates keys on member eviction.\n2. LockGroup locks and unlocks personal + shared vaults atomically.\n3. Roles-share .pbevidence export verifies cleanly offline.",
+          "blockers": [
+            "T8",
+            "T9"
+          ],
+          "size": "L",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I3",
+      "name": "Local IPC, bp CLI, Secret Injection & SSH Agent",
+      "outcome": "Terminal, CI, and developer workflows work seamlessly via authenticated local IPC, the Rune-free bp CLI, bp run secret injection, and a desktop OpenSSH agent.",
+      "tasks": [
+        {
+          "id": "T15",
+          "title": "Build basepass-ipc protocol & authenticated local transport",
+          "brief": "Implement #![forbid(unsafe_code)] crates/basepass-ipc defining length-prefixed serde JSON RPCs (unlock, item query/get, TOTP, passkey create/get, clipboard copy, SSH sign) and add local socket transport in crates/basepass-platform using interprocess 2.4.11 (0600 Unix domain socket in $XDG_RUNTIME_DIR/App Group; Windows Named Pipe with user-SID DACL), SO_PEERCRED/LOCAL_PEERCRED/PID checks, and X25519 + XChaCha20-Poly1305 paired session encryption.",
+          "done_when": "1. Cross-process IPC tests pass on Linux, macOS, and Windows.\n2. Unpaired clients or mismatched OS UIDs are rejected before any vault command executes.\n3. Ephemeral IPC session keys zeroize on disconnect.",
+          "blockers": [
+            "T1",
+            "T5"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T16",
+          "title": "Build bp CLI core & concealed clipboard",
+          "brief": "Implement crates/basepass-cli (bp binary + basepass alias, zero Rune deps) with clap 4.6.10, clap_complete 4.6.12, inquire 0.9.5, owo-colors 4.4.2 (NO_COLOR-aware Faience theme), dirs 7.0.0, and arboard 3.7.0 (OS concealed/history-exclusion flags + detached BLAKE3-hash-checked auto-clear helper). Cover login/logout/unlock/lock/status, vault, item, totp, passkey, generate, attachment, send, request, sync, device, basic JSON/PB backup export, completions, desktop IPC biometric delegation, headless BP_SESSION, and exit codes 0-6.",
+          "done_when": "1. Integration tests cover CRUD, TOTP, generator, Sends, Requests, and --format table|json|plain in both IPC and --no-ipc headless modes.\n2. Listings never print secrets without --reveal or --field.\n3. Clipboard auto-clear skips clearing if the user copied different text.",
+          "blockers": [
+            "T8",
+            "T9",
+            "T10",
+            "T11",
+            "T15"
+          ],
+          "size": "L",
+          "phase": "mvp"
+        },
+        {
+          "id": "T17",
+          "title": "Add bp read, inject, run, health & full CLI import/export",
+          "brief": "Extend crates/basepass-cli with bp://vault/item/field URI resolution (bp read), template rendering (bp inject), child-process environment secret injection (bp run --env-file ... -- <cmd>) with stdout/stderr secret masking and zero plaintext disk writes, BP_SERVICE_TOKEN CI authentication, bp health [--compromised] Watchtower/HIBP output, and full bp import/export wiring all T13 formats.",
+          "done_when": "1. bp run injects resolved secrets into child env, masks any echoed secrets on stdout/stderr, and leaves zero temp files.\n2. bp health reports weak/reused/HIBP issues cleanly in table and JSON formats.\n3. bp import/export CLI tests pass for 1PUX, Bitwarden, KDBX, CSV, and CXF.",
+          "blockers": [
+            "T12",
+            "T13",
+            "T16"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T18",
+          "title": "Implement desktop OpenSSH agent & Git commit signing",
+          "brief": "Build bp ssh-agent daemon in crates/basepass-cli and crates/basepass-platform using ssh-agent-lib 0.5.x + matching ssh-key 0.6.7 serving vault Ed25519/RSA/ECDSA keys over Unix socket ($XDG_RUNTIME_DIR/basepass/agent.sock or ~/.basepass/agent.sock) and Windows Named Pipe (\\\\.\\pipe\\openssh-ssh-agent), supporting SSH auth and Git gpg.format=ssh signing with desktop approval via basepass-ipc.",
+          "done_when": "1. ssh-add -L lists vault SSH public keys while private keys remain sealed inside BasePass.\n2. Automated test signs an SSH challenge and a git commit -S signature using a vault Ed25519 key.\n3. Locking the vault immediately refuses further agent signing requests.",
+          "blockers": [
+            "T15",
+            "T16"
+          ],
+          "size": "M",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I4",
+      "name": "Rune Desktop & Responsive Mobile GUI",
+      "outcome": "One 120 Hz Rune GPU codebase delivers the Resend-meets-theuth Faience experience across wide desktop, tablet, and mobile viewports with hardened secret controls and desktop shell integration.",
+      "tasks": [
+        {
+          "id": "T19",
+          "title": "Build Rune app shell, lock screen & 3-pane vault workspace",
+          "brief": "Implement crates/basepass-app using lean rune features (plus woff2) and rune-kit-core (default-features = false; shell-layout, menu, table, extra-widgets, swipe-row, number-pad, markdown). Model VaultSession::{Locked, Unlocked(ZeroizingVaultState)}, build the Faience eclipse lock screen (TextInput::secure, biometric/passkey triggers, rejected-shake, Recovery Kit onboarding), 3-pane SplitView (Sidebar, El::virtual_rows 10k+ list, detail/editor with Resend-style Secret Wells, character-class password syntax, TextArea secure notes with return_inserts_newline(true)), and live watch() bindings.",
+          "done_when": "1. Headless rune-headless --snap tests pass with App::strict_keys(true) in light, dark, and increased-contrast modes.\n2. Locking drops and zeroizes Unlocked state and blanks all secret views immediately.\n3. Virtualized 10,000-item list scrolls cleanly with 0% idle CPU at rest.",
+          "blockers": [
+            "T3",
+            "T8",
+            "T9"
+          ],
+          "size": "L",
+          "phase": "mvp"
+        },
+        {
+          "id": "T20",
+          "title": "Build TOTP, generator, attachments, Sends & Requests views",
+          "brief": "Add core vault feature views in crates/basepass-app: live TOTP ProgressCircle (Live<f32> zero-rebuild ticks, urgent <5s state), password/passphrase generator popover (SegmentedControl, Slider, zxcvbn meter, rich colored preview), encrypted BlobRef attachment upload/preview, Send create/list/revoke cards with fast_qr QR rendering, and Request create/inbox/save-to-vault flows.",
+          "done_when": "1. View-model and --snap tests cover TOTP countdown, generator controls, attachment lifecycle, Sends, and Requests.\n2. Every status indicator pairs icon + text label unconditionally (WCAG 1.4.1).\n3. All KDF/crypto/blob work runs off the UI thread via async worker tasks.",
+          "blockers": [
+            "T6",
+            "T10",
+            "T11",
+            "T19"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T21",
+          "title": "Wire desktop security, tray, shortcuts, Quick Access & IPC server",
+          "brief": "Integrate desktop shell features in crates/basepass-app: Tx::copy_secret with countdown ToastStack, App::exclude_from_capture (macOS/Windows; honest N/A on Linux), App::on_power (WillSleep/ScreenLocked) + system_idle_time() auto-lock, Tray (with Linux Tray::host_shown() guard), GlobalShortcuts + ShortcutRecorder, non-activating Quick Access Overlay (Cmd/Ctrl+Shift+Space), native menu bar, platform chrome_insets + Linux SSD/CSD titlebar handling, and the basepass-ipc server for CLI/browser/SSH approval modals.",
+          "done_when": "1. Simulated sleep/screen-lock and idle timeout events lock the vault immediately.\n2. Quick Access overlay opens, searches, copies secrets, and dismisses cleanly on Escape.\n3. Desktop app serves authenticated basepass-ipc requests from bp CLI and SSH agent.",
+          "blockers": [
+            "T15",
+            "T19"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        },
+        {
+          "id": "T22",
+          "title": "Build Watchtower, Shared Vaults, Import/Export & Passkeys UI",
+          "brief": "Implement v1 GUI screens in crates/basepass-app: sortable Table Watchtower dashboard (weak, reused, opt-in HIBP compromised, HTTP URIs, 2FA-missing, expiring cards), vault switcher and Shared Vault member/role manager (owner/admin/editor/viewer, invites, removal, .pbevidence export), stored Passkey inventory, Import/Export wizard, synced item version history viewer/restore, and Settings (theme/a11y/lock/sync/devices).",
+          "done_when": "1. Headless --snap tests cover Watchtower, Shared Vaults, Passkeys, History, and Import/Export screens.\n2. Viewer-role shared vaults disable destructive/edit actions in UI.\n3. History drawer restores prior password versions via privatebase_col_history.",
+          "blockers": [
+            "T12",
+            "T13",
+            "T14",
+            "T19"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T23",
+          "title": "Implement responsive mobile & tablet layouts in basepass-app",
+          "brief": "Add responsive breakpoints in crates/basepass-app: <640 pt phone NavigationStack + bottom 4-tab bar (Vault, Authenticator, Sends & Requests, Generator/Settings), 640-959 pt MasterDetail + Drawer, SwipeRow quick actions, bottom Sheet modals, NumberPad PIN entry, Cx::safe_area() + keyboard_inset() padding, 44 pt minimum touch targets (Kit::with_touch_controls(true)), 2.0x text-scale reflow, and Android Back (Key::Escape) stack popping.",
+          "done_when": "1. Headless --snap suite passes at phone (390x844), tablet (768x1024), and desktop (1440x900) viewports.\n2. 2.0x text scale and reduced-motion snapshots show zero clipped labels or broken touch targets.\n3. Zero hover-only actions exist in mobile layouts.",
+          "blockers": [
+            "T19",
+            "T20"
+          ],
+          "size": "M",
+          "phase": "mvp"
+        }
+      ]
+    },
+    {
+      "id": "I5",
+      "name": "Mobile Native Hosts & OS Autofill / Passkey Extensions",
+      "outcome": "Development builds run natively on iOS, macOS, Android, Windows, and Linux with thin OS-native credential/passkey extensions backed by one lean UniFFI Rust core.",
+      "tasks": [
+        {
+          "id": "T24",
+          "title": "Build Rune-free basepass-ffi UniFFI (0.31.0) facade",
+          "brief": "Create crates/basepass-ffi (blocked on mobile-cross-ci merged to privatebase main; staticlib/cdylib, uniffi =0.31.0, zero rune deps, release-small with panic = \"unwind\") exposing lock/unlock (19 MiB mobile Argon2id), URI/eTLD+1 credential lookup, TOTP code generation, passkey-authenticator make_credential/get_assertion, and BiometricProvider/PasskeyAuthenticator/PlatformKeyStore callback traits with Swift and Kotlin binding generation.",
+          "done_when": "1. uniffi-bindgen generates compiling Swift and Kotlin bindings cleanly.\n2. Cross-compilation succeeds for aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-linux-android, and x86_64-linux-android.\n3. Extension-path RSS benchmark stays below 25 MiB.",
+          "blockers": [
+            "T7",
+            "T8",
+            "T9",
+            "PB-7"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T25",
+          "title": "Build Apple Xcode host & AutoFill / Passkey extension (dev builds)",
+          "brief": "Create multiplatform iOS + macOS Xcode project in platforms/apple/ (blocked on keychain-access-group and mobile-cross-ci merged to privatebase main) embedding RuneHostView (BasePassApp.xcframework) with willResignActive privacy shield, BGAppRefreshTask (sync_for_at_most) + APNs wake hooks, reusing Private Base's existing AppleBiometricProvider.swift and PasskeyAuthenticatorApple.swift (sdks/swift/) extended with kSecAttrAccessGroup (PB-4), and a thin SwiftUI BasePassCredentialProvider.appex (ASCredentialProviderViewController for passwords/TOTP/passkeys, ASCredentialIdentityStore, ASCredentialImportManager CXP) linking BasePassFFI.xcframework + BasePassTokens.swift.",
+          "done_when": "1. Local dev/simulator builds launch the Rune app on macOS and iOS Simulator cleanly.\n2. BasePassCredentialProvider fills passwords, TOTP, and WebAuthn passkeys in simulator test harness.\n3. Extension peak memory stays under 30 MiB RSS.",
+          "blockers": [
+            "T23",
+            "T24",
+            "PB-4",
+            "PB-7"
+          ],
+          "size": "L",
+          "phase": "v1"
+        },
+        {
+          "id": "T26",
+          "title": "Build Android Gradle host, AutofillService & CredentialProvider",
+          "brief": "Create standard Gradle/Kotlin project in platforms/android/ (blocked on mobile-cross-ci merged to privatebase main) building one combined libbasepass_android.so (cargo-ndk exporting RuneView JNI + basepass-ffi UniFFI), initializing init_android_keystore_raw in Application.onCreate(), embedding dev.rune.RuneView with FLAG_SECURE, reusing Private Base's AndroidBiometricProvider.kt and PasskeyAuthenticatorAndroid.kt (sdks/kotlin/), implementing BasePassAutofillService (API 26+) and BasePassCredentialProviderService (API 34+ androidx.credentials passkeys + CXP), WorkManager sync_for_at_most + FCM wake, data_extraction_rules.xml Auto Backup exclusions, and BasePassTokens.kt.",
+          "done_when": "1. Gradle builds a debug APK installing cleanly on Android API 26+ and API 34+ emulators.\n2. BiometricPrompt CryptoObject unlock, AutofillService password fill, and CredentialProviderService passkey assertion succeed on emulator.\n3. data_extraction_rules.xml excludes .privatebase-lock, .privatebase-account.json, and .privatebase-kit-pending.",
+          "blockers": [
+            "T23",
+            "T24",
+            "PB-7"
+          ],
+          "size": "L",
+          "phase": "v1"
+        },
+        {
+          "id": "T27",
+          "title": "Build Windows 11 Passkey Plugin & dev MSIX",
+          "brief": "Implement Windows-only crates/basepass-win-plugin using windows 0.101.0 as a COM server for WebAuthNPluginAddAuthenticator (MakeCredential and GetAssertion delegated over basepass-ipc to basepass-core's passkey-authenticator with Windows Hello verification), plus platforms/windows/AppxManifest.xml declaring windows.webAuthnPlugin and a local self-signed dev MSIX packaging script.",
+          "done_when": "1. Dev MSIX builds and sideloads on Windows 11 24H2+.\n2. Plugin registers under Windows Passkeys settings and completes MakeCredential/GetAssertion against a test RP via CredUI.\n3. Unpackaged .exe gracefully informs users when MSIX-only passkey plugin is inactive.",
+          "blockers": [
+            "T7",
+            "T9",
+            "T15",
+            "T21"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T28",
+          "title": "Build Linux native packages & desktop manifests",
+          "brief": "Create platforms/linux/ packaging scripts producing native .deb, .rpm, and AppImage packages shipping basepass-app, bp CLI, .desktop file, Chrome/Firefox/Brave NativeMessagingHosts manifest templates, FIDO2 udev hidraw documentation, and honest Flatpak portal setup guidance.",
+          "done_when": "1. .deb, .rpm, and AppImage artifacts build cleanly in CI.\n2. Clean-container install tests verify desktop entry, bp CLI execution, and native messaging manifest paths.",
+          "blockers": [
+            "T16",
+            "T21"
+          ],
+          "size": "S",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I6",
+      "name": "Browser Extension, Native Messaging & Web Portals",
+      "outcome": "All major desktop browsers and Safari get fast WASM-backed autofill and passkey support, and Send/Request recipients get zero-knowledge branded web portals.",
+      "tasks": [
+        {
+          "id": "T29",
+          "title": "Build basepass-wasm browser crypto & vault core",
+          "brief": "Implement crates/basepass-wasm (wasm-bindgen =0.2.130, panic = \"abort\", zero rune deps) exposing basepass-core URI matching, TOTP, generator, passkey-authenticator signing, and Standalone Mode direct sync via privatebase-wasm (IndexedDB/OPFS + WebAuthn PRF unlock).",
+          "done_when": "1. wasm32-unknown-unknown release-small build succeeds under 1.5 MiB gzipped.\n2. wasm-bindgen-test suite verifies URI matching, TOTP, passkey assertion, and Standalone Mode vault open/lock.",
+          "blockers": [
+            "T6",
+            "T7",
+            "T8"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T30",
+          "title": "Build basepass-native-host WebExtension bridge",
+          "brief": "Implement pure-Rust crates/basepass-native-host (zero GUI deps) speaking standard Chrome/Firefox/Edge 4-byte native-endian length-prefixed JSON over stdin/stdout, bridging browser extension requests to basepass-app via basepass-ipc with X25519 pairing-code verification, and adding bp browser install manifest registration.",
+          "done_when": "1. Framing unit/fuzz tests handle messages up to 1 MiB and clean EOF shutdown.\n2. Pairing handshake authenticates the extension to basepass-app and rejects unpaired processes.\n3. Native host binary integrates cleanly into desktop installers.",
+          "blockers": [
+            "T15"
+          ],
+          "size": "S",
+          "phase": "v1"
+        },
+        {
+          "id": "T31",
+          "title": "Build MV3 cross-browser extension & Safari Web Extension",
+          "brief": "Build extension/ (TypeScript + Vite/WXT + basepass-wasm + generated Faience CSS tokens) targeting Chrome, Edge, Brave, Firefox, and Safari (platforms/apple/BasePassSafariExtension.appex sharing App Group): content-script login/card form detection, Shadow DOM inline autofill dropdown, navigator.credentials passkey create/get interception, <50 ms popup UI (search, TOTP, generator, quick Send), Paired Mode via basepass-native-host, and Standalone Mode via privatebase-wasm.",
+          "done_when": "1. MV3 extension builds for Chromium, Firefox, and Safari targets with zero CSP violations.\n2. Popup cold-start measures <50 ms and autofills logins, TOTP, and passkeys on test pages.\n3. Cross-origin iframe and untrusted-origin autofill negative tests fail closed.",
+          "blockers": [
+            "T2",
+            "T25",
+            "T29",
+            "T30"
+          ],
+          "size": "L",
+          "phase": "v1"
+        },
+        {
+          "id": "T32",
+          "title": "Build branded static WASM Send & Request web portals",
+          "brief": "Build zero-backend static web apps under web/send/ and web/request/ (blocked on request-links and link-open-counter merged to privatebase main) linking Private Base link-core/link-web WASM + generated Faience Resend-meets-theuth CSS tokens, strict CSP, Referrer-Policy: no-referrer, Cache-Control: no-store, and SRI pins. Support Send viewing/copy/file download/countdown with PB-3 VD burn-after-read, Request interactive submission sealing secrets + chunked attachments to pk_req (PB-2), and /.well-known/apple-app-site-association + /.well-known/assetlinks.json templates.",
+          "done_when": "1. Static portals decrypt text/credential/file Sends (including password-protected and 1-view VD burn) in headless browsers.\n2. Request portal verifies CollectManifestV1 signature and seals submissions so zero plaintext appears on the wire.\n3. Security headers (CSP, no-referrer, no-store) pass automated inspection.",
+          "blockers": [
+            "T2",
+            "T10",
+            "T11",
+            "PB-2",
+            "PB-3"
+          ],
+          "size": "M",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I7",
+      "name": "Security Review & Multi-Platform E2E Verification",
+      "outcome": "BasePass's cryptography, IPC, extension boundaries, and every target platform family pass formal threat modeling and automated end-to-end tests.",
+      "tasks": [
+        {
+          "id": "T33",
+          "title": "Conduct security review & threat-model audit",
+          "brief": "Author docs/threat-model.md and perform a full security review covering: per-item ItemKey AAD binding, VaultedDatabase RAM key eviction and SecretHandle zeroization, M22 passkey PRF safeguards, LinkMode::Collect pk_req pinning and web-portal trust boundaries, basepass-ipc peer auth/pairing, browser content-script origin/iframe isolation, Rune secure input/a11y/IME redaction, cargo audit + cargo deny license/CVE checks, and honest 5-OS security disclosures.",
+          "done_when": "1. docs/threat-model.md documents all trust boundaries, attack trees, and residual platform limits.\n2. Zero open High/Critical findings remain from code review and fuzzing.\n3. cargo audit and cargo deny check pass in CI.",
+          "blockers": [
+            "T5",
+            "T8",
+            "T9",
+            "T10",
+            "T11",
+            "T15",
+            "T24",
+            "T31",
+            "T32"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T34",
+          "title": "End-to-end test suite: Desktop (Linux, macOS, Windows)",
+          "brief": "Build an automated desktop E2E test suite running on Linux, macOS, and Windows covering: vault onboarding/lock/unlock with key-eviction checks, multi-device CRDT sync + password-history merge, Rune GUI headless --snap + Quick Access + clipboard auto-clear, bp CLI + bp run + bp ssh-agent + desktop IPC approval, Watchtower/HIBP mock, Shared Vault RBAC, and import/export round-trips.",
+          "done_when": "1. Desktop E2E suite passes on Linux, macOS, and Windows CI runners.\n2. Zero secret plaintext appears in logs, dumps, or unrevealed CLI output.\n3. All Send, Request, Shared Vault, and SSH agent journeys verify end to end.",
+          "blockers": [
+            "T16",
+            "T17",
+            "T18",
+            "T21",
+            "T22",
+            "T27",
+            "T28"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T35",
+          "title": "End-to-end test suite: Mobile (iOS & Android)",
+          "brief": "Build automated mobile E2E suites using XCUITest (iOS Simulator) and Gradle instrumented tests (Android API 26 & 34 emulators; blocked on mobile-cross-ci merged to privatebase main) covering: onboarding + Recovery Kit, responsive phone/tablet layouts + 2.0x text scale, 19 MiB Argon2id unlock, ReceiveAndPark + sync_for_at_most background sync, iOS ASCredentialProviderViewController + Android AutofillService/CredentialProviderService password/TOTP/passkey flows, and iOS extension memory profiling.",
+          "done_when": "1. iOS Simulator and Android API 26/34 E2E suites pass in CI.\n2. iOS AutoFill extension peak RSS stays below 30 MiB across autofill and passkey flows.\n3. Android Auto Backup exclusion and FLAG_SECURE assertions pass.",
+          "blockers": [
+            "T25",
+            "T26",
+            "PB-7"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T36",
+          "title": "End-to-end test suite: Browser Extension & Web Portals",
+          "brief": "Build Playwright/WebDriver E2E tests covering the MV3 extension in Chromium and Firefox (both Paired Mode via basepass-native-host and Standalone Mode via basepass-wasm) for login autofill, TOTP fill, passkey create/assert interception, cross-origin iframe refusal, plus Send (including VD max_opens burn) and Request (sealed submission -> requester vault import) web portal journeys against a local Private Base test stack.",
+          "done_when": "1. Playwright E2E suite passes in CI for Chromium and Firefox.\n2. Phishing/cross-origin iframe negative tests refuse autofill.\n3. Send burn-after-read and Request requester-only decryption pass end to end.",
+          "blockers": [
+            "T31",
+            "T32",
+            "T34"
+          ],
+          "size": "M",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I8",
+      "name": "Signed Release Builds, On-Device Entitlements & Store Distribution",
+      "outcome": "Production-signed binaries, verified on-device entitlements (Apple App Groups, Windows MSIX TPM Hello, Android Play Block Store), and store submissions ship once signing accounts exist.",
+      "tasks": [
+        {
+          "id": "T37",
+          "title": "Apple signing, on-device App Groups & App Store / notarized release",
+          "brief": "Provision Apple Developer Team ID, App Group (group.io.basepass.vault), Keychain Access Group ($(AppIdentifierPrefix)io.basepass.shared; requires keychain-access-group merged to privatebase main), Associated Domains (webcredentials:basepass.app), Developer ID notarization (macOS .dmg/.pkg), and TestFlight/App Store submissions (iOS + macOS). Execute physical-device verification of Face ID/Touch ID Keychain sharing into ASCredentialProviderViewController, Safari Web Extension, iCloud Keychain PlatformKeyStore, and iOS 18+/macOS 15+ passkey PRF unlock.",
+          "done_when": "1. Signed macOS release passes spctl --assess notarization.\n2. Physical iPhone and Mac verify App Group/Keychain sharing across main app, AutoFill, and Safari extensions.\n3. TestFlight/App Store review packages upload with zero entitlement or PrivacyInfo.xcprivacy errors.",
+          "blockers": [
+            "T4",
+            "T25",
+            "T33",
+            "T35",
+            "PB-4",
+            "SIGNING-ACCOUNTS"
+          ],
+          "size": "M",
+          "phase": "v1"
+        },
+        {
+          "id": "T38",
+          "title": "Windows MSIX, Play Store & browser extension store submission",
+          "brief": "Configure Windows Azure Trusted Signing / EV signing for production MSIX (verifying TPM-backed Windows Hello KeyCredentialManager and Windows 11 Passkey Plugin on physical Win11 24H2+ hardware), Google Play App Signing + production assetlinks.json SHA-256 fingerprint (verifying Play Services BlockstoreClient E2EE and Credential Manager on physical Android), and Chrome Web Store / Firefox AMO / Edge Add-ons submissions.",
+          "done_when": "1. Signed MSIX passes SmartScreen/signature checks and real-hardware Windows 11 Passkey Plugin tests.\n2. Signed Android AAB passes Play internal testing + physical device Autofill/CredentialManager verification.\n3. Chrome, Firefox, and Edge extension packages pass store linter and manifest checks.",
+          "blockers": [
+            "T4",
+            "T26",
+            "T27",
+            "T31",
+            "T33",
+            "T34",
+            "T35",
+            "T36",
+            "SIGNING-ACCOUNTS"
+          ],
+          "size": "M",
+          "phase": "v1"
+        }
+      ]
+    },
+    {
+      "id": "I9",
+      "name": "Post-v1 Expansion (Travel Mode, Emergency Access & Linux Phase-2)",
+      "outcome": "Post-v1 security workflows and opt-in Linux desktop integrations ship cleanly without blocking or destabilizing the v1 launch.",
+      "tasks": [
+        {
+          "id": "T39",
+          "title": "Implement Travel Mode selective vault purge & re-sync",
+          "brief": "Add Travel Mode in crates/basepass-store, basepass-app, and basepass-cli leveraging per-vault encrypted DB isolation: mark vaults as safe-for-travel, securely wipe non-travel local SQLite DBs, lock/park sidecars, and keystore slots when Travel Mode activates, and cleanly re-sync wiped vaults via ORCV/VD upon return.",
+          "done_when": "1. Enabling Travel Mode leaves zero non-travel vault files, parked batches, or keystore slots on disk.\n2. Disabling Travel Mode re-syncs all non-travel vaults from peers/VD with zero item or attachment loss.",
+          "blockers": [
+            "T14",
+            "T22"
+          ],
+          "size": "M",
+          "phase": "later"
+        },
+        {
+          "id": "T40",
+          "title": "Implement Emergency Access & guardian recovery",
+          "brief": "Implement consumer Emergency Access (designated trusted contact requests vault access with configurable N-day waiting period and owner rejection window) in crates/basepass-store and basepass-app over Private Base's delayed-removal / guardian recovery factor seam (contract-recovery.md §10 and tenant-v1 quorum escrow).",
+          "done_when": "1. Integration tests verify emergency request initiation, owner veto during the waiting period, and automatic cryptographic key release after timeout.\n2. Relay/VD never learns plaintext vault keys during emergency handoff.",
+          "blockers": [
+            "T9",
+            "T14"
+          ],
+          "size": "M",
+          "phase": "later"
+        },
+        {
+          "id": "T41",
+          "title": "Implement Linux Secret Service provider & Polkit/fprintd unlock",
+          "brief": "Add two opt-in Linux phase-2 features in crates/basepass-platform: (a) Freedesktop Secret Service D-Bus provider (org.freedesktop.secrets via zbus/oo7) so git/Electron/desktop apps can query BasePass as their system keyring; (b) opt-in Polkit/fprintd session-only quick-unlock (cold unlock stays Master Password/FIDO2-gated, with explicit security disclosure in Settings).",
+          "done_when": "1. secret-tool lookup and store operate against BasePass over session D-Bus while unlocked and refuse when locked.\n2. Polkit/fprintd unlocks an active session without persisting unwrapped keys across reboots and displays the threat-model disclosure.",
+          "blockers": [
+            "T15",
+            "T21",
+            "T28"
+          ],
+          "size": "M",
+          "phase": "later"
+        }
+      ]
+    }
+  ],
+  "external": [
+    {
+      "id": "PB-1",
+      "title": "Private Base (approved — branch vault-facade merged to privatebase main): VaultedDatabase behind the PrivateBase facade (contract at docs/contracts/rust-facade-vault-lock.md; may defer known-gaps #7)"
+    },
+    {
+      "id": "PB-2",
+      "title": "Private Base (approved — branch request-links merged to privatebase main): LinkMode::Collect sealed-submission request links (ephemeral X-Wing pk_req/sk_req, signed CollectManifestV1, WASM intake, VD RPCs; contract in docs/contracts/)"
+    },
+    {
+      "id": "PB-3",
+      "title": "Private Base (approved — branch link-open-counter merged to privatebase main): Virtual Device blind atomic max_opens counter lifting E7805 on VD store (contract in docs/contracts/)"
+    },
+    {
+      "id": "PB-4",
+      "title": "Private Base (approved — branch keychain-access-group merged to privatebase main): kSecAttrAccessGroup support on OsKeystore for iOS/macOS AutoFill extension key sharing (contract in docs/contracts/)"
+    },
+    {
+      "id": "PB-5",
+      "title": "Private Base (approved — branch native-os-adapters merged to privatebase main): Rust-native BiometricProvider, PasskeyAuthenticator, and PlatformKeyStore adapters (Swift/Kotlin SDK adapters already exist in privatebase/sdks/; contract in docs/contracts/)"
+    },
+    {
+      "id": "PB-6",
+      "title": "Private Base (approved — branch facade-blobs-kdf merged to privatebase main; lands after vault-facade): PrivateBase front-door ergonomics (blob API forwarding, sync_for_at_most, 19 MiB mobile Argon2id KDF selector, built-in PasskeyPrfKeyGate; contract in docs/contracts/)"
+    },
+    {
+      "id": "PB-7",
+      "title": "Private Base (approved — branch mobile-cross-ci merged to privatebase main; lands after vault-facade and keychain-access-group): Mobile cross-compile CI (iOS + Android) and iOS AutoFill extension RAM verification (contract in docs/contracts/)"
+    },
+    {
+      "id": "LOGO-CHOSEN",
+      "title": "Owner selects the final BasePass logo concept from round 2"
+    },
+    {
+      "id": "SIGNING-ACCOUNTS",
+      "title": "Owner provisions Apple Developer Team ID, Windows MSIX / Azure Trusted Signing, and Google Play signing accounts"
+    }
+  ],
+  "open_questions": [
+    "Production domains & .well-known hosting: Confirm basepass.app / send.basepass.app / request.basepass.app and whether /.well-known/apple-app-site-association and /.well-known/assetlinks.json are hosted on basepass.app directly or via Private Base custom-domain routing.",
+    "Offline-only / self-hosted bootstrap: Should BasePass allow 100% offline / LAN P2P / personal-VD use without ever signing into Private Base Hosted Auth, with Hosted Auth + VD as the default BasePass Cloud tier?",
+    "Headless Linux CLI keystore behavior: When bp runs in SSH/CI with no D-Bus Secret Service daemon, should it allow a password-only .privatebase-lock mode (Argon2id-only) by default or require an explicit --no-keyring opt-in / oo7 encrypted file backend?",
+    "Per-item ItemKey crypto layer: Confirm adopting random 256-bit per-item ItemKeys (XChaCha20-Poly1305 + vault/item/rev AAD) inside Private Base Secret Columns from day 1 to block ciphertext swapping and avoid a future schema migration.",
+    "MPL-2.0 license approval for webauthn-authenticator-rs: Confirm MPL-2.0 (file-level copyleft, matching uniffi and webauthn-rs already accepted in Private Base) is acceptable for desktop FIDO2 hmac-secret + Windows webauthn.dll, or if MIT-only (ctap-hid-fido2 + direct Win32 webauthn.dll calls) is required.",
+    "Apple UI typography & system materials: Use bundled Inter Variable uniformly across all 5 OSes (Resend consistency + deterministic --snap tests) or native San Francisco on macOS/iOS; and keep opaque warm mineral surfaces everywhere or opt into macOS Liquid Glass / Windows Mica?",
+    "Default first-launch theme polarity: Follow OS System appearance (with Dark Ink #12100e fallback on minimal Linux WMs) or default first launch to Dark Mode?",
+    "Browser extension Standalone Mode in v1: Ship both Paired Mode (desktop IPC + biometrics) and Standalone Mode (privatebase-wasm direct sync) enabled in v1, or keep Standalone Mode behind a beta flag initially?",
+    "Minimum Apple OS baselines & Private Base brand drift: Confirm iOS 17+/macOS 14+ for stored passkey autofill and iOS 18+/macOS 15+ for native passkey PRF unlock; and confirm with the Private Base team whether Private Base's currently deployed Carnelian tokens will migrate back to Malachite (#2f5d4a / #4a8a6e)."
+  ]
+}

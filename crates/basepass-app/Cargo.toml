@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "basepass-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Cross-platform GPU GUI application for BasePass built on anomalyco/rune"
+
+[[bin]]
+name = "basepass-app"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+basepass-theme.workspace = true
+rune.workspace = true

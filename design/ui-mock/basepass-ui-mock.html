@@ -1,0 +1,129 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root,.dark{--bg:#12100e;--surf:#1a1612;--mut:#211c17;--well:#2a241d;--tx:#e8dcc8;--sec:#c4b59e;--faint:#9c8d77;--bd:#332b24;--bdc:#7a6b5c;--pr:#44c4c0;--prfg:#12100e;--prs:#44c4c024;--glow:#44c4c026;--ok:#5bc277;--okb:#5bc27724;--wa:#e5ab3c;--wab:#e5ab3c24;--da:#eb5e63;--sa:#e8dcc8;--sd:#44c4c0;--ss:#d684be;--mfg:#e8dcc8;--mac:#44c4c0;--mbg:#1a1612;--sh:0 12px 32px rgba(0,0,0,.45)}
+.light{--bg:#e8dcc8;--surf:#f2eadb;--mut:#dfd2bc;--well:#d6c6ac;--tx:#1a1612;--sec:#544a3e;--faint:#635749;--bd:#cbbba0;--bdc:#7d6e5a;--pr:#0b5d63;--prfg:#f2eadb;--prs:#0b5d631a;--glow:#0b5d6318;--ok:#246334;--okb:#2463341c;--wa:#825106;--wab:#8251061c;--da:#a32428;--sa:#1a1612;--sd:#0b5d63;--ss:#783366;--mfg:#1a1612;--mac:#0b5d63;--mbg:#f2eadb;--sh:0 12px 32px rgba(26,22,18,.14)}
+*{box-sizing:border-box}body{margin:0;font:13.5px/20px Inter,system-ui;color:var(--tx);background:transparent}
+#root{background:var(--bg);padding:20px;border-radius:14px}
+.bar{display:flex;gap:10px;align-items:center;margin-bottom:16px;color:var(--sec);font-size:12px}
+.bar select,.bar button{font:inherit;color:var(--tx);background:var(--surf);border:1px solid var(--bd);border-radius:8px;padding:4px 10px}
+h2{font:600 12px Inter;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin:22px 0 10px}
+.win{background:var(--surf);border:1px solid var(--bd);border-radius:12px;overflow:hidden;box-shadow:var(--sh)}
+.tb{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--bd);background:var(--surf)}
+.dots i{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--well);margin-right:6px}
+.tbt{flex:1;text-align:center;color:var(--faint);font-size:12px}
+.app{display:grid;grid-template-columns:200px 300px 1fr;height:560px}
+.side{background:var(--bg);border-right:1px solid var(--bd);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;align-items:center;gap:8px;padding:0 6px 14px}.wm{font:700 18px "Space Grotesk";letter-spacing:-.02em}.wm b{color:var(--pr)}
+.grp{font:500 11px Inter;letter-spacing:.04em;color:var(--faint);padding:12px 8px 4px;text-transform:uppercase}
+.nav{display:flex;justify-content:space-between;padding:5px 8px;border-radius:6px;color:var(--sec)}.nav span{color:var(--faint);font-size:12px}
+.nav.on{background:var(--prs);color:var(--tx)}.nav.on span{color:var(--pr)}
+.sync{margin-top:auto;font-size:11.5px;color:var(--faint);padding:8px;display:flex;gap:6px;align-items:center}.sync i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.list{border-right:1px solid var(--bd);display:flex;flex-direction:column}
+.search{margin:12px;height:34px;border:1px solid var(--bd);background:var(--mut);border-radius:8px;display:flex;align-items:center;padding:0 10px;color:var(--faint);gap:8px}
+kbd{font:500 11px "JetBrains Mono";border:1px solid var(--bd);border-radius:4px;padding:0 5px;margin-left:auto}
+.row,.prow{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;margin:0 6px}.row.sel{background:var(--prs);box-shadow:inset 2px 0 0 var(--pr)}
+.fav{width:30px;height:30px;border-radius:8px;color:#fff;font:600 11px Inter;display:flex;align-items:center;justify-content:center;flex:none}
+.rt{display:flex;flex-direction:column;min-width:0;flex:1}.rt b{font-weight:500}.rt small{color:var(--faint);font-size:12px;line-height:16px}
+.pill{font:500 11px/14px Inter;padding:2px 7px;border-radius:99px;background:var(--well);color:var(--sec)}.pill.ok{background:var(--okb);color:var(--ok)}.pill.warn{background:var(--wab);color:var(--wa)}
+.det{padding:22px 26px;overflow:hidden;position:relative}
+.dh{display:flex;align-items:center;gap:14px;margin-bottom:18px}.dh .fav{width:44px;height:44px;font-size:14px;border-radius:12px}
+.dh h1{font:600 20px/26px "Space Grotesk";letter-spacing:-.02em;margin:0}.dh small{color:var(--faint)}
+.acts{margin-left:auto;display:flex;gap:8px}
+.btn{font:500 13px Inter;border-radius:8px;padding:6px 12px;border:1px solid var(--bd);background:var(--surf);color:var(--tx)}.btn.p{background:var(--pr);color:var(--prfg);border-color:var(--pr)}
+.field{border:1px solid var(--bd);border-radius:12px;background:var(--bg);margin-bottom:12px}
+.f{display:flex;align-items:center;padding:10px 14px;gap:12px}.f+.f{border-top:1px solid var(--bd)}
+.lab{width:92px;color:var(--faint);font-size:12px}.val{flex:1}.mono{font:400 13px "JetBrains Mono";font-feature-settings:"zero"}
+.a{color:var(--sa)}.d{color:var(--sd);font-weight:500}.s{color:var(--ss);font-weight:500}
+.ico{color:var(--faint);font-size:12px;border:1px solid var(--bd);border-radius:6px;padding:1px 7px}
+.str{display:flex;gap:3px;margin-top:6px}.str i{height:3px;width:26px;border-radius:2px;background:var(--ok)}
+.totp{display:flex;align-items:center;gap:14px}.code{font:500 24px/30px "JetBrains Mono";letter-spacing:.08em}
+.ring{width:26px;height:26px}
+.note{color:var(--sec);font-size:13px}
+.glow{position:absolute;right:-120px;top:-120px;width:320px;height:320px;border-radius:50%;background:radial-gradient(circle,var(--glow),transparent 70%);pointer-events:none}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;align-items:start}
+.lockw{height:420px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;position:relative;overflow:hidden;background:var(--bg)}
+.lockw .glow{right:auto;top:30px;width:360px;height:360px}
+.lockw h1{font:500 28px/34px "Space Grotesk";letter-spacing:-.025em;margin:4px 0 0}
+.inp{width:280px;height:40px;border:1px solid var(--bdc);border-radius:8px;background:var(--mut);display:flex;align-items:center;padding:0 12px;color:var(--faint);letter-spacing:3px}
+.inp.f2{border-color:var(--pr);box-shadow:0 0 0 3px var(--prs);color:var(--tx)}
+.alt{display:flex;gap:8px}.small{font-size:12px;color:var(--faint)}
+.phone{width:290px;height:600px;border-radius:44px;border:10px solid #0a0908;background:var(--bg);overflow:hidden;position:relative;margin:auto}
+.isl{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:90px;height:26px;border-radius:20px;background:#0a0908}
+.ps{padding:48px 14px 14px}.ps h1{font:600 26px/32px "Space Grotesk";letter-spacing:-.02em;margin:6px 4px 10px}
+.chips{display:flex;gap:6px;margin:10px 0;overflow:hidden}.chip{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--surf);border:1px solid var(--bd);white-space:nowrap}.chip.on{background:var(--pr);color:var(--prfg);border-color:var(--pr)}
+.prow{margin:0;background:var(--surf);border-radius:0}.plist{border:1px solid var(--bd);border-radius:12px;overflow:hidden}.plist .prow+.prow{border-top:1px solid var(--bd)}
+.tab{position:absolute;bottom:0;left:0;right:0;height:62px;border-top:1px solid var(--bd);background:var(--surf);display:flex;justify-content:space-around;align-items:center;font-size:10.5px;color:var(--faint)}.tab .on{color:var(--pr)}
+.web{padding:48px 18px}.web .logo{font:700 20px Inter;color:#888;margin:20px 0}.wf{height:40px;border:1px solid #bbb3;border-radius:8px;margin:8px 0;padding:9px;color:#999;font-size:13px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surf);border-radius:22px 22px 0 0;padding:16px 16px 26px;box-shadow:0 -8px 30px rgba(0,0,0,.35);border-top:1px solid var(--bd)}
+.sheet .hd{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:10px}
+.cand{display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:var(--bg);margin-bottom:8px;border:1px solid var(--bd)}.cand.on{border-color:var(--pr);box-shadow:0 0 0 3px var(--prs)}
+.term{background:#0d0b0a;color:#e8dcc8;font:400 12.5px/19px "JetBrains Mono";padding:16px 18px;border-radius:12px;border:1px solid #332b24;white-space:pre;overflow:auto}
+.term .p{color:#44c4c0}.term .m{color:#9c8d77}.term .g{color:#5bc277}.term .y{color:#e5ab3c}
+.card{background:var(--surf);border:1px solid var(--bd);border-radius:12px;padding:16px}.card h3{font:600 15px Inter;margin:0 0 10px}
+.gen{font:500 17px "JetBrains Mono";padding:12px;border-radius:12px;background:var(--well);text-align:center;letter-spacing:.04em}
+.sl{height:4px;border-radius:2px;background:var(--well);margin:14px 0 6px;position:relative}.sl i{position:absolute;left:0;top:0;bottom:0;width:62%;background:var(--pr);border-radius:2px}.sl b{position:absolute;left:62%;top:-6px;width:16px;height:16px;border-radius:50%;background:var(--surf);border:2px solid var(--pr);transform:translateX(-50%)}
+.tg{display:flex;justify-content:space-between;padding:6px 0;color:var(--sec)}.sw{width:30px;height:18px;border-radius:9px;background:var(--pr);position:relative}.sw:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--prfg)}.sw.off{background:var(--well)}.sw.off:after{left:2px;right:auto;background:var(--faint)}
+.wt{display:flex;align-items:center;gap:12px;padding:8px 0}.wt b{font:600 22px "Space Grotesk";width:36px}
+</style></head><body><div id="root" class="dark">
+<div class="bar">Theme <button onclick="R.className=R.className=='dark'?'light':'dark'">Toggle light / dark</button> Mark <select onchange="setMark(this.value)"><option value="P1">P1 Horizon bullets</option><option value="P2" selected>P2 Diamond ring</option><option value="P3">P3 Passing moons</option><option value="P4">P4 Bullet corona</option><option value="P5">P5 Limb</option><option value="P6">P6 Pass p</option></select><span style="margin-left:auto">Mock · fake data · rune desktop, iOS, CLI</span></div>
+
+<h2>Desktop — vault</h2>
+<div class="win"><div class="tb"><span class="dots"><i></i><i></i><i></i></span><span class="tbt">BasePass — Personal</span></div>
+<div class="app">
+<div class="side"><div class="brand"><svg class="mark" viewBox="0 0 64 64" width="22" height="22"></svg><span class="wm">base<b>pass</b></span></div>
+<div class="grp">Vaults</div><div class="nav on">Personal<span>214</span></div><div class="nav">Family<span>38</span></div><div class="nav">BaseDatum ops<span>91</span></div>
+<div class="grp">Kinds</div><div class="nav">Logins<span>176</span></div><div class="nav">Passkeys<span>23</span></div><div class="nav">Cards<span>4</span></div><div class="nav">Notes<span>12</span></div><div class="nav">SSH keys<span>6</span></div><div class="nav">Sends<span>2</span></div>
+<div class="grp">Security</div><div class="nav">Watchtower<span style="color:var(--wa)">3</span></div>
+<div class="sync"><i></i>Synced · Private Base · E2EE</div></div>
+<div class="list"><div class="search">Search Personal<kbd>⌘K</kbd></div><div class="row sel"><span class="fav" style="background:#24292f">GH</span><span class="rt"><b>GitHub</b><small>sky@basedatum.com</small></span></div><div class="row"><span class="fav" style="background:#0b5d63">PB</span><span class="rt"><b>Private Base console</b><small>sky@basedatum.com</small></span><span class="pill ok">passkey</span></div><div class="row"><span class="fav" style="background:#555">AP</span><span class="rt"><b>Apple ID</b><small>sky@icloud.com</small></span></div><div class="row"><span class="fav" style="background:#d50c2d">HZ</span><span class="rt"><b>Hetzner Cloud</b><small>ops@basedatum.com</small></span><span class="pill warn">reused</span></div><div class="row"><span class="fav" style="background:#f38020">CF</span><span class="rt"><b>Cloudflare</b><small>sky@basedatum.com</small></span></div><div class="row"><span class="fav" style="background:#635bff">ST</span><span class="rt"><b>Stripe</b><small>billing@basedatum.com</small></span><span class="pill ok">passkey</span></div><div class="row"><span class="fav" style="background:#3a3a3a">SSH</span><span class="rt"><b>prod-deploy ed25519</b><small>SSH key · agent</small></span><span class="pill">agent</span></div><div class="row"><span class="fav" style="background:#1f1f1f">TL</span><span class="rt"><b>Tailscale</b><small>sky@basedatum.com</small></span></div></div>
+<div class="det"><div class="glow"></div>
+<div class="dh"><span class="fav" style="background:#24292f">GH</span><div><h1>GitHub</h1><small>Login · edited 2 days ago</small></div><div class="acts"><span class="btn">Edit</span><span class="btn p">Open &amp; fill</span></div></div>
+<div class="field"><div class="f"><span class="lab">username</span><span class="val">sky@basedatum.com</span><span class="ico">copy</span></div>
+<div class="f"><span class="lab">password</span><span class="val"><span class="mono"><span class="a">Kq</span><span class="s">#</span><span class="d">7</span><span class="a">vRw</span><span class="s">!</span><span class="a">mZ</span><span class="d">40</span><span class="a">tLp</span><span class="s">&amp;</span><span class="a">Xe</span></span><div class="str"><i></i><i></i><i></i><i></i></div></span><span class="ico">hide</span><span class="ico">copy</span></div>
+<div class="f"><span class="lab">one-time code</span><span class="val totp"><span class="code">482 913</span><svg class="ring" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke="var(--well)" stroke-width="3"/><circle cx="13" cy="13" r="10" fill="none" stroke="var(--pr)" stroke-width="3" stroke-linecap="round" stroke-dasharray="44 63" transform="rotate(-90 13 13)"/></svg><span class="small">18 s</span></span><span class="ico">copy</span></div></div>
+<div class="field"><div class="f"><span class="lab">website</span><span class="val">github.com</span><span class="pill ok">passkey too</span></div><div class="f"><span class="lab">tags</span><span class="val"><span class="pill">work</span> <span class="pill">2fa</span></span></div></div>
+<div class="field"><div class="f"><span class="lab">notes</span><span class="val note">Recovery codes are in “GitHub recovery” (secure note). Org owner for basedatum.</span></div></div>
+<div class="small">Created 14 Mar 2025 · 3 password versions · shared with nobody</div>
+</div></div></div>
+
+<div class="row2">
+<div><h2>Desktop — unlock</h2><div class="win"><div class="tb"><span class="dots"><i></i><i></i><i></i></span><span class="tbt">BasePass</span></div>
+<div class="lockw"><div class="glow"></div><svg class="mark" viewBox="0 0 64 64" width="76" height="76"></svg><h1>Unlock BasePass</h1><div class="small">sky@basedatum.com · Personal, Family, BaseDatum ops</div>
+<div class="inp f2">••••••••••••••</div><span class="btn p" style="width:280px;text-align:center">Unlock</span>
+<div class="alt"><span class="btn">Touch ID</span><span class="btn">Security key</span></div><div class="small">Lost everything? Use your recovery kit</div></div></div></div>
+<div><h2>Generator</h2><div class="card"><h3>New password</h3><div class="gen"><span class="mono"><span class="a">Kq</span><span class="s">#</span><span class="d">7</span><span class="a">vRw</span><span class="s">!</span><span class="a">mZ</span><span class="d">40</span><span class="a">tLp</span><span class="s">&amp;</span><span class="a">Xe</span></span></div>
+<div class="sl"><i></i><b></b></div><div class="small">Length 24 · ~143 bits</div>
+<div class="tg">Digits<span class="sw"></span></div><div class="tg">Symbols<span class="sw"></span></div><div class="tg">Avoid look-alikes (0 O 1 l)<span class="sw"></span></div><div class="tg">Passphrase instead<span class="sw off"></span></div>
+<div style="display:flex;gap:8px;margin-top:10px"><span class="btn">Regenerate</span><span class="btn p">Use password</span></div></div>
+<h2>Watchtower</h2><div class="card"><div class="wt"><b style="color:var(--da)">1</b><span class="rt"><b>Exposed in a breach</b><small>Hetzner Cloud · found by k-anonymity check</small></span></div><div class="wt"><b style="color:var(--wa)">2</b><span class="rt"><b>Reused passwords</b><small>Hetzner, old Gmail</small></span></div><div class="wt"><b style="color:var(--ok)">23</b><span class="rt"><b>Passkeys in use</b><small>8 sites still offer an upgrade</small></span></div></div></div>
+</div>
+
+<div class="row2" style="margin-top:4px">
+<div><h2>iPhone — vault</h2><div class="phone"><div class="isl"></div><div class="ps"><div style="display:flex;align-items:center;gap:8px;margin-left:4px"><svg class="mark" viewBox="0 0 64 64" width="20" height="20"></svg><span class="wm" style="font-size:15px">base<b>pass</b></span></div>
+<h1>Personal</h1><div class="search" style="margin:0">Search</div>
+<div class="chips"><span class="chip on">All</span><span class="chip">Logins</span><span class="chip">Passkeys</span><span class="chip">SSH</span><span class="chip">Cards</span></div>
+<div class="plist"><div class="prow"><span class="fav" style="background:#24292f">GH</span><span class="rt"><b>GitHub</b><small>sky@basedatum.com</small></span></div><div class="prow"><span class="fav" style="background:#0b5d63">PB</span><span class="rt"><b>Private Base console</b><small>sky@basedatum.com</small></span></div><div class="prow"><span class="fav" style="background:#555">AP</span><span class="rt"><b>Apple ID</b><small>sky@icloud.com</small></span></div><div class="prow"><span class="fav" style="background:#d50c2d">HZ</span><span class="rt"><b>Hetzner Cloud</b><small>ops@basedatum.com</small></span></div><div class="prow"><span class="fav" style="background:#f38020">CF</span><span class="rt"><b>Cloudflare</b><small>sky@basedatum.com</small></span></div><div class="prow"><span class="fav" style="background:#635bff">ST</span><span class="rt"><b>Stripe</b><small>billing@basedatum.com</small></span></div></div></div><div class="tab"><span class="on">Vault</span><span>Generator</span><span>Sends</span><span>Watchtower</span><span>Settings</span></div></div></div>
+<div><h2>iPhone — autofill</h2><div class="phone"><div class="isl"></div><div class="web"><div class="logo">GitHub</div><div class="wf">Username or email</div><div class="wf">Password</div></div>
+<div class="sheet"><div class="hd"><svg class="mark" viewBox="0 0 64 64" width="20" height="20"></svg>Sign in to github.com</div>
+<div class="cand on"><span class="fav" style="background:#24292f">GH</span><span class="rt"><b>sky@basedatum.com</b><small>Passkey · Face ID</small></span></div>
+<div class="cand"><span class="fav" style="background:#24292f">GH</span><span class="rt"><b>sky@basedatum.com</b><small>Password + one-time code</small></span></div>
+<span class="btn p" style="display:block;text-align:center;padding:10px">Continue with Face ID</span></div></div></div>
+<div><h2>Send</h2><div class="card"><h3>Send a secret</h3><div class="field"><div class="f"><span class="lab">item</span><span class="val">Wi-Fi — studio</span></div><div class="f"><span class="lab">expires</span><span class="val">in 24 hours</span></div><div class="f"><span class="lab">opens</span><span class="val">1 time</span><span class="pill">needs link-open-counter</span></div><div class="f"><span class="lab">password</span><span class="val">ask recipient</span><span class="sw"></span></div></div>
+<div class="field"><div class="f"><span class="val mono" style="font-size:12px;color:var(--pr)">pass.privatebase.app/s/7Hq2…#k=…</span><span class="ico">copy</span></div></div><div class="small">The key stays in the # part of the link; the server only ever sees ciphertext.</div></div>
+<h2>CLI</h2><div class="term"><span class="p">$</span> bp unlock
+<span class="m">Master password:</span> ••••••••••••  <span class="g">✓ unlocked (15 min)</span>
+<span class="p">$</span> bp get github --field password | pbcopy
+<span class="m">copied · clears in 30 s</span>
+<span class="p">$</span> bp totp github
+482913 <span class="m">(18 s)</span>
+<span class="p">$</span> bp ssh add prod-deploy
+<span class="g">✓</span> agent: ed25519 SHA256:q3Zf… <span class="m">(confirm on use)</span>
+<span class="p">$</span> bp audit
+<span class="y">! 1 breached · 2 reused</span></div></div>
+</div>
+</div>
+<script>
+const R=document.getElementById("root");const MK={"P1":`<path d="M14 36 A18 18 0 0 1 50 36 Z" fill="var(--mfg)"/><path d="M7 36 A25 25 0 0 1 57 36 L53 36 A21 21 0 0 0 11 36 Z" fill="var(--mac)"/><circle cx="20" cy="46" r="3.6" fill="var(--mfg)"/><circle cx="32" cy="46" r="3.6" fill="var(--mfg)"/><circle cx="44" cy="46" r="3.6" fill="var(--mfg)"/><rect x="14" y="54" width="36" height="3.2" rx="1.6" fill="var(--mac)"/>`,"P2":`<circle cx="32" cy="32" r="21.5" fill="var(--mac)"/><circle cx="32" cy="32" r="19.5" fill="var(--mbg)"/><circle cx="32" cy="32" r="16" fill="var(--mfg)"/><circle cx="46.50" cy="17.50" r="7" fill="var(--mbg)"/><circle cx="46.50" cy="17.50" r="4.6" fill="var(--mac)"/>`,"P3":`<circle cx="25" cy="32" r="16" fill="var(--mfg)"/><circle cx="39" cy="32" r="16" fill="var(--mac)"/><path d="M32 17.62 A16 16 0 0 1 32 46.38 A16 16 0 0 1 32 17.62 Z" fill="var(--mbg)"/>`,"P4":`<circle cx="32" cy="32" r="13" fill="var(--mfg)"/><circle cx="32.00" cy="10.00" r="3.8" fill="var(--mac)"/><circle cx="43.00" cy="12.95" r="2.5" fill="var(--mfg)" opacity="0.40"/><circle cx="51.05" cy="21.00" r="2.5" fill="var(--mfg)" opacity="0.45"/><circle cx="54.00" cy="32.00" r="2.5" fill="var(--mfg)" opacity="0.50"/><circle cx="51.05" cy="43.00" r="2.5" fill="var(--mfg)" opacity="0.55"/><circle cx="43.00" cy="51.05" r="2.5" fill="var(--mfg)" opacity="0.60"/><circle cx="32.00" cy="54.00" r="2.5" fill="var(--mfg)" opacity="0.65"/><circle cx="21.00" cy="51.05" r="2.5" fill="var(--mfg)" opacity="0.70"/><circle cx="12.95" cy="43.00" r="2.5" fill="var(--mfg)" opacity="0.75"/><circle cx="10.00" cy="32.00" r="2.5" fill="var(--mfg)" opacity="0.80"/><circle cx="12.95" cy="21.00" r="2.5" fill="var(--mfg)" opacity="0.85"/><circle cx="21.00" cy="12.95" r="2.5" fill="var(--mfg)" opacity="0.90"/>`,"P5":`<circle cx="38" cy="27" r="18" fill="var(--mac)"/><circle cx="30" cy="35" r="18" fill="var(--mfg)"/><circle cx="30" cy="35" r="4.5" fill="var(--mbg)"/>`,"P6":`<rect x="15" y="25" width="9" height="32" rx="4.5" fill="var(--mfg)"/><circle cx="33" cy="26" r="17" fill="var(--mfg)"/><circle cx="33" cy="26" r="9.5" fill="var(--mbg)"/><circle cx="33" cy="26" r="5.5" fill="var(--mac)"/>`};
+function setMark(k){document.querySelectorAll("svg.mark").forEach(s=>s.innerHTML=MK[k])}setMark("P2");
+</script></body></html>
