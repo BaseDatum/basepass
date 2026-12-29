@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=BasePass
+GenericName=Password Manager
+Comment=End-to-end encrypted password manager
+Exec=basepass %U
+Icon=basepass
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passkey;vault;2fa;
+StartupWMClass=basepass

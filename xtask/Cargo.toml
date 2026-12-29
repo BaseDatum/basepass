@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "xtask"
+description = "BasePass repository automation (brand asset generator)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# Rendering: resvg re-exports usvg and tiny-skia; text/system-fonts are not needed
+# because every master is outlined to plain paths.
+resvg = { version = "=0.51.0", default-features = false }
+roxmltree = "0.21"
+png = "0.18"
+ico = "0.6"
+icns = { version = "0.5", default-features = false, features = ["pngio"] }
+# Only used by `brand masters` to outline Space Grotesk into paths.
+rustybuzz = "0.20"
+
+[lints]
+workspace = true
