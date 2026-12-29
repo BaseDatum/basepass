@@ -13,6 +13,7 @@ This file defines mandatory workspace conventions and local build discipline for
 
 ## Workspace Layout & Architecture Boundaries
 
+- **BasePass ships no server:** BasePass is a fully Private Base-based client application. Do **not** add a backend crate, custom relay, hosted API, or server deployment in CI. All sync, storage, auth, sharing, and agent seats come from Private Base's client SDK crates. `basepass-mcp` is strictly a local process on the user's own machine (`stdio`, optionally loopback HTTP only).
 - **Edition & MSRV:** Rust `edition = "2024"`, `resolver = "3"`, `rust-version = "1.94"` (note that pinned `anomalyco/rune` requires `stable` / Rust 1.99+).
 - **Isolate Rune:** Keep `rune` dependencies confined to `basepass-app` (and future Rune UI adapters in `basepass-theme`). `basepass-core`, `basepass-crypto`, `basepass-store`, `basepass-cli`, `basepass-ffi`, `basepass-wasm`, `basepass-agent`, and `basepass-mcp` must remain 100% Rune-free.
 - **`#![forbid(unsafe_code)]`:** Required on all pure-Rust crates (`basepass-core`, `basepass-crypto`, `basepass-store`, `basepass-ipc`, `basepass-theme`, `basepass-agent`, `basepass-mcp`, `basepass-app`, `basepass-cli`, `basepass-native-host`, `basepass-wasm`). Only OS/FFI boundary crates (`basepass-platform`, `basepass-ffi`, `basepass-win-plugin`) may contain unsafe code, with `unsafe_op_in_unsafe_fn = "deny"` and `clippy::undocumented_unsafe_blocks = "deny"`.

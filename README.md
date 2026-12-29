@@ -2,6 +2,8 @@
 
 **BasePass** is the showcase, local-first, end-to-end-encrypted password manager built on [Private Base](https://github.com/BaseDatum/privatebase) with a cross-platform GPU GUI powered by [`anomalyco/rune`](https://github.com/anomalyco/rune), a Rune-free `basepass` CLI, mobile UniFFI extensions, a browser extension WASM core, and scoped AI agent access via MCP.
 
+**BasePass ships no server.** BasePass is a fully Private Base-based application: there is no backend crate, no custom relay, no hosted API, and no server deployment in CI. All sync, storage, authentication, sharing, and agent seats come from Private Base's client SDK crates. `basepass-mcp` is a local process on the user's own machine (`stdio`, or optionally loopback HTTP only).
+
 ## Platform Matrix
 
 | Platform | App / Shell | Autofill & Passkeys | Sync & Storage |
@@ -39,7 +41,7 @@ BasePass supports controlled, least-privilege AI agent workflows through `basepa
 
 - **Zero master-key exposure:** An agent seat holds only its own seat keypair and per-scope share keys — never the account root secret, master password, or unscoped vault keys.
 - **Expiring, revocable grants:** Access is scoped to specific items/tables, bounded by rate and row limits, and revocable at any time.
-- **No hand-rolled MCP transport:** `basepass-mcp` reuses `agent-seat`'s `rmcp`-based `SeatMcpHandler`, bearer-token authentication policy, stdio server (`serve_stdio`), and loopback Streamable HTTP server (`serve_http`).
+- **Local process only:** `basepass-mcp` runs strictly as a local process on the user's own machine over `stdio` (or optionally loopback-only Streamable HTTP), reusing `agent-seat`'s `rmcp`-based `SeatMcpHandler`, bearer-token authentication policy, `serve_stdio`, and `serve_http` — never as a hosted server or custom JSON-RPC implementation.
 
 ## Building
 
