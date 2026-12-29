@@ -110,3 +110,15 @@ Each module has its own error type (`uri::UriError`, `generator::GeneratorError`
 secrecy 0.10.3, zeroize 1.9.2, chacha20poly1305 0.11.0, blake3 1.8.9, getrandom (version Private Base uses; check its Cargo.lock), url 2.5.9, psl 2.1.280, regex (latest 1.x), eff-wordlist 1.0.3, zxcvbn 3.1.2, totp-rs 6.0.0 (features zeroize, otpauth, steam), fast_qr 0.15.0, passkey-authenticator 0.6.1, passkey-types 0.6.1, interprocess 2.4.11, x25519-dalek (version Private Base uses), serde/serde_json/thiserror/uuid from the workspace, rune at the pinned workspace rev (theme only), proptest for property tests.
 
 If a version above does not exist or does not fit, pick the nearest working one and say so in the report.
+
+## Post-quantum (owner ruling 2026-12-29, binding on every lane)
+
+BasePass is post-quantum anywhere it can be. Reuse Private Base's primitives; add no other PQ crates and roll no crypto.
+
+- Wrapping a key to a public key (sharing, agent seats, device enrolment, recovery to a device, browser-extension pairing): X-Wing (X25519 + ML-KEM-768), crate `x-wing = { version = "0.1.1", features = ["zeroize"] }`, or `hpke = { version = "0.15.3", features = ["mlkem", "x25519", "chacha", "hkdfsha2", "alloc", "getrandom"] }`, as in /Users/sky/Develop/BaseDatum/privatebase/Cargo.toml and crates/sealed-envelope. Never bare X25519.
+- Signatures BasePass makes (audit log, export signatures, item provenance, agent grants): the ML-DSA-65 + Ed25519 composite in privatebase crates/sealed-envelope/src/signature.rs (pk = mldsaPK || ed25519PK, sig = mldsaSig || ed25519Sig). Never Ed25519 alone.
+- Every wrapped-key and signature format carries an algorithm id byte so the scheme can be rotated.
+- TLS: rustls 0.23 with `prefer-post-quantum` (X25519MLKEM768). iroh >= 1.7 (hybrid key exchange by default). Any off-machine channel or pairing handshake uses hybrid PQ key exchange.
+- Already quantum-safe, unchanged: XChaCha20-Poly1305 with 256-bit keys, BLAKE3, Argon2id, HMAC.
+- Stays classical only where an outside standard forces it: website passkeys (ES256/Ed25519; also accept ML-DSA COSE -48/-49 if passkey-types supports it cleanly behind a feature), FIDO2 hardware keys, SSH key types, TOTP. Each lane lists these under "Still classical" with the reason.
+- Every lane report has a "Post-quantum" section saying what it did for this.
