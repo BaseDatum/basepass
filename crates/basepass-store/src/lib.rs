@@ -16,13 +16,15 @@ pub mod error;
 pub mod folders;
 pub mod history;
 pub mod items;
-pub mod requests; // owned by W2-SENDREQ
+pub mod requests;
 pub mod schema;
 pub mod search;
-pub mod sends; // owned by W2-SENDREQ
+pub mod sends;
+pub mod shared;
 pub mod tags;
 pub mod traits;
 pub mod trash;
+pub(crate) mod util;
 pub mod vault;
 pub mod watch;
 
@@ -34,6 +36,11 @@ pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
 pub use privatebase;
 pub use search::{SearchHit, SearchQuery};
+pub use shared::{
+    EvictionRotationReport, EvidenceExportReport, MAX_SHARED_VAULT_MEMBERS, PERSONAL_VAULT_DB_NAME,
+    SharedMemberInfo, SharedVaultManager, SharedVaultSummary, TenantAnchorOptions, VaultGroup,
+    VaultGroupLockReport, VaultRole,
+};
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};

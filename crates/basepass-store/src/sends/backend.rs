@@ -1,35 +1,32 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Narrow Virtual Device share-link backend seam isolating BasePass Sends from Private Base
-//! **SQ-321** (conformance case 220).
+//! Virtual Device share-link backend seam binding BasePass Sends to Private Base
+//! **SQ-321** (VD-stored share links).
 //!
-//! ## Pending SQ-321 Binding
-//! Private Base is finalizing VD-stored share-link reachability in **SQ-321** (where the Virtual
-//! Device server determines paid status directly with **no** manual `"entitled"` setter in the
-//! SDK/FFI, and unpaid accounts receive a typed server error, expected **`E6012`**).
-//!
-//! - BasePass Sends MUST **never** set `offline_shares_entitled`.
+//! Under SQ-321 (`privatebase@e8e67b90`), the Virtual Device is the sole payment authority:
+//! - BasePass Sends never set any client-side offline-share entitlement flag.
+//! - [`PrivateBaseVdShareLinkBackend`] uses `LinkStoreConfig::VirtualDevice` when auto-reach
+//!   offline storage is requested, maps VD `payment_required` / `storage_expired_and_deleted`
+//!   refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to [`StoreError::SendPlanRequired`],
+//!   and maps all other VD store failures (`E7817` / `LINK_STORE_FAILED`) to
+//!   [`StoreError::Link`].
 //! - All VD-stored link creation, resolution, and revocation pass through [`VdShareLinkBackend`].
-//! - [`PrivateBaseVdShareLinkBackend`] maps `E6012` (`SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to
-//!   [`StoreError::SendPlanRequired`] and is marked pending final binding to the `privatebase`
-//!   `main` revision containing SQ-321.
 
 use std::fmt;
 use std::sync::Arc;
 
 use crate::StoreError;
 
-/// Expected Private Base error code returned by the Virtual Device server when an unpaid account
-/// requests a VD-stored share link (Private Base SQ-321 / conformance case 220).
+/// Private Base error code returned by the Virtual Device when an unpaid account requests a
+/// VD-stored share link (Private Base SQ-321 / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`, `E6012`).
 pub const VD_PLAN_REQUIRED_ERROR_CODE: u32 =
     privatebase::error_codes::SHARE_OFFLINE_ENTITLEMENT_REQUIRED;
 
-/// Narrow seam isolating VD-stored share-link creation, resolution, and revocation from
-/// the pending SQ-321 Private Base facade binding.
+/// Narrow seam isolating VD-stored share-link creation, resolution, and revocation.
 ///
-/// Implementations MUST never set `offline_shares_entitled` and MUST map the VD server's
-/// paid-plan refusal (expected `E6012`) to [`StoreError::SendPlanRequired`].
+/// Implementations never set any client-side offline-share entitlement flag and map the VD
+/// server's paid-plan refusal (`E6012`) to [`StoreError::SendPlanRequired`].
 #[async_trait::async_trait]
 pub trait VdShareLinkBackend: Send + Sync {
     /// Create a share link stored on the Virtual Device (or fallback reach when requested).
@@ -55,8 +52,11 @@ pub trait VdShareLinkBackend: Send + Sync {
 }
 
 /// Map a [`privatebase::Error`] returned by VD-stored link operations into [`StoreError`],
-/// guaranteeing `E6012` maps to [`StoreError::SendPlanRequired`].
-pub(crate) fn map_vd_link_error(err: privatebase::Error) -> StoreError {
+/// guaranteeing `E6012` (`SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) maps to
+/// [`StoreError::SendPlanRequired`] and `E7817` (`LINK_STORE_FAILED`) maps to
+/// [`StoreError::Link`].
+#[must_use]
+pub fn map_vd_link_error(err: privatebase::Error) -> StoreError {
     let code = privatebase::error_code(&err);
     if code == VD_PLAN_REQUIRED_ERROR_CODE {
         return StoreError::SendPlanRequired {
@@ -67,13 +67,12 @@ pub(crate) fn map_vd_link_error(err: privatebase::Error) -> StoreError {
     StoreError::from_privatebase(err)
 }
 
-/// Concrete adapter over `&PrivateBase` (`store = LinkStoreConfig::VirtualDevice`, no entitlement
-/// flag).
+/// Concrete [`VdShareLinkBackend`] adapter over `&PrivateBase` bound to Private Base SQ-321.
 ///
-/// **Pending SQ-321 binding:** The underlying [`privatebase::PrivateBase::share_link_with`],
-/// [`privatebase::PrivateBase::open_link_with`], and [`privatebase::PrivateBase::revoke_link_with`]
-/// calls will bind to the final server-enforced VD entitlement path once Private Base SQ-321 lands
-/// on `privatebase` `main`. This adapter intentionally never sets `offline_shares_entitled`.
+/// Uses [`privatebase::LinkStoreConfig::VirtualDevice`] when `options.reach` is
+/// [`privatebase::LinkReach::Auto`] and no explicit non-default store backend is configured,
+/// letting the Virtual Device act as the sole payment authority (`E6012` ->
+/// [`StoreError::SendPlanRequired`], `E7817` -> [`StoreError::Link`]).
 pub struct PrivateBaseVdShareLinkBackend<'a> {
     pb: &'a privatebase::PrivateBase,
 }
@@ -107,9 +106,13 @@ impl VdShareLinkBackend for PrivateBaseVdShareLinkBackend<'_> {
         target: privatebase::LinkTarget,
         options: privatebase::LinkOptions,
     ) -> Result<privatebase::ShareLink, StoreError> {
-        // PENDING(SQ-321): Final VD-stored link reachability binding once SQ-321 lands on
-        // `privatebase` `main`. Never sets `offline_shares_entitled`; server refusal E6012 maps
-        // directly to `StoreError::SendPlanRequired`.
+        if options.reach == privatebase::LinkReach::Auto {
+            let mut cfg = self.pb.link_config().map_err(map_vd_link_error)?;
+            if matches!(cfg.store, privatebase::LinkStoreConfig::Auto) {
+                cfg.store = privatebase::LinkStoreConfig::VirtualDevice;
+                self.pb.set_link_config(cfg).map_err(map_vd_link_error)?;
+            }
+        }
         self.pb
             .share_link_with(target, options)
             .await
@@ -121,8 +124,6 @@ impl VdShareLinkBackend for PrivateBaseVdShareLinkBackend<'_> {
         url: &str,
         options: privatebase::OpenLinkOptions,
     ) -> Result<privatebase::OpenedLink, StoreError> {
-        // PENDING(SQ-321): Final VD-stored link resolution binding once SQ-321 lands on
-        // `privatebase` `main`.
         self.pb
             .open_link_with(url, options)
             .await
@@ -134,8 +135,6 @@ impl VdShareLinkBackend for PrivateBaseVdShareLinkBackend<'_> {
         id_or_url: &str,
         options: privatebase::RevokeLinkOptions,
     ) -> Result<privatebase::RevokeLinkReport, StoreError> {
-        // PENDING(SQ-321): Final VD-stored link revocation binding once SQ-321 lands on
-        // `privatebase` `main`.
         self.pb
             .revoke_link_with(id_or_url, options)
             .await

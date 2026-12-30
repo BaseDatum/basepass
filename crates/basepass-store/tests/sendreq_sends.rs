@@ -5,7 +5,7 @@
 //! `VdShareLinkBackend` seam (SQ-321).
 //!
 //! Proves all BP-17 Done-When criteria without requiring a live Virtual Device server or
-//! setting `offline_shares_entitled`:
+//! setting any client-side offline-share entitlement flag:
 //! 1. Text, credential, and file attachment Sends copy only explicitly selected fields into
 //!    ephemeral `send_payloads` (and sealed `BlobRef` for files) and decrypt cleanly through
 //!    `link-core` (`LinkClient` / `OpenedLink`), including password-protected Sends.
@@ -26,8 +26,9 @@ use std::sync::{Arc, Mutex};
 
 use basepass_crypto::secret::{ExposeSecret, REDACTED, secret_bytes, secret_string};
 use basepass_store::sends::{
-    CreateSendRequest, DEFAULT_SEND_LINK_BASE, SendKind, SendService, SendStatus,
-    VD_PLAN_REQUIRED_ERROR_CODE, VdShareLinkBackend, decode_send_payload_json,
+    CreateSendRequest, DEFAULT_SEND_LINK_BASE, PrivateBaseVdShareLinkBackend, SendKind,
+    SendService, SendStatus, VD_PLAN_REQUIRED_ERROR_CODE, VdShareLinkBackend,
+    decode_send_payload_json, map_vd_link_error,
 };
 use basepass_store::{
     BasePassVault, DEFAULT_PRIVATEBASE_APP_ID, StoreError, VaultOpenOptions, VaultProfile,
@@ -1178,4 +1179,120 @@ async fn send_debug_output_redacts_all_secrets_and_url_fragments() {
         );
     }
     assert!(created_dbg.contains(REDACTED));
+}
+
+#[tokio::test]
+async fn concrete_privatebase_vd_backend_maps_sq321_e6012_and_e7817_cleanly() {
+    // 1. Direct SQ-321 error mapping: VD unpaid refusal (E6012) -> StoreError::SendPlanRequired,
+    //    and non-entitlement VD store failure (E7817) -> StoreError::Link { code: 7817, .. }.
+    let unpaid = map_vd_link_error(privatebase::SyncEngineError::ShareOfflineEntitlementRequired(
+        "The virtual device refused to store this link because the account has no active paid virtual-device storage.".to_owned(),
+    ));
+    assert!(
+        matches!(
+            unpaid,
+            StoreError::SendPlanRequired {
+                code: VD_PLAN_REQUIRED_ERROR_CODE,
+                ..
+            }
+        ),
+        "expected StoreError::SendPlanRequired (E6012), got {unpaid:?}"
+    );
+
+    let store_failed = map_vd_link_error(privatebase::SyncEngineError::LinkStoreFailed(
+        "no virtual device is configured".to_owned(),
+    ));
+    assert!(
+        matches!(
+            store_failed,
+            StoreError::Link {
+                code: privatebase::error_codes::LINK_STORE_FAILED,
+                ..
+            }
+        ),
+        "expected StoreError::Link (E7817), got {store_failed:?}"
+    );
+
+    // 2. Concrete PrivateBaseVdShareLinkBackend against real privatebase@e8e67b90 with no VD
+    //    attached: forces LinkStoreConfig::VirtualDevice and surfaces E7817 (LINK_STORE_FAILED).
+    let (_dir, vault) = open_test_vault().await;
+    let backend = PrivateBaseVdShareLinkBackend::new(vault.privatebase());
+    let err = backend
+        .create_vd_stored_link(
+            LinkTarget::row("send_payloads", "nonexistent-row-id"),
+            LinkOptions {
+                mode: LinkMode::View,
+                expires: Expiry::days(1),
+                password: LinkPassword::None,
+                max_opens: Some(1),
+                live: false,
+                allow_join: Some(false),
+                reach: LinkReach::Auto,
+                title: Some("Concrete VD Backend Test".to_owned()),
+                link_base: Some(DEFAULT_SEND_LINK_BASE.to_owned()),
+            },
+        )
+        .await
+        .expect_err("VD-backed link without an attached VD must return E7817");
+    assert!(
+        matches!(
+            err,
+            StoreError::Link {
+                code: privatebase::error_codes::LINK_STORE_FAILED,
+                ..
+            }
+        ),
+        "expected StoreError::Link (E7817), got {err:?}"
+    );
+
+    // Confirm the backend configured LinkStoreConfig::VirtualDevice without any client plan flag.
+    let link_cfg = vault
+        .privatebase()
+        .link_config()
+        .expect("read updated link_config");
+    assert!(matches!(link_cfg.store, LinkStoreConfig::VirtualDevice));
+
+    // 3. Default SendService::new(&vault) also propagates E7817 and hard-deletes send_payloads.
+    let svc = SendService::new(&vault);
+    let svc_err = svc
+        .create(
+            CreateSendRequest {
+                name: "Default Backend Send".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("ephemeral-must-be-deleted".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(1),
+                password_mode: LinkPassword::None,
+                max_opens: None,
+                link_base: None,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect_err("SendService::new without VD must return E7817");
+    assert!(
+        matches!(
+            svc_err,
+            StoreError::Link {
+                code: privatebase::error_codes::LINK_STORE_FAILED,
+                ..
+            }
+        ),
+        "expected StoreError::Link (E7817), got {svc_err:?}"
+    );
+    let lingering = vault
+        .privatebase()
+        .query("SELECT id FROM send_payloads", ())
+        .expect("query send_payloads");
+    assert!(
+        lingering.rows.is_empty(),
+        "ephemeral send_payloads row must be hard-deleted when concrete VD backend fails"
+    );
 }

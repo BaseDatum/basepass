@@ -9,14 +9,13 @@
 //! fragment key and optional BIP-39 / Argon2id password, and hard-deletes the ephemeral
 //! `send_payloads` row on revocation, expiry cleanup, or creation failure.
 //!
-//! ## Pending Private Base Binding (SQ-321 / Conformance Case 220)
-//! Private Base is finalizing VD-stored share-link reachability in **SQ-321** (no manual
-//! `"entitled"` setter; server-enforced paid plan returning typed error `E6012`).
-//! - This module **never** sets `offline_shares_entitled`.
-//! - [`SendService`] communicates exclusively through the narrow [`VdShareLinkBackend`] trait,
-//!   mapping `E6012` to [`StoreError::SendPlanRequired`].
-//! - [`PrivateBaseVdShareLinkBackend`] is marked pending final binding to the `privatebase` `main`
-//!   revision containing SQ-321.
+//! ## Private Base SQ-321 Binding
+//! Under Private Base **SQ-321** (`privatebase@e8e67b90`), the Virtual Device is the sole payment
+//! authority for offline-stored share links:
+//! - This module never sets any client-side offline-share entitlement flag.
+//! - [`SendService`] communicates exclusively through [`VdShareLinkBackend`], mapping VD payment
+//!   refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to [`StoreError::SendPlanRequired`]
+//!   and store unavailability (`E7817` / `LINK_STORE_FAILED`) to [`StoreError::Link`].
 
 pub mod backend;
 pub mod payload;
@@ -29,20 +28,23 @@ use basepass_core::ids::ItemId;
 use basepass_crypto::secret::{
     ExposeSecret, REDACTED, SecretBytes, SecretString, redacted_opt, secret_string,
 };
-use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
     Expiry, LinkAvailability, LinkMode, LinkOptions, LinkPassword, LinkReach, LinkStoreConfig,
     LinkTarget, QueryRow, QueryRowExt as _, RevokeLinkOptions, RevokeLinkReport, SqlValue,
     blob_ref_from_sql_value,
 };
 use serde::{Deserialize, Serialize};
-use uuid::{Builder as UuidBuilder, Uuid};
+use uuid::Uuid;
 
 use crate::activity::{ActivityAction, ActivityEvent};
+use crate::util::{local_device_id_string, new_uuid_v7, u64_to_i64_clamped};
 use crate::watch::ItemChangeEvent;
 use crate::{BasePassVault, StoreError, VaultStore as _};
 
-pub use backend::{PrivateBaseVdShareLinkBackend, VD_PLAN_REQUIRED_ERROR_CODE, VdShareLinkBackend};
+pub use backend::{
+    PrivateBaseVdShareLinkBackend, VD_PLAN_REQUIRED_ERROR_CODE, VdShareLinkBackend,
+    map_vd_link_error,
+};
 pub use payload::{
     SEND_PAYLOAD_SCHEMA_VERSION, SendPayloadDocument, decode_send_payload_json,
     encode_send_payload_json,
@@ -190,7 +192,7 @@ impl fmt::Debug for SendService<'_> {
 }
 
 impl<'a> SendService<'a> {
-    /// Default constructor using [`PrivateBaseVdShareLinkBackend`] (pending final SQ-321 binding).
+    /// Default constructor using [`PrivateBaseVdShareLinkBackend`] (SQ-321 VD-stored links).
     #[must_use]
     pub fn new(vault: &'a BasePassVault) -> Self {
         let backend = Arc::new(OwnedPrivateBaseVdShareLinkBackend::new(Arc::clone(
@@ -215,9 +217,7 @@ impl<'a> SendService<'a> {
         req: CreateSendRequest,
         now_ms: u64,
     ) -> Result<CreatedSend, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let (payload_doc, resolved_expires_ms) = build_and_validate_payload(&req, now_ms)?;
         let link_base = match req.link_base.as_deref() {
@@ -226,8 +226,8 @@ impl<'a> SendService<'a> {
         };
 
         let pb = self.vault.privatebase();
-        let send_id = generate_uuid_v7(now_ms)?;
-        let payload_id = generate_uuid_v7(now_ms)?;
+        let send_id = new_uuid_v7(now_ms)?;
+        let payload_id = new_uuid_v7(now_ms)?;
         let send_id_str = send_id.to_string();
         let payload_id_str = payload_id.to_string();
 
@@ -262,7 +262,7 @@ impl<'a> SendService<'a> {
                     payload_json.as_str(),
                     blob_ref.to_value_bytes(),
                     req.hide_sender,
-                    to_sql_i64(now_ms),
+                    u64_to_i64_clamped(now_ms),
                 ),
             ),
             None => pb.execute(
@@ -275,7 +275,7 @@ impl<'a> SendService<'a> {
                     req.name.as_str(),
                     payload_json.as_str(),
                     req.hide_sender,
-                    to_sql_i64(now_ms),
+                    u64_to_i64_clamped(now_ms),
                 ),
             ),
         };
@@ -378,8 +378,8 @@ impl<'a> SendService<'a> {
             SqlValue::Text(req.name.clone()),
             SqlValue::Text(send_kind_to_str(req.kind).to_owned()),
             SqlValue::Text(send_status_to_str(SendStatus::Active).to_owned()),
-            SqlValue::Integer(to_sql_i64(share_link.opens)),
-            SqlValue::Integer(to_sql_i64(now_ms)),
+            SqlValue::Integer(u64_to_i64_clamped(share_link.opens)),
+            SqlValue::Integer(u64_to_i64_clamped(now_ms)),
         ];
         if let Some(source_id) = req.source_item_id {
             cols.push("source_item_id");
@@ -391,7 +391,7 @@ impl<'a> SendService<'a> {
         }
         if let Some(exp) = effective_expires_at_ms {
             cols.push("expires_at_ms");
-            vals.push(SqlValue::Integer(to_sql_i64(exp)));
+            vals.push(SqlValue::Integer(u64_to_i64_clamped(exp)));
         }
 
         let placeholders = (1..=cols.len())
@@ -416,7 +416,7 @@ impl<'a> SendService<'a> {
         }
 
         // Record strictly metadata-only activity event (zero secrets).
-        if let Ok(event_id) = generate_uuid_v7(now_ms) {
+        if let Ok(event_id) = new_uuid_v7(now_ms) {
             let actor_device_id = local_device_id_string(pb);
             let detail_json = serde_json::json!({
                 "send_id": send_id_str,
@@ -466,9 +466,7 @@ impl<'a> SendService<'a> {
 
     /// List all BasePass Sends recorded in this vault, newest first.
     pub fn list(&self) -> Result<Vec<SendRecord>, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let opens_by_link = load_pb_link_opens(pb);
@@ -492,9 +490,7 @@ impl<'a> SendService<'a> {
 
     /// Fetch a single BasePass Send record by its UUID.
     pub fn get(&self, id: Uuid) -> Result<SendRecord, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let id_str = id.to_string();
@@ -524,9 +520,7 @@ impl<'a> SendService<'a> {
     /// `sends.status = 'revoked'` with `revoked_at_ms = now_ms`, and hard-deletes the ephemeral
     /// `send_payloads` row.
     pub async fn revoke(&self, id: Uuid, now_ms: u64) -> Result<RevokeLinkReport, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let record = self.get(id)?;
         let report = self
@@ -542,7 +536,7 @@ impl<'a> SendService<'a> {
             "UPDATE sends SET status = ?1, revoked_at_ms = ?2 WHERE id = ?3",
             (
                 send_status_to_str(SendStatus::Revoked),
-                to_sql_i64(now_ms),
+                u64_to_i64_clamped(now_ms),
                 id_str.as_str(),
             ),
         )
@@ -562,12 +556,10 @@ impl<'a> SendService<'a> {
     /// Marks active Sends whose `expires_at_ms <= now_ms` as `expired` and hard-deletes every
     /// `send_payloads` row belonging to an expired or revoked Send.
     pub async fn cleanup_expired(&self, now_ms: u64) -> Result<SendCleanupReport, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
-        let now_i64 = to_sql_i64(now_ms);
+        let now_i64 = u64_to_i64_clamped(now_ms);
         let mut report = SendCleanupReport::default();
 
         // 1. Find active Sends that have passed their expiry timestamp.
@@ -647,9 +639,7 @@ impl<'a> SendService<'a> {
         &self,
         payload_id: Uuid,
     ) -> Result<Option<(SendPayloadDocument, Option<privatebase::BlobRef>)>, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let pid_str = payload_id.to_string();
@@ -771,21 +761,4 @@ fn load_pb_link_opens(pb: &privatebase::PrivateBase) -> HashMap<String, u32> {
         .into_iter()
         .map(|link| (link.id, u32::try_from(link.opens).unwrap_or(u32::MAX)))
         .collect()
-}
-
-pub(crate) fn generate_uuid_v7(now_ms: u64) -> Result<Uuid, StoreError> {
-    let mut rand = [0u8; 10];
-    getrandom::fill(&mut rand)
-        .map_err(|err| StoreError::Io(std::io::Error::other(format!("CSPRNG failed: {err}"))))?;
-    Ok(UuidBuilder::from_unix_timestamp_millis(now_ms, &rand).into_uuid())
-}
-
-pub(crate) fn to_sql_i64(value: u64) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-pub(crate) fn local_device_id_string(pb: &privatebase::PrivateBase) -> String {
-    pb.database()
-        .map(|db| db.local_device_id().to_string())
-        .unwrap_or_default()
 }

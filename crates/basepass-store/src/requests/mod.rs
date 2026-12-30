@@ -33,7 +33,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::activity::{ActivityAction, ActivityEvent};
-use crate::sends::{generate_uuid_v7, local_device_id_string, to_sql_i64};
+use crate::util::{local_device_id_string, new_uuid_v7, u64_to_i64_clamped};
 use crate::watch::ItemChangeEvent;
 use crate::{BasePassVault, StoreError, VaultStore as _};
 
@@ -254,9 +254,7 @@ impl<'a> RequestService<'a> {
         req: CreateDataRequest,
         now_ms: u64,
     ) -> Result<CreatedDataRequest, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let (link_base, _validated_expires_ms) = validate_create_data_request(&req, now_ms)?;
         let pb = self.vault.privatebase();
@@ -280,7 +278,7 @@ impl<'a> RequestService<'a> {
             .await
             .map_err(StoreError::from_privatebase)?;
 
-        let request_id = generate_uuid_v7(now_ms)?;
+        let request_id = new_uuid_v7(now_ms)?;
         let request_id_str = request_id.to_string();
         let prompt_schema_json = encode_prompt_schema(&req.fields, req.auto_revoke_on_fulfilled)?;
 
@@ -305,8 +303,8 @@ impl<'a> RequestService<'a> {
             SqlValue::Integer(i64::from(req.max_submissions)),
             SqlValue::Integer(0),
             SqlValue::Integer(i64::from(req.auto_revoke_on_fulfilled)),
-            SqlValue::Integer(to_sql_i64(pb_link.expires_at_ms)),
-            SqlValue::Integer(to_sql_i64(now_ms)),
+            SqlValue::Integer(u64_to_i64_clamped(pb_link.expires_at_ms)),
+            SqlValue::Integer(u64_to_i64_clamped(now_ms)),
         ];
         if let Some(folder_id) = req.target_folder_id {
             cols.push("target_folder_id");
@@ -356,9 +354,7 @@ impl<'a> RequestService<'a> {
 
     /// List all sensitive-data Requests recorded in this vault, newest first.
     pub fn list(&self) -> Result<Vec<DataRequestRecord>, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let result = pb
@@ -383,9 +379,7 @@ impl<'a> RequestService<'a> {
         &self,
         now_ms: u64,
     ) -> Result<Vec<RequestSubmissionRecord>, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         // Pull any pending sealed submissions from the VD (returns Ok with stored=0 when no VD).
@@ -481,7 +475,7 @@ impl<'a> RequestService<'a> {
                         "UPDATE data_requests SET status = ?1, revoked_at_ms = ?2 WHERE id = ?3",
                         (
                             request_status_to_str(RequestStatus::Revoked),
-                            to_sql_i64(now_ms),
+                            u64_to_i64_clamped(now_ms),
                             req_id_str.as_str(),
                         ),
                     )
@@ -511,9 +505,7 @@ impl<'a> RequestService<'a> {
         &self,
         request_id: Uuid,
     ) -> Result<Vec<RequestSubmissionRecord>, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let req_id_str = request_id.to_string();
@@ -545,9 +537,7 @@ impl<'a> RequestService<'a> {
         folder_id: Option<FolderId>,
         now_ms: u64,
     ) -> Result<ItemMetadata, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let pb = self.vault.privatebase();
         let sub_id_str = submission_id.to_string();
@@ -576,7 +566,7 @@ impl<'a> RequestService<'a> {
             None => self.lookup_request_target_folder(submission.request_id)?,
         };
 
-        let item_id = ItemId::from_uuid(generate_uuid_v7(now_ms)?);
+        let item_id = ItemId::from_uuid(new_uuid_v7(now_ms)?);
         let (item, attachments) = build_vault_item_from_submission(
             &submission,
             self.vault.vault_id(),
@@ -620,9 +610,7 @@ impl<'a> RequestService<'a> {
         purge: bool,
         now_ms: u64,
     ) -> Result<RevokeRequestLinkReport, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
 
         let record = self.get_request(id)?;
         let pb = self.vault.privatebase();
@@ -639,7 +627,7 @@ impl<'a> RequestService<'a> {
             "UPDATE data_requests SET status = ?1, revoked_at_ms = ?2 WHERE id = ?3",
             (
                 request_status_to_str(RequestStatus::Revoked),
-                to_sql_i64(now_ms),
+                u64_to_i64_clamped(now_ms),
                 id_str.as_str(),
             ),
         )
@@ -672,9 +660,7 @@ impl<'a> RequestService<'a> {
         received_at_ms: u64,
         now_ms: u64,
     ) -> Result<RequestSubmissionRecord, StoreError> {
-        if self.vault.is_locked() {
-            return Err(StoreError::Locked);
-        }
+        self.vault.ensure_unlocked()?;
         let req = self.get_request(request_id)?;
         validate_submission_size(&answers)?;
 
@@ -704,7 +690,7 @@ impl<'a> RequestService<'a> {
                     "UPDATE data_requests SET status = ?1, revoked_at_ms = ?2 WHERE id = ?3",
                     (
                         request_status_to_str(RequestStatus::Revoked),
-                        to_sql_i64(now_ms),
+                        u64_to_i64_clamped(now_ms),
                         req_id_str.as_str(),
                     ),
                 )
@@ -735,7 +721,7 @@ impl<'a> RequestService<'a> {
         now_ms: u64,
     ) -> Result<RequestSubmissionRecord, StoreError> {
         let pb = self.vault.privatebase();
-        let sub_id = generate_uuid_v7(now_ms)?;
+        let sub_id = new_uuid_v7(now_ms)?;
         let sub_id_str = sub_id.to_string();
         let req_id_str = request_id.to_string();
 
@@ -790,7 +776,7 @@ impl<'a> RequestService<'a> {
             SqlValue::Text(sub_id_str.clone()),
             SqlValue::Text(req_id_str.clone()),
             SqlValue::Text(pb_submission_id.to_owned()),
-            SqlValue::Integer(to_sql_i64(received_at_ms)),
+            SqlValue::Integer(u64_to_i64_clamped(received_at_ms)),
         ];
         if let Some(ref label) = responder_label {
             cols.push("responder_label");
@@ -835,7 +821,7 @@ impl<'a> RequestService<'a> {
         .map_err(StoreError::from_privatebase)?;
 
         // Record metadata-only ActivityEvent (zero secrets).
-        if let Ok(event_id) = generate_uuid_v7(now_ms) {
+        if let Ok(event_id) = new_uuid_v7(now_ms) {
             let detail_json = serde_json::json!({
                 "request_id": req_id_str,
                 "submission_id": sub_id_str,

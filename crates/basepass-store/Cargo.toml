@@ -18,20 +18,17 @@ workspace = true
 basepass-core.workspace = true
 basepass-crypto.workspace = true
 
-# Pinned Private Base workspace crates (rev 3e12d06799c0dc15796041d88f084756082569e8)
+# Pinned Private Base workspace crates (rev 7cb9c50df873b018cdfe46c2f99a5d2838f62b18)
 privatebase.workspace = true
 privatebase-crdt-merge.workspace = true
 sqlite-change-capture.workspace = true
 link-core.workspace = true
-blob-chunks.workspace = true
-device-keys.workspace = true
+evidence-verify.workspace = true
 
-# Runtime, serialization, crypto & utilities (exact Wave 2 contract versions)
+# Runtime, serialization, crypto & utilities (exact Wave 3 contract versions)
 async-trait = "0.1.92"
-blake3.workspace = true
 getrandom.workspace = true
 hex = "0.4.3"
-secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

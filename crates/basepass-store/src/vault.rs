@@ -8,7 +8,6 @@ use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use basepass_core::ItemType;
 use basepass_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
@@ -43,6 +42,8 @@ use crate::search::{InMemorySearchIndex, SearchHit, SearchQuery};
 use crate::tags::{self, TagRecord};
 use crate::traits::{ItemFilter, VaultStore};
 use crate::trash::{self, TrashPurgeReport};
+use crate::util::system_now_ms;
+pub(crate) use crate::util::{i64_to_u64, new_uuid_v7, u64_to_i64};
 use crate::watch::{
     self, CHANGE_CHANNEL_CAPACITY, ItemChangeEvent, VaultLockListener, install_internal_items_watch,
 };
@@ -1069,33 +1070,6 @@ pub(crate) fn vault_id_from_database_id(db_id: DatabaseId) -> VaultId {
     bytes[6] = (bytes[6] & 0x0f) | 0x70;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     VaultId::from_uuid(uuid::Uuid::from_bytes(bytes))
-}
-
-/// Generate a fresh RFC 9562 UUIDv7 using caller-supplied `unix_ms` and OS CSPRNG entropy.
-pub(crate) fn new_uuid_v7(unix_ms: u64) -> Result<uuid::Uuid, StoreError> {
-    let mut rand = [0u8; 10];
-    getrandom::fill(&mut rand)
-        .map_err(|_| StoreError::Crypto(basepass_crypto::CryptoError::Rng))?;
-    Ok(uuid::Builder::from_unix_timestamp_millis(unix_ms, &rand).into_uuid())
-}
-
-/// Convert `u64` to SQLite `INTEGER` (`i64`) without silent truncation.
-pub(crate) fn u64_to_i64(value: u64, field: &'static str) -> Result<i64, StoreError> {
-    i64::try_from(value)
-        .map_err(|_| StoreError::Validation(format!("{field} exceeds SQLite i64::MAX")))
-}
-
-/// Convert SQLite `INTEGER` (`i64`) to `u64`, rejecting negative values.
-pub(crate) fn i64_to_u64(value: i64, field: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(value)
-        .map_err(|_| StoreError::Schema(format!("negative {field} ({value}) in database")))
-}
-
-fn system_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
 }
 
 /// Encode [`WrappedItemKey`] into canonical bytes: `0x01 || key_ver (u32 BE) || nonce (24) || ct`.
