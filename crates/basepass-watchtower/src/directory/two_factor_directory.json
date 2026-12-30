@@ -1,0 +1,838 @@
+[
+  {
+    "domain": "1password.com",
+    "name": "1Password",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.1password.com/two-factor-authentication/"
+  },
+  {
+    "domain": "adobe.com",
+    "name": "Adobe",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://helpx.adobe.com/manage-account/using/two-step-verification.html"
+  },
+  {
+    "domain": "airbnb.com",
+    "name": "Airbnb",
+    "methods": ["sms", "totp"],
+    "docs_url": "https://www.airbnb.com/help/article/2184"
+  },
+  {
+    "domain": "airtable.com",
+    "name": "Airtable",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.airtable.com/docs/two-factor-authentication"
+  },
+  {
+    "domain": "amazon.com",
+    "name": "Amazon",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.amazon.com/gp/help/customer/display.html?nodeId=G3PWZPU52FHGK2M2",
+    "additional_domains": ["amazon.co.uk", "amazon.de", "amazon.ca", "amazon.co.jp", "amazon.fr"]
+  },
+  {
+    "domain": "americanexpress.com",
+    "name": "American Express",
+    "methods": ["sms", "email"],
+    "docs_url": "https://www.americanexpress.com/us/security-center/two-step-verification.html",
+    "additional_domains": ["amex.com"]
+  },
+  {
+    "domain": "anthropic.com",
+    "name": "Anthropic",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.anthropic.com/",
+    "additional_domains": ["claude.ai", "console.anthropic.com"]
+  },
+  {
+    "domain": "apple.com",
+    "name": "Apple",
+    "methods": ["webauthn", "totp", "sms"],
+    "docs_url": "https://support.apple.com/en-us/102660",
+    "additional_domains": ["icloud.com"]
+  },
+  {
+    "domain": "asana.com",
+    "name": "Asana",
+    "methods": ["totp"],
+    "docs_url": "https://help.asana.com/hc/en-us/articles/14140347709211"
+  },
+  {
+    "domain": "atlassian.com",
+    "name": "Atlassian",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.atlassian.com/atlassian-account/docs/manage-two-step-verification-for-your-atlassian-account/",
+    "additional_domains": ["jira.com", "trello.com"]
+  },
+  {
+    "domain": "auth0.com",
+    "name": "Auth0",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://auth0.com/docs/secure/multi-factor-authentication"
+  },
+  {
+    "domain": "aws.amazon.com",
+    "name": "Amazon Web Services",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa.html"
+  },
+  {
+    "domain": "backblaze.com",
+    "name": "Backblaze",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.backblaze.com/docs/cloud-storage-two-factor-verification"
+  },
+  {
+    "domain": "bankofamerica.com",
+    "name": "Bank of America",
+    "methods": ["sms", "webauthn"],
+    "docs_url": "https://www.bankofamerica.com/security-center/online-mobile-banking-privacy/"
+  },
+  {
+    "domain": "bbc.co.uk",
+    "name": "BBC",
+    "methods": ["email"],
+    "docs_url": "https://www.bbc.co.uk/usingthebbc/account/"
+  },
+  {
+    "domain": "bestbuy.com",
+    "name": "Best Buy",
+    "methods": ["totp", "sms", "email"],
+    "docs_url": "https://www.bestbuy.com/site/help-topics/account-security/pcmcat1504810519795.c"
+  },
+  {
+    "domain": "bitbucket.org",
+    "name": "Bitbucket",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.atlassian.com/bitbucket-cloud/docs/enable-two-step-verification/"
+  },
+  {
+    "domain": "bitwarden.com",
+    "name": "Bitwarden",
+    "methods": ["totp", "webauthn", "email"],
+    "docs_url": "https://bitwarden.com/help/setup-two-step-login/",
+    "additional_domains": ["bitwarden.eu"]
+  },
+  {
+    "domain": "box.com",
+    "name": "Box",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://support.box.com/hc/en-us/articles/360043697154"
+  },
+  {
+    "domain": "brex.com",
+    "name": "Brex",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.brex.com/support/two-factor-authentication"
+  },
+  {
+    "domain": "calendly.com",
+    "name": "Calendly",
+    "methods": ["totp"],
+    "docs_url": "https://help.calendly.com/hc/en-us/articles/223195488"
+  },
+  {
+    "domain": "canva.com",
+    "name": "Canva",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.canva.com/help/multi-factor-authentication/"
+  },
+  {
+    "domain": "capitalone.com",
+    "name": "Capital One",
+    "methods": ["sms", "email"],
+    "docs_url": "https://www.capitalone.com/digital/2-step-verification/"
+  },
+  {
+    "domain": "chase.com",
+    "name": "Chase",
+    "methods": ["sms", "email"],
+    "docs_url": "https://www.chase.com/digital/resources/privacy-security/security/two-factor-authentication"
+  },
+  {
+    "domain": "citi.com",
+    "name": "Citibank",
+    "methods": ["sms", "totp"],
+    "docs_url": "https://online.citi.com/US/JRS/pands/detail.do?ID=SecurityCenter"
+  },
+  {
+    "domain": "cloudflare.com",
+    "name": "Cloudflare",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://developers.cloudflare.com/fundamentals/setup/account/account-security/2fa/"
+  },
+  {
+    "domain": "coinbase.com",
+    "name": "Coinbase",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://help.coinbase.com/en/coinbase/getting-started/getting-started-with-coinbase/2-step-verification"
+  },
+  {
+    "domain": "costco.com",
+    "name": "Costco",
+    "methods": ["sms", "email"],
+    "docs_url": "https://customerservice.costco.com/"
+  },
+  {
+    "domain": "crates.io",
+    "name": "crates.io",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://crates.io/policies/security"
+  },
+  {
+    "domain": "datadoghq.com",
+    "name": "Datadog",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.datadoghq.com/account_management/authn_mapping/"
+  },
+  {
+    "domain": "digitalocean.com",
+    "name": "DigitalOcean",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.digitalocean.com/platform/teams/how-to/enforce-2fa/"
+  },
+  {
+    "domain": "discord.com",
+    "name": "Discord",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.discord.com/hc/en-us/articles/219576828-Setting-up-Multi-Factor-Authentication"
+  },
+  {
+    "domain": "dnsimple.com",
+    "name": "DNSimple",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.dnsimple.com/articles/two-factor-authentication/"
+  },
+  {
+    "domain": "docker.com",
+    "name": "Docker",
+    "methods": ["totp"],
+    "docs_url": "https://docs.docker.com/security/for-users/2fa/"
+  },
+  {
+    "domain": "docusign.com",
+    "name": "DocuSign",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://support.docusign.com/s/document-item?bundleId=jux1643235969954"
+  },
+  {
+    "domain": "dropbox.com",
+    "name": "Dropbox",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.dropbox.com/account-access/enable-two-step-verification"
+  },
+  {
+    "domain": "duo.com",
+    "name": "Duo Security",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://duo.com/docs/enrollment-guide"
+  },
+  {
+    "domain": "ebay.com",
+    "name": "eBay",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.ebay.com/help/account/protecting-account/get-help-hacked-account?id=4196",
+    "additional_domains": ["ebay.co.uk", "ebay.de"]
+  },
+  {
+    "domain": "epicgames.com",
+    "name": "Epic Games",
+    "methods": ["totp", "sms", "email"],
+    "docs_url": "https://www.epicgames.com/help/en-US/c-Category_EpicAccount/c-AccountSecurity/two-factor-authentication-2fa-and-how-to-enable-it-a000084702"
+  },
+  {
+    "domain": "etsy.com",
+    "name": "Etsy",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.etsy.com/hc/en-us/articles/115015569567"
+  },
+  {
+    "domain": "evernote.com",
+    "name": "Evernote",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.evernote.com/hc/en-us/articles/208314238"
+  },
+  {
+    "domain": "facebook.com",
+    "name": "Facebook",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.facebook.com/help/148233965247823"
+  },
+  {
+    "domain": "fastly.com",
+    "name": "Fastly",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.fastly.com/en/guides/enabling-and-disabling-two-factor-authentication"
+  },
+  {
+    "domain": "fastmail.com",
+    "name": "Fastmail",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://www.fastmail.help/hc/en-us/articles/360060591153"
+  },
+  {
+    "domain": "fedex.com",
+    "name": "FedEx",
+    "methods": ["totp", "sms", "email"],
+    "docs_url": "https://www.fedex.com/en-us/trust-center.html"
+  },
+  {
+    "domain": "fidelity.com",
+    "name": "Fidelity",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.fidelity.com/security/extra-security-login"
+  },
+  {
+    "domain": "figma.com",
+    "name": "Figma",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.figma.com/hc/en-us/articles/360039818634"
+  },
+  {
+    "domain": "fly.io",
+    "name": "Fly.io",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://fly.io/docs/security/"
+  },
+  {
+    "domain": "gandi.net",
+    "name": "Gandi",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.gandi.net/en/account_settings/two_factor_authentication/"
+  },
+  {
+    "domain": "github.com",
+    "name": "GitHub",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/configuring-two-factor-authentication",
+    "additional_domains": ["gist.github.com"]
+  },
+  {
+    "domain": "gitlab.com",
+    "name": "GitLab",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.gitlab.com/ee/user/profile/account/two_factor_authentication.html"
+  },
+  {
+    "domain": "godaddy.com",
+    "name": "GoDaddy",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.godaddy.com/help/enable-2-step-verification-7593"
+  },
+  {
+    "domain": "google.com",
+    "name": "Google",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://support.google.com/accounts/answer/185839",
+    "additional_domains": ["gmail.com", "youtube.com"]
+  },
+  {
+    "domain": "gov.uk",
+    "name": "GOV.UK",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.gov.uk/using-your-gov-uk-one-login"
+  },
+  {
+    "domain": "grafana.com",
+    "name": "Grafana",
+    "methods": ["totp"],
+    "docs_url": "https://grafana.com/docs/grafana-cloud/account-management/authentication-and-permissions/enable-2fa/"
+  },
+  {
+    "domain": "heroku.com",
+    "name": "Heroku",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://devcenter.heroku.com/articles/multi-factor-authentication"
+  },
+  {
+    "domain": "hetzner.com",
+    "name": "Hetzner",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.hetzner.com/accounts/general/two-factor-authentication/"
+  },
+  {
+    "domain": "hover.com",
+    "name": "Hover",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.hover.com/hc/en-us/articles/217282197"
+  },
+  {
+    "domain": "hubspot.com",
+    "name": "HubSpot",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://knowledge.hubspot.com/account-security/set-up-two-factor-authentication-for-your-hubspot-login"
+  },
+  {
+    "domain": "huggingface.co",
+    "name": "Hugging Face",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://huggingface.co/docs/hub/security-2fa"
+  },
+  {
+    "domain": "instagram.com",
+    "name": "Instagram",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.instagram.com/566810106808145"
+  },
+  {
+    "domain": "intercom.com",
+    "name": "Intercom",
+    "methods": ["totp"],
+    "docs_url": "https://www.intercom.com/help/en/articles/2750356"
+  },
+  {
+    "domain": "intuit.com",
+    "name": "Intuit",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://accounts-help.intuit.com/app/intuit/1995111",
+    "additional_domains": ["turbotax.com", "quickbooks.com"]
+  },
+  {
+    "domain": "irs.gov",
+    "name": "IRS",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.irs.gov/payments/your-online-account"
+  },
+  {
+    "domain": "jetbrains.com",
+    "name": "JetBrains",
+    "methods": ["totp"],
+    "docs_url": "https://account.jetbrains.com/2fa"
+  },
+  {
+    "domain": "kaggle.com",
+    "name": "Kaggle",
+    "methods": ["totp"],
+    "docs_url": "https://www.kaggle.com/docs/two-factor-authentication"
+  },
+  {
+    "domain": "kickstarter.com",
+    "name": "Kickstarter",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.kickstarter.com/hc/en-us/articles/115005136693"
+  },
+  {
+    "domain": "kraken.com",
+    "name": "Kraken",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.kraken.com/hc/en-us/articles/360000426923"
+  },
+  {
+    "domain": "linear.app",
+    "name": "Linear",
+    "methods": ["webauthn", "totp"],
+    "docs_url": "https://linear.app/docs/account-security"
+  },
+  {
+    "domain": "linkedin.com",
+    "name": "LinkedIn",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.linkedin.com/help/linkedin/answer/a1381845"
+  },
+  {
+    "domain": "linode.com",
+    "name": "Akamai Linode",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://techdocs.akamai.com/cloud-computing/docs/security-controls"
+  },
+  {
+    "domain": "lyft.com",
+    "name": "Lyft",
+    "methods": ["sms", "email"],
+    "docs_url": "https://help.lyft.com/hc/en-us/all/articles/115012925927"
+  },
+  {
+    "domain": "mailchimp.com",
+    "name": "Mailchimp",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://mailchimp.com/help/set-up-two-factor-authentication/"
+  },
+  {
+    "domain": "medium.com",
+    "name": "Medium",
+    "methods": ["email"],
+    "docs_url": "https://help.medium.com/hc/en-us/articles/115004728147"
+  },
+  {
+    "domain": "mercury.com",
+    "name": "Mercury",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://mercury.com/security"
+  },
+  {
+    "domain": "microsoft.com",
+    "name": "Microsoft",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://support.microsoft.com/en-us/account-billing/how-to-use-two-step-verification-with-your-microsoft-account-c7910146-672f-01e9-50a0-93b4585e7eb4",
+    "additional_domains": ["live.com", "outlook.com", "xbox.com", "azure.com"]
+  },
+  {
+    "domain": "miro.com",
+    "name": "Miro",
+    "methods": ["totp"],
+    "docs_url": "https://help.miro.com/hc/en-us/articles/360017572294"
+  },
+  {
+    "domain": "mongodb.com",
+    "name": "MongoDB",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.mongodb.com/docs/atlas/security-multi-factor-authentication/"
+  },
+  {
+    "domain": "namecheap.com",
+    "name": "Namecheap",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.namecheap.com/support/knowledgebase/article.aspx/9201/45/how-do-i-enable-twofactor-authentication/"
+  },
+  {
+    "domain": "netlify.com",
+    "name": "Netlify",
+    "methods": ["totp"],
+    "docs_url": "https://docs.netlify.com/accounts-and-billing/user-settings/#two-factor-authentication"
+  },
+  {
+    "domain": "nintendo.com",
+    "name": "Nintendo",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://en-americas-support.nintendo.com/app/answers/detail/a_id/27496"
+  },
+  {
+    "domain": "notion.so",
+    "name": "Notion",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://www.notion.so/help/two-step-verification",
+    "additional_domains": ["notion.com"]
+  },
+  {
+    "domain": "npmjs.com",
+    "name": "npm",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://docs.npmjs.com/configuring-two-factor-authentication"
+  },
+  {
+    "domain": "obsidian.md",
+    "name": "Obsidian",
+    "methods": ["totp"],
+    "docs_url": "https://help.obsidian.md/Getting+started/2FA"
+  },
+  {
+    "domain": "okta.com",
+    "name": "Okta",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://help.okta.com/en-us/content/topics/security/mfa/mfa-main.htm"
+  },
+  {
+    "domain": "openai.com",
+    "name": "OpenAI",
+    "methods": ["totp"],
+    "docs_url": "https://help.openai.com/en/articles/7967234-how-do-i-enable-multi-factor-authentication-mfa",
+    "additional_domains": ["chatgpt.com"]
+  },
+  {
+    "domain": "ovhcloud.com",
+    "name": "OVHcloud",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.ovhcloud.com/csm/en-account-secure-account-2fa",
+    "additional_domains": ["ovh.com"]
+  },
+  {
+    "domain": "pagerduty.com",
+    "name": "PagerDuty",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://support.pagerduty.com/docs/multi-factor-authentication"
+  },
+  {
+    "domain": "patreon.com",
+    "name": "Patreon",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://support.patreon.com/hc/en-us/articles/360000126286"
+  },
+  {
+    "domain": "paypal.com",
+    "name": "PayPal",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.paypal.com/us/cshelp/article/what-is-2-step-verification-and-how-do-i-turn-it-on-or-off-help167"
+  },
+  {
+    "domain": "planetscale.com",
+    "name": "PlanetScale",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://planetscale.com/docs/concepts/security"
+  },
+  {
+    "domain": "playstation.com",
+    "name": "PlayStation",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.playstation.com/en-us/support/account/2sv-psn-login/"
+  },
+  {
+    "domain": "porkbun.com",
+    "name": "Porkbun",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://kb.porkbun.com/article/70-how-to-enable-two-factor-authentication"
+  },
+  {
+    "domain": "postman.com",
+    "name": "Postman",
+    "methods": ["totp"],
+    "docs_url": "https://learning.postman.com/docs/administration/managing-your-team/two-factor-authentication/"
+  },
+  {
+    "domain": "proton.me",
+    "name": "Proton",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://proton.me/support/two-factor-authentication-2fa",
+    "additional_domains": ["protonmail.com", "protonvpn.com"]
+  },
+  {
+    "domain": "pypi.org",
+    "name": "PyPI",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://pypi.org/help/#twofa"
+  },
+  {
+    "domain": "railway.app",
+    "name": "Railway",
+    "methods": ["totp"],
+    "docs_url": "https://docs.railway.com/reference/accounts"
+  },
+  {
+    "domain": "reddit.com",
+    "name": "Reddit",
+    "methods": ["totp"],
+    "docs_url": "https://support.reddithelp.com/hc/en-us/articles/360043470031"
+  },
+  {
+    "domain": "redis.io",
+    "name": "Redis Cloud",
+    "methods": ["totp"],
+    "docs_url": "https://redis.io/docs/latest/operate/rc/security/access-control/multi-factor-authentication/"
+  },
+  {
+    "domain": "render.com",
+    "name": "Render",
+    "methods": ["totp"],
+    "docs_url": "https://docs.render.com/two-factor-authentication"
+  },
+  {
+    "domain": "revolut.com",
+    "name": "Revolut",
+    "methods": ["webauthn", "sms"],
+    "docs_url": "https://help.revolut.com/help/profile-and-plan/security-and-personal-data/"
+  },
+  {
+    "domain": "robinhood.com",
+    "name": "Robinhood",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://robinhood.com/us/en/support/articles/twofactor-authentication/"
+  },
+  {
+    "domain": "salesforce.com",
+    "name": "Salesforce",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://help.salesforce.com/s/articleView?id=sf.security_mfa.htm"
+  },
+  {
+    "domain": "scaleway.com",
+    "name": "Scaleway",
+    "methods": ["totp"],
+    "docs_url": "https://www.scaleway.com/en/docs/identity-and-access-management/iam/how-to/enable-mfa/"
+  },
+  {
+    "domain": "schwab.com",
+    "name": "Charles Schwab",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.schwab.com/schwabsafe/two-step-verification"
+  },
+  {
+    "domain": "sendgrid.com",
+    "name": "SendGrid",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/two-factor-authentication"
+  },
+  {
+    "domain": "sentry.io",
+    "name": "Sentry",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://docs.sentry.io/product/accounts/two-factor-authentication/"
+  },
+  {
+    "domain": "shopify.com",
+    "name": "Shopify",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.shopify.com/en/manual/your-account/logging-in/two-step-authentication"
+  },
+  {
+    "domain": "slack.com",
+    "name": "Slack",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://slack.com/help/articles/204509068-Set-up-two-factor-authentication"
+  },
+  {
+    "domain": "squareup.com",
+    "name": "Square",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://squareup.com/help/us/en/article/5647",
+    "additional_domains": ["square.com"]
+  },
+  {
+    "domain": "ssa.gov",
+    "name": "Social Security Administration",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://www.ssa.gov/myaccount/"
+  },
+  {
+    "domain": "steampowered.com",
+    "name": "Steam",
+    "methods": ["totp", "email"],
+    "docs_url": "https://help.steampowered.com/en/faqs/view/7EFD-3CAE-64D3-1C31",
+    "additional_domains": ["steam.com", "steamcommunity.com"]
+  },
+  {
+    "domain": "stripe.com",
+    "name": "Stripe",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://docs.stripe.com/get-started/account/two-step-authentication"
+  },
+  {
+    "domain": "substack.com",
+    "name": "Substack",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://support.substack.com/hc/en-us/articles/4408998359316"
+  },
+  {
+    "domain": "supabase.com",
+    "name": "Supabase",
+    "methods": ["totp"],
+    "docs_url": "https://supabase.com/docs/guides/platform/multi-factor-authentication"
+  },
+  {
+    "domain": "tailscale.com",
+    "name": "Tailscale",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://tailscale.com/kb/1013/sso-providers"
+  },
+  {
+    "domain": "target.com",
+    "name": "Target",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.target.com/help/subcategoryarticle?childcat=Manage+your+account"
+  },
+  {
+    "domain": "todoist.com",
+    "name": "Todoist",
+    "methods": ["totp"],
+    "docs_url": "https://todoist.com/help/articles/use-two-factor-authentication"
+  },
+  {
+    "domain": "tuta.com",
+    "name": "Tuta",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://tuta.com/support#2fa",
+    "additional_domains": ["tutanota.com"]
+  },
+  {
+    "domain": "twilio.com",
+    "name": "Twilio",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.twilio.com/docs/glossary/totp"
+  },
+  {
+    "domain": "twitch.tv",
+    "name": "Twitch",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://help.twitch.tv/s/article/two-factor-authentication"
+  },
+  {
+    "domain": "uber.com",
+    "name": "Uber",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.uber.com/riders/article/2-step-verification"
+  },
+  {
+    "domain": "ups.com",
+    "name": "UPS",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://www.ups.com/us/en/support/shipping-support/legal-terms-conditions/fight-fraud.page"
+  },
+  {
+    "domain": "usps.com",
+    "name": "USPS",
+    "methods": ["totp", "sms", "email"],
+    "docs_url": "https://faq.usps.com/s/article/Multifactor-Authentication-MFA"
+  },
+  {
+    "domain": "vanguard.com",
+    "name": "Vanguard",
+    "methods": ["webauthn", "sms"],
+    "docs_url": "https://investor.vanguard.com/client-benefits/security"
+  },
+  {
+    "domain": "venmo.com",
+    "name": "Venmo",
+    "methods": ["sms", "webauthn"],
+    "docs_url": "https://help.venmo.com/hc/en-us/articles/221011388"
+  },
+  {
+    "domain": "vercel.com",
+    "name": "Vercel",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://vercel.com/docs/accounts/account-security#two-factor-authentication"
+  },
+  {
+    "domain": "walmart.com",
+    "name": "Walmart",
+    "methods": ["sms", "email"],
+    "docs_url": "https://www.walmart.com/help/article/two-step-verification/79045a2892624392ae42b723632e10cf"
+  },
+  {
+    "domain": "wasabi.com",
+    "name": "Wasabi",
+    "methods": ["totp"],
+    "docs_url": "https://docs.wasabi.com/docs/enabling-multi-factor-authentication-mfa"
+  },
+  {
+    "domain": "wellsfargo.com",
+    "name": "Wells Fargo",
+    "methods": ["sms", "totp"],
+    "docs_url": "https://www.wellsfargo.com/privacy-security/fraud/protecting-you/2-step-verification/"
+  },
+  {
+    "domain": "wise.com",
+    "name": "Wise",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://wise.com/help/articles/2977974/how-does-2-step-login-work"
+  },
+  {
+    "domain": "wordpress.com",
+    "name": "WordPress.com",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://wordpress.com/support/security/two-step-authentication/"
+  },
+  {
+    "domain": "x.com",
+    "name": "X (Twitter)",
+    "methods": ["totp", "webauthn"],
+    "docs_url": "https://help.x.com/en/managing-your-account/two-factor-authentication",
+    "additional_domains": ["twitter.com"]
+  },
+  {
+    "domain": "yahoo.com",
+    "name": "Yahoo",
+    "methods": ["totp", "webauthn", "sms"],
+    "docs_url": "https://help.yahoo.com/kb/SLN5013.html"
+  },
+  {
+    "domain": "zendesk.com",
+    "name": "Zendesk",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://support.zendesk.com/hc/en-us/articles/4408882022938"
+  },
+  {
+    "domain": "zoom.us",
+    "name": "Zoom",
+    "methods": ["totp", "sms"],
+    "docs_url": "https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0064173",
+    "additional_domains": ["zoom.com"]
+  }
+]
