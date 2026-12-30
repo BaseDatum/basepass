@@ -45,9 +45,13 @@ use crate::passkey::{
     run_get_assertion, run_get_assertion_with_client_data_hash, run_make_credential,
     run_make_credential_with_client_data_hash,
 };
+#[cfg(not(feature = "sync"))]
+use crate::sync::sync_disabled_error;
+use crate::sync::vault_park_status_count;
+#[cfg(feature = "sync")]
 use crate::sync::{
     build_mobile_synced_open_options, configure_vault_push_wake, handle_vault_push_wake_json,
-    map_sync_status, run_sync_for_at_most_ms, vault_park_status_count,
+    map_sync_status, run_sync_for_at_most_ms,
 };
 use crate::types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
@@ -308,7 +312,7 @@ impl FfiVaultHandle {
             lan_discovery: false,
             network_enabled: false,
             relay_presence_discovery: false,
-            wake: privatebase::Wake::Off,
+            wake: privatebase::sync_engine::push_wake::Wake::Off,
             platform_key_store: registered_platform_key_store(),
             ..Options::default()
         };
@@ -343,26 +347,34 @@ impl FfiVaultHandle {
         vault_name: String,
         config: FfiClientConfig,
     ) -> Result<Arc<Self>, FfiError> {
-        let trimmed_path = db_path.trim();
-        if trimmed_path.is_empty() {
-            return Err(FfiError::Platform {
-                detail: "vault database path must not be empty".to_owned(),
-            });
+        #[cfg(not(feature = "sync"))]
+        {
+            let _ = (db_path, vault_name, config);
+            Err(sync_disabled_error())
         }
-        let resolved_name = if vault_name.trim().is_empty() {
-            "Personal".to_owned()
-        } else {
-            vault_name.trim().to_owned()
-        };
+        #[cfg(feature = "sync")]
+        {
+            let trimmed_path = db_path.trim();
+            if trimmed_path.is_empty() {
+                return Err(FfiError::Platform {
+                    detail: "vault database path must not be empty".to_owned(),
+                });
+            }
+            let resolved_name = if vault_name.trim().is_empty() {
+                "Personal".to_owned()
+            } else {
+                vault_name.trim().to_owned()
+            };
 
-        let open_options = build_mobile_synced_open_options(resolved_name, &config);
-        let owned_path = trimmed_path.to_owned();
-        let vault = CipharxVault::open(&owned_path, open_options)
-            .await
-            .map_err(map_store_error)?;
+            let open_options = build_mobile_synced_open_options(resolved_name, &config);
+            let owned_path = trimmed_path.to_owned();
+            let vault = CipharxVault::open(&owned_path, open_options)
+                .await
+                .map_err(map_store_error)?;
 
-        release_apple_malloc_pressure();
-        Ok(Self::from_vault(Arc::new(vault)))
+            release_apple_malloc_pressure();
+            Ok(Self::from_vault(Arc::new(vault)))
+        }
     }
 
     /// Join an existing Private Base account on this mobile device using a single-use device
@@ -374,32 +386,40 @@ impl FfiVaultHandle {
         invite: String,
         config: FfiClientConfig,
     ) -> Result<Arc<Self>, FfiError> {
-        let trimmed_path = db_path.trim();
-        if trimmed_path.is_empty() {
-            return Err(FfiError::Platform {
-                detail: "vault database path must not be empty".to_owned(),
-            });
+        #[cfg(not(feature = "sync"))]
+        {
+            let _ = (db_path, vault_name, invite, config);
+            Err(sync_disabled_error())
         }
-        let trimmed_invite = invite.trim();
-        if trimmed_invite.is_empty() {
-            return Err(FfiError::InvalidCredentials {
-                detail: "device invite token must not be empty".to_owned(),
-            });
+        #[cfg(feature = "sync")]
+        {
+            let trimmed_path = db_path.trim();
+            if trimmed_path.is_empty() {
+                return Err(FfiError::Platform {
+                    detail: "vault database path must not be empty".to_owned(),
+                });
+            }
+            let trimmed_invite = invite.trim();
+            if trimmed_invite.is_empty() {
+                return Err(FfiError::InvalidCredentials {
+                    detail: "device invite token must not be empty".to_owned(),
+                });
+            }
+            let resolved_name = if vault_name.trim().is_empty() {
+                "Personal".to_owned()
+            } else {
+                vault_name.trim().to_owned()
+            };
+
+            let open_options = build_mobile_synced_open_options(resolved_name, &config);
+            let owned_path = trimmed_path.to_owned();
+            let vault = CipharxVault::join_with_invite(&owned_path, trimmed_invite, open_options)
+                .await
+                .map_err(map_store_error)?;
+
+            release_apple_malloc_pressure();
+            Ok(Self::from_vault(Arc::new(vault)))
         }
-        let resolved_name = if vault_name.trim().is_empty() {
-            "Personal".to_owned()
-        } else {
-            vault_name.trim().to_owned()
-        };
-
-        let open_options = build_mobile_synced_open_options(resolved_name, &config);
-        let owned_path = trimmed_path.to_owned();
-        let vault = CipharxVault::join_with_invite(&owned_path, trimmed_invite, open_options)
-            .await
-            .map_err(map_store_error)?;
-
-        release_apple_malloc_pressure();
-        Ok(Self::from_vault(Arc::new(vault)))
     }
 
     /// Return `true` if the vault is currently locked or has been closed.
@@ -1251,46 +1271,90 @@ impl FfiVaultHandle {
 
     /// Create a single-use device enrolment invite token for linking another device (Seam §4.7).
     pub fn create_device_invite(&self) -> Result<String, FfiError> {
-        let vault = self.vault_arc()?;
-        vault
-            .create_device_invite()
-            .map(|invite| invite.expose_secret().to_owned())
-            .map_err(map_store_error)
+        #[cfg(not(feature = "sync"))]
+        {
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            vault
+                .create_device_invite()
+                .map(|invite| invite.expose_secret().to_owned())
+                .map_err(map_store_error)
+        }
     }
 
     /// Return the current sync observability snapshot for mobile UI status badges (Seam §4.7).
     pub fn sync_status(&self) -> Result<FfiSyncStatus, FfiError> {
-        let vault = self.vault_arc()?;
-        let snapshot = vault.sync_summary().map_err(map_store_error)?;
-        Ok(map_sync_status(&snapshot))
+        #[cfg(not(feature = "sync"))]
+        {
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            let snapshot = vault.sync_summary().map_err(map_store_error)?;
+            Ok(map_sync_status(&snapshot))
+        }
     }
 
     /// Start background peer-to-peer and virtual-device synchronization (Seam §4.7).
     pub async fn start_sync(&self) -> Result<(), FfiError> {
-        let vault = self.vault_arc()?;
-        vault.start_sync().await.map_err(map_store_error)
+        #[cfg(not(feature = "sync"))]
+        {
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            vault.start_sync().await.map_err(map_store_error)
+        }
     }
 
     /// Stop background peer-to-peer and virtual-device synchronization (Seam §4.7).
     pub async fn stop_sync(&self) -> Result<(), FfiError> {
-        let vault = self.vault_arc()?;
-        vault.stop_sync().await.map_err(map_store_error)
+        #[cfg(not(feature = "sync"))]
+        {
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            vault.stop_sync().await.map_err(map_store_error)
+        }
     }
 
     /// Execute a bounded, resumable catch-up window for at most `max_ms` milliseconds
     /// (designed for iOS `BGAppRefreshTask` and Android `WorkManager`; Seam §4.7).
     pub async fn sync_for_at_most_ms(&self, max_ms: u64) -> Result<FfiSyncWindowReport, FfiError> {
-        let vault = self.vault_arc()?;
-        let report = run_sync_for_at_most_ms(&vault, max_ms).await;
-        shrink_mobile_sqlite_memory(&vault);
-        release_apple_malloc_pressure();
-        report
+        #[cfg(not(feature = "sync"))]
+        {
+            let _ = max_ms;
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            let report = run_sync_for_at_most_ms(&vault, max_ms).await;
+            shrink_mobile_sqlite_memory(&vault);
+            release_apple_malloc_pressure();
+            report
+        }
     }
 
     /// Register or disable encrypted push wake-up (APNs, FCM, UnifiedPush, or Off; Seam §4.7).
     pub fn configure_push_wake(&self, cfg: FfiWakeConfig) -> Result<(), FfiError> {
-        let vault = self.vault_arc()?;
-        configure_vault_push_wake(&vault, cfg)
+        #[cfg(not(feature = "sync"))]
+        {
+            let _ = cfg;
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            configure_vault_push_wake(&vault, cfg)
+        }
     }
 
     /// Handle an inbound silent push notification JSON payload (APNs `userInfo` or FCM `data`).
@@ -1298,11 +1362,19 @@ impl FfiVaultHandle {
     /// Returns `Ok(true)` when new data was synced, `Ok(false)` when not a Private Base wake,
     /// locked, or already converged (Seam §4.7).
     pub async fn handle_push_wake_json(&self, payload_json: String) -> Result<bool, FfiError> {
-        let vault = self.vault_arc()?;
-        let result = handle_vault_push_wake_json(&vault, &payload_json).await;
-        shrink_mobile_sqlite_memory(&vault);
-        release_apple_malloc_pressure();
-        result
+        #[cfg(not(feature = "sync"))]
+        {
+            let _ = payload_json;
+            Err(sync_disabled_error())
+        }
+        #[cfg(feature = "sync")]
+        {
+            let vault = self.vault_arc()?;
+            let result = handle_vault_push_wake_json(&vault, &payload_json).await;
+            shrink_mobile_sqlite_memory(&vault);
+            release_apple_malloc_pressure();
+            result
+        }
     }
 
     /// Return the count of raw encrypted sync batches currently parked while locked (Seam §4.7).

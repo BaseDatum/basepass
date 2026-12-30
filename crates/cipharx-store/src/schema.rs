@@ -335,21 +335,22 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
 /// declare secret columns, configure per-column history depths, and set sealed blob column
 /// policies.
 pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), StoreError> {
-    // 0. On already-initialized mobile/extension vaults, apply the tight page-cache cap right away
-    // and skip redundant DDL writes to stay within iOS 30 MiB AutoFill Jetsam limits.
-    // On first-time schema creation, defer `cache_size = -64` until step 6 so SQLite does not
-    // spill uncommitted DDL frames mid-transaction against `encrypted-sqlite`'s authenticated WAL.
+    // 0. Bound SQLite page cache immediately on mobile/extension profiles to stay within
+    // iOS 30 MiB AutoFill Jetsam limits (Private Base ffdfe13e / 723a1818 fixes WAL cache-spill
+    // frame authentication during large initial DDL transactions).
     let db = pb.database().map_err(StoreError::from_privatebase)?;
     if profile == VaultProfile::Mobile {
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA mmap_size = 0; PRAGMA temp_store = FILE;")
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch(
+                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+            )
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
 
         if mobile_schema_already_initialized(&db, profile) {
             db.with_connection(|conn| {
-                conn.execute_batch("PRAGMA cache_size = -64; PRAGMA shrink_memory;")
+                conn.execute_batch("PRAGMA shrink_memory;")
                     .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
             })
             .map_err(|err| StoreError::Schema(err.to_string()))?;
@@ -389,11 +390,10 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(StoreError::from_privatebase)?;
     }
 
-    // 6. Cap and release transient DDL/schema-init SQLite page buffers immediately on
-    // mobile/extension profiles.
+    // 6. Release transient DDL/schema-init SQLite page buffers immediately on mobile profiles.
     if profile == VaultProfile::Mobile {
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA cache_size = -64; PRAGMA shrink_memory;")
+            conn.execute_batch("PRAGMA shrink_memory;")
                 .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;

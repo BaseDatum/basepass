@@ -71,6 +71,7 @@ use cipharx_store::{CipharxVault, ItemFilter, VaultOpenOptions, VaultProfile, Va
 use cipharx_watchtower::{HibpConfig, WatchtowerReport};
 use clap::{CommandFactory as _, Parser as _};
 use clap_complete::Shell;
+use privatebase::QueryRowExt as _;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -1576,4 +1577,95 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         String::from_utf8_lossy(&kdbx_ok.stderr)
     );
     assert!(kdbx_path.exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn small_cache_size_wal_spill_roundtrips_cleanly_in_cli_vault() {
+    let dir = TempDir::new().expect("create tempdir");
+    let db_path = dir.path().join("cli-wal-spill.db");
+    let master_pw = "Cli-Spill-Pass!2026";
+
+    let vault = CipharxVault::open(
+        &db_path,
+        VaultOpenOptions::new("cli-wal-spill")
+            .with_profile(VaultProfile::Mobile)
+            .with_privatebase_options(offline_pb_options()),
+    )
+    .await
+    .expect("open mobile-profile vault with immediate cache_size before DDL");
+
+    // Verify PRAGMA cache_size = -64 took effect immediately on Mobile open, then tighten to
+    // 16 KiB so multi-row writes trigger encrypted WAL spill frames during commits.
+    let initial_cache_rows = vault
+        .privatebase()
+        .query("PRAGMA cache_size", ())
+        .expect("read initial cache_size");
+    assert_eq!(initial_cache_rows.rows[0].as_i64(0), Some(-64));
+
+    vault
+        .privatebase()
+        .execute("PRAGMA cache_size = -16", ())
+        .expect("set small cache_size");
+
+    let filler = "x".repeat(3072);
+    for idx in 0..40u64 {
+        let mut tail = [0u8; 10];
+        tail[0..8].copy_from_slice(&idx.to_be_bytes());
+        let mut payload = ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+            username: Some(format!("cli{idx:02}@example.com")),
+            password: Some(secret_string(format!("CliSpill#{idx:02}!"))),
+            ..LoginItem::default()
+        })));
+        payload.notes = Some(secret_string(format!("{filler}-{idx:02}")));
+        let item = VaultItem::new(
+            ItemMetadata::new(
+                ItemId::new_v7(TEST_NOW_MS + idx, tail),
+                vault.vault_id(),
+                ItemType::Login,
+                format!("CLI Spill Item {idx:02}"),
+                TEST_NOW_MS + idx,
+            ),
+            payload,
+        )
+        .expect("valid item");
+        vault
+            .put_item(&item, TEST_NOW_MS + idx)
+            .await
+            .expect("write item under forced WAL spill");
+    }
+
+    cipharx_platform::unlock::UnlockController::configure_master_password(
+        vault.privatebase(),
+        &secret_string(master_pw.to_owned()),
+        cipharx_platform::unlock::KdfTargetProfile::MobileLowMemory,
+    )
+    .expect("configure master password");
+    vault.lock().expect("lock vault");
+    vault
+        .unlock_with_password(&secret_string(master_pw.to_owned()))
+        .expect("unlock spilled vault");
+
+    let listed = vault
+        .list_items(&ItemFilter::default())
+        .await
+        .expect("list all spilled items");
+    assert_eq!(listed.len(), 40);
+
+    let last = vault
+        .get_item(listed.last().expect("last item").id)
+        .await
+        .expect("read last spilled item");
+    match &last.payload.content {
+        ItemContent::Login(login) => {
+            assert!(
+                login
+                    .password
+                    .as_ref()
+                    .is_some_and(|pw| pw.expose_secret().starts_with("CliSpill#"))
+            );
+        }
+        other => panic!("unexpected item content: {other:?}"),
+    }
+
+    vault.close().await;
 }

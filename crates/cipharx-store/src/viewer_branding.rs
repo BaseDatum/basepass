@@ -16,13 +16,17 @@
 //! is `None` until the owner provisions a developer viewer signing key (`pb viewer keys create`)
 //! and publishes release `seq = 1` (`pb viewer publish`).
 
+#[cfg(feature = "full")]
 use privatebase::sync_engine::links::hosted_viewer::{
     effective_link_base, validate_branded_viewer_pin, validate_hosted_viewer_host,
 };
+#[cfg(feature = "full")]
 use privatebase::{BrandedViewerPin, LinkConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::{CipharxVault, DEFAULT_LINK_HOST, ENV_LINK_HOST, PrivateBaseProjectConfig, StoreError};
+#[cfg(feature = "full")]
+use crate::{CipharxVault, PrivateBaseProjectConfig, StoreError};
+use crate::{DEFAULT_LINK_HOST, ENV_LINK_HOST};
 
 /// Environment variable setting the 64-hex developer viewer signing key ID pin
 /// (`CIPHARX_PRIVATEBASE_*`).
@@ -93,6 +97,7 @@ impl BrandedViewerConfig {
     ///
     /// Fails with `E7824` ([`StoreError::Link`]) if `project_cfg.app_id` is not 32 ASCII hex
     /// characters or `self.key_id` is not 64 ASCII hex characters.
+    #[cfg(feature = "full")]
     pub fn branded_pin(
         &self,
         project_cfg: &PrivateBaseProjectConfig,
@@ -112,6 +117,7 @@ impl BrandedViewerConfig {
     /// Build a validated [`privatebase::LinkConfig`] using `project_cfg.app_id` and this viewer
     /// config, leaving `link_base` at default so Private Base's `effective_link_base` produces
     /// `https://link.cipharx.com/s/` or `https://<host>/s/b/<app_id>/<key_id>/`.
+    #[cfg(feature = "full")]
     pub fn to_privatebase_link_config(
         &self,
         project_cfg: &PrivateBaseProjectConfig,
@@ -141,6 +147,7 @@ impl BrandedViewerConfig {
     /// Preserves Private Base's mutual-exclusion rules: combining a non-default `base.link_base`
     /// with `key_id` fails with `E7824`, and combining it with `hosted_viewer_host` fails with
     /// `E8917`.
+    #[cfg(feature = "full")]
     pub fn apply_to_link_config(
         &self,
         mut base: LinkConfig,
@@ -155,6 +162,7 @@ impl BrandedViewerConfig {
 
     /// Apply this branded viewer configuration to an open [`CipharxVault`]'s active Private Base
     /// [`LinkConfig`], preserving existing LAN/relay/store settings.
+    #[cfg(feature = "full")]
     pub fn apply_to_vault(
         &self,
         vault: &CipharxVault,
@@ -174,6 +182,7 @@ impl BrandedViewerConfig {
 
     /// Compute the expected viewer base URL string (for diagnostics, Send/Request previews,
     /// and `pb viewer verify`).
+    #[cfg(feature = "full")]
     pub fn resolved_viewer_base_url(
         &self,
         project_cfg: &PrivateBaseProjectConfig,
@@ -183,7 +192,7 @@ impl BrandedViewerConfig {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
     use crate::DEFAULT_PRIVATEBASE_APP_ID;

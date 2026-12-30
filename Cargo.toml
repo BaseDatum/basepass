@@ -41,19 +41,18 @@ cipharx-import = { path = "crates/cipharx-import" }
 cipharx-ssh = { path = "crates/cipharx-ssh" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
-privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474", default-features = false }
-evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-ffi-bindings = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-link-web = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
-privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ad0dd5e8f1d036aeeab43ba4be478961dd227474" }
+privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe", default-features = false }
+evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+link-web = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
 
 # Pinned Rune GUI crate (single exact rev from anomalyco/rune dev HEAD)
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false, features = [
@@ -170,8 +169,8 @@ num-bigint = { opt-level = 2 }
 cbc = { opt-level = 2 }
 
 # Opt-in size-optimised release profile for mobile AutoFill extensions and WASM.
-# Uses `panic = "abort"` to drop `.eh_frame`/`.gcc_except_tab` unwind tables (~2.6 MiB)
-# while staying compatible with UniFFI's C-ABI boundary.
+# Uses `panic = "abort"` to drop `.eh_frame`/`.gcc_except_tab` unwind tables while staying
+# compatible with UniFFI's C-ABI boundary.
 [profile.release-small]
 inherits = "release"
 opt-level = "z"

@@ -15,10 +15,14 @@ use privatebase::{
     BiometricProvider, InMemoryKeystore, KdfProfile, Keystore, PlatformKeyStore,
     QuickstartKeystore, UnsupportedBiometricProvider,
 };
+#[cfg(feature = "native-adapters")]
 use privatebase_native::{
     DEFAULT_BIOMETRIC_SERVICE, DEFAULT_WIN_KEY_PREFIX, NativeBiometricOptions,
     default_biometric_provider, default_platform_key_store,
 };
+
+#[cfg(all(target_os = "macos", not(feature = "native-adapters")))]
+const DEFAULT_BIOMETRIC_SERVICE: &str = "com.basedatum.privatebase.biometric";
 
 /// Environment variable selecting an isolated keystore for tests, headless runs, or macOS
 /// throwaway file keychains (Contract §1.1 throwaway keychain invariant).
@@ -251,34 +255,46 @@ pub fn desktop_adapters_for_selection(
         };
     }
 
-    let trimmed = service.trim();
-    let mac_service = if trimmed.is_empty() {
-        DEFAULT_BIOMETRIC_SERVICE.to_owned()
-    } else {
-        trimmed.to_owned()
-    };
-    let win_prefix = if trimmed.is_empty() {
-        DEFAULT_WIN_KEY_PREFIX.to_owned()
-    } else if trimmed.ends_with('.') {
-        trimmed.to_owned()
-    } else {
-        format!("{trimmed}.")
-    };
+    #[cfg(feature = "native-adapters")]
+    {
+        let trimmed = service.trim();
+        let mac_service = if trimmed.is_empty() {
+            DEFAULT_BIOMETRIC_SERVICE.to_owned()
+        } else {
+            trimmed.to_owned()
+        };
+        let win_prefix = if trimmed.is_empty() {
+            DEFAULT_WIN_KEY_PREFIX.to_owned()
+        } else if trimmed.ends_with('.') {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}.")
+        };
 
-    let options = NativeBiometricOptions {
-        service: mac_service,
-        windows_key_prefix: win_prefix,
-        windows_require_tpm: true,
-    };
+        let options = NativeBiometricOptions {
+            service: mac_service,
+            windows_key_prefix: win_prefix,
+            windows_require_tpm: true,
+        };
 
-    let biometric = default_biometric_provider(options);
-    let platform_key_store = default_platform_key_store(apple_access_group);
-    let keystore_status = detect_keystore_backend_status();
+        let biometric = default_biometric_provider(options);
+        let platform_key_store = default_platform_key_store(apple_access_group);
+        let keystore_status = detect_keystore_backend_status();
 
-    DesktopAdapterBundle {
-        biometric,
-        platform_key_store,
-        keystore_status,
+        DesktopAdapterBundle {
+            biometric,
+            platform_key_store,
+            keystore_status,
+        }
+    }
+    #[cfg(not(feature = "native-adapters"))]
+    {
+        let _ = (service, apple_access_group);
+        DesktopAdapterBundle {
+            biometric: Arc::new(UnsupportedBiometricProvider),
+            platform_key_store: None,
+            keystore_status: KeystoreBackendStatus::HeadlessPasswordOnly,
+        }
     }
 }
 
@@ -922,13 +938,14 @@ mod macos_file_keychain {
 pub fn fido2_prf_authenticator(
     origin: Option<String>,
     interaction: Arc<dyn privatebase_native::ctap::CtapUserInteraction>,
-) -> Arc<dyn privatebase::PasskeyAuthenticator> {
+) -> Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator> {
     Arc::new(privatebase_native::ctap::CtapPasskeyAuthenticator::new(
         origin,
         interaction,
     ))
 }
 
+#[cfg(feature = "native-adapters")]
 fn detect_keystore_backend_status() -> KeystoreBackendStatus {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {

@@ -40,7 +40,7 @@ use passkey_crypto::rust_crypto::RustCryptoSha2;
 use passkey_types::ctap2::AuthenticatorData;
 use privatebase::{
     KdfProfile, LockConfig, LockScope, LockedSyncMode, Options, PlatformKeyAvailability,
-    PlatformKeyStore, QuickstartKeystore,
+    PlatformKeyStore, QueryRowExt as _, QuickstartKeystore,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1579,6 +1579,153 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
             .expect_err("locked lookup must fail closed");
         assert!(matches!(locked_lookup, FfiError::Locked));
     }
+
+    handle.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mobile_small_cache_size_wal_spill_roundtrips_without_corruption() {
+    let dir = TempDir::new().expect("create tempdir");
+    let db_path = dir.path().join("mobile-wal-spill.db");
+    let now_ms = 1_760_100_000_000u64;
+    let master_pw = "Mobile-Spill-Test!2026";
+    let keystore: Arc<dyn privatebase::Keystore> = Arc::new(privatebase::InMemoryKeystore::new());
+
+    // Open a brand-new Mobile profile vault (which applies PRAGMA cache_size = -64 immediately
+    // before DDL), verify the pragma took effect during init, tighten cache_size even further to
+    // -16 (16 KiB = 4 pages) to force encrypted SQLite WAL cache-spill mid-transaction, and write
+    // enough rows to overflow the page cache several times over.
+    {
+        let mut lock_config = LockConfig::never();
+        lock_config.scope = LockScope::WholeDatabase;
+        lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
+
+        let vault = Arc::new(
+            CipharxVault::open(
+                &db_path,
+                VaultOpenOptions {
+                    profile: VaultProfile::Mobile,
+                    vault_name: "mobile-wal-spill".to_owned(),
+                    lock_config,
+                    privatebase_options: Options {
+                        database_name: "mobile-wal-spill".to_owned(),
+                        keystore: QuickstartKeystore::Custom(Arc::clone(&keystore)),
+                        lan_discovery: false,
+                        network_enabled: false,
+                        ..Options::default()
+                    },
+                },
+            )
+            .await
+            .expect("open mobile vault with immediate cache_size = -64 before DDL"),
+        );
+
+        let initial_cache_rows = vault
+            .privatebase()
+            .query("PRAGMA cache_size", ())
+            .expect("read PRAGMA cache_size after open");
+        assert_eq!(
+            initial_cache_rows.rows[0].as_i64(0),
+            Some(-64),
+            "Mobile profile must apply PRAGMA cache_size = -64 immediately"
+        );
+
+        vault
+            .privatebase()
+            .execute("PRAGMA cache_size = -16", ())
+            .expect("tighten cache_size to 16 KiB to force WAL spill");
+
+        let payload_padding = "0123456789abcdef".repeat(192);
+
+        for idx in 0..48u64 {
+            let mut rand_tail = [0u8; 10];
+            rand_tail[0..8].copy_from_slice(&idx.to_be_bytes());
+            let mut payload = ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+                username: Some(format!("user{idx:02}@spill.example")),
+                password: Some(SecretString::from(format!("SpillPass#{idx:02}!"))),
+                uris: vec![LoginUri {
+                    uri: format!("https://site{idx:02}-spill.example/login"),
+                    match_mode: Some(MatchMode::default()),
+                }],
+                totp: None,
+                passkeys: Vec::new(),
+                password_history: Vec::new(),
+            })));
+            payload.notes = Some(SecretString::from(format!("{payload_padding}-{idx:02}")));
+            let item = VaultItem::new(
+                ItemMetadata::new(
+                    ItemId::new_v7(now_ms + idx, rand_tail),
+                    vault.vault_id(),
+                    ItemType::Login,
+                    format!("Spill Site {idx:02}"),
+                    now_ms + idx,
+                ),
+                payload,
+            )
+            .expect("valid spill login item");
+            vault
+                .put_item(&item, now_ms + idx)
+                .await
+                .expect("put item across forced WAL cache spill");
+        }
+
+        let seed_handle = FfiVaultHandle::from_vault(Arc::clone(&vault));
+        seed_handle
+            .configure_master_password_mobile(master_pw.to_owned())
+            .expect("configure master password after spill writes");
+        seed_handle.lock().expect("lock after spill writes");
+        seed_handle.close().await;
+    }
+
+    // Reopen the spilled vault through FfiVaultHandle and verify every spilled item decrypts cleanly.
+    let mut lock_config = LockConfig::never();
+    lock_config.scope = LockScope::WholeDatabase;
+    lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
+    let reopened = Arc::new(
+        CipharxVault::open(
+            &db_path,
+            VaultOpenOptions {
+                profile: VaultProfile::Mobile,
+                vault_name: "mobile-wal-spill".to_owned(),
+                lock_config,
+                privatebase_options: Options {
+                    database_name: "mobile-wal-spill".to_owned(),
+                    keystore: QuickstartKeystore::Custom(Arc::clone(&keystore)),
+                    lan_discovery: false,
+                    network_enabled: false,
+                    ..Options::default()
+                },
+            },
+        )
+        .await
+        .expect("reopen mobile vault after WAL spill"),
+    );
+    let handle = FfiVaultHandle::from_vault(reopened);
+
+    assert!(handle.is_locked());
+    handle
+        .unlock_with_password(master_pw.to_owned())
+        .expect("unlock spilled vault");
+
+    let all_matches = handle
+        .lookup_for_uri("https://site47-spill.example/login".to_owned())
+        .await
+        .expect("lookup spilled item");
+    assert_eq!(all_matches.len(), 1);
+    assert_eq!(all_matches[0].title, "Spill Site 47");
+
+    let revealed = handle
+        .reveal_credential(all_matches[0].item_id.clone(), now_ms / 1_000)
+        .await
+        .expect("reveal spilled credential");
+    assert_eq!(revealed.password.as_deref(), Some("SpillPass#47!"));
+
+    let first_matches = handle
+        .lookup_for_uri("https://site00-spill.example/login".to_owned())
+        .await
+        .expect("lookup first spilled item");
+    assert_eq!(first_matches.len(), 1);
+    assert_eq!(first_matches[0].title, "Spill Site 00");
 
     handle.close().await;
 }

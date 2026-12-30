@@ -198,7 +198,8 @@ build_staticlib_slice() {
     local target_dir="$4"
 
     # Never enable `mcp` or any desktop/Rune feature on mobile/Apple FFI slices.
-    local cmd=(cargo rustc -p cipharx-ffi --lib --crate-type staticlib --target "$target")
+    # Enable `sync` for the full mobile host app XCFramework (AutoFill-only slices omit `sync`).
+    local cmd=(cargo rustc -p cipharx-ffi --features sync --lib --crate-type staticlib --target "$target")
     case "$PROFILE" in
         debug) ;;
         release) cmd+=(--release) ;;

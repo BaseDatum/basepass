@@ -45,7 +45,8 @@ use cipharx_store::{CipharxVault, VaultOpenOptions, VaultProfile, VaultStore};
 use encrypted_sqlite::{
     EncryptedSqliteError, Keystore, KeystoreBackendKind, LocalDbKey, WrappedLocalKey,
 };
-use privatebase::{LockConfig, LockScope, LockedSyncMode, Options, QuickstartKeystore, Wake};
+use privatebase::sync_engine::push_wake::Wake;
+use privatebase::{LockConfig, LockScope, LockedSyncMode, Options, QuickstartKeystore};
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// Hard iOS AutoFill & Passkey Credential Provider memory ceiling (30 MiB).

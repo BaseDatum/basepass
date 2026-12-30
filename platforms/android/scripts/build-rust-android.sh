@@ -161,8 +161,8 @@ if [ "$BINDINGS_ONLY" = "false" ]; then
 
     for abi in "${ABIS[@]}"; do
         rust_target="$(rust_target_for_abi "$abi")"
-        log "building cipharx-ffi for ${abi} (${rust_target}, API ${ANDROID_MIN_SDK}, ${PROFILE}, MCP disabled)..."
-        build_cmd=(cargo ndk -t "$abi" -P "$ANDROID_MIN_SDK" build -p cipharx-ffi --lib)
+        log "building cipharx-ffi for ${abi} (${rust_target}, API ${ANDROID_MIN_SDK}, ${PROFILE}, sync enabled, MCP disabled)..."
+        build_cmd=(cargo ndk -t "$abi" -P "$ANDROID_MIN_SDK" build -p cipharx-ffi --lib --features sync)
         while IFS= read -r flag; do
             [ -n "$flag" ] && build_cmd+=("$flag")
         done < <(profile_cargo_flags)

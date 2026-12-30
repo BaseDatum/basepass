@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Pure-Rust zero-logic forwarders bridging CiphArx's single-module UniFFI callback traits
-//! ([`FfiBiometricProvider`], [`FfiPasskeyAuthenticator`], [`FfiPlatformKeyStore`]) directly into
-//! Private Base's `ffi_bindings::host_adapters` converters (`G06`).
+//! Pure-Rust adapters bridging CiphArx's single-module UniFFI callback traits
+//! ([`FfiBiometricProvider`], [`FfiPasskeyAuthenticator`], [`FfiPlatformKeyStore`]) directly onto
+//! Private Base's core traits (`device_keys::BiometricProvider`,
+//! `sync_engine::hosted_auth::PasskeyAuthenticator`, `privatebase::PlatformKeyStore`).
 //!
-//! Inherits `#![deny(unsafe_code)]` from crate root and contains zero `unsafe` blocks, zero
-//! hand-rolled label caches, and zero hardcoded `os_backup_eligible()` overrides.
+//! Implementing these thin trait bridges directly avoids pulling Private Base's `ffi-bindings`
+//! umbrella crate (which enables full sync, `agent-seat`, and `collab-merge`) into memory-bound
+//! mobile AutoFill extensions. Inherits `#![deny(unsafe_code)]` from crate root.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -15,27 +17,11 @@ use device_keys::{
     BiometricAvailability, BiometricPlatformKind, BiometricPromptOptions, BiometricProvider,
     DeviceKeysError,
 };
-use ffi_bindings::FfiPasskeyError;
-use ffi_bindings::auth_types::{
-    FfiPasskeyAuthenticator as PbFfiPasskeyAuthenticator, FfiPasskeyCapabilities, FfiPrfSupport,
-};
-use ffi_bindings::error::{PrivateBaseError, error_codes};
-use ffi_bindings::host_adapters::{
-    biometric_provider_from_foreign, passkey_authenticator_from_foreign,
-    platform_key_store_from_foreign,
-};
-use ffi_bindings::recovery_platform::{
-    FfiPlatformKeyAvailability as PbFfiPlatformKeyAvailability,
-    FfiPlatformKeyKind as PbFfiPlatformKeyKind, FfiPlatformKeyStore as PbFfiPlatformKeyStore,
-};
-use ffi_bindings::secrets_lock::{
-    FfiBiometricAvailability, FfiBiometricPlatformKind, FfiBiometricPromptOptions,
-    FfiBiometricProvider as PbFfiBiometricProvider,
-};
-use privatebase::{
+use privatebase::sync_engine::hosted_auth::{
     PasskeyAuthenticator as PbPasskeyAuthenticator, PasskeyCapabilities,
-    PasskeyError as PbPasskeyError, PlatformKeyAvailability, PlatformKeyKind, PlatformKeyStore,
+    PasskeyError as PbPasskeyError, PrfSupport,
 };
+use privatebase::{PlatformKeyAvailability, PlatformKeyKind, PlatformKeyStore};
 use zeroize::Zeroizing;
 
 use crate::callbacks::{
@@ -44,7 +30,7 @@ use crate::callbacks::{
 };
 use crate::error::FfiError;
 
-fn prompt_reason(prompt: &FfiBiometricPromptOptions) -> String {
+fn prompt_reason(prompt: &BiometricPromptOptions) -> String {
     if !prompt.reason.trim().is_empty() {
         prompt.reason.clone()
     } else if !prompt.title.trim().is_empty() {
@@ -54,146 +40,41 @@ fn prompt_reason(prompt: &FfiBiometricPromptOptions) -> String {
     }
 }
 
-fn map_biometric_err_to_pb(err: FfiError) -> PrivateBaseError {
+fn map_biometric_err(err: FfiError) -> DeviceKeysError {
     match err {
-        FfiError::Platform { detail } => PrivateBaseError::BiometricUnavailable {
-            code: error_codes::BIOMETRIC_UNAVAILABLE,
-            message: detail,
-        },
-        FfiError::InvalidCredentials { detail } => PrivateBaseError::BiometricAuthFailed {
-            code: error_codes::BIOMETRIC_AUTH_FAILED,
-            message: detail,
-        },
-        other => PrivateBaseError::BiometricAuthFailed {
-            code: error_codes::BIOMETRIC_AUTH_FAILED,
-            message: other.to_string(),
-        },
+        FfiError::Platform { detail } => DeviceKeysError::BiometricUnavailable(detail),
+        FfiError::InvalidCredentials { detail } => DeviceKeysError::BiometricAuthFailed(detail),
+        other => DeviceKeysError::BiometricAuthFailed(other.to_string()),
     }
 }
 
-fn map_platform_store_err_to_pb(err: FfiError) -> PrivateBaseError {
-    PrivateBaseError::Keystore {
-        code: error_codes::RECOVERY_PLATFORM_KEY_UNAVAILABLE,
-        message: err.to_string(),
-    }
-}
-
-fn map_passkey_err_to_pb(err: FfiError) -> FfiPasskeyError {
+fn map_passkey_err(err: FfiError) -> PbPasskeyError {
     let detail = err.to_string();
     if detail.to_ascii_lowercase().contains("cancel") {
-        return FfiPasskeyError::Cancelled;
+        return PbPasskeyError::Cancelled;
     }
     match err {
-        FfiError::Platform { detail } => FfiPasskeyError::Unsupported { message: detail },
-        _ => FfiPasskeyError::Failed { message: detail },
+        FfiError::Platform { detail } => PbPasskeyError::Unsupported(detail),
+        _ => PbPasskeyError::Failed(detail),
     }
 }
 
-/// Zero-logic forwarder implementing `ffi_bindings::secrets_lock::FfiBiometricProvider`.
-struct BiometricForwarder {
+/// Rust [`BiometricProvider`] wrapping a Swift/Kotlin [`FfiBiometricProvider`].
+pub struct ForeignBiometricProvider {
     inner: Box<dyn FfiBiometricProvider>,
 }
 
-impl PbFfiBiometricProvider for BiometricForwarder {
-    fn platform_kind(&self) -> FfiBiometricPlatformKind {
-        #[cfg(target_os = "ios")]
-        {
-            FfiBiometricPlatformKind::IosFaceIdOrTouchId
-        }
-        #[cfg(target_os = "macos")]
-        {
-            FfiBiometricPlatformKind::MacOsTouchId
-        }
-        #[cfg(target_os = "android")]
-        {
-            FfiBiometricPlatformKind::AndroidBiometricPrompt
-        }
-        #[cfg(target_os = "windows")]
-        {
-            FfiBiometricPlatformKind::WindowsHello
-        }
-        #[cfg(not(any(
-            target_os = "ios",
-            target_os = "macos",
-            target_os = "android",
-            target_os = "windows"
-        )))]
-        {
-            if self.inner.is_available() {
-                FfiBiometricPlatformKind::TestDouble
-            } else {
-                FfiBiometricPlatformKind::UnsupportedLinux
-            }
-        }
-    }
-
-    fn availability(&self) -> FfiBiometricAvailability {
-        if self.inner.is_available() {
-            FfiBiometricAvailability::Available
-        } else {
-            FfiBiometricAvailability::HardwareUnavailable
-        }
-    }
-
-    fn seal_biometric_secret(
-        &self,
-        slot: String,
-        secret: Vec<u8>,
-        prompt: FfiBiometricPromptOptions,
-    ) -> Result<Vec<u8>, PrivateBaseError> {
-        if !self.inner.is_available() {
-            return Err(PrivateBaseError::BiometricUnavailable {
-                code: error_codes::BIOMETRIC_UNAVAILABLE,
-                message: "platform biometric hardware is unavailable".to_owned(),
-            });
-        }
-        self.inner
-            .seal_secret(slot, prompt_reason(&prompt), secret)
-            .map_err(map_biometric_err_to_pb)
-    }
-
-    fn unseal_biometric_secret(
-        &self,
-        slot: String,
-        sealed_blob: Vec<u8>,
-        prompt: FfiBiometricPromptOptions,
-    ) -> Result<Vec<u8>, PrivateBaseError> {
-        if !self.inner.is_available() {
-            return Err(PrivateBaseError::BiometricUnavailable {
-                code: error_codes::BIOMETRIC_UNAVAILABLE,
-                message: "platform biometric hardware is unavailable".to_owned(),
-            });
-        }
-        self.inner
-            .unseal_secret(slot, prompt_reason(&prompt), sealed_blob)
-            .map_err(map_biometric_err_to_pb)
-    }
-
-    fn delete_biometric_secret(&self, slot: String) -> Result<(), PrivateBaseError> {
-        self.inner
-            .delete_secret(slot)
-            .map_err(map_biometric_err_to_pb)
-    }
-}
-
-/// Rust [`BiometricProvider`] wrapping a Swift/Kotlin [`FfiBiometricProvider`] via
-/// [`ffi_bindings::host_adapters::biometric_provider_from_foreign`].
-pub struct ForeignBiometricProvider {
-    core: Arc<dyn BiometricProvider>,
-}
-
 impl ForeignBiometricProvider {
-    /// Wrap a foreign [`FfiBiometricProvider`] implementation using Private Base's host adapter.
+    /// Wrap a foreign [`FfiBiometricProvider`] implementation.
     #[must_use]
     pub fn new(inner: Box<dyn FfiBiometricProvider>) -> Self {
-        let core = biometric_provider_from_foreign(Arc::new(BiometricForwarder { inner }));
-        Self { core }
+        Self { inner }
     }
 
-    /// Borrow the underlying `Arc<dyn BiometricProvider>` created by `ffi_bindings::host_adapters`.
+    /// Consume and return the underlying `Arc<dyn BiometricProvider>`.
     #[must_use]
     pub fn into_core(self) -> Arc<dyn BiometricProvider> {
-        self.core
+        Arc::new(self)
     }
 }
 
@@ -206,11 +87,43 @@ impl fmt::Debug for ForeignBiometricProvider {
 
 impl BiometricProvider for ForeignBiometricProvider {
     fn platform_kind(&self) -> BiometricPlatformKind {
-        self.core.platform_kind()
+        #[cfg(target_os = "ios")]
+        {
+            BiometricPlatformKind::IosFaceIdOrTouchId
+        }
+        #[cfg(target_os = "macos")]
+        {
+            BiometricPlatformKind::MacOsTouchId
+        }
+        #[cfg(target_os = "android")]
+        {
+            BiometricPlatformKind::AndroidBiometricPrompt
+        }
+        #[cfg(target_os = "windows")]
+        {
+            BiometricPlatformKind::WindowsHello
+        }
+        #[cfg(not(any(
+            target_os = "ios",
+            target_os = "macos",
+            target_os = "android",
+            target_os = "windows"
+        )))]
+        {
+            if self.inner.is_available() {
+                BiometricPlatformKind::TestDouble
+            } else {
+                BiometricPlatformKind::UnsupportedLinux
+            }
+        }
     }
 
     fn availability(&self) -> BiometricAvailability {
-        self.core.availability()
+        if self.inner.is_available() {
+            BiometricAvailability::Available
+        } else {
+            BiometricAvailability::HardwareUnavailable
+        }
     }
 
     fn seal_biometric_secret(
@@ -219,7 +132,14 @@ impl BiometricProvider for ForeignBiometricProvider {
         secret: &[u8; 32],
         prompt: &BiometricPromptOptions,
     ) -> Result<Vec<u8>, DeviceKeysError> {
-        self.core.seal_biometric_secret(slot, secret, prompt)
+        if !self.inner.is_available() {
+            return Err(DeviceKeysError::BiometricUnavailable(
+                "platform biometric hardware is unavailable".to_owned(),
+            ));
+        }
+        self.inner
+            .seal_secret(slot.to_owned(), prompt_reason(prompt), secret.to_vec())
+            .map_err(map_biometric_err)
     }
 
     fn unseal_biometric_secret(
@@ -228,63 +148,50 @@ impl BiometricProvider for ForeignBiometricProvider {
         sealed_blob: &[u8],
         prompt: &BiometricPromptOptions,
     ) -> Result<Zeroizing<[u8; 32]>, DeviceKeysError> {
-        self.core.unseal_biometric_secret(slot, sealed_blob, prompt)
+        if !self.inner.is_available() {
+            return Err(DeviceKeysError::BiometricUnavailable(
+                "platform biometric hardware is unavailable".to_owned(),
+            ));
+        }
+        let raw = Zeroizing::new(
+            self.inner
+                .unseal_secret(slot.to_owned(), prompt_reason(prompt), sealed_blob.to_vec())
+                .map_err(map_biometric_err)?,
+        );
+        if raw.len() != 32 {
+            return Err(DeviceKeysError::InvalidFactorMaterial(format!(
+                "expected 32-byte biometric secret, got {} bytes",
+                raw.len()
+            )));
+        }
+        let mut out = Zeroizing::new([0u8; 32]);
+        out.copy_from_slice(&raw);
+        Ok(out)
     }
 
     fn delete_biometric_secret(&self, slot: &str) -> Result<(), DeviceKeysError> {
-        self.core.delete_biometric_secret(slot)
+        self.inner
+            .delete_secret(slot.to_owned())
+            .map_err(map_biometric_err)
     }
 }
 
-/// Zero-logic forwarder implementing `ffi_bindings::auth_types::FfiPasskeyAuthenticator`.
-struct PasskeyAuthenticatorForwarder {
+/// Rust [`PbPasskeyAuthenticator`] wrapping a Swift/Kotlin [`FfiPasskeyAuthenticator`].
+pub struct ForeignPasskeyAuthenticator {
     inner: Box<dyn FfiPasskeyAuthenticator>,
 }
 
-impl PbFfiPasskeyAuthenticator for PasskeyAuthenticatorForwarder {
-    fn capabilities(&self) -> FfiPasskeyCapabilities {
-        FfiPasskeyCapabilities {
-            available: true,
-            prf: if self.inner.supports_prf() {
-                FfiPrfSupport::Supported
-            } else {
-                FfiPrfSupport::NotSupported
-            },
-        }
-    }
-
-    fn create(&self, request_json: String) -> Result<String, FfiPasskeyError> {
-        self.inner
-            .create_credential_json(request_json)
-            .map_err(map_passkey_err_to_pb)
-    }
-
-    fn get(&self, request_json: String) -> Result<String, FfiPasskeyError> {
-        self.inner
-            .get_assertion_json(request_json)
-            .map_err(map_passkey_err_to_pb)
-    }
-}
-
-/// Rust [`privatebase::PasskeyAuthenticator`] wrapping a Swift/Kotlin [`FfiPasskeyAuthenticator`]
-/// via [`ffi_bindings::host_adapters::passkey_authenticator_from_foreign`].
-pub struct ForeignPasskeyAuthenticator {
-    core: Arc<dyn PbPasskeyAuthenticator>,
-}
-
 impl ForeignPasskeyAuthenticator {
-    /// Wrap a foreign [`FfiPasskeyAuthenticator`] implementation using Private Base's host adapter.
+    /// Wrap a foreign [`FfiPasskeyAuthenticator`] implementation.
     #[must_use]
     pub fn new(inner: Box<dyn FfiPasskeyAuthenticator>) -> Self {
-        let core =
-            passkey_authenticator_from_foreign(Arc::new(PasskeyAuthenticatorForwarder { inner }));
-        Self { core }
+        Self { inner }
     }
 
     /// Consume and return the underlying `Arc<dyn PasskeyAuthenticator>`.
     #[must_use]
     pub fn into_core(self) -> Arc<dyn PbPasskeyAuthenticator> {
-        self.core
+        Arc::new(self)
     }
 }
 
@@ -297,89 +204,45 @@ impl fmt::Debug for ForeignPasskeyAuthenticator {
 
 impl PbPasskeyAuthenticator for ForeignPasskeyAuthenticator {
     fn capabilities(&self) -> PasskeyCapabilities {
-        self.core.capabilities()
+        PasskeyCapabilities {
+            available: true,
+            prf: if self.inner.supports_prf() {
+                PrfSupport::Supported
+            } else {
+                PrfSupport::NotSupported
+            },
+        }
     }
 
     fn create(&self, request_json: &str) -> Result<String, PbPasskeyError> {
-        self.core.create(request_json)
+        self.inner
+            .create_credential_json(request_json.to_owned())
+            .map_err(map_passkey_err)
     }
 
     fn get(&self, request_json: &str) -> Result<String, PbPasskeyError> {
-        self.core.get(request_json)
+        self.inner
+            .get_assertion_json(request_json.to_owned())
+            .map_err(map_passkey_err)
     }
 }
 
-/// Zero-logic forwarder implementing `ffi_bindings::recovery_platform::FfiPlatformKeyStore`.
-struct PlatformKeyStoreForwarder {
+/// Rust [`PlatformKeyStore`] wrapping a Swift/Kotlin [`FfiPlatformKeyStore`].
+pub struct ForeignPlatformKeyStore {
     inner: Box<dyn FfiPlatformKeyStore>,
 }
 
-impl PbFfiPlatformKeyStore for PlatformKeyStoreForwarder {
-    fn kind(&self) -> PbFfiPlatformKeyKind {
-        match self.inner.kind() {
-            FfiPlatformKeyKind::AppleKeychain => PbFfiPlatformKeyKind::AppleKeychain,
-            FfiPlatformKeyKind::AndroidBlockStore => PbFfiPlatformKeyKind::AndroidBlockStore,
-            FfiPlatformKeyKind::Test => PbFfiPlatformKeyKind::Test,
-        }
-    }
-
-    fn availability(&self) -> PbFfiPlatformKeyAvailability {
-        match self.inner.availability() {
-            FfiPlatformKeyAvailability::Available => PbFfiPlatformKeyAvailability::Available,
-            FfiPlatformKeyAvailability::NotEndToEndEncrypted => {
-                PbFfiPlatformKeyAvailability::NotEndToEndEncrypted
-            }
-            FfiPlatformKeyAvailability::Unavailable => PbFfiPlatformKeyAvailability::Unavailable,
-        }
-    }
-
-    fn store_item(&self, label: String, item: Vec<u8>) -> Result<(), PrivateBaseError> {
-        self.inner
-            .store_item(label, item)
-            .map_err(map_platform_store_err_to_pb)
-    }
-
-    fn load_item(&self, label: String) -> Result<Option<Vec<u8>>, PrivateBaseError> {
-        self.inner
-            .load_item(label)
-            .map_err(map_platform_store_err_to_pb)
-    }
-
-    fn list_labels(&self) -> Result<Vec<String>, PrivateBaseError> {
-        self.inner
-            .list_labels()
-            .map_err(map_platform_store_err_to_pb)
-    }
-
-    fn delete_item(&self, label: String) -> Result<(), PrivateBaseError> {
-        self.inner
-            .delete_item(label)
-            .map_err(map_platform_store_err_to_pb)
-    }
-
-    fn os_backup_eligible(&self) -> bool {
-        self.inner.os_backup_eligible()
-    }
-}
-
-/// Rust [`privatebase::PlatformKeyStore`] wrapping a Swift/Kotlin [`FfiPlatformKeyStore`] via
-/// [`ffi_bindings::host_adapters::platform_key_store_from_foreign`].
-pub struct ForeignPlatformKeyStore {
-    core: Arc<dyn PlatformKeyStore>,
-}
-
 impl ForeignPlatformKeyStore {
-    /// Wrap a foreign [`FfiPlatformKeyStore`] implementation using Private Base's host adapter.
+    /// Wrap a foreign [`FfiPlatformKeyStore`] implementation.
     #[must_use]
     pub fn new(inner: Box<dyn FfiPlatformKeyStore>) -> Self {
-        let core = platform_key_store_from_foreign(Arc::new(PlatformKeyStoreForwarder { inner }));
-        Self { core }
+        Self { inner }
     }
 
     /// Consume and return the underlying `Arc<dyn PlatformKeyStore>`.
     #[must_use]
     pub fn into_core(self) -> Arc<dyn PlatformKeyStore> {
-        self.core
+        Arc::new(self)
     }
 }
 
@@ -392,31 +255,47 @@ impl fmt::Debug for ForeignPlatformKeyStore {
 
 impl PlatformKeyStore for ForeignPlatformKeyStore {
     fn kind(&self) -> PlatformKeyKind {
-        self.core.kind()
+        match self.inner.kind() {
+            FfiPlatformKeyKind::AppleKeychain => PlatformKeyKind::AppleKeychain,
+            FfiPlatformKeyKind::AndroidBlockStore => PlatformKeyKind::AndroidBlockStore,
+            FfiPlatformKeyKind::Test => PlatformKeyKind::Test,
+        }
     }
 
     fn availability(&self) -> PlatformKeyAvailability {
-        self.core.availability()
+        match self.inner.availability() {
+            FfiPlatformKeyAvailability::Available => PlatformKeyAvailability::Available,
+            FfiPlatformKeyAvailability::NotEndToEndEncrypted => {
+                PlatformKeyAvailability::NotEndToEndEncrypted
+            }
+            FfiPlatformKeyAvailability::Unavailable => PlatformKeyAvailability::Unavailable,
+        }
     }
 
     fn store_item(&self, label: &str, item: &[u8]) -> Result<(), String> {
-        self.core.store_item(label, item)
+        self.inner
+            .store_item(label.to_owned(), item.to_vec())
+            .map_err(|err| err.to_string())
     }
 
     fn load_item(&self, label: &str) -> Result<Option<Vec<u8>>, String> {
-        self.core.load_item(label)
+        self.inner
+            .load_item(label.to_owned())
+            .map_err(|err| err.to_string())
     }
 
     fn list_labels(&self) -> Result<Vec<String>, String> {
-        self.core.list_labels()
+        self.inner.list_labels().map_err(|err| err.to_string())
     }
 
     fn delete_item(&self, label: &str) -> Result<(), String> {
-        self.core.delete_item(label)
+        self.inner
+            .delete_item(label.to_owned())
+            .map_err(|err| err.to_string())
     }
 
     fn os_backup_eligible(&self) -> bool {
-        self.core.os_backup_eligible()
+        self.inner.os_backup_eligible()
     }
 }
 
@@ -450,7 +329,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    use privatebase::PrfSupport;
+    use privatebase::sync_engine::hosted_auth::PrfSupport;
 
     use super::*;
 

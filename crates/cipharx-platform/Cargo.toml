@@ -15,7 +15,7 @@ description = "OS keychain, hardware biometric unlock, Recovery Kit, process har
 workspace = true
 
 [features]
-default = ["ipc"]
+default = ["ipc", "native-adapters"]
 # Desktop local IPC transport (`interprocess`, `nix`, `cipharx-ipc`, encrypted persistent store);
 # disabled by mobile FFI (`default-features = false`).
 ipc = [
@@ -28,9 +28,12 @@ ipc = [
     "dep:serde",
     "dep:serde_json",
 ]
+# Desktop native biometric & platform recovery key adapters via `privatebase-native`.
+# Disabled by mobile FFI (`default-features = false`), which injects Swift/Kotlin adapters.
+native-adapters = ["dep:privatebase-native"]
 # CTAP2 HID FIDO2 hmac-secret PRF security keys on Linux and macOS (requires libudev on Linux).
 # Kept opt-in on cipharx-platform so mobile `cipharx-ffi` never pulls `ctap-hid-fido2`.
-fido2 = ["privatebase-native/fido2"]
+fido2 = ["native-adapters", "privatebase-native/fido2"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
@@ -41,8 +44,8 @@ device-keys.workspace = true
 encrypted-sqlite = { workspace = true, optional = true }
 getrandom.workspace = true
 interprocess = { version = "2.4.11", features = ["tokio"], optional = true }
-privatebase.workspace = true
-privatebase-native.workspace = true
+privatebase = { workspace = true, default-features = false, features = ["bundled"] }
+privatebase-native = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 subtle.workspace = true

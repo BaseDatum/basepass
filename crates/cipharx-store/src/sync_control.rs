@@ -7,22 +7,33 @@
 //! Every operation delegates directly to Private Base's native SDK (`privatebase::PrivateBase`).
 //! Never reads or logs vault secrets, plaintext rows, or raw invite tokens.
 
+#[cfg(feature = "sync")]
 use std::fmt::Write as _;
+#[cfg(feature = "sync")]
 use std::path::Path;
+#[cfg(feature = "sync")]
 use std::sync::Arc;
 
+#[cfg(feature = "sync")]
 use cipharx_crypto::secret::SecretString;
+#[cfg(feature = "sync")]
 use privatebase::sync_engine::{PeerSyncState, SyncConditionSeverity};
+use privatebase::{ActionableError, ParkStatusSnapshot, SyncEngineError};
+#[cfg(feature = "sync")]
 use privatebase::{
-    ActionableError, KnownPeerRecord, LanPairingAcceptResult, LanPairingOffer, LanPairingPurpose,
-    ParkStatusSnapshot, PeerAddr, PendingPairingConfirmation, PrivateBase, RelayBalanceStatus,
-    SyncEngineError, SyncInspectorReport, SyncStatusSnapshot,
+    KnownPeerRecord, LanPairingAcceptResult, LanPairingOffer, LanPairingPurpose, PeerAddr,
+    PendingPairingConfirmation, PrivateBase, RelayBalanceStatus, SyncInspectorReport,
+    SyncStatusSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "sync")]
 use crate::error::StoreError;
+#[cfg(feature = "sync")]
 use crate::traits::VaultStore as _;
-use crate::vault::{CipharxVault, VaultOpenOptions};
+use crate::vault::CipharxVault;
+#[cfg(feature = "sync")]
+use crate::vault::VaultOpenOptions;
 
 /// High-level synchronization badge rendered in the desktop sidebar footer, settings, and CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +68,7 @@ pub struct VaultSyncSummary {
 impl CipharxVault {
     /// Join an existing Private Base account at `path` using a single-use enrolment `invite_token`
     /// issued by another enrolled device via [`Self::create_device_invite`].
+    #[cfg(feature = "sync")]
     pub async fn join_with_invite(
         path: impl AsRef<Path>,
         invite_token: &str,
@@ -66,6 +78,7 @@ impl CipharxVault {
     }
 
     /// Generate a single-use device enrolment invite token embedding this device's live peer address.
+    #[cfg(feature = "sync")]
     pub fn create_device_invite(&self) -> Result<SecretString, StoreError> {
         self.ensure_unlocked()?;
         let token = self
@@ -80,6 +93,7 @@ impl CipharxVault {
     ///
     /// Callable both when unlocked and when locked (when locked, reports park-while-locked and
     /// background sync state honestly without touching encrypted SQLite tables).
+    #[cfg(feature = "sync")]
     pub fn sync_summary(&self) -> Result<VaultSyncSummary, StoreError> {
         let pb = self.privatebase();
         let is_sync_running = pb.is_sync_running();
@@ -133,6 +147,7 @@ impl CipharxVault {
 
     /// Collect a complete redacted [`SyncInspectorReport`] explaining peer lag, parked changes,
     /// and blocking conditions without reading any secret columns or user row values.
+    #[cfg(feature = "sync")]
     pub fn inspect_sync_report(&self) -> Result<SyncInspectorReport, StoreError> {
         self.ensure_unlocked()?;
         self.privatebase()
@@ -141,6 +156,7 @@ impl CipharxVault {
     }
 
     /// Start or resume background P2P and virtual-device sync on this vault.
+    #[cfg(feature = "sync")]
     pub async fn start_sync(&self) -> Result<(), StoreError> {
         self.privatebase()
             .start_sync()
@@ -149,6 +165,7 @@ impl CipharxVault {
     }
 
     /// Pause background P2P and virtual-device sync without closing SQLite.
+    #[cfg(feature = "sync")]
     pub async fn stop_sync(&self) -> Result<(), StoreError> {
         self.privatebase().stop_sync().await;
         Ok(())
@@ -156,6 +173,7 @@ impl CipharxVault {
 
     /// Push pending local changes to the connected Virtual Device, catch up remote changes and
     /// sealed blobs from it, and return the refreshed [`VaultSyncSummary`].
+    #[cfg(feature = "sync")]
     pub async fn sync_now_virtual_device(&self) -> Result<VaultSyncSummary, StoreError> {
         self.ensure_unlocked()?;
         let pb = self.privatebase();
@@ -177,6 +195,7 @@ impl CipharxVault {
     }
 
     /// Generate a single-use 300-second offline LAN pairing QR/code payload bound to this device.
+    #[cfg(feature = "sync")]
     pub fn create_lan_pairing_offer(
         &self,
         purpose: LanPairingPurpose,
@@ -188,6 +207,7 @@ impl CipharxVault {
     }
 
     /// List incoming offline LAN pairing requests awaiting explicit confirmation on this device.
+    #[cfg(feature = "sync")]
     pub fn pending_lan_pairings(&self) -> Result<Vec<PendingPairingConfirmation>, StoreError> {
         self.ensure_unlocked()?;
         self.privatebase()
@@ -196,6 +216,7 @@ impl CipharxVault {
     }
 
     /// Explicitly approve (`approve = true`) or decline (`approve = false`) a pending LAN pairing.
+    #[cfg(feature = "sync")]
     pub fn confirm_lan_pairing(&self, nonce: [u8; 16], approve: bool) -> Result<(), StoreError> {
         self.ensure_unlocked()?;
         self.privatebase()
@@ -204,6 +225,7 @@ impl CipharxVault {
     }
 
     /// Enrol a brand-new device offline from a scanned/pasted `EnrolDevice` LAN pairing payload.
+    #[cfg(feature = "sync")]
     pub async fn accept_lan_pairing_enrol(
         payload: &str,
         timeout_ms: Option<u64>,
@@ -220,6 +242,7 @@ impl CipharxVault {
     }
 
     /// List permanently paired known peers stored by Private Base.
+    #[cfg(feature = "sync")]
     pub fn known_peers(&self) -> Result<Vec<KnownPeerRecord>, StoreError> {
         self.ensure_unlocked()?;
         self.privatebase()
@@ -234,6 +257,7 @@ impl CipharxVault {
     }
 }
 
+#[cfg(feature = "sync")]
 async fn join_with_invite_inner(
     path: &Path,
     invite_token: &str,
@@ -260,6 +284,7 @@ async fn join_with_invite_inner(
     )
 }
 
+#[cfg(feature = "sync")]
 fn build_sync_summary(
     snapshot: &SyncStatusSnapshot,
     is_sync_running: bool,
@@ -352,6 +377,7 @@ fn build_sync_summary(
     }
 }
 
+#[cfg(feature = "sync")]
 #[allow(clippy::too_many_arguments)]
 fn classify_sync_badge(
     is_stuck: bool,
@@ -396,6 +422,7 @@ fn classify_sync_badge(
 }
 
 /// Format a Private Base [`PeerAddr`] into a concise, human-readable non-secret string.
+#[cfg(feature = "sync")]
 fn format_peer_addr(addr: &PeerAddr) -> String {
     let mut out = String::with_capacity(64);
     for byte in &addr.peer_id.as_bytes()[..6] {
@@ -412,12 +439,15 @@ fn format_peer_addr(addr: &PeerAddr) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "sync")]
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+    #[cfg(feature = "sync")]
     use privatebase::sync_engine::{PeerId, RelayUrl};
 
     use super::*;
 
+    #[cfg(feature = "sync")]
     #[test]
     fn classify_sync_badge_prioritizes_attention_parked_paused_syncing_offline_synced() {
         let (badge, _) = classify_sync_badge(true, false, 3, true, true, false, false, 1, true);
@@ -448,6 +478,7 @@ mod tests {
         assert_eq!(label, "Synced (local)");
     }
 
+    #[cfg(feature = "sync")]
     #[test]
     fn format_peer_addr_includes_peer_prefix_direct_addr_and_relay() {
         let addr = PeerAddr {

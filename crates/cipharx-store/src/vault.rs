@@ -530,8 +530,9 @@ impl CipharxVault {
         self.clear_search_index();
         match Arc::try_unwrap(self.pb) {
             Ok(pb) => pb.close().await,
-            Err(shared) => {
-                shared.stop_sync().await;
+            Err(_shared) => {
+                #[cfg(feature = "sync")]
+                _shared.stop_sync().await;
             }
         }
     }

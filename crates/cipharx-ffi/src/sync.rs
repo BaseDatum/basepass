@@ -7,22 +7,37 @@
 //! Pure Rust, `#![deny(unsafe_code)]`, zero custom crypto or hand-rolled transport logic: every
 //! operation delegates directly to `CipharxVault` and `privatebase` SDK primitives.
 
+#[cfg(feature = "sync")]
 use std::time::Duration;
 
-use cipharx_store::{
-    CipharxVault, PrivateBaseProjectConfig, VaultOpenOptions, VaultProfile, VaultSyncSummary,
-};
+use cipharx_store::CipharxVault;
+#[cfg(feature = "sync")]
+use cipharx_store::{PrivateBaseProjectConfig, VaultOpenOptions, VaultProfile, VaultSyncSummary};
+#[cfg(feature = "sync")]
 use privatebase::{
     ApnsEnvironment, DeviceWakeChannel, LockConfig, LockScope, LockedSyncMode, Options, Wake,
     WakeOutcomeKind,
 };
 
+#[cfg(feature = "sync")]
 use crate::adapters::registered_platform_key_store;
+#[cfg(feature = "sync")]
 use crate::config::FfiClientConfig;
-use crate::error::{FfiError, map_privatebase_code};
+use crate::error::FfiError;
+#[cfg(feature = "sync")]
+use crate::error::map_privatebase_code;
+#[cfg(feature = "sync")]
 use crate::types::{FfiSyncStatus, FfiSyncWindowReport, FfiWakeConfig};
 
+#[cfg(not(feature = "sync"))]
+pub(crate) fn sync_disabled_error() -> FfiError {
+    FfiError::Platform {
+        detail: "network sync is disabled in the local-vault AutoFill build; compile cipharx-ffi with --features sync for full mobile sync".to_owned(),
+    }
+}
+
 /// Construct mobile [`VaultOpenOptions`] with background sync enabled using `config`.
+#[cfg(feature = "sync")]
 pub(crate) fn build_mobile_synced_open_options(
     vault_name: String,
     config: &FfiClientConfig,
@@ -55,6 +70,7 @@ pub(crate) fn build_mobile_synced_open_options(
 }
 
 /// Convert a [`VaultSyncSummary`] to [`FfiSyncStatus`].
+#[cfg(feature = "sync")]
 #[must_use]
 pub(crate) fn map_sync_status(summary: &VaultSyncSummary) -> FfiSyncStatus {
     FfiSyncStatus {
@@ -67,6 +83,7 @@ pub(crate) fn map_sync_status(summary: &VaultSyncSummary) -> FfiSyncStatus {
 }
 
 /// Convert a Private Base [`privatebase::SyncWindowReport`] to [`FfiSyncWindowReport`].
+#[cfg(feature = "sync")]
 #[must_use]
 pub(crate) fn map_sync_window_report(report: privatebase::SyncWindowReport) -> FfiSyncWindowReport {
     FfiSyncWindowReport {
@@ -81,6 +98,7 @@ pub(crate) fn map_sync_window_report(report: privatebase::SyncWindowReport) -> F
 }
 
 /// Run a bounded, resumable background sync window on `vault` for at most `max_ms` milliseconds.
+#[cfg(feature = "sync")]
 pub(crate) async fn run_sync_for_at_most_ms(
     vault: &CipharxVault,
     max_ms: u64,
@@ -100,6 +118,7 @@ pub(crate) async fn run_sync_for_at_most_ms(
 
 /// Configure encrypted push wake-up (`APNs`, `FCM`, `UnifiedPush`, or `Off`) on `vault` and the
 /// process-wide Private Base wake hub.
+#[cfg(feature = "sync")]
 pub(crate) fn configure_vault_push_wake(
     vault: &CipharxVault,
     cfg: FfiWakeConfig,
@@ -164,6 +183,7 @@ pub(crate) fn configure_vault_push_wake(
     }
 }
 
+#[cfg(feature = "sync")]
 fn register_wake_channel(
     pb: &privatebase::PrivateBase,
     channel: DeviceWakeChannel,
@@ -188,6 +208,7 @@ fn register_wake_channel(
 ///
 /// Returns `Ok(true)` if the wake synced new data (`Synced` / `PartiallySynced`), `Ok(false)` if
 /// the payload was not a Private Base wake or produced no new data / was locked.
+#[cfg(feature = "sync")]
 pub(crate) async fn handle_vault_push_wake_json(
     vault: &CipharxVault,
     payload_json: &str,
@@ -209,6 +230,7 @@ pub(crate) fn vault_park_status_count(vault: &CipharxVault) -> Result<u64, FfiEr
 
 /// Decode an APNs device token string (hex-encoded bytes from Apple's `didRegisterForRemoteNotifications`)
 /// into raw token bytes (`32..=100` bytes).
+#[allow(dead_code)]
 fn decode_apns_token_bytes(raw: &str) -> Result<Vec<u8>, FfiError> {
     let cleaned: String = raw
         .chars()
@@ -232,6 +254,7 @@ fn decode_apns_token_bytes(raw: &str) -> Result<Vec<u8>, FfiError> {
 }
 
 /// Parse `<hex_p256dh>:<hex_auth>` for UnifiedPush (`65`-byte uncompressed P-256 + `16`-byte auth).
+#[allow(dead_code)]
 fn parse_webpush_key_pair(raw: &str) -> Result<(Vec<u8>, Vec<u8>), FfiError> {
     let Some((p256dh_hex, auth_hex)) = raw.trim().split_once(':') else {
         return Err(FfiError::Platform {
@@ -256,6 +279,7 @@ fn parse_webpush_key_pair(raw: &str) -> Result<(Vec<u8>, Vec<u8>), FfiError> {
     Ok((p256dh, auth))
 }
 
+#[allow(dead_code)]
 fn decode_hex(input: &str) -> Result<Vec<u8>, FfiError> {
     if input.len() % 2 != 0 {
         return Err(FfiError::Platform {
@@ -272,6 +296,7 @@ fn decode_hex(input: &str) -> Result<Vec<u8>, FfiError> {
     Ok(out)
 }
 
+#[allow(dead_code)]
 fn hex_nibble(byte: u8) -> Result<u8, FfiError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
