@@ -1,0 +1,494 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! UniFFI vault handle ([`FfiVaultHandle`]) exposing mobile-bounded lock/unlock, URI/eTLD+1
+//! credential lookup, credential reveal, TOTP generation, and stored passkey ceremonies.
+
+// UniFFI 0.31 `#[derive(uniffi::Object)]` and `#[uniffi::export]` expand to sibling
+// `unsafe extern "C" fn` and `unsafe impl FfiConverterArc` items; this module contains zero
+// handwritten `unsafe` code.
+#![allow(unsafe_code)]
+
+use std::fmt;
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use basepass_core::ids::ItemId;
+use basepass_core::item::ItemContent;
+use basepass_core::uri::{MatchMode, extract_primary_domain};
+use basepass_crypto::secret::{ExposeSecret, SecretString};
+use basepass_platform::unlock::{KdfTargetProfile, UnlockController};
+use basepass_store::{
+    BasePassVault, VaultOpenOptions, VaultPasskeyStorage, VaultProfile, VaultStore,
+};
+use privatebase::{
+    BiometricPromptOptions, LockConfig, LockScope, LockedSyncMode, Options, PasskeyPrfKeyGate,
+};
+
+use crate::adapters::{
+    ForeignBiometricProvider, ForeignPasskeyAuthenticator, registered_platform_key_store,
+};
+use crate::callbacks::{FfiBiometricProvider, FfiPasskeyAuthenticator};
+use crate::error::{FfiError, map_privatebase_code, map_store_error, map_unlock_error};
+use crate::passkey::{run_get_assertion, run_make_credential};
+use crate::types::{
+    FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,
+    FfiPasskeyAssertionResponse, FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiTotpCode,
+};
+
+/// Mobile-safe UniFFI handle wrapping an open [`BasePassVault`].
+///
+/// Configured with [`VaultProfile::Mobile`] (`BlobFetchPolicy::OnDemand` 128 MiB cache cap,
+/// `KdfTargetProfile::MobileLowMemory` 19 MiB Argon2id, and `network_enabled = false` on
+/// extension open) to stay well within iOS/Android autofill extension `<25 MiB` RSS budgets.
+#[derive(uniffi::Object)]
+pub struct FfiVaultHandle {
+    vault: RwLock<Option<Arc<BasePassVault>>>,
+}
+
+impl fmt::Debug for FfiVaultHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let is_open = self
+            .vault
+            .read()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false);
+        f.debug_struct("FfiVaultHandle")
+            .field("is_open", &is_open)
+            .finish()
+    }
+}
+
+impl FfiVaultHandle {
+    /// Wrap an already-open [`BasePassVault`] (for Rust callers and hermetic integration tests).
+    #[must_use]
+    pub fn from_vault(vault: Arc<BasePassVault>) -> Arc<Self> {
+        Arc::new(Self {
+            vault: RwLock::new(Some(vault)),
+        })
+    }
+
+    /// Borrow a cloned [`Arc<BasePassVault>`] without holding the handle lock across `.await`.
+    pub fn vault_arc(&self) -> Result<Arc<BasePassVault>, FfiError> {
+        let guard = self.vault.read().map_err(|_| FfiError::Internal {
+            detail: "vault handle lock poisoned".to_owned(),
+        })?;
+        guard.as_ref().cloned().ok_or_else(|| FfiError::Internal {
+            detail: "vault handle has been closed".to_owned(),
+        })
+    }
+}
+
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+fn biometric_prompt_options(prompt: String) -> BiometricPromptOptions {
+    let reason = if prompt.trim().is_empty() {
+        "Authenticate to unlock BasePass vault".to_owned()
+    } else {
+        prompt
+    };
+    BiometricPromptOptions {
+        title: "Unlock BasePass".to_owned(),
+        subtitle: None,
+        reason,
+        allow_device_credential_fallback: false,
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl FfiVaultHandle {
+    /// Open or create a mobile-profile BasePass vault at `db_path`.
+    ///
+    /// Configures `WholeDatabase` lock scope with `ReceiveAndPark` spooling, on-demand sealed
+    /// blobs, and local-only startup (`network_enabled = false`, `lan_discovery = false`) so
+    /// iOS/Android autofill extensions remain below the `<25 MiB` RSS ceiling.
+    #[uniffi::constructor]
+    pub async fn open_mobile(db_path: String, vault_name: String) -> Result<Arc<Self>, FfiError> {
+        let trimmed_path = db_path.trim();
+        if trimmed_path.is_empty() {
+            return Err(FfiError::Platform {
+                detail: "vault database path must not be empty".to_owned(),
+            });
+        }
+
+        let resolved_name = if vault_name.trim().is_empty() {
+            "Personal".to_owned()
+        } else {
+            vault_name.trim().to_owned()
+        };
+
+        let mut lock_config = LockConfig::never();
+        lock_config.scope = LockScope::WholeDatabase;
+        lock_config.lock_on_background = true;
+        lock_config.lock_on_screen_lock = true;
+        lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
+
+        let privatebase_options = Options {
+            database_name: resolved_name.clone(),
+            lan_discovery: false,
+            network_enabled: false,
+            platform_key_store: registered_platform_key_store(),
+            ..Options::default()
+        };
+
+        let open_options = VaultOpenOptions {
+            profile: VaultProfile::Mobile,
+            vault_name: resolved_name,
+            lock_config,
+            privatebase_options,
+        };
+
+        let vault = BasePassVault::open(trimmed_path, open_options)
+            .await
+            .map_err(map_store_error)?;
+
+        Ok(Self::from_vault(Arc::new(vault)))
+    }
+
+    /// Return `true` if the vault is currently locked or has been closed.
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.vault_arc().map(|v| v.is_locked()).unwrap_or(true)
+    }
+
+    /// Lock the vault immediately, evicting decryption keys and zeroizing the RAM search index.
+    pub fn lock(&self) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        vault.lock().map(|_| ()).map_err(map_store_error)
+    }
+
+    /// Configure the vault's master password using the mobile low-memory Argon2id profile
+    /// (`19 MiB, t=4, p=1` — `KdfTargetProfile::MobileLowMemory`).
+    pub fn configure_master_password_mobile(&self, password: String) -> Result<(), FfiError> {
+        let secret_password = SecretString::from(password);
+        if secret_password.expose_secret().is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "master password must not be empty".to_owned(),
+            });
+        }
+        let vault = self.vault_arc()?;
+        UnlockController::configure_master_password(
+            vault.privatebase(),
+            &secret_password,
+            KdfTargetProfile::MobileLowMemory,
+        )
+        .map_err(map_unlock_error)
+    }
+
+    /// Unlock the vault with the user's master password.
+    pub fn unlock_with_password(&self, password: String) -> Result<(), FfiError> {
+        let secret_password = SecretString::from(password);
+        if secret_password.expose_secret().is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "master password must not be empty".to_owned(),
+            });
+        }
+        let vault = self.vault_arc()?;
+        vault
+            .unlock_with_password(&secret_password)
+            .map(|_| ())
+            .map_err(map_store_error)
+    }
+
+    /// Enroll platform biometric unlock using the host [`FfiBiometricProvider`] callback.
+    pub fn configure_biometric_mobile(
+        &self,
+        current_password: String,
+        prompt: String,
+        provider: Box<dyn FfiBiometricProvider>,
+    ) -> Result<(), FfiError> {
+        let secret_password = SecretString::from(current_password);
+        let vault = self.vault_arc()?;
+        let adapter = ForeignBiometricProvider::new(provider);
+        let prompt_opts = biometric_prompt_options(prompt);
+        UnlockController::configure_biometric(
+            vault.privatebase(),
+            &secret_password,
+            &prompt_opts,
+            &adapter,
+        )
+        .map_err(map_unlock_error)
+    }
+
+    /// Unlock the vault using the host [`FfiBiometricProvider`] callback.
+    pub fn unlock_with_biometric(
+        &self,
+        prompt: String,
+        provider: Box<dyn FfiBiometricProvider>,
+    ) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        let adapter = ForeignBiometricProvider::new(provider);
+        let prompt_opts = biometric_prompt_options(prompt);
+        vault
+            .unlock_with_biometric(&prompt_opts, &adapter)
+            .map(|_| ())
+            .map_err(map_store_error)
+    }
+
+    /// Enroll a WebAuthn Passkey PRF unlock gate via the host [`FfiPasskeyAuthenticator`]
+    /// callback (enforces M22 double-ceremony reproducibility `E2006` and sole-factor check `E2007`).
+    pub fn enroll_passkey_prf(
+        &self,
+        gate_id: String,
+        display_name: String,
+        rp_id: String,
+        authenticator: Box<dyn FfiPasskeyAuthenticator>,
+        current_password: Option<String>,
+    ) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        let adapter = Arc::new(ForeignPasskeyAuthenticator::new(authenticator));
+        let gate = PasskeyPrfKeyGate::new(gate_id, display_name, rp_id, adapter)
+            .map_err(|err| map_privatebase_code(privatebase::error_code(&err), err.to_string()))?;
+        let secret_pw = current_password.map(SecretString::from);
+        UnlockController::enroll_passkey_prf(vault.privatebase(), &gate, secret_pw.as_ref())
+            .map(|_| ())
+            .map_err(map_unlock_error)
+    }
+
+    /// Unlock the vault with a previously enrolled WebAuthn Passkey PRF gate.
+    pub fn unlock_with_passkey_prf(
+        &self,
+        gate_id: String,
+        display_name: String,
+        rp_id: String,
+        authenticator: Box<dyn FfiPasskeyAuthenticator>,
+    ) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        let adapter = Arc::new(ForeignPasskeyAuthenticator::new(authenticator));
+        let gate = PasskeyPrfKeyGate::new(gate_id, display_name, rp_id, adapter)
+            .map_err(|err| map_privatebase_code(privatebase::error_code(&err), err.to_string()))?;
+        vault
+            .unlock_with_key_gate(&gate)
+            .map(|_| ())
+            .map_err(map_store_error)
+    }
+
+    /// Look up non-secret credential candidates matching `uri` using eTLD+1 registrable-domain
+    /// matching (`MatchMode::Domain`).
+    pub async fn lookup_for_uri(&self, uri: String) -> Result<Vec<FfiCredentialMatch>, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let matched_meta = vault
+            .match_uri(&uri, MatchMode::Domain)
+            .await
+            .map_err(map_store_error)?;
+
+        let mut results = Vec::with_capacity(matched_meta.len());
+        for meta in matched_meta {
+            if meta.is_deleted() {
+                continue;
+            }
+            let item = vault.get_item(meta.id).await.map_err(map_store_error)?;
+            let (username, has_totp, has_passkey) = match &item.payload.content {
+                ItemContent::Login(login) => (
+                    login.username.clone().or_else(|| meta.subtitle.clone()),
+                    login.totp.is_some(),
+                    !login.passkeys.is_empty(),
+                ),
+                ItemContent::Passkey(pk) => (
+                    pk.passkey
+                        .user_name
+                        .clone()
+                        .or_else(|| pk.passkey.display_name.clone())
+                        .or_else(|| meta.subtitle.clone()),
+                    false,
+                    true,
+                ),
+                ItemContent::ApiCredential(api) => (
+                    api.key_id.clone().or_else(|| meta.subtitle.clone()),
+                    false,
+                    false,
+                ),
+                _ => (meta.subtitle.clone(), false, false),
+            };
+
+            let primary_domain = meta.primary_domain.clone().or_else(|| {
+                meta.uris
+                    .iter()
+                    .find_map(|u| extract_primary_domain(&u.uri))
+            });
+
+            results.push(FfiCredentialMatch {
+                item_id: meta.id.to_string(),
+                vault_id: meta.vault_id.to_string(),
+                title: meta.title,
+                username,
+                primary_domain,
+                has_totp,
+                has_passkey,
+            });
+        }
+
+        Ok(results)
+    }
+
+    /// Decrypt and return the autofill secret fields (and optional live TOTP code at
+    /// `now_unix_secs`) for `item_id`.
+    pub async fn reveal_credential(
+        &self,
+        item_id: String,
+        now_unix_secs: u64,
+    ) -> Result<FfiCredentialSecret, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let parsed_id = ItemId::parse_str(item_id.trim()).map_err(|_| FfiError::NotFound {
+            detail: format!("invalid item_id '{item_id}'"),
+        })?;
+        let item = vault.get_item(parsed_id).await.map_err(map_store_error)?;
+
+        match &item.payload.content {
+            ItemContent::Login(login) => {
+                let (totp_code, totp_remaining_secs) = match &login.totp {
+                    Some(totp) => {
+                        let generated =
+                            totp.code_at(now_unix_secs)
+                                .map_err(|err| FfiError::Internal {
+                                    detail: err.to_string(),
+                                })?;
+                        (
+                            Some(generated.code.expose_secret().to_owned()),
+                            Some(generated.remaining_secs),
+                        )
+                    }
+                    None => (None, None),
+                };
+                Ok(FfiCredentialSecret {
+                    item_id: parsed_id.to_string(),
+                    username: login.username.clone(),
+                    password: login
+                        .password
+                        .as_ref()
+                        .map(|pw| pw.expose_secret().to_owned()),
+                    totp_code,
+                    totp_remaining_secs,
+                })
+            }
+            ItemContent::ApiCredential(api) => Ok(FfiCredentialSecret {
+                item_id: parsed_id.to_string(),
+                username: api.key_id.clone(),
+                password: Some(api.secret.expose_secret().to_owned()),
+                totp_code: None,
+                totp_remaining_secs: None,
+            }),
+            ItemContent::Passkey(pk) => Ok(FfiCredentialSecret {
+                item_id: parsed_id.to_string(),
+                username: pk
+                    .passkey
+                    .user_name
+                    .clone()
+                    .or_else(|| pk.passkey.display_name.clone()),
+                password: None,
+                totp_code: None,
+                totp_remaining_secs: None,
+            }),
+            _ => Ok(FfiCredentialSecret {
+                item_id: parsed_id.to_string(),
+                username: item.metadata.subtitle.clone(),
+                password: None,
+                totp_code: None,
+                totp_remaining_secs: None,
+            }),
+        }
+    }
+
+    /// Generate the current TOTP code and remaining validity window at `now_unix_secs` for
+    /// `item_id`.
+    pub async fn generate_totp(
+        &self,
+        item_id: String,
+        now_unix_secs: u64,
+    ) -> Result<FfiTotpCode, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let parsed_id = ItemId::parse_str(item_id.trim()).map_err(|_| FfiError::NotFound {
+            detail: format!("invalid item_id '{item_id}'"),
+        })?;
+        let item = vault.get_item(parsed_id).await.map_err(map_store_error)?;
+
+        let totp = match &item.payload.content {
+            ItemContent::Login(login) => login.totp.as_ref(),
+            _ => None,
+        }
+        .ok_or_else(|| FfiError::NotFound {
+            detail: format!("item {parsed_id} does not contain a TOTP secret"),
+        })?;
+
+        let generated = totp
+            .code_at(now_unix_secs)
+            .map_err(|err| FfiError::Internal {
+                detail: err.to_string(),
+            })?;
+
+        Ok(FfiTotpCode {
+            code: generated.code.expose_secret().to_owned(),
+            remaining_secs: generated.remaining_secs,
+            period_secs: totp.period(),
+        })
+    }
+
+    /// Create and persist a synced WebAuthn passkey in the vault at timestamp `now_ms`.
+    pub async fn passkey_make_credential(
+        &self,
+        req: FfiPasskeyCreateRequest,
+        now_ms: i64,
+    ) -> Result<FfiPasskeyCreateResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
+        let mut storage = VaultPasskeyStorage::new(vault);
+        storage.set_now_ms(now_ms_u64);
+        storage.set_origin(Some(req.origin.clone()));
+        run_make_credential(storage, req, now_ms).await
+    }
+
+    /// Produce a WebAuthn assertion signature using a stored passkey in the vault and advance
+    /// its monotone `sign_count`.
+    pub async fn passkey_get_assertion(
+        &self,
+        req: FfiPasskeyAssertionRequest,
+    ) -> Result<FfiPasskeyAssertionResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let mut storage = VaultPasskeyStorage::new(vault);
+        storage.set_now_ms(current_unix_ms());
+        storage.set_origin(Some(req.origin.clone()));
+        run_get_assertion(storage, req).await
+    }
+
+    /// Lock and close the vault handle, releasing all in-memory key material and SQLite handles.
+    ///
+    /// Renamed to `shutdown` in generated Kotlin bindings (via `uniffi.toml`) to avoid
+    /// colliding with `AutoCloseable.close`.
+    pub async fn close(&self) {
+        let taken = match self.vault.write() {
+            Ok(mut guard) => guard.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(vault_arc) = taken {
+            let _ = vault_arc.lock();
+            if let Ok(vault) = Arc::try_unwrap(vault_arc) {
+                vault.close().await;
+            }
+        }
+    }
+}

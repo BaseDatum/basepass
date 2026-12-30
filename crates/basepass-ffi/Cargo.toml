@@ -9,13 +9,50 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "UniFFI foreign-function bindings facade for iOS and Android hosts and autofill extensions"
+description = "Rune-free UniFFI foreign-function bindings facade for iOS and Android hosts and autofill extensions"
 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "basepass-bindgen"
+path = "src/bin/basepass-bindgen.rs"
+doc = false
+required-features = ["bindgen-cli"]
+
+[features]
+default = []
+# Builds the `basepass-bindgen` CLI using pinned `uniffi = "0.31.0"` for Swift & Kotlin codegen.
+bindgen-cli = ["uniffi/cli"]
+# Opt out of exporting `JNI_OnLoad` on Android when embedded in a host `cdylib` defining its own.
+no-jni-onload = ["encrypted-sqlite/no-jni-onload"]
 
 [lints]
 workspace = true
 
 [dependencies]
+async-trait = "0.1.92"
+base64.workspace = true
+basepass-core.workspace = true
+basepass-crypto.workspace = true
+basepass-platform = { workspace = true, default-features = false }
+basepass-store.workspace = true
+device-keys.workspace = true
+encrypted-sqlite.workspace = true
+getrandom.workspace = true
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+privatebase.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
 uniffi.workspace = true
+url = "2.5.9"
+zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+uuid.workspace = true
