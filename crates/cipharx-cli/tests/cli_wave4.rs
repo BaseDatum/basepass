@@ -1367,6 +1367,16 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
             "security create-keychain failed: {}",
             String::from_utf8_lossy(&create.stderr)
         );
+        let settings = ProcessCommand::new("security")
+            .args(["set-keychain-settings"])
+            .arg(&kc_path)
+            .output()
+            .expect("disable auto-lock on throwaway keychain");
+        assert!(
+            settings.status.success(),
+            "security set-keychain-settings failed: {}",
+            String::from_utf8_lossy(&settings.stderr)
+        );
         let unlock = ProcessCommand::new("security")
             .args(["unlock-keychain", "-p", "test"])
             .arg(&kc_path)

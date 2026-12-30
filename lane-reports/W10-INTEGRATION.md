@@ -124,7 +124,19 @@ All 14 scenes were rendered headlessly via `cipharx-app --features tooling --sna
 
 ---
 
-## 7. Open Items Left for Wave 11
+## 7. Keychain Isolation Incident & Non-Interactive Hardening
+
+During Wave 10 integration testing, the first attempt to migrate `crates/cipharx-cli/tests/cli_wave4.rs` (`cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flags`) onto a macOS throwaway keychain hung for ~28 minutes inside `SecKeychainFindGenericPassword` and popped a macOS Keychain Access GUI prompt (`"cx wants to use ... com.basedatum.cipharx.cli-session ... cli-wave4-test"`). The root cause was that `ThrowawayFileKeystore::add_generic_password` used `SecKeychainAddGenericPassword`, which restricts a newly created generic-password item's ACL solely to the creating executable (`cli_wave4-*`), causing the sibling `cx` subprocess to trigger an interactive macOS ACL approval dialog.
+
+**Defense-in-Depth Fix (guarantees zero GUI keychain prompts in any test or subprocess):**
+1. **Hard-disabled GUI interaction in `ThrowawayFileKeystore`** (`crates/cipharx-platform/src/unlock/adapters.rs`): `macos_file_keychain::open_file_keychain` calls `SecKeychainSetUserInteractionAllowed(0)` before opening the throwaway file keychain, so Security.framework fails closed instead of ever presenting a modal dialog.
+2. **Programmatic open-ACL creation for throwaway items** (`crates/cipharx-platform/src/unlock/adapters.rs`): `add_generic_password` now uses `SecAccessCreate` + `SecACLSetContents(acl, NULL, label, 0)` + `SecKeychainItemCreateFromContent` (the Security.framework equivalent of `-A`, with zero secrets on process argv) so sibling processes (`cx`, `cipharx-native-host`, test runners) sharing the same throwaway keychain never prompt.
+3. **Explicit unlock + no-auto-lock + RAII cleanup in `cli_wave4.rs`**: The single cross-process CLI test (`cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flags`) creates an isolated throwaway keychain under `TempDir`, disables auto-lock (`security set-keychain-settings <path>`), unlocks it (`security unlock-keychain -p test <path>`), and deletes it unconditionally in a `Drop` guard (`security delete-keychain <path>` + `remove_file`).
+4. **In-memory default everywhere else**: All other 615 tests across the workspace run exclusively with `CIPHARX_KEYSTORE=memory` / `InMemoryKeystore` / `QuickstartKeystore::InMemoryTest`. Verified `cli_wave4` completes cleanly in ~10s with zero GUI prompts.
+
+---
+
+## 8. Open Items Left for Wave 11
 
 1. **iOS AutoFill Extension Jetsam Budget (`31.53 MiB` vs `30.00 MiB`):** Pin Private Base's `local-vault-feature-set` branch once published, build `cipharx-autofill-rss-bench` with `--no-default-features`, and consider splitting `diceware_wordlists` out of the AutoFill extension profile to restore `< 25 MiB` headroom.
 2. **`SF-15` Compact/Search Parity Polish:** Add `seats.rs` scope search filter, `responsive.rs` Favorites chip, `shared_vaults.rs` compact member role/evict, and `passkeys.rs` compact Export Metadata.
