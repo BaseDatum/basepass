@@ -14,7 +14,7 @@ use cipharx_import::{
 };
 use cipharx_theme::{CipharxExt, Kit, icons};
 use rune::{El, FileDialogOptions, FileHandle, LiveRegion, Tx, col, el, icon, row, text};
-use rune_kit_core::{Button, ButtonVariant, ControlSize, Field, TextInput};
+use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Field, TextInput};
 use zeroize::Zeroizing;
 
 use crate::feature_views_state::{
@@ -105,7 +105,7 @@ pub(super) fn biometrics_step(
         } else {
             scroll_safe_disabled(
                 Button::new(if ob.passkey_enrolling {
-                    "Waiting for key..."
+                    "Touch key..."
                 } else {
                     "Set Up"
                 })
@@ -134,6 +134,17 @@ pub(super) fn biometrics_step(
             k,
             ext,
         ));
+        if ob.passkey_enrolling {
+            options_col = options_col.child(
+                Callout::info()
+                    .title("Touch your security key now")
+                    .description("Connect and touch your USB or NFC FIDO2 security key to finish enrollment.")
+                    .icon(&icons::raw::KEY_ROUND)
+                    .build(k)
+                    .key("onboarding/passkey-touch-prompt")
+                    .w_full(),
+            );
+        }
     }
 
     let any_enabled = ob.biometric_enabled || ob.passkey_enabled;

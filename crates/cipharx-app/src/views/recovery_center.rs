@@ -9,18 +9,24 @@
 //! (`RecoveryDevice` / `PendingRemoval`), and QR approval for new devices (`ApproveQrRecoveryRequest`
 //! + `ConfirmQrRecoveryApproval`).
 
-use cipharx_crypto::secret::secret_string;
+use cipharx_core::qr::{ErrorCorrection, QrMatrix};
+use cipharx_crypto::secret::{ExposeSecret, secret_string};
 use cipharx_theme::{CipharxExt, Kit, icons};
 use privatebase::sync_engine::FactorKind;
 use privatebase::{PlatformKeyState, RecoveryLevel};
-use rune::{El, FileDialogOptions, LiveRegion, Tx, col, row, text};
-use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider};
+use rune::{El, FileDialogOptions, GridTrack, LiveRegion, Tx, col, row, text};
+use rune_kit_core::{
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field, TextInput,
+};
+use zeroize::Zeroizing;
 
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::{
     PillTone, field_card, field_row, scroll_safe_disabled, status_pill,
 };
 use crate::views::lock_screen::PRIVATEBASE_BACKUP_V1_ATTACHMENTS_WARNING;
+use crate::views::onboarding::recovery_kit::build_numbered_words_grid;
+use crate::views::totp_well;
 use crate::worker::WorkerCommand;
 
 /// Render the Private Base Recovery Center panel embedded inside `Settings -> Security`
@@ -32,9 +38,17 @@ pub fn panel_view(
     compact: bool,
     k: &Kit,
     ext: &CipharxExt,
-    _layer: &mut Vec<El>,
+    layer: &mut Vec<El>,
 ) -> El {
     let has_worker = state.worker.is_some();
+
+    // Mount the unlocked Recovery Kit dialog whenever `PrepareRecoveryKit` or `ReplaceRecoveryKit`
+    // delivers a `WorkerEvent::RecoveryKitReady` artifact while the vault is unlocked.
+    if unlocked.recovery_kit_modal.open
+        && let Some(artifact) = &unlocked.recovery_kit_modal.artifact
+    {
+        mount_unlocked_recovery_kit_modal(unlocked, artifact, compact, k, ext, layer);
+    }
 
     // 1. Recovery health summary card (`privatebase::RecoveryStatus`)
     let health_card = build_health_card(unlocked, has_worker, compact, k, ext);
@@ -822,4 +836,263 @@ fn encode_hex(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+/// Mount the unlocked Recovery Kit confirmation modal displaying all 24 BIP-39 words (reusing the
+/// onboarding non-selectable grid), Offline QR, Save PDF, and 3-word confirmation.
+fn mount_unlocked_recovery_kit_modal(
+    unlocked: &ZeroizingVaultState,
+    artifact: &cipharx_platform::recovery::RecoveryKitArtifact,
+    compact: bool,
+    k: &Kit,
+    ext: &CipharxExt,
+    layer: &mut Vec<El>,
+) {
+    let modal = &unlocked.recovery_kit_modal;
+    let positions = artifact.confirmation_positions;
+    let pdf_bytes = Zeroizing::new(artifact.pdf_bytes.clone());
+    let pdf_empty = pdf_bytes.is_empty();
+    let qr_size = if compact { 96.0 } else { 132.0 };
+    let qr_el = QrMatrix::encode_secret(&artifact.qr_text, ErrorCorrection::Medium)
+        .ok()
+        .map(|matrix| {
+            totp_well::qr_canvas(&matrix, qr_size, "Private Base Recovery Kit QR code", k)
+        });
+
+    let words_grid = build_numbered_words_grid(
+        "recovery-center/kit",
+        artifact.words.expose_secret(),
+        compact,
+        k,
+        ext,
+    );
+
+    let save_pdf_btn = scroll_safe_disabled(
+        Button::new("Save PDF")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::DOWNLOAD)
+            .press_on_return(true)
+            .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                let bytes_to_save = pdf_bytes.clone();
+                let mut opts = FileDialogOptions::new()
+                    .add_to_recent(false)
+                    .filter("PDF Document", &["pdf"]);
+                opts.title = "Save CiphArx Recovery Kit PDF".into();
+                opts.file_name = Some("cipharx-recovery-kit.pdf".into());
+                tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| match res {
+                    Ok(Some(dest)) => {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::WritePrivateFile {
+                                dest_path: dest,
+                                bytes: bytes_to_save.clone(),
+                                label: "Recovery Kit PDF".to_owned(),
+                            });
+                            tx.announce("Saving Recovery Kit PDF...", LiveRegion::Polite);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.recovery_kit_modal.error_message = Some(err.to_string());
+                        }
+                    }
+                });
+            }),
+        pdf_empty,
+        ButtonVariant::Outline,
+        k,
+    )
+    .build(k)
+    .key("recovery-center/kit-save-pdf-btn");
+
+    let mut body = col()
+        .key("recovery-center/kit-modal/body")
+        .w_full()
+        .gap(10.0);
+
+    if let Some(err) = &modal.error_message {
+        body = body.child(
+            Callout::danger()
+                .title("Confirmation Error")
+                .description(err.clone())
+                .role("alert")
+                .build(k)
+                .key("recovery-center/kit-modal/error"),
+        );
+    }
+
+    let mut kit_well = field_card("recovery-center/kit-well")
+        .well()
+        .gap(8.0)
+        .child(
+            row()
+                .key("recovery-center/kit-meta")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .child(
+                    text(artifact.fingerprint.clone())
+                        .key("recovery-center/kit-fingerprint")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(
+                    row()
+                        .key("recovery-center/kit-meta-actions")
+                        .gap(6.0)
+                        .items_center()
+                        .child(status_pill(
+                            "recovery-center/kit-bip39-badge",
+                            "24-Word BIP-39",
+                            None,
+                            PillTone::Accent,
+                            k,
+                            ext,
+                        ))
+                        .child(save_pdf_btn),
+                ),
+        );
+
+    if compact {
+        kit_well = kit_well.child(words_grid);
+        if let Some(qr) = qr_el {
+            kit_well = kit_well.child(
+                row()
+                    .key("recovery-center/kit-qr-row")
+                    .w_full()
+                    .justify_center()
+                    .child(qr),
+            );
+        }
+    } else {
+        let mut split = row()
+            .key("recovery-center/kit-words-qr")
+            .w_full()
+            .gap(12.0)
+            .items_center()
+            .child(words_grid.grow(1.0).min_w(0.0));
+        if let Some(qr) = qr_el {
+            split = split.child(
+                col()
+                    .key("recovery-center/kit-qr-row")
+                    .items_center()
+                    .gap(4.0)
+                    .child(qr)
+                    .child(
+                        text("Offline QR")
+                            .key("recovery-center/kit-qr-caption")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_faint)
+                            .nowrap(),
+                    ),
+            );
+        }
+        kit_well = kit_well.child(split);
+    }
+
+    body = body.child(kit_well.build(k, ext));
+
+    let confirm_cols = [
+        GridTrack::new(0.0, 1.0),
+        GridTrack::new(0.0, 1.0),
+        GridTrack::new(0.0, 1.0),
+    ];
+    let mut confirm_inputs = col()
+        .key("recovery-center/kit-confirm-row")
+        .w_full()
+        .grid_columns(&confirm_cols)
+        .gap(8.0);
+    for (slot_idx, pos) in positions.into_iter().enumerate() {
+        let label = format!("Word #{pos}");
+        let input = TextInput::new(&modal.confirm_word_edits[slot_idx])
+            .label(label.clone())
+            .placeholder(format!("Word #{pos}"))
+            .width(None)
+            .on_edit_opt(move |s: &mut AppState| {
+                s.unlocked_mut()
+                    .map(|u| &mut u.recovery_kit_modal.confirm_word_edits[slot_idx])
+            })
+            .on_submit(move |s: &mut AppState, tx: &mut Tx| {
+                if slot_idx == 2 {
+                    s.submit_unlocked_recovery_kit_confirm(tx);
+                } else {
+                    tx.focus(
+                        format!("recovery-center/kit-confirm-{}", slot_idx + 1),
+                        true,
+                    );
+                }
+            })
+            .build(k)
+            .key(format!("recovery-center/kit-confirm-{slot_idx}"))
+            .w_full();
+        confirm_inputs = confirm_inputs.child(
+            col()
+                .key(format!("recovery-center/kit-confirm-field-{slot_idx}"))
+                .w_full()
+                .min_w(0.0)
+                .child(Field::new().label(label).control(input).build(k)),
+        );
+    }
+
+    body = body
+        .child(
+            text("Confirm three words from your Recovery Kit to mark it saved:")
+                .key("recovery-center/kit-confirm-prompt")
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .wrap()
+                .w_full(),
+        )
+        .child(confirm_inputs);
+
+    let footer = row()
+        .key("recovery-center/kit-modal/footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.recovery_kit_modal.clear_and_close();
+                    }
+                })
+                .build(k)
+                .key("recovery-center/kit-close-btn"),
+        )
+        .child(
+            Button::new("Confirm Recovery Kit")
+                .variant(ButtonVariant::Contrast)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.submit_unlocked_recovery_kit_confirm(tx);
+                })
+                .build(k)
+                .key("recovery-center/kit-confirm-btn"),
+        );
+
+    Dialog::new("recovery-center/kit-modal", "Your 24-Word Recovery Kit")
+        .content_key("recovery-center/kit-modal")
+        .description(
+            "Write down these 24 words or save the PDF offline, then confirm three words below.",
+        )
+        .open(true)
+        .width(if compact { 366.0 } else { 720.0 })
+        .fit()
+        .body_padded(true)
+        .child(body)
+        .footer(footer)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.recovery_kit_modal.clear_and_close();
+            }
+        })
+        .build(k, layer);
 }

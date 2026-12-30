@@ -993,6 +993,16 @@ impl VaultWorkerHandle {
         &self.inbox
     }
 
+    /// Construct a handle backed by an explicit command channel (used by integration tests to
+    /// assert exact dispatched [`WorkerCommand`] payloads without mocking UI logic).
+    #[must_use]
+    pub fn with_command_channel(
+        tx: mpsc::UnboundedSender<WorkerCommand>,
+        inbox: WorkerInbox,
+    ) -> Self {
+        Self { tx, inbox }
+    }
+
     /// Returns `true` once the background worker loop has exited and closed its command channel.
     #[must_use]
     pub fn is_closed(&self) -> bool {
@@ -2219,7 +2229,13 @@ async fn run_worker_loop(
                     });
                     continue;
                 };
-                let current_password = state.onboarding_session_password.clone();
+                let Some(current_password) = state.onboarding_session_password.clone() else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "Master password session expired; enroll your security key in Settings -> Security."
+                            .to_owned(),
+                    });
+                    continue;
+                };
                 let bridge = Arc::clone(&state.ctap_bridge);
                 let task_inbox = inbox.clone();
                 tokio::spawn(async move {
@@ -2240,7 +2256,7 @@ async fn run_worker_loop(
                             UnlockController::enroll_passkey_prf(
                                 v.privatebase(),
                                 &gate,
-                                current_password.as_ref(),
+                                Some(&current_password),
                             )
                             .map(|_| ())
                             .map_err(|e| e.to_string())
@@ -3058,6 +3074,7 @@ fn handle_confirm_recovery_kit(
                 let _ = save_onboarding_stage(path, OnboardingStage::Complete);
             }
             inbox.push(WorkerEvent::RecoveryKitConfirmed);
+            refresh_recovery_center_state(vault, inbox);
         }
         Err(err) => inbox.push(WorkerEvent::RecoveryKitConfirmRejected {
             message: format!("Recovery Kit confirmation failed: {err}"),

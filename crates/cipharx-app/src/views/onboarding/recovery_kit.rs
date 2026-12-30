@@ -81,7 +81,13 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &CipharxExt, compact
                 totp_well::qr_canvas(&matrix, qr_size, "Private Base Recovery Kit QR code", k)
             });
 
-        let words_grid = build_numbered_words_grid(artifact.words.expose_secret(), compact, k, ext);
+        let words_grid = build_numbered_words_grid(
+            "onboarding/recovery",
+            artifact.words.expose_secret(),
+            compact,
+            k,
+            ext,
+        );
 
         let save_pdf_btn = scroll_safe_disabled(
             Button::new("Save PDF")
@@ -401,7 +407,13 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &CipharxExt, compact
 /// Render the 24 BIP-39 words as a clean, non-selectable numbered grid (4 cols on desktop/tablet,
 /// 3 compact cols on phone) so plaintext clipboard selection/copy is disabled and all 24 words +
 /// QR + confirmation inputs fit cleanly on mobile screens.
-fn build_numbered_words_grid(words_phrase: &str, compact: bool, k: &Kit, ext: &CipharxExt) -> El {
+pub(crate) fn build_numbered_words_grid(
+    key_prefix: &str,
+    words_phrase: &str,
+    compact: bool,
+    k: &Kit,
+    ext: &CipharxExt,
+) -> El {
     let cols: &[GridTrack] = if compact {
         &[
             GridTrack::new(0.0, 1.0),
@@ -423,7 +435,7 @@ fn build_numbered_words_grid(words_phrase: &str, compact: bool, k: &Kit, ext: &C
     };
 
     let mut grid = col()
-        .key("onboarding/recovery-words-grid")
+        .key(format!("{key_prefix}-words-grid"))
         .w_full()
         .grid_columns(cols)
         .gap(if compact { 4.0 } else { 5.0 });
@@ -432,7 +444,7 @@ fn build_numbered_words_grid(words_phrase: &str, compact: bool, k: &Kit, ext: &C
         let num = idx + 1;
         grid = grid.child(
             row()
-                .key(format!("onboarding/recovery-word/{num}"))
+                .key(format!("{key_prefix}-word/{num}"))
                 .w_full()
                 .min_w(0.0)
                 .px(if compact { 5.0 } else { 7.0 })
@@ -444,7 +456,7 @@ fn build_numbered_words_grid(words_phrase: &str, compact: bool, k: &Kit, ext: &C
                 .border(1.0, cell_border)
                 .child(
                     text(format!("{num:02}"))
-                        .key(format!("onboarding/recovery-word-num/{num}"))
+                        .key(format!("{key_prefix}-word-num/{num}"))
                         .font(if compact {
                             k.ty.text_xsmall
                         } else {
@@ -455,7 +467,7 @@ fn build_numbered_words_grid(words_phrase: &str, compact: bool, k: &Kit, ext: &C
                 )
                 .child(
                     text(word.to_owned())
-                        .key(format!("onboarding/recovery-word-val/{num}"))
+                        .key(format!("{key_prefix}-word-val/{num}"))
                         .font(if compact {
                             k.ty.text_xsmall
                         } else {

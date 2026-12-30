@@ -13,13 +13,14 @@
 //!    QR + Save PDF, 3-word confirmation; no Skip, no Close, no Escape-to-dismiss; Back only
 //!    before vault/kit creation; resumable after crash/quit via persisted onboarding stage.
 //! 5. **Biometrics** (`optional_steps.rs`): optional, skippable, platform-gated, default OFF.
-//! 6. **Import** (`optional_steps.rs`): optional, skippable Bitwarden export import via the
-//!    existing importer with preview and result count.
+//! 6. **Import** (`optional_steps.rs`): optional, skippable import from another password manager
+//!    or browser powered by the `cipharx-import` source registry with Generic CSV column-mapping
+//!    preview and result count.
 //! 7. **Done**: transitions into the unlocked workspace with a guiding empty state.
 
 mod master_password;
 mod optional_steps;
-mod recovery_kit;
+pub(crate) mod recovery_kit;
 mod welcome;
 
 use cipharx_theme::{CipharxExt, DISPLAY, Kit, icons, metrics};

@@ -800,29 +800,28 @@ fn build_unlock_enrollment_card(
         )
         .child(
             scroll_safe_disabled(
-                Button::new("Enroll Security Key (PRF)")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::SHIELD_CHECK)
-                    .help(if prf_supported {
-                        "Enroll a USB/NFC FIDO2 CTAP2 security key as an unlock factor"
-                    } else {
-                        passkey_prf_unavailable_reason()
-                    })
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::EnrollPasskeyPrf {
-                                rp_id: CIPHARX_UNLOCK_RP_ID.to_owned(),
-                                current_password: None,
-                            });
-                            tx.announce(
-                                "Starting FIDO2 security key PRF enrollment",
-                                LiveRegion::Polite,
-                            );
-                        }
-                    }),
-                !has_worker || !prf_supported,
+                Button::new(if unlocked.passkey_enrolling {
+                    "Touch your security key now..."
+                } else {
+                    "Enroll Security Key (PRF)"
+                })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::SHIELD_CHECK)
+                .help(if prf_supported {
+                    "Enroll a USB/NFC FIDO2 CTAP2 security key as an unlock factor"
+                } else {
+                    passkey_prf_unavailable_reason()
+                })
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.security_prompt
+                            .open(SecurityPromptKind::EnrollPasskeyPrf);
+                    }
+                    tx.focus_when_shown("settings/prf-modal/current-input", true);
+                }),
+                !has_worker || !prf_supported || unlocked.passkey_enrolling,
                 ButtonVariant::Outline,
                 k,
             )
@@ -861,6 +860,20 @@ fn build_unlock_enrollment_card(
             .stacked(compact)
             .build(k),
     );
+
+    if unlocked.passkey_enrolling {
+        card = card.child(
+            Callout::info()
+                .title("Touch your security key now")
+                .description(
+                    "Connect and touch your USB or NFC FIDO2 security key to finish enrollment.",
+                )
+                .icon(&icons::raw::KEY_ROUND)
+                .build(k)
+                .key("settings/prf-touch-prompt")
+                .w_full(),
+        );
+    }
 
     if !prf_supported {
         card = card.child(
@@ -1616,6 +1629,107 @@ fn mount_security_prompt_dialog(
                 .content_key("settings/bio-modal")
                 .description(
                     "Confirm your master password directly in this secure dialog to enroll biometric unlock.",
+                )
+                .open(true)
+                .width(420.0)
+                .fit()
+                .body_padded(true)
+                .child(body)
+                .footer(footer)
+                .on_close(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.security_prompt.clear_and_close();
+                    }
+                })
+                .build(k, layer);
+        }
+        SecurityPromptKind::EnrollPasskeyPrf => {
+            let mut body = col().key("settings/prf-modal/body").w_full().gap(10.0);
+            if let Some(err) = &prompt.error_message {
+                body = body.child(
+                    Callout::danger()
+                        .title("Validation Error")
+                        .description(err.clone())
+                        .role("alert")
+                        .build(k)
+                        .key("settings/prf-modal/error"),
+                );
+            }
+            body = body.child(
+                Field::new()
+                    .label("Current Master Password")
+                    .control(
+                        TextInput::new(&prompt.current_password_edit)
+                            .secure()
+                            .label("Current Master Password")
+                            .placeholder("Confirm master password to enroll security key")
+                            .width(None)
+                            .on_edit_opt(|s: &mut AppState| {
+                                s.unlocked_mut()
+                                    .map(|u| &mut u.security_prompt.current_password_edit)
+                            })
+                            .build(k)
+                            .key("settings/prf-modal/current-input"),
+                    )
+                    .build(k)
+                    .key("settings/prf-modal/current-field"),
+            );
+
+            let footer = row()
+                .key("settings/prf-modal/footer")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.security_prompt.clear_and_close();
+                            }
+                        })
+                        .build(k)
+                        .key("settings/prf-modal/cancel-btn"),
+                )
+                .child(
+                    Button::new("Authorize & Enroll")
+                        .variant(ButtonVariant::Contrast)
+                        .disabled(!has_worker)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            let Some(u) = s.unlocked_mut() else {
+                                return;
+                            };
+                            let pw = u.security_prompt.current_password_edit.text.clone();
+                            if pw.is_empty() {
+                                u.security_prompt.error_message = Some(
+                                    "Enter your master password to authorize security key enrollment."
+                                        .to_owned(),
+                                );
+                                return;
+                            }
+                            u.security_prompt.clear_and_close();
+                            u.passkey_enrolling = true;
+                            let now = s.clock;
+                            if let Some(u) = s.unlocked_mut() {
+                                u.set_toast("Touch your security key now", now, tx);
+                            }
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::EnrollPasskeyPrf {
+                                    rp_id: CIPHARX_UNLOCK_RP_ID.to_owned(),
+                                    current_password: Some(secret_string(pw)),
+                                });
+                                tx.announce("Touch your security key now", LiveRegion::Polite);
+                            }
+                        })
+                        .build(k)
+                        .key("settings/prf-modal/submit-btn"),
+                );
+
+            Dialog::new("settings/prf-modal", "Enroll Security Key (PRF)")
+                .content_key("settings/prf-modal")
+                .description(
+                    "Confirm your master password directly in this secure dialog to enroll a FIDO2 hardware security key.",
                 )
                 .open(true)
                 .width(420.0)

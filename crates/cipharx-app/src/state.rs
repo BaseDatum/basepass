@@ -314,7 +314,9 @@ impl RecoveryOnboardingState {
         for edit in &mut self.confirm_word_edits {
             edit.replace_text(String::new());
         }
-        self.artifact = None;
+        if let Some(mut art) = self.artifact.take() {
+            art.zeroize_pdf_bytes();
+        }
         self.error_message = None;
     }
 }
@@ -520,6 +522,7 @@ pub enum SecurityPromptKind {
     None,
     ChangeMasterPassword,
     EnrollBiometric,
+    EnrollPasskeyPrf,
     ConfirmEraseCloudAccount,
 }
 
@@ -1202,6 +1205,8 @@ pub struct ZeroizingVaultState {
     pub recovery_status: Option<RecoveryStatus>,
     pub recovery_devices: Vec<RecoveryDevice>,
     pub recovery_factors: Vec<RecoveryFactorInfo>,
+    pub recovery_kit_modal: RecoveryOnboardingState,
+    pub passkey_enrolling: bool,
     pub key_gates: Vec<KeyGateSummary>,
     pub password_history: Vec<PasswordHistorySnapshot>,
     pub paired_ipc_clients: Vec<(Uuid, String)>,
@@ -1259,6 +1264,8 @@ impl ZeroizingVaultState {
             recovery_status: None,
             recovery_devices: Vec::new(),
             recovery_factors: Vec::new(),
+            recovery_kit_modal: RecoveryOnboardingState::default(),
+            passkey_enrolling: false,
             key_gates: Vec::new(),
             password_history: Vec::new(),
             paired_ipc_clients: Vec::new(),
@@ -1518,6 +1525,8 @@ impl Drop for ZeroizingVaultState {
         self.recovery_status = None;
         self.recovery_devices.clear();
         self.recovery_factors.clear();
+        self.recovery_kit_modal.clear_and_close();
+        self.passkey_enrolling = false;
         self.key_gates.clear();
         self.password_history.clear();
         self.paired_ipc_clients.clear();
@@ -2026,6 +2035,7 @@ impl AppState {
             }
             ob.error_message = None;
             ob.passkey_enrolling = true;
+            ob.status_message = Some("Touch your security key now".to_owned());
         } else {
             return;
         }
@@ -2033,12 +2043,128 @@ impl AppState {
             let _ = worker.send(WorkerCommand::EnrollOnboardingPasskeyPrf {
                 rp_id: ctap_prompt::CIPHARX_UNLOCK_RP_ID.to_owned(),
             });
-            tx.announce("Setting up hardware security key", LiveRegion::Polite);
+            tx.announce("Touch your security key now", LiveRegion::Polite);
         } else if let Some(ob) = self.onboarding_mut() {
             ob.passkey_enrolling = false;
             ob.passkey_enabled = true;
             ob.status_message = Some("Hardware security key enrolled.".to_owned());
             tx.announce("Hardware security key enrolled", LiveRegion::Polite);
+        }
+    }
+
+    /// Unified handler for [`WorkerEvent::RecoveryKitReady`] across onboarding Step 4, the
+    /// lock-screen Recovery modal, and the unlocked Settings -> Security Recovery Center.
+    pub(crate) fn handle_recovery_kit_ready(&mut self, artifact: RecoveryKitArtifact, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            ob.recovery_artifact = Some(artifact);
+            ob.error_message = None;
+        } else if let Some(locked) = self.locked_mut() {
+            locked.recovery_modal.artifact = Some(artifact);
+            locked.recovery_modal.error_message = None;
+        } else if let Some(unlocked) = self.unlocked_mut() {
+            unlocked.recovery_kit_modal.clear_and_close();
+            unlocked.recovery_kit_modal.open = true;
+            unlocked.recovery_kit_modal.mode = RecoveryModalMode::OnboardingConfirm;
+            unlocked.recovery_kit_modal.artifact = Some(artifact);
+            unlocked.recovery_kit_modal.confirmed = false;
+            unlocked.recovery_kit_modal.error_message = None;
+            tx.announce(
+                "Recovery Kit ready. Save all 24 words offline.",
+                LiveRegion::Polite,
+            );
+        }
+    }
+
+    /// Unified handler for [`WorkerEvent::RecoveryKitConfirmed`] across all vault session modes.
+    pub(crate) fn handle_recovery_kit_confirmed(&mut self, now: f64, tx: &mut Tx) {
+        if self.session.is_onboarding() {
+            self.handle_onboarding_recovery_kit_confirmed(tx);
+        } else if let Some(locked) = self.locked_mut() {
+            locked.recovery_modal.confirmed = true;
+            locked.recovery_modal.clear_and_close();
+            tx.announce("Recovery Kit confirmed", LiveRegion::Polite);
+        } else if let Some(unlocked) = self.unlocked_mut() {
+            unlocked.recovery_kit_modal.confirmed = true;
+            unlocked.recovery_kit_modal.clear_and_close();
+            unlocked.set_toast("Recovery Kit confirmed", now, tx);
+            tx.announce("Recovery Kit confirmed", LiveRegion::Polite);
+        }
+    }
+
+    /// Unified handler for [`WorkerEvent::RecoveryKitConfirmRejected`] across all vault session modes.
+    pub(crate) fn handle_recovery_kit_confirm_rejected(&mut self, message: String, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            ob.confirming_kit = false;
+            ob.error_message = Some(message);
+            tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
+        } else if let Some(locked) = self.locked_mut() {
+            locked.recovery_modal.error_message = Some(message);
+            tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
+        } else if let Some(unlocked) = self.unlocked_mut() {
+            unlocked.recovery_kit_modal.error_message = Some(message);
+            tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
+        }
+    }
+
+    /// Submit 3-word Recovery Kit confirmation from the unlocked Recovery Center modal, sharing
+    /// the exact same [`WorkerCommand::ConfirmRecoveryKit`] path as onboarding Step 4.
+    pub fn submit_unlocked_recovery_kit_confirm(&mut self, tx: &mut Tx) {
+        let answers = {
+            let Some(unlocked) = self.unlocked_mut() else {
+                return;
+            };
+            let modal = &mut unlocked.recovery_kit_modal;
+            let Some(artifact) = &modal.artifact else {
+                modal.error_message = Some("Recovery Kit is still preparing.".to_owned());
+                return;
+            };
+            let pos = artifact.confirmation_positions;
+            let answers = [
+                (
+                    pos[0],
+                    modal.confirm_word_edits[0].text.trim().to_ascii_lowercase(),
+                ),
+                (
+                    pos[1],
+                    modal.confirm_word_edits[1].text.trim().to_ascii_lowercase(),
+                ),
+                (
+                    pos[2],
+                    modal.confirm_word_edits[2].text.trim().to_ascii_lowercase(),
+                ),
+            ];
+            if answers.iter().any(|(_, w)| w.is_empty()) {
+                modal.error_message =
+                    Some("Enter all three confirmation words from your Recovery Kit.".to_owned());
+                return;
+            }
+            modal.error_message = None;
+            answers
+        };
+
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::ConfirmRecoveryKit { answers });
+            tx.announce("Verifying Recovery Kit words", LiveRegion::Polite);
+        } else {
+            let matches_demo = self.unlocked().is_some_and(|u| {
+                u.recovery_kit_modal.artifact.as_ref().is_some_and(|art| {
+                    let words: Vec<&str> = art.words.expose_secret().split_whitespace().collect();
+                    answers.iter().all(|(p, ans)| {
+                        words
+                            .get(usize::from(p.saturating_sub(1)))
+                            .is_some_and(|w| w.eq_ignore_ascii_case(ans))
+                    })
+                })
+            });
+            if matches_demo {
+                let now = self.clock;
+                self.handle_recovery_kit_confirmed(now, tx);
+            } else {
+                self.handle_recovery_kit_confirm_rejected(
+                    "One or more confirmation words do not match your Recovery Kit.".to_owned(),
+                    tx,
+                );
+            }
         }
     }
 
@@ -3418,31 +3544,13 @@ impl AppState {
                 }
             }
             WorkerEvent::RecoveryKitReady(artifact) => {
-                if let Some(ob) = self.onboarding_mut() {
-                    ob.recovery_artifact = Some(*artifact);
-                    ob.error_message = None;
-                } else if let Some(locked) = self.locked_mut() {
-                    locked.recovery_modal.artifact = Some(*artifact);
-                }
+                self.handle_recovery_kit_ready(*artifact, tx);
             }
             WorkerEvent::RecoveryKitConfirmed => {
-                if self.session.is_onboarding() {
-                    self.handle_onboarding_recovery_kit_confirmed(tx);
-                } else if let Some(locked) = self.locked_mut() {
-                    locked.recovery_modal.confirmed = true;
-                    locked.recovery_modal.clear_and_close();
-                    tx.announce("Recovery Kit confirmed", LiveRegion::Polite);
-                }
+                self.handle_recovery_kit_confirmed(now, tx);
             }
             WorkerEvent::RecoveryKitConfirmRejected { message } => {
-                if let Some(ob) = self.onboarding_mut() {
-                    ob.confirming_kit = false;
-                    ob.error_message = Some(message);
-                    tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
-                } else if let Some(locked) = self.locked_mut() {
-                    locked.recovery_modal.error_message = Some(message);
-                    tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
-                }
+                self.handle_recovery_kit_confirm_rejected(message, tx);
             }
             WorkerEvent::OnboardingBiometricEnrolled => {
                 if let Some(ob) = self.onboarding_mut() {
@@ -3581,10 +3689,15 @@ impl AppState {
                 key_gates,
             } => {
                 if let Some(unlocked) = self.unlocked_mut() {
+                    let was_enrolling = unlocked.passkey_enrolling;
+                    unlocked.passkey_enrolling = false;
                     unlocked.recovery_status = Some(*status);
                     unlocked.recovery_devices = devices;
                     unlocked.recovery_factors = factors;
                     unlocked.key_gates = key_gates;
+                    if was_enrolling {
+                        unlocked.set_toast("Hardware security key enrolled", now, tx);
+                    }
                 }
             }
             WorkerEvent::QrApprovalChallenge {
@@ -3741,6 +3854,7 @@ impl AppState {
             }
             WorkerEvent::Error { message } => {
                 if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.passkey_enrolling = false;
                     unlocked.set_toast(message, now, tx);
                 } else if let Some(ob) = self.onboarding_mut() {
                     ob.creating_vault = false;
