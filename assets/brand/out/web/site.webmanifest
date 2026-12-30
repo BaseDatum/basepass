@@ -1,6 +1,6 @@
 {
-  "name": "BasePass",
-  "short_name": "BasePass",
+  "name": "CiphArx",
+  "short_name": "CiphArx",
   "description": "End-to-end encrypted password manager",
   "start_url": "/",
   "display": "standalone",

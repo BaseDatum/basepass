@@ -3,7 +3,7 @@
 
 [package]
 name = "xtask"
-description = "BasePass repository automation (brand asset & design token generators)"
+description = "CiphArx repository automation (brand asset & design token generators)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,7 +28,7 @@ ico = "0.6"
 icns = { version = "0.5", default-features = false, features = ["pngio"] }
 # Only used by `brand masters` to outline Space Grotesk into paths.
 rustybuzz = "0.20"
-# Used by `tokens` to parse tokens/basepass.tokens.json and emit multi-target codegen.
+# Used by `tokens` to parse tokens/cipharx.tokens.json and emit multi-target codegen.
 serde.workspace = true
 serde_json.workspace = true
 

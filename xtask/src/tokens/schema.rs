@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Canonical JSON token schema parser and validator for `tokens/basepass.tokens.json`.
+//! Canonical JSON token schema parser and validator for `tokens/cipharx.tokens.json`.
 //!
 //! Zero raw hex color literals appear in this module; every color is parsed from the JSON source.
 
@@ -130,7 +130,7 @@ pub struct BlendConfig {
     pub over: String,
 }
 
-/// Raw deserialized structure of `tokens/basepass.tokens.json`.
+/// Raw deserialized structure of `tokens/cipharx.tokens.json`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TokenDocument {
     pub name: String,
@@ -145,7 +145,7 @@ pub struct TokenDocument {
     pub numbers: BTreeMap<String, f64>,
 }
 
-/// Fully resolved semantic token tables for all four BasePass appearances plus numeric metrics.
+/// Fully resolved semantic token tables for all four CiphArx appearances plus numeric metrics.
 #[derive(Debug, Clone)]
 pub struct ResolvedTokens {
     pub name: String,
@@ -159,7 +159,7 @@ pub struct ResolvedTokens {
 }
 
 /// Forbidden sibling-product Carnelian RGB triples (theuth brand / danger).
-/// BasePass uses Faience turquoise for brand and Oxblood crimson for danger.
+/// CiphArx uses Faience turquoise for brand and Oxblood crimson for danger.
 const FORBIDDEN_CARNELIAN: [(u8, u8, u8); 3] = [(143, 47, 31), (224, 111, 92), (217, 80, 56)];
 
 /// Required opaque surface and text tokens that must never use pure black or pure white.
@@ -210,7 +210,7 @@ pub const REQUIRED_SEMANTIC_TOKENS: &[&str] = &[
 ];
 
 impl TokenDocument {
-    /// Parses `tokens/basepass.tokens.json`.
+    /// Parses `tokens/cipharx.tokens.json`.
     pub fn parse(src: &str) -> Result<Self> {
         let doc: Self = serde_json::from_str(src)?;
         Ok(doc)

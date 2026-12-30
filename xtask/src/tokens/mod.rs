@@ -17,13 +17,13 @@ use std::path::{Path, PathBuf};
 pub type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
 /// Relative paths of generated outputs owned by `cargo xtask tokens`.
-pub const EXTENSION_CSS_REL: &str = "extension/tokens/basepass.css";
-pub const WEB_CSS_REL: &str = "web/tokens/basepass.css";
-pub const SWIFT_TOKENS_REL: &str = "platforms/apple/BasePassTokens/BasePassTokens.swift";
-pub const KOTLIN_TOKENS_REL: &str = "platforms/android/tokens/BasePassTokens.kt";
-pub const RUST_ICONS_REL: &str = "crates/basepass-theme/src/icons.rs";
-pub const TOKENS_JSON_REL: &str = "tokens/basepass.tokens.json";
-pub const LUCIDE_DIR_REL: &str = "crates/basepass-theme/icons/lucide";
+pub const EXTENSION_CSS_REL: &str = "extension/tokens/cipharx.css";
+pub const WEB_CSS_REL: &str = "web/tokens/cipharx.css";
+pub const SWIFT_TOKENS_REL: &str = "platforms/apple/CipharxTokens/CipharxTokens.swift";
+pub const KOTLIN_TOKENS_REL: &str = "platforms/android/tokens/CipharxTokens.kt";
+pub const RUST_ICONS_REL: &str = "crates/cipharx-theme/src/icons.rs";
+pub const TOKENS_JSON_REL: &str = "tokens/cipharx.tokens.json";
+pub const LUCIDE_DIR_REL: &str = "crates/cipharx-theme/icons/lucide";
 
 /// Returns the repository root (parent directory of `xtask/`).
 pub fn repo_root() -> Result<PathBuf> {
@@ -40,7 +40,7 @@ pub struct GeneratedFile {
     pub contents: String,
 }
 
-/// Loads `tokens/basepass.tokens.json` and `crates/basepass-theme/icons/lucide`, audits contrast,
+/// Loads `tokens/cipharx.tokens.json` and `crates/cipharx-theme/icons/lucide`, audits contrast,
 /// and computes every generated output in memory without touching disk.
 pub fn build_all(root: &Path) -> Result<(schema::ResolvedTokens, Vec<GeneratedFile>)> {
     let tokens_path = root.join(TOKENS_JSON_REL);

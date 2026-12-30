@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Repository automation for BasePass. Run via `cargo xtask <command>`.
+//! Repository automation for CiphArx. Run via `cargo xtask <command>`.
 
 #![forbid(unsafe_code)]
 

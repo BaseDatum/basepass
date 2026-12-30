@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=BasePass
+Name=CiphArx
 GenericName=Password Manager
 Comment=End-to-end encrypted password manager
-Exec=basepass %U
-Icon=basepass
+Exec=cipharx %U
+Icon=cipharx
 Terminal=false
 Categories=Utility;Security;
 Keywords=password;passkey;vault;2fa;
-StartupWMClass=basepass
+StartupWMClass=cipharx

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! CI WCAG 2.2 (AA 4.5:1, AAA 7.0:1, SC 1.4.11 3.0:1) & APCA-W3 0.1.9 contrast assertions for
-//! `tokens/basepass.tokens.json`.
+//! `tokens/cipharx.tokens.json`.
 
 use xtask_tokens::contrast::{
     APCA_BODY_FLOOR, APCA_INCREASED_TEXT_FLOOR, APCA_SECONDARY_FLOOR, APCA_UI_TEXT_FLOOR,
@@ -16,11 +16,11 @@ fn load_tokens() -> xtask_tokens::schema::ResolvedTokens {
     let path = repo_root()
         .expect("repo root")
         .join(xtask_tokens::TOKENS_JSON_REL);
-    let raw = std::fs::read_to_string(&path).expect("read tokens/basepass.tokens.json");
+    let raw = std::fs::read_to_string(&path).expect("read tokens/cipharx.tokens.json");
     TokenDocument::parse(&raw)
-        .expect("parse tokens/basepass.tokens.json")
+        .expect("parse tokens/cipharx.tokens.json")
         .resolve()
-        .expect("resolve tokens/basepass.tokens.json")
+        .expect("resolve tokens/cipharx.tokens.json")
 }
 
 #[test]

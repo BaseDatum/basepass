@@ -54,7 +54,7 @@ pub const WCAG_AAA_TEXT: f64 = 7.0;
 /// WCAG 2.2 SC 1.4.11 non-text UI control border floor.
 pub const WCAG_NON_TEXT: f64 = 3.0;
 
-/// APCA-W3 0.1.9 `|Lc|` floors audited across BasePass surfaces.
+/// APCA-W3 0.1.9 `|Lc|` floors audited across CiphArx surfaces.
 pub const APCA_BODY_FLOOR: f64 = 75.0;
 pub const APCA_SECONDARY_FLOOR: f64 = 60.0;
 pub const APCA_UI_TEXT_FLOOR: f64 = 40.0;
@@ -189,7 +189,7 @@ pub const BUTTON_PAIRS: &[(&str, &str)] = &[
     ("danger-fg", "danger"),
 ];
 
-/// Audits all four BasePass appearance modes against WCAG 2.2 AA/AAA/1.4.11 and APCA-W3 0.1.9.
+/// Audits all four CiphArx appearance modes against WCAG 2.2 AA/AAA/1.4.11 and APCA-W3 0.1.9.
 #[must_use]
 pub fn audit_tokens(tokens: &ResolvedTokens) -> Vec<ContrastViolation> {
     let mut violations = Vec::new();
