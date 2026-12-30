@@ -267,6 +267,29 @@ pub(crate) fn format_windows_acl_principal(
     cipharx_platform::ipc::format_windows_acl_principal(domain, username)
 }
 
+/// Return `true` iff `req` is permitted from a browser WebExtension over native messaging.
+///
+/// Enforces a strict least-privilege allowlist (`G18`): browser extensions may perform
+/// autofill, TOTP, passkey, status, lock/unlock, and concealed clipboard operations, and are
+/// **unconditionally denied** SSH signing (`SshSign`) and AI agent disclosure approval
+/// (`ApproveAgentDisclosure`).
+#[must_use]
+pub const fn is_browser_allowed_request(req: &IpcRequest) -> bool {
+    match req {
+        IpcRequest::Ping
+        | IpcRequest::Status
+        | IpcRequest::Unlock { .. }
+        | IpcRequest::Lock { .. }
+        | IpcRequest::ItemQuery { .. }
+        | IpcRequest::ItemGet { .. }
+        | IpcRequest::TotpCode { .. }
+        | IpcRequest::PasskeyCreate { .. }
+        | IpcRequest::PasskeyGet { .. }
+        | IpcRequest::ClipboardCopy { .. } => true,
+        IpcRequest::SshSign { .. } | IpcRequest::ApproveAgentDisclosure { .. } => false,
+    }
+}
+
 /// Configuration for [`NativeHostBridge`].
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
@@ -468,12 +491,22 @@ impl NativeHostBridge {
 
     /// Forward one vault [`IpcRequest`] to `cipharx-app` over an authenticated X-Wing session.
     ///
+    /// - Requests outside the strict browser-extension allowlist ([`is_browser_allowed_request`],
+    ///   notably `SshSign` and `ApproveAgentDisclosure`) are rejected immediately with
+    ///   `IpcResponse::Error { code: IpcErrorCode::PermissionDenied, .. }` before touching IPC.
     /// - If this native host is not paired, immediately returns
     ///   `IpcResponse::Error { code: IpcErrorCode::PairingRequired, .. }`.
     /// - If `cipharx-app` rejects the stored credentials (e.g. unpaired or revoked), returns
     ///   `IpcResponse::Error { code: IpcErrorCode::NotPaired, .. }`.
     /// - Transparently reconnects once if a previously open local socket was closed while idle.
     pub async fn send_ipc_request(&mut self, req: &IpcRequest) -> IpcResponse {
+        if !is_browser_allowed_request(req) {
+            return IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message: "IPC operation is not permitted from a browser extension".into(),
+            };
+        }
+
         let Some(creds) = self.credentials.clone() else {
             return IpcResponse::Error {
                 code: IpcErrorCode::PairingRequired,
@@ -955,6 +988,66 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn browser_allowlist_rejects_ssh_sign_and_agent_disclosure_before_ipc() {
+        use cipharx_ipc::AgentDisclosureField;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut bridge = NativeHostBridge::new(BridgeConfig::new(
+            IpcEndpoint::UnixPath(dir.path().join("missing.sock")),
+            dir.path().join(PAIRING_CREDENTIALS_FILENAME),
+        ))
+        .unwrap();
+
+        let ssh_req = IpcRequest::SshSign {
+            vault_id: Uuid::nil(),
+            item_id: Uuid::nil(),
+            key_fingerprint: "SHA256:test".to_owned(),
+            data_b64: "AAAA".to_owned(),
+            flags: 0,
+            reason: None,
+        };
+        assert!(!is_browser_allowed_request(&ssh_req));
+        let ssh_resp = bridge.send_ipc_request(&ssh_req).await;
+        assert!(matches!(
+            ssh_resp,
+            IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                ..
+            }
+        ));
+
+        let agent_req = IpcRequest::ApproveAgentDisclosure {
+            vault_id: Uuid::nil(),
+            item_id: Uuid::nil(),
+            grant_id: "00112233445566778899aabbccddeeff".to_owned(),
+            seat_label: "Rogue Extension".to_owned(),
+            field: AgentDisclosureField::Password,
+            reason: "escalate".to_owned(),
+            is_cloud_model: true,
+            cloud_warning: None,
+        };
+        assert!(!is_browser_allowed_request(&agent_req));
+        let agent_env = bridge
+            .handle_envelope(NativeRequestEnvelope {
+                id: Some(99),
+                request: NativeHostRequest::Ipc(Box::new(agent_req)),
+            })
+            .await;
+        assert_eq!(agent_env.id, Some(99));
+        assert!(matches!(
+            agent_env.response.as_ipc(),
+            Some(IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                ..
+            })
+        ));
+
+        // Browser-safe requests remain allowed.
+        assert!(is_browser_allowed_request(&IpcRequest::Ping));
+        assert!(is_browser_allowed_request(&IpcRequest::Status));
     }
 
     #[test]

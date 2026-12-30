@@ -42,6 +42,8 @@ use cipharx_import::browser_csv::import_browser_csv;
 use cipharx_import::csv_generic::parse_generic_csv;
 use cipharx_import::cxf::{export_cxf_json, import_cxf_json};
 use cipharx_import::dashlane::{import_dashlane_csv, import_dashlane_json};
+use cipharx_import::export::bitwarden::{export_bitwarden_csv, export_bitwarden_json};
+use cipharx_import::export::csv::export_generic_csv;
 use cipharx_import::keepass::{export_kdbx, import_kdbx};
 use cipharx_import::onepassword::import_1pux;
 use cipharx_import::proton::import_proton_zip;
@@ -131,6 +133,15 @@ pub enum CliExportFormat {
     /// Post-quantum signed and encrypted `.privatebase-backup` archive.
     #[value(name = "privatebase-backup")]
     PrivatebaseBackup,
+    /// Unencrypted Bitwarden personal JSON export (`bitwarden-json`).
+    #[value(name = "bitwarden-json")]
+    BitwardenJson,
+    /// Unencrypted Bitwarden CSV export (`bitwarden-csv`).
+    #[value(name = "bitwarden-csv")]
+    BitwardenCsv,
+    /// Unencrypted generic RFC 4180 CSV export (`generic-csv`).
+    #[value(name = "generic-csv")]
+    GenericCsv,
 }
 
 /// Arguments for `cx import`.
@@ -167,7 +178,7 @@ pub struct ImportArgs {
 /// Arguments for `cx export`.
 #[derive(Debug, Args)]
 pub struct ExportArgs {
-    /// Outbound export format (`kdbx`, `cxf`, or `privatebase-backup`).
+    /// Outbound export format (`kdbx`, `cxf`, `privatebase-backup`, `bitwarden-json`, `bitwarden-csv`, or `generic-csv`).
     #[arg(long, value_enum)]
     pub format: CliExportFormat,
     /// Destination file path (written with `0600` owner-only permissions on Unix).
@@ -606,6 +617,68 @@ async fn execute_export_with_prompt(
                     args.out.display()
                 ),
                 "Warning: FIDO CXF JSON is unencrypted; protect or securely delete this file after transfer.",
+            ))
+        }
+        CliExportFormat::BitwardenJson
+        | CliExportFormat::BitwardenCsv
+        | CliExportFormat::GenericCsv => {
+            let label = match args.format {
+                CliExportFormat::BitwardenJson => "Bitwarden JSON",
+                CliExportFormat::BitwardenCsv => "Bitwarden CSV",
+                CliExportFormat::GenericCsv => "generic CSV",
+                _ => unreachable!(),
+            };
+            if !args.yes {
+                if allow_prompt && stdin_is_interactive() {
+                    let confirmed = prompt_confirm(
+                        &format!(
+                            "{label} export writes UNENCRYPTED plaintext secrets to disk. Continue?"
+                        ),
+                        false,
+                    )?;
+                    if !confirmed {
+                        return Err(CliError::usage(format!(
+                            "unencrypted {label} export canceled by user"
+                        )));
+                    }
+                } else {
+                    return Err(CliError::usage(format!(
+                        "{label} export is unencrypted plaintext; pass --yes to confirm writing plaintext secrets to disk"
+                    )));
+                }
+            }
+
+            let items = load_all_active_items(vault).await?;
+            let bytes = match args.format {
+                CliExportFormat::BitwardenJson => {
+                    let folders = vault.list_folders().await?;
+                    export_bitwarden_json(&items, &folders).map_err(map_import_error)?
+                }
+                CliExportFormat::BitwardenCsv => {
+                    let folders = vault.list_folders().await?;
+                    export_bitwarden_csv(&items, &folders).map_err(map_import_error)?
+                }
+                CliExportFormat::GenericCsv => {
+                    export_generic_csv(&items).map_err(map_import_error)?
+                }
+                _ => unreachable!(),
+            };
+            write_secret_file_atomic(
+                &args.out,
+                bytes.expose_secret(),
+                Some(DEFAULT_SECRET_FILE_MODE),
+            )?;
+
+            Ok(CommandOutput::with_notice(
+                format!(
+                    "Exported {} item{} to {label} file '{}'.",
+                    items.len(),
+                    if items.len() == 1 { "" } else { "s" },
+                    args.out.display()
+                ),
+                format!(
+                    "Warning: {label} is unencrypted plaintext; protect or securely delete this file after transfer."
+                ),
             ))
         }
         CliExportFormat::PrivatebaseBackup => {

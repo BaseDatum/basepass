@@ -24,11 +24,13 @@ pub const NATIVE_HOST_MANIFEST_FILENAME: &str = "com.basedatum.cipharx.native_ho
 /// Human-readable description written into native messaging manifests.
 pub const NATIVE_HOST_DESCRIPTION: &str = "CiphArx native messaging host";
 
-/// Development placeholder Chrome WebExtension ID (32 characters in `[a-p]`).
+/// Explicit development-only Chrome WebExtension ID (32 characters in `[a-p]`).
 ///
-/// Overridable via [`ManifestInstallConfig::chrome_extension_ids`] or the
-/// `CIPHARX_CHROME_EXTENSION_IDS` environment variable in `cx browser install`.
-pub const DEFAULT_CHROME_EXTENSION_ID: &str = "bapebapebapebapebapebapebapebape";
+/// **Never** installed by default. Pass `--chrome-extension-id <ID>` (or `CIPHARX_CHROME_EXTENSION_ID`
+/// / `CIPHARX_CHROME_EXTENSION_IDS`) for published Chrome Web Store installs, or opt in explicitly
+/// via `--dev-extension-id` / [`ManifestInstallConfig::with_dev_chrome_extension_id`] for local
+/// unpacked extension development.
+pub const DEV_CHROME_EXTENSION_ID: &str = "bapebapebapebapebapebapebapebape";
 
 /// Canonical Firefox WebExtension add-on identifier.
 ///
@@ -165,15 +167,65 @@ pub struct ManifestInstallConfig {
 }
 
 impl ManifestInstallConfig {
-    /// Construct a default manifest install configuration pointing at `binary_path`.
+    /// Construct a manifest install configuration pointing at `binary_path`.
+    ///
+    /// Leaves `chrome_extension_ids` empty by default so Chromium-family manifests never silently
+    /// authorize a hardcoded placeholder extension ID; callers targeting Chromium browsers must
+    /// supply explicit IDs via [`Self::with_chrome_extension_ids`] or opt into local unpacked
+    /// development via [`Self::with_dev_chrome_extension_id`].
     #[must_use]
     pub fn default_for_binary(binary_path: PathBuf) -> Self {
         Self {
             binary_path,
-            chrome_extension_ids: vec![DEFAULT_CHROME_EXTENSION_ID.to_owned()],
+            chrome_extension_ids: Vec::new(),
             firefox_extension_ids: vec![DEFAULT_FIREFOX_EXTENSION_ID.to_owned()],
         }
     }
+
+    /// Replace `chrome_extension_ids` with an explicit list of extension IDs or origins.
+    #[must_use]
+    pub fn with_chrome_extension_ids<I, S>(mut self, ids: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.chrome_extension_ids = ids.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Explicitly opt into [`DEV_CHROME_EXTENSION_ID`] for local unpacked Chromium development.
+    #[must_use]
+    pub fn with_dev_chrome_extension_id(mut self) -> Self {
+        if !self
+            .chrome_extension_ids
+            .iter()
+            .any(|id| id.trim() == DEV_CHROME_EXTENSION_ID)
+        {
+            self.chrome_extension_ids
+                .push(DEV_CHROME_EXTENSION_ID.to_owned());
+        }
+        self
+    }
+}
+
+/// Validate a Chromium WebExtension ID (32 lowercase letters in `[a-p]`, optionally wrapped in
+/// `chrome-extension://<id>/`).
+pub fn validate_chrome_extension_id(raw: &str) -> io::Result<String> {
+    let trimmed = raw.trim();
+    let id = trimmed
+        .strip_prefix("chrome-extension://")
+        .map(|rest| rest.trim_end_matches('/'))
+        .unwrap_or(trimmed);
+    if id.len() != 32 || !id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "invalid Chrome extension ID '{raw}'; expected 32 lowercase characters in [a-p] \
+                 (or chrome-extension://<id>/)"
+            ),
+        ));
+    }
+    Ok(id.to_owned())
 }
 
 /// Result record for one installed browser native messaging manifest.
@@ -332,6 +384,27 @@ pub fn install_manifests(
             io::ErrorKind::InvalidInput,
             "native messaging host binary_path must not be empty",
         ));
+    }
+
+    if targets.iter().any(|browser| !browser.is_firefox()) {
+        let non_empty: Vec<&str> = cfg
+            .chrome_extension_ids
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Chromium native messaging manifest requires an explicit extension ID; pass \
+                 --chrome-extension-id <ID>, set CIPHARX_CHROME_EXTENSION_ID, or pass \
+                 --dev-extension-id for local unpacked development",
+            ));
+        }
+        for id in non_empty {
+            let _ = validate_chrome_extension_id(id)?;
+        }
     }
 
     let os = ManifestOs::current().ok_or_else(|| {
@@ -540,7 +613,7 @@ mod tests {
         ManifestInstallConfig {
             binary_path: PathBuf::from("/usr/local/bin/cipharx-native-host"),
             chrome_extension_ids: vec![
-                DEFAULT_CHROME_EXTENSION_ID.to_owned(),
+                DEV_CHROME_EXTENSION_ID.to_owned(),
                 "chrome-extension://abcdefghijklmnopabcdefghijklmnop/".to_owned(),
             ],
             firefox_extension_ids: vec![DEFAULT_FIREFOX_EXTENSION_ID.to_owned()],
@@ -562,7 +635,7 @@ mod tests {
         assert_eq!(origins.len(), 2);
         assert_eq!(
             origins[0],
-            format!("chrome-extension://{DEFAULT_CHROME_EXTENSION_ID}/")
+            format!("chrome-extension://{DEV_CHROME_EXTENSION_ID}/")
         );
         assert_eq!(
             origins[1],
@@ -706,11 +779,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = ManifestInstallConfig {
             binary_path: PathBuf::new(),
-            chrome_extension_ids: vec![DEFAULT_CHROME_EXTENSION_ID.to_owned()],
+            chrome_extension_ids: vec![DEV_CHROME_EXTENSION_ID.to_owned()],
             firefox_extension_ids: vec![DEFAULT_FIREFOX_EXTENSION_ID.to_owned()],
         };
         let err = install_manifests(&[BrowserTarget::Chrome], &cfg, Some(dir.path())).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn install_manifests_refuses_missing_chrome_extension_id_for_chromium_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = ManifestInstallConfig::default_for_binary(PathBuf::from(
+            "/usr/local/bin/cipharx-native-host",
+        ));
+        assert!(cfg.chrome_extension_ids.is_empty());
+
+        let err = install_manifests(&[BrowserTarget::Chrome], &cfg, Some(dir.path())).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("--chrome-extension-id"));
+
+        // Firefox-only install still succeeds without a Chrome extension ID.
+        let ff = install_manifests(&[BrowserTarget::Firefox], &cfg, Some(dir.path())).unwrap();
+        assert_eq!(ff.len(), 1);
+
+        // Explicit dev opt-in succeeds for Chromium targets.
+        let dev_cfg = cfg.with_dev_chrome_extension_id();
+        let installed =
+            install_manifests(&[BrowserTarget::Chrome], &dev_cfg, Some(dir.path())).unwrap();
+        assert_eq!(installed.len(), 1);
     }
 
     #[test]

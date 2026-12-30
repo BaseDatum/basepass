@@ -16,7 +16,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use cipharx_core::ItemType;
-use cipharx_core::generator::{GeneratorConfig, PasswordConfig, generate as generate_secret};
+use cipharx_core::generator::{
+    GeneratorConfig, PassphraseConfig, PasswordConfig, generate as generate_secret,
+};
 use cipharx_core::ids::ItemId;
 use cipharx_core::item::{
     ApiCredentialItem, CardItem, CustomFieldValue, IdentityItem, ItemContent, ItemMetadata,
@@ -24,8 +26,9 @@ use cipharx_core::item::{
     VaultItem,
 };
 use cipharx_crypto::secret::{ExposeSecret, SecretString, secret_string};
+use cipharx_ipc::{ItemPayload as IpcItemPayload, ItemQueryFilter, ItemSummary as IpcItemSummary};
 use cipharx_store::{CipharxVault, ItemFilter, SearchQuery, VaultStore as _};
-use clap::Args;
+use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use crate::clipboard::{DEFAULT_CLIPBOARD_CLEAR_SECS, copy_secret_with_auto_clear};
@@ -34,9 +37,10 @@ use crate::commands::{
 };
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
-    generate_uuid_v7, now_unix_ms, now_unix_secs, open_and_unlock_vault, prompt_masked_secret,
-    prompt_text, read_secret_from_stdin, resolve_vault_path, stdin_is_interactive, style_dim,
-    style_heading,
+    generate_uuid_v7, now_unix_ms, now_unix_secs, open_and_unlock_vault, prompt_confirm,
+    prompt_masked_secret, prompt_text, read_secret_from_stdin, resolve_vault_path,
+    stdin_is_interactive, style_dim, style_heading, try_ipc_item_get, try_ipc_item_query,
+    try_ipc_totp_code,
 };
 
 /// Arguments for `cx list`.
@@ -96,6 +100,74 @@ pub struct GetArgs {
     pub json: bool,
 }
 
+/// Generator customization flags accepted alongside `--generate` on `cx add` / `cx edit`.
+#[derive(Debug, Default, Clone, Args)]
+pub struct ItemGenerateFlags {
+    /// Generated password length in characters (default: 20).
+    #[arg(long = "gen-length")]
+    pub length: Option<usize>,
+    /// Exclude uppercase letters when generating a password.
+    #[arg(long = "gen-no-uppercase")]
+    pub no_uppercase: bool,
+    /// Exclude lowercase letters when generating a password.
+    #[arg(long = "gen-no-lowercase")]
+    pub no_lowercase: bool,
+    /// Exclude decimal digits when generating a password.
+    #[arg(long = "gen-no-digits")]
+    pub no_digits: bool,
+    /// Exclude punctuation symbols when generating a password.
+    #[arg(long = "gen-no-symbols")]
+    pub no_symbols: bool,
+    /// Exclude visually ambiguous characters (`I`, `l`, `1`, `O`, `0`).
+    #[arg(long = "gen-exclude-ambiguous")]
+    pub exclude_ambiguous: bool,
+    /// Generate an EFF Diceware passphrase instead of a random character password.
+    #[arg(long = "gen-passphrase")]
+    pub passphrase: bool,
+    /// Word count when `--gen-passphrase` is set (default: 6).
+    #[arg(long = "gen-words")]
+    pub words: Option<usize>,
+    /// Word separator when `--gen-passphrase` is set (default: `-`).
+    #[arg(long = "gen-separator")]
+    pub separator: Option<String>,
+}
+
+impl ItemGenerateFlags {
+    fn build_config(&self) -> GeneratorConfig {
+        if self.passphrase {
+            let mut cfg = PassphraseConfig::default();
+            if let Some(words) = self.words {
+                cfg.word_count = words;
+            }
+            if let Some(ref sep) = self.separator {
+                cfg.separator = sep.clone();
+            }
+            GeneratorConfig::Passphrase(cfg)
+        } else {
+            let mut cfg = PasswordConfig::default();
+            if let Some(length) = self.length {
+                cfg.length = length;
+            }
+            if self.no_uppercase {
+                cfg.uppercase = false;
+            }
+            if self.no_lowercase {
+                cfg.lowercase = false;
+            }
+            if self.no_digits {
+                cfg.digits = false;
+            }
+            if self.no_symbols {
+                cfg.symbols = false;
+            }
+            if self.exclude_ambiguous {
+                cfg.exclude_ambiguous = true;
+            }
+            GeneratorConfig::Password(cfg)
+        }
+    }
+}
+
 /// Arguments for `cx add`.
 #[derive(Debug, Args)]
 pub struct AddArgs {
@@ -114,9 +186,12 @@ pub struct AddArgs {
     /// Read the primary secret (password / note body / API secret) from stdin.
     #[arg(long, conflicts_with = "generate")]
     pub password_stdin: bool,
-    /// Generate a cryptographically random password using `cipharx-core::generator`.
+    /// Generate a cryptographically random password or passphrase using `cipharx-core::generator`.
     #[arg(long, conflicts_with = "password_stdin")]
     pub generate: bool,
+    /// Optional password/passphrase generator customization flags.
+    #[command(flatten)]
+    pub gen_flags: ItemGenerateFlags,
     /// Associated URI (repeatable).
     #[arg(long = "uri")]
     pub uris: Vec<String>,
@@ -151,9 +226,12 @@ pub struct EditArgs {
     /// Read replacement password / primary secret from stdin (preserves password history).
     #[arg(long, conflicts_with = "generate")]
     pub password_stdin: bool,
-    /// Generate a replacement password (preserves password history).
+    /// Generate a replacement password or passphrase (preserves password history).
     #[arg(long, conflicts_with = "password_stdin")]
     pub generate: bool,
+    /// Optional password/passphrase generator customization flags.
+    #[command(flatten)]
+    pub gen_flags: ItemGenerateFlags,
     /// Replace item URIs (repeatable).
     #[arg(long = "uri")]
     pub uris: Vec<String>,
@@ -168,8 +246,107 @@ pub struct EditArgs {
     pub tags: Vec<String>,
 }
 
-/// Execute `cx list`.
+/// Arguments for `cx delete` (soft-trash by default; `--permanent` purges irreversibly).
+#[derive(Debug, Args)]
+pub struct DeleteArgs {
+    /// Item UUID or title.
+    pub id_or_title: String,
+    /// Path to a local CiphArx vault database.
+    #[arg(long)]
+    pub vault: Option<PathBuf>,
+    /// Permanently purge the item instead of moving it to Trash.
+    #[arg(long)]
+    pub permanent: bool,
+    /// Confirm permanent deletion without interactive prompt.
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+    /// Emit structured JSON output.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `cx trash <list|restore|purge|empty>`.
+#[derive(Debug, Args)]
+pub struct TrashArgs {
+    #[command(subcommand)]
+    pub command: TrashCommand,
+}
+
+/// Subcommands under `cx trash`.
+#[derive(Debug, Subcommand)]
+pub enum TrashCommand {
+    /// List soft-deleted items currently in Trash.
+    List {
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore a soft-deleted item from Trash.
+    Restore {
+        /// Trashed item UUID or title.
+        id_or_title: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Permanently purge one item from Trash.
+    Purge {
+        /// Trashed item UUID or title.
+        id_or_title: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Confirm permanent purge without interactive prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Permanently purge every item currently in Trash.
+    Empty {
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Confirm emptying Trash without interactive prompt.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Execute `cx list` (prefers unlocked Desktop IPC when `--vault` is omitted and filters are IPC-compatible).
 pub async fn run_list(args: ListArgs) -> Result<CommandOutput, CliError> {
+    if args.vault.is_none()
+        && !args.favorites
+        && !args.trash
+        && args.tag.is_none()
+        && args.folder.is_none()
+    {
+        let ipc_type = match args.item_type.as_deref() {
+            Some(raw) => Some(parse_item_type(raw)?),
+            None => None,
+        };
+        let filter = ItemQueryFilter {
+            uri: None,
+            text: args.search.clone(),
+            item_type: ipc_type,
+            folder_id: None,
+            limit: None,
+        };
+        if let Some((_vault_id, ipc_items)) = try_ipc_item_query(filter).await? {
+            return format_ipc_item_list(&ipc_items, args.json);
+        }
+    }
+
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
     let result = execute_list(&vault, &args).await;
@@ -218,13 +395,227 @@ pub async fn execute_list(
     format_item_list(&items, args.json)
 }
 
-/// Execute `cx get`.
+/// Execute `cx get` (prefers unlocked Desktop IPC when `--vault` is omitted).
 pub async fn run_get(args: GetArgs) -> Result<CommandOutput, CliError> {
+    if args.vault.is_none()
+        && let Some(output) = try_run_get_via_ipc(&args).await?
+    {
+        return Ok(output);
+    }
+
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
     let result = execute_get(&vault, &args, now_unix_secs()).await;
     vault.close().await;
     result
+}
+
+async fn try_run_get_via_ipc(args: &GetArgs) -> Result<Option<CommandOutput>, CliError> {
+    let query = ItemQueryFilter {
+        text: None,
+        ..ItemQueryFilter::default()
+    };
+    let Some((vault_id, summaries)) = try_ipc_item_query(query).await? else {
+        return Ok(None);
+    };
+
+    let selector = args.id_or_title.trim();
+    let matched = if let Ok(uuid) = uuid::Uuid::parse_str(selector) {
+        summaries.into_iter().find(|s| s.item_id == uuid)
+    } else {
+        let mut exact: Vec<IpcItemSummary> = summaries
+            .into_iter()
+            .filter(|s| s.title.eq_ignore_ascii_case(selector))
+            .collect();
+        if exact.len() == 1 { exact.pop() } else { None }
+    };
+
+    let Some(summary) = matched else {
+        return Ok(None);
+    };
+
+    if args.totp {
+        let Some((code, remaining_secs, period_secs)) =
+            try_ipc_totp_code(vault_id, summary.item_id).await?
+        else {
+            return Ok(None);
+        };
+        if args.copy {
+            let report = copy_secret_with_auto_clear(&code, Duration::from_secs(args.clear_after))?;
+            if args.reveal {
+                return Ok(Some(CommandOutput::with_notice(
+                    code.expose_secret().to_owned(),
+                    format_copy_notice("TOTP code", &report),
+                )));
+            }
+            return Ok(Some(CommandOutput::stdout(format_copy_notice(
+                "TOTP code",
+                &report,
+            ))));
+        }
+        if args.json {
+            let doc = serde_json::json!({
+                "id": summary.item_id,
+                "title": summary.title,
+                "code": code.expose_secret(),
+                "remaining_secs": remaining_secs,
+                "period_secs": period_secs,
+            });
+            let text = serde_json::to_string_pretty(&doc)
+                .map_err(|err| CliError::general(format!("failed serializing TOTP JSON: {err}")))?;
+            return Ok(Some(CommandOutput::stdout(text)));
+        }
+        return Ok(Some(CommandOutput::stdout(format!(
+            "{}  ({}s / {}s remaining)",
+            code.expose_secret(),
+            remaining_secs,
+            period_secs
+        ))));
+    }
+
+    // For full typed fields (card/identity/custom TOTP/etc.) with `--field`, fall back cleanly
+    // when IPC doesn't expose a requested non-standard field.
+    let include_secrets = args.reveal || args.copy || args.field.is_some();
+    let Some(payload) = try_ipc_item_get(vault_id, summary.item_id, include_secrets).await? else {
+        return Ok(None);
+    };
+
+    if let Some(ref field_name) = args.field {
+        let Some(value) = extract_ipc_named_field(&payload, field_name) else {
+            return Ok(None);
+        };
+        if args.copy {
+            let report =
+                copy_secret_with_auto_clear(&value, Duration::from_secs(args.clear_after))?;
+            if args.reveal {
+                return Ok(Some(CommandOutput::with_notice(
+                    value.expose_secret().to_owned(),
+                    format_copy_notice(field_name, &report),
+                )));
+            }
+            return Ok(Some(CommandOutput::stdout(format_copy_notice(
+                field_name, &report,
+            ))));
+        }
+        return Ok(Some(CommandOutput::stdout(
+            value.expose_secret().to_owned(),
+        )));
+    }
+
+    if args.copy {
+        let Some(secret) = payload.password.clone().or_else(|| payload.notes.clone()) else {
+            return Ok(None);
+        };
+        let report = copy_secret_with_auto_clear(&secret, Duration::from_secs(args.clear_after))?;
+        let notice = format_copy_notice("secret", &report);
+        if args.reveal || args.json {
+            let rendered = format_ipc_item_detail(&payload, args.reveal, args.json)?;
+            return Ok(Some(CommandOutput::with_notice(rendered, notice)));
+        }
+        return Ok(Some(CommandOutput::stdout(notice)));
+    }
+
+    let rendered = format_ipc_item_detail(&payload, args.reveal, args.json)?;
+    Ok(Some(CommandOutput::stdout(rendered)))
+}
+
+fn extract_ipc_named_field(payload: &IpcItemPayload, field_name: &str) -> Option<SecretString> {
+    match field_name.trim().to_ascii_lowercase().as_str() {
+        "title" => Some(secret_string(payload.summary.title.clone())),
+        "username" => payload.username.clone().map(secret_string),
+        "password" => payload.password.clone(),
+        "notes" => payload.notes.clone(),
+        "ssh_public_key" | "public_key" => payload.ssh_public_key.clone().map(secret_string),
+        other => payload
+            .fields
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(other))
+            .map(|f| f.value.clone()),
+    }
+}
+
+fn format_ipc_item_list(
+    items: &[IpcItemSummary],
+    as_json: bool,
+) -> Result<CommandOutput, CliError> {
+    if as_json {
+        let text = serde_json::to_string_pretty(items).map_err(|err| {
+            CliError::general(format!("failed serializing IPC item list JSON: {err}"))
+        })?;
+        return Ok(CommandOutput::stdout(text));
+    }
+    if items.is_empty() {
+        return Ok(CommandOutput::stdout("No items found."));
+    }
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{}",
+        style_heading(&format!(
+            "{:<36}  {:<14}  {:<28}  SUBTITLE / URI",
+            "ID", "TYPE", "TITLE"
+        ))
+    );
+    for meta in items {
+        let detail = meta
+            .subtitle
+            .as_deref()
+            .or_else(|| meta.uris.first().map(String::as_str))
+            .unwrap_or("");
+        let _ = writeln!(
+            out,
+            "{:<36}  {:<14}   {:<27}  {}",
+            meta.item_id,
+            meta.item_type,
+            meta.title,
+            style_dim(detail)
+        );
+    }
+    Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+}
+
+fn format_ipc_item_detail(
+    payload: &IpcItemPayload,
+    reveal: bool,
+    as_json: bool,
+) -> Result<String, CliError> {
+    if as_json {
+        let doc = serde_json::json!({
+            "id": payload.summary.item_id,
+            "type": payload.summary.item_type,
+            "title": payload.summary.title,
+            "username": payload.username,
+            "password": payload.password.as_ref().map(|p| mask_or_reveal(p, reveal)),
+            "notes": payload.notes.as_ref().map(|n| mask_or_reveal(n, reveal)),
+            "uris": payload.summary.uris,
+            "has_totp": payload.summary.has_totp,
+            "has_passkey": payload.summary.has_passkey,
+            "ssh_public_key": payload.ssh_public_key,
+        });
+        return serde_json::to_string_pretty(&doc)
+            .map_err(|err| CliError::general(format!("failed serializing IPC item JSON: {err}")));
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", style_heading(&payload.summary.title));
+    let _ = writeln!(out, "  ID:       {}", payload.summary.item_id);
+    let _ = writeln!(out, "  Type:     {}", payload.summary.item_type);
+    if let Some(ref u) = payload.username {
+        let _ = writeln!(out, "  Username: {u}");
+    }
+    if let Some(ref p) = payload.password {
+        let _ = writeln!(out, "  Password: {}", mask_or_reveal(p, reveal));
+    }
+    if !payload.summary.uris.is_empty() {
+        let _ = writeln!(out, "  URIs:     {}", payload.summary.uris.join(", "));
+    }
+    if let Some(ref n) = payload.notes {
+        let _ = writeln!(out, "  Notes:    {}", mask_or_reveal(n, reveal));
+    }
+    if let Some(ref pk) = payload.ssh_public_key {
+        let _ = writeln!(out, "  SSH Pub:  {pk}");
+    }
+    Ok(out.trim_end_matches('\n').to_owned())
 }
 
 /// Testable core implementation of `cx get` against an already-open [`CipharxVault`].
@@ -381,8 +772,8 @@ async fn execute_add_with_prompt(
     };
 
     let secret_value: Option<SecretString> = if args.generate {
-        let generated = generate_secret(&GeneratorConfig::Password(PasswordConfig::default()))
-            .map_err(|err| CliError::general(format!("password generator failed: {err}")))?;
+        let generated = generate_secret(&args.gen_flags.build_config())
+            .map_err(|err| CliError::usage(format!("password generator failed: {err}")))?;
         Some(generated.value)
     } else if args.password_stdin {
         match stdin_secret {
@@ -522,8 +913,8 @@ pub async fn execute_edit(
     }
 
     let replacement_secret: Option<SecretString> = if args.generate {
-        let generated = generate_secret(&GeneratorConfig::Password(PasswordConfig::default()))
-            .map_err(|err| CliError::general(format!("password generator failed: {err}")))?;
+        let generated = generate_secret(&args.gen_flags.build_config())
+            .map_err(|err| CliError::usage(format!("password generator failed: {err}")))?;
         Some(generated.value)
     } else if args.password_stdin {
         match stdin_secret {
@@ -639,6 +1030,261 @@ pub async fn execute_edit(
         "Updated {} item '{}' ({}) [rev {}]",
         updated.item_type, updated.title, updated.id, updated.rev
     )))
+}
+
+/// Execute `cx delete`.
+pub async fn run_delete(args: DeleteArgs) -> Result<CommandOutput, CliError> {
+    let vault_path = resolve_vault_path(args.vault.as_deref())?;
+    let vault = open_and_unlock_vault(&vault_path, true).await?;
+    let result =
+        execute_delete_with_prompt(&vault, &args, now_unix_ms(), stdin_is_interactive()).await;
+    vault.close().await;
+    result
+}
+
+/// Testable core implementation of `cx delete` against an already-open [`CipharxVault`].
+pub async fn execute_delete(
+    vault: &CipharxVault,
+    args: &DeleteArgs,
+    now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_delete_with_prompt(vault, args, now_ms, false).await
+}
+
+async fn execute_delete_with_prompt(
+    vault: &CipharxVault,
+    args: &DeleteArgs,
+    now_ms: u64,
+    allow_prompt: bool,
+) -> Result<CommandOutput, CliError> {
+    let item_id = if args.permanent {
+        resolve_item_id_including_trash(vault, &args.id_or_title).await?
+    } else {
+        resolve_item_id(vault, &args.id_or_title).await?
+    };
+
+    if args.permanent {
+        confirm_destructive(
+            &format!("Permanently purge item {item_id}? This cannot be undone."),
+            args.yes,
+            allow_prompt,
+        )?;
+        vault.purge_item(item_id).await?;
+        if args.json {
+            let text = serde_json::to_string_pretty(&serde_json::json!({
+                "id": item_id,
+                "action": "purged",
+            }))
+            .map_err(|err| CliError::general(format!("failed serializing delete JSON: {err}")))?;
+            return Ok(CommandOutput::stdout(text));
+        }
+        return Ok(CommandOutput::stdout(format!(
+            "Permanently purged item {item_id}."
+        )));
+    }
+
+    vault.trash_item(item_id, now_ms).await?;
+    if args.json {
+        let text = serde_json::to_string_pretty(&serde_json::json!({
+            "id": item_id,
+            "action": "trashed",
+        }))
+        .map_err(|err| CliError::general(format!("failed serializing delete JSON: {err}")))?;
+        return Ok(CommandOutput::stdout(text));
+    }
+    Ok(CommandOutput::stdout(format!(
+        "Moved item {item_id} to Trash. Restore with `cx trash restore {item_id}`."
+    )))
+}
+
+/// Execute `cx trash <list|restore|purge|empty>`.
+pub async fn run_trash(args: TrashArgs) -> Result<CommandOutput, CliError> {
+    let vault_override = match &args.command {
+        TrashCommand::List { vault, .. }
+        | TrashCommand::Restore { vault, .. }
+        | TrashCommand::Purge { vault, .. }
+        | TrashCommand::Empty { vault, .. } => vault.as_deref(),
+    };
+    let vault_path = resolve_vault_path(vault_override)?;
+    let vault = open_and_unlock_vault(&vault_path, true).await?;
+    let result =
+        execute_trash_with_prompt(&vault, args.command, now_unix_ms(), stdin_is_interactive())
+            .await;
+    vault.close().await;
+    result
+}
+
+/// Testable core implementation of `cx trash` against an already-open [`CipharxVault`].
+pub async fn execute_trash(
+    vault: &CipharxVault,
+    command: TrashCommand,
+    now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_trash_with_prompt(vault, command, now_ms, false).await
+}
+
+async fn execute_trash_with_prompt(
+    vault: &CipharxVault,
+    command: TrashCommand,
+    now_ms: u64,
+    allow_prompt: bool,
+) -> Result<CommandOutput, CliError> {
+    match command {
+        TrashCommand::List { json, .. } => {
+            let items = vault
+                .list_items(&ItemFilter {
+                    include_trashed: true,
+                    trashed_only: true,
+                    ..ItemFilter::default()
+                })
+                .await?;
+            format_item_list(&items, json)
+        }
+        TrashCommand::Restore {
+            id_or_title, json, ..
+        } => {
+            let item_id = resolve_trashed_item_id(vault, &id_or_title).await?;
+            vault.restore_item(item_id, now_ms).await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "id": item_id,
+                    "action": "restored",
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing restore JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Restored item {item_id} from Trash."
+            )))
+        }
+        TrashCommand::Purge {
+            id_or_title,
+            yes,
+            json,
+            ..
+        } => {
+            let item_id = resolve_trashed_item_id(vault, &id_or_title).await?;
+            confirm_destructive(
+                &format!("Permanently purge trashed item {item_id}? This cannot be undone."),
+                yes,
+                allow_prompt,
+            )?;
+            vault.purge_item(item_id).await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "id": item_id,
+                    "action": "purged",
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing purge JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Permanently purged item {item_id}."
+            )))
+        }
+        TrashCommand::Empty { yes, json, .. } => {
+            let trashed = vault
+                .list_items(&ItemFilter {
+                    include_trashed: true,
+                    trashed_only: true,
+                    ..ItemFilter::default()
+                })
+                .await?;
+            if trashed.is_empty() {
+                if json {
+                    return Ok(CommandOutput::stdout("{\"purged_count\":0}"));
+                }
+                return Ok(CommandOutput::stdout("Trash is already empty."));
+            }
+            confirm_destructive(
+                &format!(
+                    "Permanently purge all {} item(s) in Trash? This cannot be undone.",
+                    trashed.len()
+                ),
+                yes,
+                allow_prompt,
+            )?;
+            let mut purged_ids = Vec::with_capacity(trashed.len());
+            for meta in trashed {
+                vault.purge_item(meta.id).await?;
+                purged_ids.push(meta.id);
+            }
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "purged_count": purged_ids.len(),
+                    "purged_ids": purged_ids,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing empty JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Emptied Trash: permanently purged {} item(s).",
+                purged_ids.len()
+            )))
+        }
+    }
+}
+
+fn confirm_destructive(prompt: &str, yes: bool, allow_prompt: bool) -> Result<(), CliError> {
+    if yes {
+        return Ok(());
+    }
+    if allow_prompt && stdin_is_interactive() {
+        let confirmed = prompt_confirm(prompt, false)?;
+        if !confirmed {
+            return Err(CliError::usage("operation canceled by user"));
+        }
+        return Ok(());
+    }
+    Err(CliError::usage(
+        "permanent deletion requires --yes in non-interactive mode",
+    ))
+}
+
+async fn resolve_trashed_item_id(vault: &CipharxVault, selector: &str) -> Result<ItemId, CliError> {
+    let trimmed = selector.trim();
+    if trimmed.is_empty() {
+        return Err(CliError::usage("item selector must not be empty"));
+    }
+    if let Ok(id) = ItemId::parse_str(trimmed) {
+        return Ok(id);
+    }
+    let trashed = vault
+        .list_items(&ItemFilter {
+            include_trashed: true,
+            trashed_only: true,
+            ..ItemFilter::default()
+        })
+        .await?;
+    let mut matches: Vec<ItemMetadata> = trashed
+        .into_iter()
+        .filter(|m| m.title.eq_ignore_ascii_case(trimmed))
+        .collect();
+    match matches.len() {
+        0 => Err(CliError::not_found(format!(
+            "no trashed item matching '{trimmed}'"
+        ))),
+        1 => Ok(matches.remove(0).id),
+        n => Err(CliError::usage(format!(
+            "ambiguous trashed item title '{trimmed}' matched {n} items; pass an explicit UUID"
+        ))),
+    }
+}
+
+async fn resolve_item_id_including_trash(
+    vault: &CipharxVault,
+    selector: &str,
+) -> Result<ItemId, CliError> {
+    match resolve_item_id(vault, selector).await {
+        Ok(id) => Ok(id),
+        Err(_) => resolve_trashed_item_id(vault, selector).await,
+    }
 }
 
 #[derive(Serialize)]

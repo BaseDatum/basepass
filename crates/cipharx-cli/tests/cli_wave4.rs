@@ -48,8 +48,8 @@ use cipharx_cli::commands::run_cmd::{
 };
 use cipharx_cli::commands::secret_ref::{ReadArgs, execute_read};
 use cipharx_cli::session::{
-    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token, encode_cx_session_token,
-    parse_octal_file_mode,
+    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token_with_keystore,
+    encode_cx_session_token_with_keystore, parse_octal_file_mode,
 };
 use cipharx_cli::{
     Cli, CliExitCode, Command, SECRET_REF_SCHEME, parse_secret_reference, resolve_field_on_item,
@@ -109,7 +109,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
     let cases: &[&[&str]] = &[
         &["cx", "read", "cx://personal/GitHub/password"],
         &[
-            "bp",
+            "cx",
             "read",
             "cx://personal/GitHub/totp?attribute=otp",
             "--no-newline",
@@ -119,7 +119,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
             "0600",
         ],
         &[
-            "bp",
+            "cx",
             "inject",
             "--in-file",
             "config.tpl",
@@ -130,7 +130,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
         ],
         &["cx", "run", "--env-file", ".env", "--", "env"],
         &[
-            "bp",
+            "cx",
             "run",
             "--env-file",
             ".env",
@@ -146,7 +146,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
         &["cx", "import", "vault.json", "--dry-run", "--json"],
         &["cx", "import", "vault.json", "--format", "auto", "--yes"],
         &[
-            "bp",
+            "cx",
             "import",
             "bw.json",
             "--format",
@@ -155,7 +155,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
             "--yes",
         ],
         &[
-            "bp",
+            "cx",
             "import",
             "bw.enc.json",
             "--format",
@@ -166,7 +166,7 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
         &["cx", "import", "bw.csv", "--format", "bitwarden-csv"],
         &["cx", "import", "bw.zip", "--format", "bitwarden-zip"],
         &[
-            "bp",
+            "cx",
             "import",
             "kp.kdbx",
             "--format",
@@ -185,14 +185,14 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
         &["cx", "import", "generic.csv", "--format", "csv"],
         &["cx", "import", "exchange.cxf", "--format", "cxf"],
         &[
-            "bp",
+            "cx",
             "import",
             "vault.privatebase-backup",
             "--format",
             "privatebase-backup",
         ],
         &[
-            "bp",
+            "cx",
             "export",
             "--format",
             "kdbx",
@@ -201,10 +201,10 @@ fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_forma
             "--password-stdin",
         ],
         &[
-            "bp", "export", "--format", "cxf", "--out", "out.cxf", "--yes",
+            "cx", "export", "--format", "cxf", "--out", "out.cxf", "--yes",
         ],
         &[
-            "bp",
+            "cx",
             "export",
             "--format",
             "privatebase-backup",
@@ -1308,11 +1308,13 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
     // 2. Ruling #3: `--no-ipc` ephemeral CX_SESSION token writes ZERO files to disk.
     let session_dir = TempDir::new().expect("session dir");
     let pw = secret_string("wave4-ephemeral-master-pw".to_owned());
-    let token = encode_cx_session_token(
+    let session_ks = privatebase::InMemoryKeystore::new();
+    let token = encode_cx_session_token_with_keystore(
         &pw,
         Some(&session_dir.path().join("personal.db")),
         TEST_NOW_SECS,
         DEFAULT_SESSION_TTL_SECS,
+        &session_ks,
     )
     .expect("encode session token");
     assert!(token.expose_secret().starts_with(CX_SESSION_PREFIX));
@@ -1321,7 +1323,8 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
         0,
         "ephemeral CX_SESSION must persist nothing to disk"
     );
-    let decoded = decode_cx_session_token(&token, TEST_NOW_SECS + 5).expect("decode session");
+    let decoded = decode_cx_session_token_with_keystore(&token, TEST_NOW_SECS + 5, &session_ks)
+        .expect("decode session");
     assert_eq!(
         decoded.password.expose_secret(),
         "wave4-ephemeral-master-pw"
@@ -1334,6 +1337,62 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
     let db_path = dir.path().join("subprocess-vault.db");
     let master_pw = "Subprocess-Vault-Pass!2026";
 
+    // Create an isolated throwaway keychain on macOS (never touching login or iCloud Keychain)
+    // so the seeded vault and child `cx` subprocesses share `.unlock-bind` and `CX_SESSION` keys.
+    #[cfg(target_os = "macos")]
+    struct ThrowawayKeychainGuard {
+        path: std::path::PathBuf,
+    }
+    #[cfg(target_os = "macos")]
+    impl Drop for ThrowawayKeychainGuard {
+        fn drop(&mut self) {
+            let _ = ProcessCommand::new("security")
+                .args(["delete-keychain"])
+                .arg(&self.path)
+                .output();
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    let (_kc_guard, seed_keystore, kc_env_val) = {
+        let kc_path = dir.path().join("cli-wave4-test.keychain-db");
+        let create = ProcessCommand::new("security")
+            .args(["create-keychain", "-p", "test"])
+            .arg(&kc_path)
+            .output()
+            .expect("create throwaway keychain");
+        assert!(
+            create.status.success(),
+            "security create-keychain failed: {}",
+            String::from_utf8_lossy(&create.stderr)
+        );
+        let unlock = ProcessCommand::new("security")
+            .args(["unlock-keychain", "-p", "test"])
+            .arg(&kc_path)
+            .output()
+            .expect("unlock throwaway keychain");
+        assert!(
+            unlock.status.success(),
+            "security unlock-keychain failed: {}",
+            String::from_utf8_lossy(&unlock.stderr)
+        );
+        let guard = ThrowawayKeychainGuard {
+            path: kc_path.clone(),
+        };
+        let ks = cipharx_platform::unlock::resolve_quickstart_keystore_for(
+            cipharx_cli::session::CX_SESSION_KEYSTORE_SERVICE,
+            cipharx_platform::unlock::KeystoreSelection::ThrowawayFile(kc_path.clone()),
+        );
+        let env_val = format!("throwaway:{}", kc_path.display());
+        (guard, ks, env_val)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (seed_keystore, kc_env_val) = (
+        privatebase::QuickstartKeystore::InMemoryTest,
+        "memory".to_owned(),
+    );
+
     // Create a real password-locked vault on disk using the fast mobile-low-memory KDF profile.
     {
         let vault = CipharxVault::open(
@@ -1342,6 +1401,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
                 .with_profile(VaultProfile::Mobile)
                 .with_privatebase_options(
                     privatebase::Options::new()
+                        .keystore(seed_keystore)
                         .lan_discovery(false)
                         .network_enabled(false),
                 ),
@@ -1380,6 +1440,8 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
     let locked_out = ProcessCommand::new(cx_bin)
         .args(["unlock", "--no-ipc", "--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env_remove("CX_SESSION")
         .env_remove("CIPHARX_MASTER_PASSWORD")
         .stdin(Stdio::null())
@@ -1392,10 +1454,12 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         String::from_utf8_lossy(&locked_out.stderr)
     );
 
-    // 2. Unlock via CIPHARX_MASTER_PASSWORD + Stdio::null() emits a valid CX_SESSION token.
+    // 2. Unlock via CIPHARX_MASTER_PASSWORD + Stdio::null() emits a valid sealed CX_SESSION token.
     let unlock_out = ProcessCommand::new(cx_bin)
         .args(["unlock", "--no-ipc", "--raw", "--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env_remove("CX_SESSION")
         .env("CIPHARX_MASTER_PASSWORD", master_pw)
         .stdin(Stdio::null())
@@ -1424,6 +1488,8 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .arg(&bw_path)
         .args(["--format", "bitwarden-json", "--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env("CX_SESSION", &session_token)
         .env_remove("CIPHARX_MASTER_PASSWORD")
         .stdin(Stdio::null())
@@ -1442,6 +1508,8 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .arg(&cxf_path)
         .args(["--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env("CX_SESSION", &session_token)
         .env_remove("CIPHARX_MASTER_PASSWORD")
         .stdin(Stdio::null())
@@ -1460,6 +1528,8 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .arg(&kdbx_path)
         .args(["--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env("CX_SESSION", &session_token)
         .env_remove("CIPHARX_MASTER_PASSWORD")
         .stdin(Stdio::null())
@@ -1477,6 +1547,8 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .arg(&kdbx_path)
         .args(["--vault"])
         .arg(&db_path)
+        .env("CIPHARX_KEYSTORE", &kc_env_val)
+        .env_remove("PRIVATEBASE_QUICKSTART_KEYSTORE")
         .env("CX_SESSION", &session_token)
         .env_remove("CIPHARX_MASTER_PASSWORD")
         .stdin(Stdio::piped())

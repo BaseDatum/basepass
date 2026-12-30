@@ -41,7 +41,8 @@ use cipharx_cli::commands::portability::{
 use cipharx_cli::commands::run_cmd::{CONCEALED_PLACEHOLDER, RunArgs, execute_run_captured};
 use cipharx_cli::commands::secret_ref::{ReadArgs, execute_read};
 use cipharx_cli::session::{
-    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token, encode_cx_session_token,
+    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token_with_keystore,
+    encode_cx_session_token_with_keystore,
 };
 use cipharx_core::ItemType;
 use cipharx_core::ids::ItemId;
@@ -126,9 +127,15 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
     // 2. Ephemeral `--no-ipc` CX_SESSION token writes zero session files to disk and enforces TTL.
     let session_dir = TempDir::new().expect("session dir");
     let pw = secret_string(MASTER_PASSWORD.to_owned());
-    let token =
-        encode_cx_session_token(&pw, Some(&db_path), TEST_NOW_SECS, DEFAULT_SESSION_TTL_SECS)
-            .expect("encode CX_SESSION");
+    let session_ks = InMemoryKeystore::new();
+    let token = encode_cx_session_token_with_keystore(
+        &pw,
+        Some(&db_path),
+        TEST_NOW_SECS,
+        DEFAULT_SESSION_TTL_SECS,
+        &session_ks,
+    )
+    .expect("encode CX_SESSION");
     assert!(token.expose_secret().starts_with(CX_SESSION_PREFIX));
     assert_eq!(
         std::fs::read_dir(session_dir.path())
@@ -137,12 +144,17 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
         0,
         "ephemeral CX_SESSION must persist zero files to disk"
     );
-    let decoded = decode_cx_session_token(&token, TEST_NOW_SECS + 10).expect("decode valid token");
+    let decoded = decode_cx_session_token_with_keystore(&token, TEST_NOW_SECS + 10, &session_ks)
+        .expect("decode valid token");
     assert_eq!(decoded.password.expose_secret(), MASTER_PASSWORD);
     assert_eq!(decoded.vault_path.as_deref(), Some(db_path.as_path()));
-    let expired_err = decode_cx_session_token(&token, TEST_NOW_SECS + DEFAULT_SESSION_TTL_SECS)
-        .err()
-        .expect("expired token must fail");
+    let expired_err = decode_cx_session_token_with_keystore(
+        &token,
+        TEST_NOW_SECS + DEFAULT_SESSION_TTL_SECS,
+        &session_ks,
+    )
+    .err()
+    .expect("expired token must fail");
     assert_eq!(expired_err.exit_code, CliExitCode::VaultLockedOrAuth);
 
     // 3. `cx add` -> `cx list` (metadata-only) -> `cx get` (concealed vs `--reveal` vs `--field`).
@@ -156,6 +168,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             username: Some("alice@basedatum.dev".to_owned()),
             password_stdin: true,
             generate: false,
+            gen_flags: Default::default(),
             uris: vec!["https://github.com/login".to_owned()],
             notes: Some("cli-secret-notes-44".to_owned()),
             folder: None,
@@ -257,6 +270,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             username: None,
             password_stdin: true,
             generate: false,
+            gen_flags: Default::default(),
             uris: Vec::new(),
             notes: None,
             favorite: None,

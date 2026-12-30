@@ -459,7 +459,8 @@ fn desktop_installer_manifest_lifecycle_and_windows_reg_script() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = ManifestInstallConfig::default_for_binary(PathBuf::from(
         "/opt/cipharx/bin/cipharx-native-host",
-    ));
+    ))
+    .with_dev_chrome_extension_id();
 
     let installed = install_manifests(BrowserTarget::ALL, &cfg, Some(dir.path())).unwrap();
     assert_eq!(installed.len(), 5);

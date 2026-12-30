@@ -18,15 +18,25 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cipharx_crypto::secret::{
     ExposeSecret, SecretString, secret_string, serde_helpers as secret_serde,
 };
-use cipharx_ipc::{ClientCredentials, IpcRequest, IpcResponse, UnlockMethod};
+use cipharx_crypto::{ItemKey, ItemType, SealedPayload, XCHACHA20_NONCE_LEN, open_item, seal_item};
+use cipharx_ipc::{
+    ClientCredentials, IpcRequest, IpcResponse, ItemPayload as IpcItemPayload, ItemQueryFilter,
+    ItemSummary as IpcItemSummary, UnlockMethod,
+};
 use cipharx_platform::ipc::{
     AuthenticatedClientChannel, CLI_PAIRING_FILENAME, IpcConnection, IpcEndpoint,
     IpcTransportError, PairedCredentialFile, default_ipc_endpoint, pair_client_over_connection,
 };
-use cipharx_store::{CipharxVault, VaultOpenOptions, VaultProfile, VaultStore as _};
+use cipharx_store::{
+    CipharxVault, PrivateBaseProjectConfig, VaultOpenOptions, VaultProfile, VaultStore as _,
+};
 use inquire::{Confirm, Password, PasswordDisplayMode, Text};
 use owo_colors::OwoColorize as _;
+use privatebase::sync_engine::{
+    InMemoryKeystore, Keystore, LocalDbKey, OsKeystore, WrappedLocalKey,
+};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -44,8 +54,28 @@ pub const ENV_NON_INTERACTIVE: &str = "CIPHARX_NON_INTERACTIVE";
 /// Environment variable overriding the default local CiphArx vault database path.
 pub const ENV_VAULT_PATH: &str = "CIPHARX_VAULT_PATH";
 
-/// Prefix identifying version-1 ephemeral `CX_SESSION` tokens.
-pub const CX_SESSION_PREFIX: &str = "cx_sess_v1.";
+/// Environment variable overriding the keystore backend (`memory` / `in-memory-test` uses
+/// an ephemeral in-memory keystore and never touches the OS login/iCloud Keychain).
+pub const ENV_CIPHARX_KEYSTORE: &str = "CIPHARX_KEYSTORE";
+
+/// Private Base quickstart keystore override (`in-memory-test` for headless CI and tests).
+pub const ENV_PB_QUICKSTART_KEYSTORE: &str = "PRIVATEBASE_QUICKSTART_KEYSTORE";
+
+/// Prefix identifying version-2 AEAD-sealed ephemeral `CX_SESSION` tokens (`XChaCha20-Poly1305`
+/// with a per-session key stored in the OS keystore or in-memory test keystore).
+pub const CX_SESSION_PREFIX: &str = "cx_sess_v2.";
+
+/// OS keystore service identifier isolating ephemeral CLI session keys.
+pub const CX_SESSION_KEYSTORE_SERVICE: &str = "com.basedatum.cipharx.cli-session";
+
+/// Canonical label identifying CLI session token AEAD domain separation (`W10-LABELS`).
+pub const CX_SESSION_TOKEN_DOMAIN_LABEL: &str = "CiphArx v1 cli-session-token";
+
+/// Fixed domain UUID derived deterministically from [`CX_SESSION_TOKEN_DOMAIN_LABEL`] for
+/// binding CLI session AEAD AAD separately from vault item ciphertexts.
+const CX_SESSION_DOMAIN_UUID: Uuid = Uuid::from_bytes([
+    0x63, 0x78, 0x73, 0x65, 0x73, 0x73, 0x76, 0x32, 0x63, 0x69, 0x70, 0x68, 0x61, 0x72, 0x78, 0x01,
+]);
 
 /// Default lifetime of an ephemeral `CX_SESSION` token (30 minutes).
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 1_800;
@@ -180,38 +210,164 @@ struct CxSessionPayload {
     secret: SecretString,
     issued_at_unix_secs: u64,
     expires_at_unix_secs: u64,
-    nonce_hex: String,
 }
 
-/// Encode an ephemeral `CX_SESSION` token (never written to disk).
+#[derive(Serialize, Deserialize)]
+struct CxSessionEnvelopeV2 {
+    v: u8,
+    slot_id: Uuid,
+    wrapped_key: WrappedLocalKey,
+    nonce_b64: String,
+    ciphertext_b64: String,
+}
+
+/// Return `true` when environment configuration selects an ephemeral in-memory keystore
+/// (`CIPHARX_KEYSTORE=memory` or `PRIVATEBASE_QUICKSTART_KEYSTORE=in-memory-test`) so tests
+/// and headless automation never touch the OS login/iCloud Keychain.
+#[must_use]
+pub fn use_in_memory_keystore() -> bool {
+    match cipharx_platform::unlock::keystore_selection_from_env() {
+        cipharx_platform::unlock::KeystoreSelection::Memory => return true,
+        cipharx_platform::unlock::KeystoreSelection::ThrowawayFile(_) => return false,
+        cipharx_platform::unlock::KeystoreSelection::OsDefault => {}
+    }
+    if let Ok(raw) = std::env::var(ENV_CIPHARX_KEYSTORE)
+        && raw.trim().eq_ignore_ascii_case("in-memory-test")
+    {
+        return true;
+    }
+    if let Ok(raw) = std::env::var(ENV_PB_QUICKSTART_KEYSTORE)
+        && raw.trim().eq_ignore_ascii_case("in-memory-test")
+    {
+        return true;
+    }
+    false
+}
+
+/// Build [`privatebase::Options`] populated from [`PrivateBaseProjectConfig::from_env`] and
+/// honoring [`ENV_CIPHARX_KEYSTORE`] (`memory` or `throwaway:<path>`) and
+/// [`ENV_PB_QUICKSTART_KEYSTORE`].
+#[must_use]
+pub fn default_privatebase_options() -> privatebase::Options {
+    let cfg = PrivateBaseProjectConfig::from_env();
+    let mut opts = cfg.apply_to_privatebase_options(privatebase::Options::new());
+    if use_in_memory_keystore() {
+        opts = opts.keystore(privatebase::QuickstartKeystore::InMemoryTest);
+    } else {
+        let ks = cipharx_platform::unlock::resolve_quickstart_keystore(CX_SESSION_KEYSTORE_SERVICE);
+        if !matches!(ks, privatebase::QuickstartKeystore::OsDefault) {
+            opts = opts.keystore(ks);
+        }
+    }
+    opts
+}
+
+fn process_memory_session_keystore() -> &'static InMemoryKeystore {
+    static MEMORY_KS: OnceLock<InMemoryKeystore> = OnceLock::new();
+    MEMORY_KS.get_or_init(InMemoryKeystore::new)
+}
+
+fn cx_session_slot_name(slot_id: Uuid) -> String {
+    format!("cx-session-{}", slot_id.simple())
+}
+
+fn with_default_session_keystore<T>(
+    f: impl FnOnce(&dyn Keystore) -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    if use_in_memory_keystore() {
+        return f(process_memory_session_keystore());
+    }
+    match cipharx_platform::unlock::resolve_override_keystore(CX_SESSION_KEYSTORE_SERVICE) {
+        Ok(Some(ks)) => f(ks.as_ref()),
+        Ok(None) => {
+            let ks = OsKeystore::new(CX_SESSION_KEYSTORE_SERVICE);
+            f(&ks)
+        }
+        Err(detail) => Err(CliError::auth(detail)),
+    }
+}
+
+/// Encode an AEAD-sealed ephemeral `CX_SESSION` token (`cx_sess_v2.<b64>`, never written to disk).
+///
+/// Seals the session payload under a fresh random 256-bit ephemeral key using `XChaCha20-Poly1305`
+/// and stores that ephemeral key in the OS keystore (or process-local `InMemoryKeystore` when
+/// `CIPHARX_KEYSTORE=memory` / `PRIVATEBASE_QUICKSTART_KEYSTORE=in-memory-test` is set).
 pub fn encode_cx_session_token(
     password: &SecretString,
     vault_path: Option<&Path>,
     now_secs: u64,
     ttl_secs: u64,
 ) -> Result<SecretString, CliError> {
+    with_default_session_keystore(|ks| {
+        encode_cx_session_token_with_keystore(password, vault_path, now_secs, ttl_secs, ks)
+    })
+}
+
+/// Hermetic variant of [`encode_cx_session_token`] accepting an explicit [`Keystore`].
+pub fn encode_cx_session_token_with_keystore(
+    password: &SecretString,
+    vault_path: Option<&Path>,
+    now_secs: u64,
+    ttl_secs: u64,
+    keystore: &dyn Keystore,
+) -> Result<SecretString, CliError> {
     if ttl_secs == 0 {
         return Err(CliError::usage("session TTL must be greater than zero"));
     }
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce)
+
+    let mut slot_bytes = [0u8; 16];
+    getrandom::fill(&mut slot_bytes)
         .map_err(|err| CliError::general(format!("OS CSPRNG unavailable: {err}")))?;
-    let nonce_hex = hex::encode(nonce);
-    nonce.zeroize();
+    let slot_id = Uuid::from_bytes(slot_bytes);
+    slot_bytes.zeroize();
+    let slot_name = cx_session_slot_name(slot_id);
+
+    let mut key_bytes = [0u8; 32];
+    getrandom::fill(&mut key_bytes)
+        .map_err(|err| CliError::general(format!("OS CSPRNG unavailable: {err}")))?;
+    let local_key = LocalDbKey::from_bytes(key_bytes);
+    let item_key = ItemKey::from_bytes(key_bytes);
+    key_bytes.zeroize();
+
+    let wrapped_key = keystore.wrap_key(&slot_name, &local_key).map_err(|err| {
+        CliError::auth(format!(
+            "failed storing ephemeral CLI session key in keystore: {err}"
+        ))
+    })?;
 
     let payload = CxSessionPayload {
-        v: 1,
+        v: 2,
         vault: vault_path.map(|p| p.to_string_lossy().into_owned()),
         secret: password.clone(),
         issued_at_unix_secs: now_secs,
         expires_at_unix_secs: now_secs.saturating_add(ttl_secs),
-        nonce_hex,
     };
 
     let mut json_buf = Zeroizing::new(Vec::with_capacity(256));
     serde_json::to_writer(&mut *json_buf, &payload)
-        .map_err(|err| CliError::general(format!("failed encoding session token: {err}")))?;
-    let encoded = Zeroizing::new(URL_SAFE_NO_PAD.encode(json_buf.as_slice()));
+        .map_err(|err| CliError::general(format!("failed encoding session payload: {err}")))?;
+
+    let sealed = seal_item(
+        &item_key,
+        CX_SESSION_DOMAIN_UUID,
+        slot_id,
+        ItemType::SecureNote,
+        2,
+        json_buf.as_slice(),
+    )
+    .map_err(|err| CliError::general(format!("failed sealing session token: {err}")))?;
+
+    let envelope = CxSessionEnvelopeV2 {
+        v: 2,
+        slot_id,
+        wrapped_key,
+        nonce_b64: URL_SAFE_NO_PAD.encode(sealed.nonce),
+        ciphertext_b64: URL_SAFE_NO_PAD.encode(&sealed.ciphertext),
+    };
+
+    let env_json = serde_json::to_vec(&envelope)
+        .map_err(|err| CliError::general(format!("failed encoding session envelope: {err}")))?;
+    let encoded = URL_SAFE_NO_PAD.encode(&env_json);
     let mut token = Zeroizing::new(String::with_capacity(
         CX_SESSION_PREFIX.len() + encoded.len(),
     ));
@@ -220,33 +376,78 @@ pub fn encode_cx_session_token(
     Ok(secret_string(std::mem::take(&mut *token)))
 }
 
-/// Decode and validate expiry of an ephemeral `CX_SESSION` token.
+/// Decode, authenticate, and validate expiry of an AEAD-sealed `CX_SESSION` token.
 pub fn decode_cx_session_token(
     raw: &SecretString,
     now_secs: u64,
 ) -> Result<DecodedSession, CliError> {
-    let trimmed = raw.expose_secret().trim();
-    let Some(b64) = trimmed.strip_prefix(CX_SESSION_PREFIX) else {
+    with_default_session_keystore(|ks| decode_cx_session_token_with_keystore(raw, now_secs, ks))
+}
+
+/// Hermetic variant of [`decode_cx_session_token`] accepting an explicit [`Keystore`].
+pub fn decode_cx_session_token_with_keystore(
+    raw: &SecretString,
+    now_secs: u64,
+    keystore: &dyn Keystore,
+) -> Result<DecodedSession, CliError> {
+    let envelope = parse_cx_session_envelope(raw)?;
+    let expected_slot = cx_session_slot_name(envelope.slot_id);
+    if envelope.wrapped_key.key_slot != expected_slot {
         return Err(CliError::auth(
-            "invalid CX_SESSION token format; run `cx unlock --no-ipc --raw` to obtain a fresh token",
+            "invalid CX_SESSION keystore slot binding; run `cx unlock --no-ipc --raw`",
         ));
-    };
+    }
 
-    let decoded_bytes = Zeroizing::new(URL_SAFE_NO_PAD.decode(b64).map_err(|_| {
-        CliError::auth("malformed CX_SESSION token encoding; run `cx unlock --no-ipc --raw`")
-    })?);
+    let local_key = keystore.unwrap_key(&envelope.wrapped_key).map_err(|_| {
+        CliError::auth(
+            "CX_SESSION key is missing, revoked, or unavailable in keystore; run `cx unlock --no-ipc --raw`",
+        )
+    })?;
+    let item_key = ItemKey::from_bytes(*local_key.as_bytes());
 
-    let payload: CxSessionPayload = serde_json::from_slice(&decoded_bytes).map_err(|_| {
-        CliError::auth("corrupted CX_SESSION token payload; run `cx unlock --no-ipc --raw`")
+    let nonce_vec = URL_SAFE_NO_PAD.decode(&envelope.nonce_b64).map_err(|_| {
+        CliError::auth("malformed CX_SESSION nonce encoding; run `cx unlock --no-ipc --raw`")
+    })?;
+    let nonce: [u8; XCHACHA20_NONCE_LEN] = nonce_vec.try_into().map_err(|_| {
+        CliError::auth("invalid CX_SESSION nonce length; run `cx unlock --no-ipc --raw`")
+    })?;
+    let ciphertext = URL_SAFE_NO_PAD
+        .decode(&envelope.ciphertext_b64)
+        .map_err(|_| {
+            CliError::auth(
+                "malformed CX_SESSION ciphertext encoding; run `cx unlock --no-ipc --raw`",
+            )
+        })?;
+
+    let sealed = SealedPayload { nonce, ciphertext };
+    let plaintext = open_item(
+        &item_key,
+        CX_SESSION_DOMAIN_UUID,
+        envelope.slot_id,
+        ItemType::SecureNote,
+        2,
+        &sealed,
+    )
+    .map_err(|_| {
+        CliError::auth(
+            "CX_SESSION authentication failed or token was tampered with; run `cx unlock --no-ipc --raw`",
+        )
     })?;
 
-    if payload.v != 1 {
+    let payload: CxSessionPayload =
+        serde_json::from_slice(plaintext.expose_secret()).map_err(|_| {
+            CliError::auth("corrupted CX_SESSION token payload; run `cx unlock --no-ipc --raw`")
+        })?;
+
+    if payload.v != 2 {
         return Err(CliError::auth(format!(
             "unsupported CX_SESSION token version {}",
             payload.v
         )));
     }
     if now_secs >= payload.expires_at_unix_secs {
+        // Best-effort purge of expired ephemeral key from the keystore.
+        let _ = keystore.delete_key(&expected_slot);
         return Err(CliError::auth(
             "CX_SESSION token has expired; run `cx unlock --no-ipc --raw` to renew",
         ));
@@ -258,6 +459,52 @@ pub fn decode_cx_session_token(
         issued_at_unix_secs: payload.issued_at_unix_secs,
         expires_at_unix_secs: payload.expires_at_unix_secs,
     })
+}
+
+/// Immediately delete the ephemeral keystore entry backing `raw` (called by `cx lock`).
+///
+/// Safe to call with malformed or already-deleted tokens: returns `Ok(true)` if a slot was
+/// parsed and deleted from the keystore, or `Ok(false)` if `raw` was not a valid v2 token.
+pub fn revoke_cx_session_token(raw: &SecretString) -> Result<bool, CliError> {
+    with_default_session_keystore(|ks| revoke_cx_session_token_with_keystore(raw, ks))
+}
+
+/// Hermetic variant of [`revoke_cx_session_token`] accepting an explicit [`Keystore`].
+pub fn revoke_cx_session_token_with_keystore(
+    raw: &SecretString,
+    keystore: &dyn Keystore,
+) -> Result<bool, CliError> {
+    let Ok(envelope) = parse_cx_session_envelope(raw) else {
+        return Ok(false);
+    };
+    let slot_name = cx_session_slot_name(envelope.slot_id);
+    let _ = keystore.delete_key(&slot_name);
+    Ok(true)
+}
+
+fn parse_cx_session_envelope(raw: &SecretString) -> Result<CxSessionEnvelopeV2, CliError> {
+    let trimmed = raw.expose_secret().trim();
+    let Some(b64) = trimmed.strip_prefix(CX_SESSION_PREFIX) else {
+        return Err(CliError::auth(
+            "invalid CX_SESSION token format; run `cx unlock --no-ipc --raw` to obtain a fresh sealed token",
+        ));
+    };
+
+    let decoded_bytes = URL_SAFE_NO_PAD.decode(b64).map_err(|_| {
+        CliError::auth("malformed CX_SESSION token encoding; run `cx unlock --no-ipc --raw`")
+    })?;
+
+    let envelope: CxSessionEnvelopeV2 = serde_json::from_slice(&decoded_bytes).map_err(|_| {
+        CliError::auth("corrupted CX_SESSION token envelope; run `cx unlock --no-ipc --raw`")
+    })?;
+
+    if envelope.v != 2 {
+        return Err(CliError::auth(format!(
+            "unsupported CX_SESSION envelope version {}",
+            envelope.v
+        )));
+    }
+    Ok(envelope)
 }
 
 /// Resolve a master password from `CX_SESSION`, `CIPHARX_MASTER_PASSWORD`, or an interactive
@@ -490,7 +737,7 @@ pub async fn open_and_unlock_vault(
 
     let options = VaultOpenOptions::new(vault_name)
         .with_profile(VaultProfile::platform_default())
-        .with_privatebase_options(privatebase::Options::new());
+        .with_privatebase_options(default_privatebase_options());
 
     let vault = CipharxVault::open(vault_path, options)
         .await
@@ -774,6 +1021,120 @@ fn save_cli_ipc_credentials(creds: &ClientCredentials) -> Result<(), CliError> {
     store.save(creds).map_err(CliError::from_ipc)
 }
 
+/// Try querying items from the running CiphArx desktop app over authenticated X-Wing IPC.
+///
+/// Returns `Ok(Some((vault_id, items)))` when desktop IPC is reachable, paired, and unlocked.
+/// Returns `Ok(None)` when desktop IPC is unavailable, unpaired, or locked so callers can
+/// seamlessly fall back to opening the local SQLite vault.
+pub async fn try_ipc_item_query(
+    filter: ItemQueryFilter,
+) -> Result<Option<(Uuid, Vec<IpcItemSummary>)>, CliError> {
+    let Ok(Some(mut channel)) = connect_desktop_ipc(false).await else {
+        return Ok(None);
+    };
+
+    let vault_id = match channel.request(1, &IpcRequest::Status).await {
+        Ok(env) => match env.payload {
+            IpcResponse::Status {
+                locked: false,
+                unlocked_vault_ids,
+                ..
+            } => unlocked_vault_ids.first().copied(),
+            _ => None,
+        },
+        Err(_) => None,
+    };
+
+    let Some(vault_id) = vault_id else {
+        channel.close();
+        return Ok(None);
+    };
+
+    let query_res = channel
+        .request(
+            2,
+            &IpcRequest::ItemQuery {
+                vault_id: Some(vault_id),
+                filter,
+            },
+        )
+        .await;
+    channel.close();
+
+    match query_res {
+        Ok(env) => match env.payload {
+            IpcResponse::ItemQueryResult { items } => Ok(Some((vault_id, items))),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
+}
+
+/// Try fetching a single item from the running CiphArx desktop app over authenticated X-Wing IPC.
+///
+/// Returns `Ok(None)` when desktop IPC is unreachable, unpaired, or locked so callers can fall
+/// back cleanly to local vault unlock.
+pub async fn try_ipc_item_get(
+    vault_id: Uuid,
+    item_id: Uuid,
+    include_secrets: bool,
+) -> Result<Option<IpcItemPayload>, CliError> {
+    let Ok(Some(mut channel)) = connect_desktop_ipc(false).await else {
+        return Ok(None);
+    };
+
+    let resp = channel
+        .request(
+            1,
+            &IpcRequest::ItemGet {
+                vault_id,
+                item_id,
+                include_secrets,
+            },
+        )
+        .await;
+    channel.close();
+
+    match resp {
+        Ok(env) => match env.payload {
+            IpcResponse::ItemDetail { item } => Ok(Some(item)),
+            IpcResponse::Error {
+                code: cipharx_ipc::IpcErrorCode::NotFound,
+                message,
+            } => Err(CliError::not_found(message)),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
+}
+
+/// Try computing a live TOTP code through the running CiphArx desktop app over X-Wing IPC.
+pub async fn try_ipc_totp_code(
+    vault_id: Uuid,
+    item_id: Uuid,
+) -> Result<Option<(SecretString, u32, u32)>, CliError> {
+    let Ok(Some(mut channel)) = connect_desktop_ipc(false).await else {
+        return Ok(None);
+    };
+
+    let resp = channel
+        .request(1, &IpcRequest::TotpCode { vault_id, item_id })
+        .await;
+    channel.close();
+
+    match resp {
+        Ok(env) => match env.payload {
+            IpcResponse::TotpCode {
+                code,
+                remaining_secs,
+                period_secs,
+            } => Ok(Some((code, remaining_secs, period_secs))),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
+}
+
 /// Delete any persisted CLI IPC pairing credentials file (never touches vault data).
 pub fn delete_cli_ipc_credentials() -> Result<(), CliError> {
     let store =
@@ -786,22 +1147,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cx_session_token_roundtrip_and_expiry() {
+    fn cx_session_token_roundtrip_expiry_tamper_and_revocation() {
+        let ks = InMemoryKeystore::new();
         let pw = secret_string("correct-horse-battery-staple".to_owned());
         let vault_path = PathBuf::from("/tmp/personal.db");
         let now = 1_767_052_800u64;
 
-        let token =
-            encode_cx_session_token(&pw, Some(&vault_path), now, DEFAULT_SESSION_TTL_SECS).unwrap();
+        let token = encode_cx_session_token_with_keystore(
+            &pw,
+            Some(&vault_path),
+            now,
+            DEFAULT_SESSION_TTL_SECS,
+            &ks,
+        )
+        .unwrap();
         assert!(token.expose_secret().starts_with(CX_SESSION_PREFIX));
-        // Never emit raw plaintext password unencoded in token prefix.
-        assert!(
-            !token
-                .expose_secret()
-                .contains("correct-horse-battery-staple")
-        );
+        // Sealed v2 token must NEVER contain plaintext password even after base64 decoding.
+        let b64 = token
+            .expose_secret()
+            .strip_prefix(CX_SESSION_PREFIX)
+            .unwrap();
+        let raw_envelope = URL_SAFE_NO_PAD.decode(b64).unwrap();
+        let raw_text = String::from_utf8_lossy(&raw_envelope);
+        assert!(!raw_text.contains("correct-horse-battery-staple"));
 
-        let decoded = decode_cx_session_token(&token, now + 60).unwrap();
+        let decoded = decode_cx_session_token_with_keystore(&token, now + 60, &ks).unwrap();
         assert_eq!(
             decoded.password.expose_secret(),
             "correct-horse-battery-staple"
@@ -809,16 +1179,43 @@ mod tests {
         assert_eq!(decoded.vault_path.as_deref(), Some(vault_path.as_path()));
         assert_eq!(decoded.expires_at_unix_secs, now + DEFAULT_SESSION_TTL_SECS);
 
-        // Expired token must fail closed with VaultLockedOrAuth.
-        let expired = decode_cx_session_token(&token, now + DEFAULT_SESSION_TTL_SECS)
+        // Wrong keystore cannot unwrap the sealed token.
+        let other_ks = InMemoryKeystore::new();
+        let wrong_ks = decode_cx_session_token_with_keystore(&token, now + 60, &other_ks)
             .err()
-            .expect("expired session token must fail");
+            .expect("wrong keystore must fail");
+        assert_eq!(wrong_ks.exit_code, CliExitCode::VaultLockedOrAuth);
+
+        // Revoking the session immediately invalidates the token even before expiry.
+        assert!(revoke_cx_session_token_with_keystore(&token, &ks).unwrap());
+        let revoked = decode_cx_session_token_with_keystore(&token, now + 60, &ks)
+            .err()
+            .expect("revoked session token must fail");
+        assert_eq!(revoked.exit_code, CliExitCode::VaultLockedOrAuth);
+
+        // Expired token must fail closed with VaultLockedOrAuth and purge its keystore slot.
+        let exp_token = encode_cx_session_token_with_keystore(
+            &pw,
+            Some(&vault_path),
+            now,
+            DEFAULT_SESSION_TTL_SECS,
+            &ks,
+        )
+        .unwrap();
+        let expired =
+            decode_cx_session_token_with_keystore(&exp_token, now + DEFAULT_SESSION_TTL_SECS, &ks)
+                .err()
+                .expect("expired session token must fail");
         assert_eq!(expired.exit_code, CliExitCode::VaultLockedOrAuth);
 
-        // Malformed token must fail closed with VaultLockedOrAuth.
-        let bad = decode_cx_session_token(&secret_string("not-a-token".to_owned()), now)
-            .err()
-            .expect("invalid prefix must fail");
+        // Malformed and legacy plaintext v1 tokens must fail closed with VaultLockedOrAuth.
+        let bad = decode_cx_session_token_with_keystore(
+            &secret_string("cx_sess_v1.e30".to_owned()),
+            now,
+            &ks,
+        )
+        .err()
+        .expect("v1 plaintext token must fail");
         assert_eq!(bad.exit_code, CliExitCode::VaultLockedOrAuth);
     }
 

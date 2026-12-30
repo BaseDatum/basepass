@@ -64,6 +64,35 @@ pub enum Command {
     Add(commands::items::AddArgs),
     /// Edit an existing vault item while preserving password history.
     Edit(commands::items::EditArgs),
+    /// Delete a vault item (moves to Trash by default; `--permanent` purges).
+    Delete(commands::items::DeleteArgs),
+    /// List, restore, purge, or empty trashed vault items.
+    Trash(commands::items::TrashArgs),
+    /// Generate a cryptographically random password, passphrase, PIN, or username/alias.
+    Generate(commands::generate::GenerateArgs),
+    /// Inspect sync status, link devices, pair offline over LAN, and manage peers.
+    Sync(commands::sync::SyncArgs),
+    /// Manage Account Recovery Kit, enrolled devices, 72h removal, and `.privatebase-backup` files.
+    Recovery(commands::recovery::RecoveryArgs),
+    /// Create, join, and administer Shared Vaults, RBAC members, and `.pbevidence` compliance packs.
+    #[command(visible_alias = "vaults")]
+    Shared(commands::shared::SharedArgs),
+    /// Manage Travel Mode safe-vault policies and local purge/re-sync state.
+    Travel(commands::travel::TravelArgs),
+    /// Manage Emergency Access guardians (client-enforced wait period, zero key escrow).
+    Emergency(commands::emergency::EmergencyArgs),
+    /// Run the local OpenSSH agent, generate SSH keypairs, and print Git SSHSIG configuration.
+    Ssh(commands::ssh::SshArgs),
+    /// Create, list, rename, and delete vault folders.
+    Folders(commands::org::FoldersArgs),
+    /// Create, list, and delete vault tags.
+    Tags(commands::org::TagsArgs),
+    /// List, upload, download, delete, and pin encrypted item attachments.
+    Attachments(commands::org::AttachmentsArgs),
+    /// List and restore password history entries for an item.
+    History(commands::org::HistoryArgs),
+    /// List and delete stored WebAuthn passkeys.
+    Passkey(commands::passkey::PasskeyArgs),
     /// Read a secret value directly by `cx://<vault>/<item>/<field>` reference URI.
     Read(commands::secret_ref::ReadArgs),
     /// Inject `{{ cx://... }}` placeholders in a template file or stdin.
@@ -234,6 +263,20 @@ pub async fn dispatch_cli(cli: Cli) -> Result<CommandOutput, CliError> {
         Some(Command::Get(args)) => commands::items::run_get(args).await,
         Some(Command::Add(args)) => commands::items::run_add(args).await,
         Some(Command::Edit(args)) => commands::items::run_edit(args).await,
+        Some(Command::Delete(args)) => commands::items::run_delete(args).await,
+        Some(Command::Trash(args)) => commands::items::run_trash(args).await,
+        Some(Command::Generate(args)) => commands::generate::run_generate(args),
+        Some(Command::Sync(args)) => commands::sync::run_sync(args).await,
+        Some(Command::Recovery(args)) => commands::recovery::run_recovery(args).await,
+        Some(Command::Shared(args)) => commands::shared::run_shared(args).await,
+        Some(Command::Travel(args)) => commands::travel::run_travel(args).await,
+        Some(Command::Emergency(args)) => commands::emergency::run_emergency(args).await,
+        Some(Command::Ssh(args)) => commands::ssh::run_ssh(args).await,
+        Some(Command::Folders(args)) => commands::org::run_folders(args).await,
+        Some(Command::Tags(args)) => commands::org::run_tags(args).await,
+        Some(Command::Attachments(args)) => commands::org::run_attachments(args).await,
+        Some(Command::History(args)) => commands::org::run_history(args).await,
+        Some(Command::Passkey(args)) => commands::passkey::run_passkey(args).await,
         Some(Command::Read(args)) => commands::secret_ref::run_read(args).await,
         Some(Command::Inject(args)) => commands::inject::run_inject(args).await,
         Some(Command::Run(args)) => commands::run_cmd::run_cmd(args).await,

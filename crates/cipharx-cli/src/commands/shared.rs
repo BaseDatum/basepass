@@ -1,0 +1,584 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! `cx shared <list|create|accept|invite|members|set-role|evict|leave|evidence>` command
+//! wrapping `cipharx_store::shared::{SharedVaultManager, rbac}` (`§4.2`, `§4.8`, `G05`).
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use cipharx_crypto::secret::ExposeSecret as _;
+use cipharx_store::CipharxVault;
+use cipharx_store::shared::rbac::{
+    create_shared_vault_with_id, leave_shared_vault, list_pending_share_offers,
+    list_rejected_writes,
+};
+use cipharx_store::shared::{SharedVaultManager, VaultRole};
+use clap::{Args, Subcommand, ValueEnum};
+use privatebase::evidence::Period;
+use privatebase::roles::RemoveOptions;
+use privatebase::shares::{AcceptShareDestination, ShareMode, ShareOptions};
+
+use crate::exit::{CliError, CommandOutput};
+use crate::session::{
+    DEFAULT_SECRET_FILE_MODE, now_unix_secs, open_and_unlock_vault, resolve_vault_path, style_dim,
+    style_heading, write_secret_file_atomic,
+};
+
+/// Top-level arguments for `cx shared <subcommand>`.
+#[derive(Debug, Args)]
+pub struct SharedArgs {
+    #[command(subcommand)]
+    pub command: SharedCommand,
+}
+
+/// CLI role selector mapped onto [`VaultRole`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum CliVaultRole {
+    #[value(name = "owner")]
+    Owner,
+    #[value(name = "admin")]
+    Admin,
+    #[default]
+    #[value(name = "editor")]
+    Editor,
+    #[value(name = "viewer")]
+    Viewer,
+}
+
+impl From<CliVaultRole> for VaultRole {
+    fn from(value: CliVaultRole) -> Self {
+        match value {
+            CliVaultRole::Owner => Self::Owner,
+            CliVaultRole::Admin => Self::Admin,
+            CliVaultRole::Editor => Self::Editor,
+            CliVaultRole::Viewer => Self::Viewer,
+        }
+    }
+}
+
+/// Supported `cx shared` subcommands (`§4.8`).
+#[derive(Debug, Subcommand)]
+pub enum SharedCommand {
+    /// List active Shared Vaults and any pending incoming share offers.
+    List {
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a new roles-mode Shared Vault and print its share ID and single-use invite URI.
+    Create {
+        /// Display label / hint for the new Shared Vault.
+        #[arg(long)]
+        name: String,
+        /// Initial invitee role (`owner`, `admin`, `editor`, `viewer`; default: `editor`).
+        #[arg(long, value_enum, default_value_t = CliVaultRole::Editor)]
+        role: CliVaultRole,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept a single-use `privatebase://share/v1/...` Shared Vault invite URI.
+    Accept {
+        /// Single-use share invite URI.
+        invite_uri: String,
+        /// Local database name for the accepted Shared Vault (e.g. `team-ops`).
+        #[arg(long)]
+        name: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Invite an additional member to an existing Shared Vault (`<= 50` members).
+    Invite {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Role assigned to the invited member (`owner`, `admin`, `editor`, `viewer`).
+        #[arg(long, value_enum, default_value_t = CliVaultRole::Editor)]
+        role: CliVaultRole,
+        /// Optional member label hint.
+        #[arg(long)]
+        label: Option<String>,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List active members, roles, and any rejected writes for a Shared Vault.
+    Members {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update an existing member's RBAC role in a Shared Vault.
+    #[command(name = "set-role")]
+    SetRole {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Hex member ID from `cx shared members`.
+        member_id: String,
+        /// New role (`owner`, `admin`, `editor`, `viewer`).
+        #[arg(long, value_enum)]
+        role: CliVaultRole,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evict a member from a Shared Vault and rotate share epoch keys (`remove_member`).
+    Evict {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Hex member ID from `cx shared members`.
+        member_id: String,
+        /// Request advisory wipe of the removed member's local copy.
+        #[arg(long)]
+        wipe: bool,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Voluntarily leave a Shared Vault (refused for the last remaining Owner).
+    Leave {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export and offline-verify a tamper-evident `.pbevidence` compliance pack for a Shared Vault.
+    Evidence {
+        /// Shared Vault `share_id`.
+        share_id: String,
+        /// Destination path for the verified `.pbevidence` JSONL pack (`0600` on Unix).
+        #[arg(long)]
+        out: PathBuf,
+        /// Trailing window in whole UTC days ending now (mutually exclusive with `--quarter`).
+        #[arg(long, conflicts_with = "quarter")]
+        days: Option<u64>,
+        /// Calendar quarter in `YYYY-Q[1-4]` format (e.g. `2026-Q1`).
+        #[arg(long, conflicts_with = "days")]
+        quarter: Option<String>,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Execute `cx shared <subcommand>`.
+pub async fn run_shared(args: SharedArgs) -> Result<CommandOutput, CliError> {
+    let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
+    let vault = open_and_unlock_vault(&vault_path, true).await?;
+    let outcome = execute_shared(&vault, args.command, now_unix_secs()).await;
+    vault.close().await;
+    outcome
+}
+
+/// Testable core implementation of `cx shared` against an already-open [`CipharxVault`].
+pub async fn execute_shared(
+    vault: &CipharxVault,
+    command: SharedCommand,
+    now_secs: u64,
+) -> Result<CommandOutput, CliError> {
+    let manager = SharedVaultManager::new(vault);
+    match command {
+        SharedCommand::List { json, .. } => {
+            let shares = vault
+                .privatebase()
+                .shares()
+                .map_err(cipharx_store::StoreError::from_privatebase)?;
+            let pending = list_pending_share_offers(vault)?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "shares": shares,
+                    "pending_offers": pending,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing shared vaults JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            if shares.is_empty() && pending.is_empty() {
+                return Ok(CommandOutput::stdout("No shared vaults or pending offers."));
+            }
+            let mut out = String::new();
+            if !shares.is_empty() {
+                let _ = writeln!(out, "{}", style_heading("Shared Vaults"));
+                for s in &shares {
+                    let _ = writeln!(out, "  {}  ({:?})", s.id.to_hex(), s.state);
+                }
+            }
+            if !pending.is_empty() {
+                let _ = writeln!(out, "{}", style_heading("Pending Share Offers"));
+                for offer in &pending {
+                    let _ = writeln!(out, "  {offer:?}");
+                }
+            }
+            Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+        }
+        SharedCommand::Create {
+            name, role, json, ..
+        } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::usage("--name must not be empty"));
+            }
+            let vault_role: VaultRole = role.into();
+            let options = ShareOptions {
+                mode: if vault_role.can_write_items() {
+                    ShareMode::Edit
+                } else {
+                    ShareMode::Read
+                },
+                display_hint: Some(trimmed.to_owned()),
+                role: Some(vault_role.to_privatebase()),
+                ..ShareOptions::default()
+            };
+            let (share_id, invite_uri) = create_shared_vault_with_id(vault, options).await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "share_id": share_id,
+                    "name": trimmed,
+                    "role": vault_role,
+                    "invite_uri": invite_uri.expose_secret(),
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing shared create JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            let mut out = String::new();
+            let _ = writeln!(out, "{}", style_heading("Created Shared Vault"));
+            let _ = writeln!(out, "  Name:       {trimmed}");
+            let _ = writeln!(out, "  Share ID:   {share_id}");
+            let _ = writeln!(out, "  Invite URI: {}", invite_uri.expose_secret());
+            let _ = write!(
+                out,
+                "  {}",
+                style_dim("Share this single-use invite URI securely with the intended recipient.")
+            );
+            Ok(CommandOutput::stdout(out))
+        }
+        SharedCommand::Accept {
+            invite_uri,
+            name,
+            json,
+            ..
+        } => {
+            let trimmed_name = name.trim();
+            if trimmed_name.is_empty() {
+                return Err(CliError::usage("--name must not be empty"));
+            }
+            let dest = AcceptShareDestination::database(trimmed_name);
+            let info = manager
+                .accept_shared_vault_invite(invite_uri.trim(), dest)
+                .await?;
+            if json {
+                let text = serde_json::to_string_pretty(&info).map_err(|err| {
+                    CliError::general(format!("failed serializing accept share JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Accepted Shared Vault '{}' (share_id={}).",
+                trimmed_name,
+                info.id.to_hex()
+            )))
+        }
+        SharedCommand::Invite {
+            share_id,
+            role,
+            label,
+            json,
+            ..
+        } => {
+            let vault_role: VaultRole = role.into();
+            let invite_uri = manager
+                .invite_member(share_id.trim(), vault_role.clone(), label.as_deref())
+                .await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "share_id": share_id.trim(),
+                    "role": vault_role,
+                    "invite_uri": invite_uri,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing invite JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Minted single-use invite for share {}:\n  {invite_uri}",
+                share_id.trim()
+            )))
+        }
+        SharedCommand::Members { share_id, json, .. } => {
+            let sid = share_id.trim();
+            let members = manager.list_members(sid)?;
+            let rejected = list_rejected_writes(vault, sid)?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "share_id": sid,
+                    "members": members,
+                    "rejected_writes": rejected,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing members JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            if members.is_empty() {
+                return Ok(CommandOutput::stdout("No members found for this share."));
+            }
+            let mut out = String::new();
+            let _ = writeln!(out, "{}", style_heading(&format!("Members of {sid}")));
+            for m in &members {
+                let me = if m.is_local { " (you)" } else { "" };
+                let lbl = m.label.as_deref().unwrap_or("-");
+                let _ = writeln!(out, "  {}  {:?}  {lbl}{me}", m.member_id_hex, m.role);
+            }
+            if !rejected.is_empty() {
+                let _ = writeln!(out, "  Rejected writes recorded: {}", rejected.len());
+            }
+            Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+        }
+        SharedCommand::SetRole {
+            share_id,
+            member_id,
+            role,
+            json,
+            ..
+        } => {
+            let updated = manager
+                .set_member_role(share_id.trim(), member_id.trim(), role.into())
+                .await?;
+            if json {
+                let text = serde_json::to_string_pretty(&updated).map_err(|err| {
+                    CliError::general(format!("failed serializing set-role JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Updated member {} to {:?} in share {}.",
+                updated.member_id_hex,
+                updated.role,
+                share_id.trim()
+            )))
+        }
+        SharedCommand::Evict {
+            share_id,
+            member_id,
+            wipe,
+            json,
+            ..
+        } => {
+            let report = vault
+                .privatebase()
+                .remove_member(
+                    share_id.trim(),
+                    member_id.trim(),
+                    RemoveOptions { ask_to_wipe: wipe },
+                )
+                .await
+                .map_err(cipharx_store::StoreError::from_privatebase)?;
+            if json {
+                let text = serde_json::to_string_pretty(&report).map_err(|err| {
+                    CliError::general(format!("failed serializing evict JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Evicted member {} from share {} (new_epoch={}).\n{}",
+                report.member_id.to_hex(),
+                share_id.trim(),
+                report.new_epoch,
+                report.explanation
+            )))
+        }
+        SharedCommand::Leave { share_id, json, .. } => {
+            let sid = share_id.trim();
+            leave_shared_vault(vault, sid).await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "share_id": sid,
+                    "left": true,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing leave JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!("Left Shared Vault {sid}.")))
+        }
+        SharedCommand::Evidence {
+            share_id,
+            out,
+            days,
+            quarter,
+            json,
+            ..
+        } => {
+            if out.as_os_str().is_empty() {
+                return Err(CliError::usage("--out path must not be empty"));
+            }
+            let period = resolve_evidence_period(days, quarter.as_deref(), now_secs)?;
+            let report = manager
+                .export_and_verify_evidence(share_id.trim(), period)
+                .await?;
+            write_secret_file_atomic(&out, &report.pack_bytes, Some(DEFAULT_SECRET_FILE_MODE))?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "share_id": report.share_id,
+                    "period_start_unix_secs": report.period_start_unix_secs,
+                    "period_end_unix_secs": report.period_end_unix_secs,
+                    "verified_offline": report.verified_offline,
+                    "bytes": report.pack_bytes.len(),
+                    "out": out.display().to_string(),
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing evidence JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Exported and offline-verified .pbevidence pack for share {} ({} bytes) -> '{}'.",
+                report.share_id,
+                report.pack_bytes.len(),
+                out.display()
+            )))
+        }
+    }
+}
+
+fn resolve_evidence_period(
+    days: Option<u64>,
+    quarter: Option<&str>,
+    now_secs: u64,
+) -> Result<Period, CliError> {
+    if let Some(q_str) = quarter {
+        let trimmed = q_str.trim();
+        let Some((year_s, q_s)) = trimmed
+            .split_once("-Q")
+            .or_else(|| trimmed.split_once("-q"))
+        else {
+            return Err(CliError::usage(format!(
+                "invalid --quarter '{q_str}'; expected YYYY-Q1..YYYY-Q4"
+            )));
+        };
+        let year: i32 = year_s
+            .parse()
+            .map_err(|_| CliError::usage(format!("invalid year in --quarter '{q_str}'")))?;
+        let q: u8 = q_s
+            .parse()
+            .map_err(|_| CliError::usage(format!("invalid quarter in --quarter '{q_str}'")))?;
+        if !(1..=4).contains(&q) {
+            return Err(CliError::usage(format!(
+                "quarter must be 1..=4 in '{q_str}'"
+            )));
+        }
+        return Ok(Period::quarter(year, q));
+    }
+
+    let window_days = days.unwrap_or(30);
+    if window_days == 0 {
+        return Err(CliError::usage("--days must be greater than zero"));
+    }
+    Ok(Period::last_days(window_days, now_secs))
+}
+
+fn vault_path_of(cmd: &SharedCommand) -> Option<&Path> {
+    match cmd {
+        SharedCommand::List { vault, .. }
+        | SharedCommand::Create { vault, .. }
+        | SharedCommand::Accept { vault, .. }
+        | SharedCommand::Invite { vault, .. }
+        | SharedCommand::Members { vault, .. }
+        | SharedCommand::SetRole { vault, .. }
+        | SharedCommand::Evict { vault, .. }
+        | SharedCommand::Leave { vault, .. }
+        | SharedCommand::Evidence { vault, .. } => vault.as_deref(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Debug, Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        shared: SharedArgs,
+    }
+
+    #[test]
+    fn clap_parses_all_shared_subcommands() {
+        for argv in [
+            vec!["cx", "list", "--json"],
+            vec!["cx", "create", "--name", "Team Ops", "--role", "admin"],
+            vec![
+                "cx",
+                "accept",
+                "privatebase://share/v1/abc",
+                "--name",
+                "ops",
+            ],
+            vec!["cx", "invite", "share-1", "--role", "viewer"],
+            vec!["cx", "members", "share-1"],
+            vec!["cx", "set-role", "share-1", "deadbeef", "--role", "editor"],
+            vec!["cx", "evict", "share-1", "deadbeef", "--wipe"],
+            vec!["cx", "leave", "share-1"],
+            vec![
+                "cx",
+                "evidence",
+                "share-1",
+                "--out",
+                "/tmp/audit.pbevidence",
+                "--quarter",
+                "2026-Q1",
+            ],
+        ] {
+            TestCli::try_parse_from(argv).expect("parse shared subcommand");
+        }
+    }
+
+    #[test]
+    fn resolve_evidence_period_parses_quarters_and_days() {
+        let q = resolve_evidence_period(None, Some("2026-Q1"), 1_800_000_000).unwrap();
+        assert_eq!(q, Period::quarter(2026, 1));
+
+        let d = resolve_evidence_period(Some(7), None, 1_800_000_000).unwrap();
+        assert_eq!(d, Period::last_days(7, 1_800_000_000));
+
+        assert!(resolve_evidence_period(None, Some("2026-Q5"), 1_800_000_000).is_err());
+        assert!(resolve_evidence_period(Some(0), None, 1_800_000_000).is_err());
+    }
+}

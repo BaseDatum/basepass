@@ -71,8 +71,11 @@ pub enum SendsCommand {
         #[arg(long)]
         max_opens: Option<u32>,
         /// Generate a 5-word BIP-39 access passphrase for this Send.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "password_stdin")]
         generate_password: bool,
+        /// Read a custom access password for this Send from piped stdin (`LinkPassword::Custom`).
+        #[arg(long, conflicts_with_all = ["generate_password", "text_stdin"])]
+        password_stdin: bool,
         /// Hide sender metadata in the Send viewer.
         #[arg(long)]
         hide_sender: bool,
@@ -167,6 +170,7 @@ async fn execute_sends_with_service_and_prompt(
             expires,
             max_opens,
             generate_password,
+            password_stdin,
             hide_sender,
             link_base,
             json,
@@ -179,8 +183,16 @@ async fn execute_sends_with_service_and_prompt(
                 }
                 None => Expiry::Default,
             };
+            if password_stdin && text_stdin {
+                return Err(CliError::usage(
+                    "--password-stdin cannot be combined with --text-stdin",
+                ));
+            }
             let password_mode = if generate_password {
                 LinkPassword::Generate
+            } else if password_stdin {
+                let custom = read_secret_from_stdin()?;
+                LinkPassword::Custom(custom.expose_secret().to_owned())
             } else {
                 LinkPassword::None
             };

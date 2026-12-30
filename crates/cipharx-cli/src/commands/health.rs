@@ -137,6 +137,7 @@ pub fn format_health_report(
     let _ = writeln!(out, "    Insecure HTTP URIs: {}", s.insecure_uri_count);
     let _ = writeln!(out, "    Expiring cards:     {}", s.expiring_card_count);
     let _ = writeln!(out, "    Missing 2FA:        {}", s.missing_2fa_count);
+    let _ = writeln!(out, "    Passkey available:  {}", s.passkey_available_count);
 
     if report.findings.is_empty() {
         let _ = write!(out, "\nNo security issues found.");
@@ -203,6 +204,12 @@ fn describe_finding(finding: &WatchtowerFinding) -> String {
                 format!("two-factor authentication available for {domain} ({url})")
             }
             _ => format!("two-factor authentication available for {domain}"),
+        },
+        WatchtowerIssueKind::PasskeyAvailable { domain, docs_url } => match docs_url {
+            Some(url) if !url.is_empty() => {
+                format!("passkey sign-in available for {domain} ({url}); upgrade from password")
+            }
+            _ => format!("passkey sign-in available for {domain}; upgrade from password"),
         },
         WatchtowerIssueKind::BreachedPassword { prevalence } => {
             format!(

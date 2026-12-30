@@ -13,9 +13,9 @@ use serde::Serialize;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     DEFAULT_SESSION_TTL_SECS, ENV_CX_SESSION, connect_desktop_ipc, decode_cx_session_token,
-    encode_cx_session_token, ipc_lock_desktop, ipc_unlock_desktop, now_unix_secs,
-    probe_desktop_ipc, resolve_master_password_for_cli, resolve_vault_path, style_dim,
-    style_heading,
+    default_privatebase_options, encode_cx_session_token, ipc_lock_desktop, ipc_unlock_desktop,
+    now_unix_secs, probe_desktop_ipc, resolve_master_password_for_cli, resolve_vault_path,
+    revoke_cx_session_token, style_dim, style_heading,
 };
 
 /// Arguments for `cx unlock`.
@@ -95,7 +95,7 @@ pub async fn run_unlock(args: UnlockArgs) -> Result<CommandOutput, CliError> {
 
     let options = VaultOpenOptions::new(vault_name)
         .with_profile(VaultProfile::platform_default())
-        .with_privatebase_options(privatebase::Options::new());
+        .with_privatebase_options(default_privatebase_options());
     let vault = CipharxVault::open(&vault_path, options)
         .await
         .map_err(CliError::from_store)?;
@@ -163,9 +163,9 @@ pub async fn run_lock(args: LockArgs) -> Result<CommandOutput, CliError> {
         ));
     }
 
-    let had_env_session = std::env::var(ENV_CX_SESSION)
+    let raw_env_session = std::env::var(ENV_CX_SESSION)
         .ok()
-        .is_some_and(|v| !v.trim().is_empty());
+        .filter(|v| !v.trim().is_empty());
 
     let vault_note = args
         .vault
@@ -173,9 +173,16 @@ pub async fn run_lock(args: LockArgs) -> Result<CommandOutput, CliError> {
         .map(|p| format!(" ({})", p.display()))
         .unwrap_or_default();
 
-    if had_env_session {
+    if let Some(raw) = raw_env_session {
+        let token = cipharx_crypto::secret_string(raw);
+        let revoked = revoke_cx_session_token(&token).unwrap_or(false);
+        let key_note = if revoked {
+            "Ephemeral session key purged from keystore."
+        } else {
+            "Local CLI session cleared."
+        };
         Ok(CommandOutput::stdout(format!(
-            "Local CLI session cleared{vault_note}. No session file exists on disk; unset the environment token in your shell:\n  unset {ENV_CX_SESSION}"
+            "{key_note}{vault_note} No session file exists on disk; unset the environment token in your shell:\n  unset {ENV_CX_SESSION}"
         )))
     } else {
         Ok(CommandOutput::stdout(format!(

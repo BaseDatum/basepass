@@ -35,6 +35,7 @@ cipharx-import.workspace = true
 cipharx-ipc.workspace = true
 cipharx-native-host.workspace = true
 cipharx-platform.workspace = true
+cipharx-ssh.workspace = true
 cipharx-store.workspace = true
 cipharx-watchtower.workspace = true
 clap.workspace = true

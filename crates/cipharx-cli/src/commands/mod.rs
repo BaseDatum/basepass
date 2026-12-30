@@ -5,14 +5,23 @@
 //! `read`, `inject`, `run`, `health`, `import`, `export`, `sends`, `requests`, and `completions`).
 
 pub mod completions;
+pub mod emergency;
+pub mod generate;
 pub mod health;
 pub mod inject;
 pub mod items;
+pub mod org;
+pub mod passkey;
 pub mod portability;
+pub mod recovery;
 pub mod requests;
 pub mod run_cmd;
 pub mod secret_ref;
 pub mod sends;
+pub mod shared;
+pub mod ssh;
+pub mod sync;
+pub mod travel;
 pub mod vault;
 
 use cipharx_core::ItemType;

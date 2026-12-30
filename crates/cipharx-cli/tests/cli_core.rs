@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use cipharx_cli::browser::{run_browser_install, run_browser_uninstall};
+use cipharx_cli::browser::{run_browser_install_with_options, run_browser_uninstall};
 use cipharx_cli::clipboard::{
     CLIPBOARD_HASH_DOMAIN, ClipboardBackend, ClipboardError, DEFAULT_CLIPBOARD_CLEAR_SECS,
     clear_if_digest_matches, clipboard_digest, format_clear_payload, parse_clear_payload,
@@ -33,7 +33,8 @@ use cipharx_cli::commands::items::{
 use cipharx_cli::commands::requests::{RequestsCommand, execute_requests};
 use cipharx_cli::commands::sends::{SendsCommand, execute_sends_with_service};
 use cipharx_cli::session::{
-    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token, encode_cx_session_token,
+    CX_SESSION_PREFIX, DEFAULT_SESSION_TTL_SECS, decode_cx_session_token_with_keystore,
+    encode_cx_session_token_with_keystore,
 };
 use cipharx_cli::{Cli, CliError, CliExitCode, Command};
 use cipharx_core::ids::{FolderId, ItemId};
@@ -86,7 +87,7 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
         &["cx", "status", "--json"],
         &["cx", "list", "--type", "login", "--favorites", "--json"],
         &[
-            "bp",
+            "cx",
             "get",
             "GitHub",
             "--reveal",
@@ -96,7 +97,7 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
         ],
         &["cx", "get", "GitHub", "--totp"],
         &[
-            "bp",
+            "cx",
             "add",
             "--title",
             "GitHub",
@@ -107,7 +108,7 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "dev",
         ],
         &[
-            "bp",
+            "cx",
             "edit",
             "GitHub",
             "--title",
@@ -153,8 +154,8 @@ fn completions_generate_non_empty_scripts_for_all_five_shells() {
             "empty completion script for {shell:?}"
         );
         assert!(
-            script.contains("bp"),
-            "completion script for {shell:?} should reference binary name 'bp'"
+            script.contains("cx"),
+            "completion script for {shell:?} should reference binary name 'cx'"
         );
     }
 }
@@ -222,11 +223,13 @@ fn ephemeral_cx_session_token_writes_no_file_and_enforces_ttl() {
     let vault_path = dir.path().join("personal.db");
     let pw = secret_string("my-master-passphrase-123".to_owned());
 
-    let token = encode_cx_session_token(
+    let ks = privatebase::InMemoryKeystore::new();
+    let token = encode_cx_session_token_with_keystore(
         &pw,
         Some(&vault_path),
         TEST_NOW_SECS,
         DEFAULT_SESSION_TTL_SECS,
+        &ks,
     )
     .expect("encode CX_SESSION");
     assert!(token.expose_secret().starts_with(CX_SESSION_PREFIX));
@@ -240,13 +243,18 @@ fn ephemeral_cx_session_token_writes_no_file_and_enforces_ttl() {
         "CX_SESSION must not create any session file"
     );
 
-    let decoded = decode_cx_session_token(&token, TEST_NOW_SECS + 10).expect("decode valid token");
+    let decoded = decode_cx_session_token_with_keystore(&token, TEST_NOW_SECS + 10, &ks)
+        .expect("decode valid token");
     assert_eq!(decoded.password.expose_secret(), "my-master-passphrase-123");
     assert_eq!(decoded.vault_path.as_deref(), Some(vault_path.as_path()));
 
-    let err = decode_cx_session_token(&token, TEST_NOW_SECS + DEFAULT_SESSION_TTL_SECS)
-        .err()
-        .expect("expired token must fail");
+    let err = decode_cx_session_token_with_keystore(
+        &token,
+        TEST_NOW_SECS + DEFAULT_SESSION_TTL_SECS,
+        &ks,
+    )
+    .err()
+    .expect("expired token must fail");
     assert_eq!(err.exit_code, CliExitCode::VaultLockedOrAuth);
 }
 
@@ -274,6 +282,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             username: Some("alice@example.com".to_owned()),
             password_stdin: true,
             generate: false,
+            gen_flags: Default::default(),
             uris: vec!["https://github.com/login".to_owned()],
             notes: Some("recovery-codes-note".to_owned()),
             folder: Some("Engineering".to_owned()),
@@ -378,6 +387,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             username: None,
             password_stdin: true,
             generate: false,
+            gen_flags: Default::default(),
             uris: Vec::new(),
             notes: None,
             favorite: None,
@@ -547,6 +557,7 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
             expires: Some("24h".to_owned()),
             max_opens: Some(1),
             generate_password: false,
+            password_stdin: false,
             hide_sender: false,
             link_base: None,
             json: false,
@@ -581,6 +592,7 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
             expires: Some("24h".to_owned()),
             max_opens: Some(1),
             generate_password: false,
+            password_stdin: false,
             hide_sender: false,
             link_base: None,
             json: true,
@@ -662,6 +674,7 @@ async fn cli_requests_create_note_submissions_masking_import_and_revoke() {
             max_submissions: 1,
             no_auto_revoke: true,
             generate_password: false,
+            password_stdin: false,
             link_base: None,
             json: false,
         },
@@ -767,9 +780,11 @@ fn browser_install_and_uninstall_roundtrip_via_public_api() {
     let fake_bin = dir.path().join("cipharx-native-host");
     std::fs::write(&fake_bin, b"").expect("write dummy binary");
 
-    let installed = run_browser_install(
+    let installed = run_browser_install_with_options(
         Some(fake_bin),
         &["chrome".to_owned(), "firefox".to_owned()],
+        &["abcdefghijklmnopabcdefghijklmnop".to_owned()],
+        false,
         Some(dir.path()),
     )
     .expect("install manifests");

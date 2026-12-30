@@ -12,6 +12,9 @@ use std::path::PathBuf;
 
 use cipharx_crypto::secret::ExposeSecret;
 use cipharx_store::CipharxVault;
+use cipharx_store::requests::responder::{
+    delete_request_submission_record, inspect_external_request_link, submit_external_request_link,
+};
 use cipharx_store::requests::{
     CreateDataRequest, CreatedDataRequest, DataRequestRecord, MAX_REQUEST_SUBMISSION_BYTES,
     RequestFieldKindDto, RequestFieldSpec, RequestService, RequestStatus, RequestSubmissionRecord,
@@ -24,7 +27,8 @@ use uuid::Uuid;
 use crate::commands::{MASKED_SECRET, parse_item_type, resolve_folder_id};
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
-    now_unix_ms, open_and_unlock_vault, resolve_vault_path, style_dim, style_heading,
+    now_unix_ms, open_and_unlock_vault, prompt_masked_secret, prompt_text, read_secret_from_stdin,
+    resolve_vault_path, stdin_is_interactive, style_dim, style_heading,
 };
 
 /// Top-level arguments for `cx requests <subcommand>`.
@@ -67,8 +71,11 @@ pub enum RequestsCommand {
         #[arg(long)]
         no_auto_revoke: bool,
         /// Generate a 5-word BIP-39 access passphrase for responders.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "password_stdin")]
         generate_password: bool,
+        /// Read a custom access password for responders from piped stdin (`LinkPassword::Custom`).
+        #[arg(long, conflicts_with = "generate_password")]
+        password_stdin: bool,
         /// Custom portal base URL override (defaults to `https://link.cipharx.com/s/`).
         #[arg(long)]
         link_base: Option<String>,
@@ -142,6 +149,38 @@ pub enum RequestsCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Open a Request link natively via Private Base `open_request_link` and submit encrypted answers.
+    Respond {
+        /// Shareable Data Request link URL (`https://link.cipharx.com/s/...#1...`).
+        url: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Read the optional Request link access password from piped stdin.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Field answers as `name=value` (repeatable; interactive prompts fill remaining fields on a TTY).
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        /// Inspect and print the Request form fields without submitting answers.
+        #[arg(long)]
+        inspect_only: bool,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a stored Request submission record from synced Private Base storage.
+    #[command(name = "delete-submission")]
+    DeleteSubmission {
+        /// Submission ID (`rs_...` or UUID).
+        submission_id: String,
+        /// Path to a local CiphArx vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Execute `cx requests <subcommand>`.
@@ -171,6 +210,7 @@ pub async fn execute_requests(
             max_submissions,
             no_auto_revoke,
             generate_password,
+            password_stdin,
             link_base,
             json,
             ..
@@ -188,6 +228,9 @@ pub async fn execute_requests(
             };
             let password_mode = if generate_password {
                 LinkPassword::Generate
+            } else if password_stdin {
+                let custom = read_secret_from_stdin()?;
+                LinkPassword::Custom(custom.expose_secret().to_owned())
             } else {
                 LinkPassword::None
             };
@@ -317,7 +360,137 @@ pub async fn execute_requests(
                 report.purged, report.note
             )))
         }
+        RequestsCommand::Respond {
+            url,
+            password_stdin,
+            answers,
+            inspect_only,
+            json,
+            ..
+        } => {
+            let password = if password_stdin {
+                Some(read_secret_from_stdin()?)
+            } else {
+                None
+            };
+            let prompt =
+                inspect_external_request_link(vault, url.trim(), password.as_ref()).await?;
+            if inspect_only {
+                if json {
+                    let text = serde_json::to_string_pretty(&prompt).map_err(|err| {
+                        CliError::general(format!("failed serializing request prompt JSON: {err}"))
+                    })?;
+                    return Ok(CommandOutput::stdout(text));
+                }
+                let mut out = String::new();
+                let _ = writeln!(out, "{}", style_heading(&prompt.title));
+                if let Some(ref requester) = prompt.requester_label {
+                    let _ = writeln!(out, "  Requester: {requester}");
+                }
+                if let Some(ref msg) = prompt.message {
+                    let _ = writeln!(out, "  Message:   {msg}");
+                }
+                for f in &prompt.fields {
+                    let req_tag = if f.required { "required" } else { "optional" };
+                    let _ = writeln!(
+                        out,
+                        "  Field:     {} ({}, {:?}, {req_tag})",
+                        f.name, f.label, f.kind
+                    );
+                }
+                return Ok(CommandOutput::stdout(out.trim_end_matches('\n')));
+            }
+
+            let mut parsed_answers: Vec<(String, String)> = parse_key_value_answers(&answers)?;
+            if stdin_is_interactive() {
+                for field in &prompt.fields {
+                    let already_provided = parsed_answers.iter().any(|(k, _)| k == &field.name);
+                    if already_provided {
+                        continue;
+                    }
+                    let label = format!("{}:", field.label);
+                    let value = match field.kind {
+                        RequestFieldKindDto::Secret => {
+                            let sec = prompt_masked_secret(&label)?;
+                            sec.expose_secret().to_owned()
+                        }
+                        _ => prompt_text(&label, None)?,
+                    };
+                    if !value.is_empty() || field.required {
+                        parsed_answers.push((field.name.clone(), value));
+                    }
+                }
+            }
+            if parsed_answers.is_empty() {
+                return Err(CliError::usage(
+                    "no answers supplied; pass --answer name=value or run interactively (or pass --inspect-only)",
+                ));
+            }
+
+            let receipt =
+                submit_external_request_link(vault, url.trim(), password.as_ref(), parsed_answers)
+                    .await?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "submission_id": receipt.submission_id,
+                    "submissions_left": receipt.submissions_left,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing submission receipt JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            let left_note = match receipt.submissions_left {
+                Some(n) => format!(" ({n} submission(s) remaining)"),
+                None => String::new(),
+            };
+            Ok(CommandOutput::stdout(format!(
+                "Submitted encrypted response (submission_id={}){left_note}.",
+                receipt.submission_id
+            )))
+        }
+        RequestsCommand::DeleteSubmission {
+            submission_id,
+            json,
+            ..
+        } => {
+            let trimmed = submission_id.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::usage("submission_id must not be empty"));
+            }
+            delete_request_submission_record(vault, trimmed)?;
+            if json {
+                let text = serde_json::to_string_pretty(&serde_json::json!({
+                    "submission_id": trimmed,
+                    "deleted": true,
+                }))
+                .map_err(|err| {
+                    CliError::general(format!("failed serializing delete-submission JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format!(
+                "Deleted request submission {trimmed}."
+            )))
+        }
     }
+}
+
+fn parse_key_value_answers(raw: &[String]) -> Result<Vec<(String, String)>, CliError> {
+    let mut out = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let Some((k, v)) = entry.split_once('=') else {
+            return Err(CliError::usage(format!(
+                "invalid --answer '{entry}'; expected name=value"
+            )));
+        };
+        let key = k.trim();
+        if key.is_empty() {
+            return Err(CliError::usage("answer field name must not be empty"));
+        }
+        out.push((key.to_owned(), v.to_owned()));
+    }
+    Ok(out)
 }
 
 /// Parse `--field` specifications (`name:label[:kind][:required|optional]`).
@@ -389,7 +562,9 @@ fn vault_path_of(cmd: &RequestsCommand) -> Option<&std::path::Path> {
         | RequestsCommand::Poll { vault, .. }
         | RequestsCommand::Submissions { vault, .. }
         | RequestsCommand::Import { vault, .. }
-        | RequestsCommand::Revoke { vault, .. } => vault.as_deref(),
+        | RequestsCommand::Revoke { vault, .. }
+        | RequestsCommand::Respond { vault, .. }
+        | RequestsCommand::DeleteSubmission { vault, .. } => vault.as_deref(),
     }
 }
 

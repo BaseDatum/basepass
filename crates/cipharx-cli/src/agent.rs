@@ -18,6 +18,10 @@ use cipharx_agent::{
     GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary, SeatProposalRecord, cloud_model_warning,
 };
 use cipharx_core::ids::ItemId;
+use cipharx_platform::ipc::{
+    IpcConnection, MCP_PAIRING_FILENAME, PairedCredentialFile, default_client_credentials_path,
+    default_ipc_endpoint, pair_client_over_connection,
+};
 use cipharx_store::CipharxVault;
 use clap::{Args, Subcommand};
 
@@ -148,15 +152,115 @@ pub enum AgentCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Pair `cipharx-mcp` with the running CiphArx desktop app over post-quantum X-Wing IPC.
+    #[command(name = "pair-mcp")]
+    PairMcp {
+        /// Optional MCP seat directory (accepted for workflow ergonomics; credentials are saved
+        /// to the canonical OS path unless `--ipc-credentials` is passed).
+        #[arg(long)]
+        seat_dir: Option<PathBuf>,
+        /// Explicit output path for `mcp-pairing.json` (defaults to canonical OS credentials path).
+        #[arg(long, alias = "out")]
+        ipc_credentials: Option<PathBuf>,
+        /// Human-readable client label displayed in the desktop pairing modal.
+        #[arg(long)]
+        label: Option<String>,
+    },
 }
 
 /// Execute a `cx seats` / `cipharx agent` subcommand and return structured output.
 pub async fn run_agent_command(args: AgentArgs) -> Result<CommandOutput, CliError> {
+    if let AgentCommand::PairMcp {
+        seat_dir,
+        ipc_credentials,
+        label,
+    } = args.command
+    {
+        return run_pair_mcp(
+            seat_dir.as_deref(),
+            ipc_credentials.as_deref(),
+            label.as_deref(),
+        )
+        .await;
+    }
+
     let vault_path = resolve_vault_path(vault_path_for(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
     let outcome = execute_agent_command(&vault, args.command).await;
     vault.close().await;
     outcome
+}
+
+/// Pair `cipharx-mcp` with the running CiphArx desktop app over authenticated X-Wing IPC and
+/// persist owner-only (`0600`) credentials to the canonical path (or `--ipc-credentials`).
+pub async fn run_pair_mcp(
+    seat_dir: Option<&Path>,
+    ipc_credentials: Option<&Path>,
+    label: Option<&str>,
+) -> Result<CommandOutput, CliError> {
+    let creds_path = match ipc_credentials {
+        Some(explicit) => {
+            if explicit.as_os_str().is_empty() {
+                return Err(CliError::usage("--ipc-credentials path must not be empty"));
+            }
+            explicit.to_path_buf()
+        }
+        None => default_client_credentials_path(MCP_PAIRING_FILENAME).map_err(|err| {
+            CliError::general(format!(
+                "failed resolving canonical MCP IPC credentials path: {err}"
+            ))
+        })?,
+    };
+
+    let endpoint = default_ipc_endpoint()
+        .map_err(|err| CliError::general(format!("desktop IPC endpoint unavailable: {err}")))?;
+    let mut conn = IpcConnection::connect(&endpoint).await.map_err(|err| {
+        CliError::general(format!(
+            "failed connecting to CiphArx desktop IPC ({err}); ensure CiphArx desktop is running"
+        ))
+    })?;
+
+    let client_label = label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("CiphArx MCP Server (cipharx-mcp)")
+        .to_owned();
+
+    let creds = pair_client_over_connection(&mut conn, client_label, |code| {
+        eprintln!(
+            "Confirm pairing code {} in CiphArx desktop to authorize cipharx-mcp...",
+            code.formatted()
+        );
+    })
+    .await
+    .map_err(|err| CliError::auth(format!("MCP desktop IPC pairing failed: {err}")))?;
+
+    PairedCredentialFile::new(&creds_path)
+        .save(&creds)
+        .map_err(|err| {
+            CliError::general(format!(
+                "failed saving MCP pairing credentials to '{}': {err}",
+                creds_path.display()
+            ))
+        })?;
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Paired cipharx-mcp with CiphArx desktop IPC.\n  Client ID:   {}\n  Credentials: {}",
+        creds.client_id,
+        creds_path.display()
+    );
+    if let Some(dir) = seat_dir
+        && ipc_credentials.is_none()
+    {
+        let _ = writeln!(
+            out,
+            "  Note:        credentials stored at canonical OS path; run `cipharx-mcp --seat-dir {}` and it will pick them up automatically.",
+            dir.display()
+        );
+    }
+    Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
 }
 
 fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
@@ -170,6 +274,7 @@ fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
         | AgentCommand::Merge { vault, .. }
         | AgentCommand::Reject { vault, .. }
         | AgentCommand::Audit { vault, .. } => vault.as_deref(),
+        AgentCommand::PairMcp { .. } => None,
     }
 }
 
@@ -343,6 +448,18 @@ pub async fn execute_agent_command(
                 return Ok(CommandOutput::stdout(text));
             }
             Ok(CommandOutput::stdout(format_audit_entries(&entries)))
+        }
+        AgentCommand::PairMcp {
+            seat_dir,
+            ipc_credentials,
+            label,
+        } => {
+            run_pair_mcp(
+                seat_dir.as_deref(),
+                ipc_credentials.as_deref(),
+                label.as_deref(),
+            )
+            .await
         }
     }
 }
@@ -600,6 +717,25 @@ mod tests {
         ] {
             TestCli::try_parse_from(argv).expect("parse seats/agent subcommand");
         }
+        let parsed = TestCli::try_parse_from([
+            "cx",
+            "seats",
+            "pair-mcp",
+            "--seat-dir",
+            "/tmp/seat",
+            "--label",
+            "Claude Desktop",
+        ])
+        .expect("parse seats pair-mcp");
+        let TestTop::Seats(args) = parsed.command;
+        assert!(matches!(
+            args.command,
+            AgentCommand::PairMcp {
+                seat_dir: Some(_),
+                label: Some(_),
+                ..
+            }
+        ));
     }
 
     #[test]
