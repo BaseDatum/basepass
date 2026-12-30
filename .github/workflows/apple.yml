@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Apple macOS & iOS Simulator CI, 30 MiB RSS Gate & Rune Launch
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos-and-ios-simulator:
+    name: macOS & iOS Simulator (XCFramework, Unit Tests, 30 MiB RSS, Rune Launch)
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: macos-15-apple-ci
+          cache-targets: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Record Xcode version & ensure XcodeGen is installed
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+      - name: Cross-check basepass-ffi for iOS device & Simulator and enforce mobile isolation
+        run: |
+          set -euo pipefail
+          cargo check -p basepass-ffi --target aarch64-apple-ios
+          cargo check -p basepass-ffi --target aarch64-apple-ios-sim
+          TREE="$(cargo tree -p basepass-ffi --target aarch64-apple-ios)"
+          for forbidden in rune rune-kit-core rune-headless rmcp interprocess basepass-ipc arboard inquire basepass-agent basepass-import basepass-watchtower basepass-mcp basepass-ssh ssh-agent-lib ssh-key ctap-hid-fido2 basepass-win-plugin; do
+            if printf '%s\n' "$TREE" | grep -Eq "(^|[[:space:]])${forbidden}[[:space:]]v"; then
+              echo "Forbidden desktop/MCP crate '${forbidden}' detected in basepass-ffi iOS dependency tree!" >&2
+              exit 1
+            fi
+          done
+          echo "Verified zero forbidden desktop/Rune/MCP crates in basepass-ffi (aarch64-apple-ios)."
+      - name: Build multi-slice BasePassFFI.xcframework & regenerate BasePass.xcodeproj
+        run: |
+          set -euo pipefail
+          bash platforms/apple/Scripts/build-xcframework.sh --profile debug
+          xcodegen generate --spec platforms/apple/project.yml --project platforms/apple
+      - name: Run BasePassUnitTests (incl. AutoFillMemoryBudgetTests) on iOS Simulator
+        run: |
+          set -euo pipefail
+          SIM_UDID="$(python3 -c '
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      candidates.append((runtime, dev["name"], dev["udid"]))
+          if not candidates:
+              sys.exit("No available iPhone iOS Simulator found")
+          candidates.sort()
+          print(candidates[-1][2])
+          ')"
+          echo "Selected iOS Simulator UDID: ${SIM_UDID}"
+          xcodebuild \
+            -project platforms/apple/BasePass.xcodeproj \
+            -scheme BasePassApp \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            -only-testing:BasePassUnitTests \
+            test
+      - name: Verify macOS arm64 Xcode build
+        run: |
+          xcodebuild \
+            -project platforms/apple/BasePass.xcodeproj \
+            -scheme BasePassApp \
+            -destination "platform=macOS,arch=arm64" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Enforce AutoFill/Passkey 30 MiB peak RSS gate on iOS Simulator
+        run: bash platforms/apple/Scripts/measure-autofill-rss.sh --profile release-small
+      - name: Upload AutoFill peak RSS report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apple-autofill-rss-report
+          path: target/apple/autofill-rss-report.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Run Rune app launch tests on macOS and iOS Simulator
+        run: bash platforms/apple/Scripts/test-rune-launch.sh --macos --ios-sim
+      - name: Upload Rune iOS Simulator launch screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apple-rune-ios-sim-launch
+          path: target/apple/rune-ios-sim-launch.png
+          retention-days: 7
+          if-no-files-found: ignore

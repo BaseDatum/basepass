@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Supply-Chain Security & Web/Extension Playwright E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  supply-chain-security:
+    name: Supply-Chain Security (Action SHA Pins, cargo-deny & cargo audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Enforce 40-char SHA pinning across all GitHub Actions workflows
+        run: |
+          python3 -c '
+          import glob, re
+          pat = re.compile("use" + r"s:\s*([^\s#]+)")
+          bad = []
+          for f in sorted(glob.glob(".github/workflows/*.yml")):
+              for i, line in enumerate(open(f), 1):
+                  m = pat.search(line)
+                  if m and not re.search(r"@[0-9a-f]{40}$", m.group(1)):
+                      bad.append(f"{f}:{i}: {m.group(1)}")
+          assert not bad, "Unpinned actions detected:\n" + "\n".join(bad)
+          print("All GitHub Actions workflows strictly 40-char SHA-pinned OK")
+          '
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Run cargo-deny (licenses, bans, sources, advisories)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          command: check all
+      - name: Install cargo-audit 0.22.1
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
+        with:
+          tool: cargo-audit@0.22.1
+      - name: Run cargo audit (respecting .cargo/audit.toml documented upstream ignores)
+        run: |
+          set -euo pipefail
+          cargo audit
+          # Verify remediated advisories (crypto-bigint 0.5.5 / rsa 0.9.10) never regress into Cargo.lock.
+          if grep -Eq '^name = "crypto-bigint"$' Cargo.lock && awk '/^name = "crypto-bigint"$/{getline; if ($0 ~ /"0\.5\./) exit 1}' Cargo.lock; then
+            echo "Verified crypto-bigint 0.5.x absent from Cargo.lock."
+          elif grep -Eq '^name = "crypto-bigint"$' Cargo.lock; then
+            echo "Regression: vulnerable crypto-bigint 0.5.x present in Cargo.lock!" >&2
+            exit 1
+          fi
+          if grep -Eq '^name = "rsa"$' Cargo.lock && awk '/^name = "rsa"$/{getline; if ($0 ~ /"0\.9\./) exit 1}' Cargo.lock; then
+            echo "Verified rsa 0.9.x absent from Cargo.lock."
+          elif grep -Eq '^name = "rsa"$' Cargo.lock; then
+            echo "Regression: vulnerable rsa 0.9.x present in Cargo.lock!" >&2
+            exit 1
+          fi
+
+  web-and-extension-e2e:
+    name: Extension, Web Portals & Playwright (Chromium, Firefox, WebKit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Install extension & web build dependencies and bundle targets
+        run: |
+          set -euo pipefail
+          if [ -f extension/package-lock.json ]; then
+            npm --prefix extension ci
+          else
+            npm --prefix extension install --no-audit --no-fund
+          fi
+          if [ -f web/package-lock.json ]; then
+            npm --prefix web ci
+          else
+            npm --prefix web install --no-audit --no-fund
+          fi
+          node extension/scripts/build.mjs
+          node web/scripts/build.mjs
+      - name: Typecheck extension, web & e2e/web suites
+        run: |
+          set -euo pipefail
+          npm --prefix extension run typecheck
+          npm --prefix web run typecheck
+          if [ -f e2e/web/package-lock.json ]; then
+            npm --prefix e2e/web ci
+          else
+            npm --prefix e2e/web install --no-audit --no-fund
+          fi
+          npm --prefix e2e/web run typecheck
+          npm --prefix e2e/web run typecheck:playwright
+      - name: Run zero-install Node test suites (extension, web & e2e/web Layer 1)
+        run: node --experimental-strip-types --test extension/tests/*.test.ts web/tests/*.test.ts e2e/web/tests/*.test.ts
+      - name: Install Playwright browsers (Chromium, Firefox, WebKit)
+        working-directory: e2e/web
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Run Playwright real-browser E2E matrix (Chromium, Firefox & WebKit)
+        working-directory: e2e/web
+        run: |
+          npx playwright test \
+            --project=chromium-extension \
+            --project=chromium-portals \
+            --project=firefox-portals \
+            --project=firefox-extension \
+            --project=webkit-portals
+      - name: Upload Playwright HTML report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-e2e-report
+          path: e2e/web/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore

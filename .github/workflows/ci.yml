@@ -1,98 +1,168 @@
-name: CI
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Linux CI, WASM32 & Fuzz Compile
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   fmt:
-    name: Format
-    runs-on: ubuntu-latest
+    name: Rustfmt Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
-      - run: cargo fmt --all -- --check
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
-  desktop:
-    name: Check, Clippy & Test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  linux-rust-and-desktop:
+    name: Linux Rust, Secret Service, FIDO2, Desktop E2E & Manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Linux desktop dependencies
-        if: runner.os == 'Linux'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Free disk space on Linux runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install Linux desktop, D-Bus, FIDO2 & packaging validation dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libdbus-1-dev libxkbcommon-dev libwayland-dev \
-            libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - name: Clippy
+            pkg-config \
+            libdbus-1-dev \
+            libudev-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            gnome-keyring \
+            dbus-x11 \
+            desktop-file-utils \
+            appstream
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-rust-desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --workspace
-      - name: Duplicate dependency graph report
-        if: runner.os == 'Linux'
+      - name: Clippy (basepass-agent with mcp)
+        run: cargo clippy -p basepass-agent --features mcp --all-targets -- -D warnings
+      - name: Run workspace, Secret Service, FIDO2, Desktop E2E & Linux manifest checks under D-Bus
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          dbus-run-session -- bash -c '
+            set -euo pipefail
+            printf "%s" "basepass-ci-ephemeral" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1 || true
+            cargo test --workspace --no-fail-fast
+            cargo test -p basepass-platform --features fido2
+            cargo check -p basepass-app --features fido2 --all-targets
+            cargo test -p basepass-app \
+              --test app_headless \
+              --test views_headless \
+              --test desktop_headless \
+              --test w4_views_headless \
+              --test responsive_headless \
+              --test e2e_desktop_rune
+            cargo test -p basepass-cli --test e2e_desktop_cli
+            cargo test -p basepass-store \
+              --test e2e_desktop_vault \
+              --test branded_viewer \
+              --test store_sync_history
+            cargo test -p basepass-agent --no-default-features
+            cargo test -p basepass-agent --features mcp
+            bash platforms/linux/tests/validate-manifests.sh
+          '
+      - name: Duplicate dependency graph summary
         run: cargo tree -d
 
-  check-ios:
-    name: Cross-check iOS (aarch64-apple-ios)
-    runs-on: macos-latest
+  wasm32:
+    name: WASM32 Cross-Check & Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-      - name: Check iOS crates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install clang for wasm32 C dependencies
         run: |
-          cargo check --target aarch64-apple-ios \
-            -p basepass-core \
-            -p basepass-crypto \
-            -p basepass-store \
-            -p basepass-platform \
-            -p basepass-ffi
-
-  check-android:
-    name: Cross-check Android (aarch64-linux-android via cargo-ndk)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-      - name: Check Android crates
-        run: |
-          cargo ndk -t arm64-v8a check \
-            -p basepass-core \
-            -p basepass-crypto \
-            -p basepass-store \
-            -p basepass-platform \
-            -p basepass-ffi
-
-  check-wasm:
-    name: Cross-check WASM (wasm32-unknown-unknown)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - name: Check basepass-wasm
-        run: cargo check --target wasm32-unknown-unknown -p basepass-wasm
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-wasm32
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Cross-check wasm32-unknown-unknown crates
+        env:
+          CC_wasm32_unknown_unknown: clang
+        run: |
+          set -euo pipefail
+          cargo check --target wasm32-unknown-unknown \
+            -p basepass-crypto \
+            -p basepass-core \
+            -p basepass-ipc \
+            -p basepass-wasm
+          cargo check --target wasm32-unknown-unknown \
+            -p basepass-watchtower --no-default-features
+          cargo check --target wasm32-unknown-unknown \
+            -p basepass-wasm --features standalone-sync
+      - name: Clippy basepass-wasm (wasm32-unknown-unknown)
+        env:
+          CC_wasm32_unknown_unknown: clang
+        run: cargo clippy --target wasm32-unknown-unknown -p basepass-wasm --lib --no-deps -- -D warnings
+
+  fuzz-compile:
+    name: Fuzz Targets Compile Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Linux dependencies for workspace path crates
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            .
+            fuzz -> fuzz/target
+          shared-key: linux-fuzz-compile
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check all 4 cargo-fuzz parser harnesses compile cleanly
+        run: cargo check --manifest-path fuzz/Cargo.toml

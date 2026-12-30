@@ -48,6 +48,20 @@ export default defineConfig({
       },
     },
     {
+      name: "firefox-portals",
+      testMatch: /portals_browser\.spec\.ts/,
+      use: {
+        ...devices["Desktop Firefox"],
+      },
+    },
+    {
+      name: "firefox-extension",
+      testMatch: /extension_firefox\.spec\.ts/,
+      use: {
+        ...devices["Desktop Firefox"],
+      },
+    },
+    {
       name: "webkit-portals",
       testMatch: /portals_browser\.spec\.ts/,
       use: {

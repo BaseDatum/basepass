@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Windows 11 MSVC, Passkey Plugin & Unsigned Dev MSIX
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-msvc-and-msix:
+    name: Windows 11 MSVC, basepass-win-plugin & Unsigned Dev MSIX
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: windows-2025-msvc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy basepass-win-plugin
+        shell: pwsh
+        run: cargo clippy -p basepass-win-plugin --all-targets -- -D warnings
+      - name: Test basepass-win-plugin
+        shell: pwsh
+        run: cargo test -p basepass-win-plugin --all-targets
+      - name: Test full Rust workspace on Windows MSVC
+        shell: pwsh
+        run: cargo test --workspace --no-fail-fast
+      - name: Pack unsigned dev MSIX via MakeAppx.exe
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64
+          $msix = Join-Path $PWD "target\windows-msix\x64-debug\BasePass-Dev-x64.msix"
+          if (-not (Test-Path $msix) -or (Get-Item $msix).Length -le 0) {
+            throw "Expected unsigned dev MSIX missing or empty at $msix"
+          }
+          Write-Host "Verified unsigned dev MSIX ($((Get-Item $msix).Length) bytes): $msix"
+      - name: Upload unsigned dev MSIX artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-dev-msix-x64
+          path: target/windows-msix/x64-debug/BasePass-Dev-x64.msix
+          retention-days: 7
+          if-no-files-found: error

@@ -48,6 +48,7 @@ val blockstoreVersion = providers.gradleProperty("blockstoreVersion").orElse("16
 val coreKtxVersion = providers.gradleProperty("coreKtxVersion").orElse("1.15.0").get()
 val appcompatVersion = providers.gradleProperty("appcompatVersion").orElse("1.7.0").get()
 val junitVersion = providers.gradleProperty("junitVersion").orElse("4.13.2").get()
+val robolectricVersion = providers.gradleProperty("robolectricVersion").orElse("4.14.1").get()
 val androidTestCoreVersion = providers.gradleProperty("androidTestCoreVersion").orElse("1.6.1").get()
 val androidTestRunnerVersion = providers.gradleProperty("androidTestRunnerVersion").orElse("1.6.2").get()
 val androidTestExtJunitVersion = providers.gradleProperty("androidTestExtJunitVersion").orElse("1.2.1").get()
@@ -287,6 +288,7 @@ android {
     testOptions {
         unitTests {
             isReturnDefaultValues = true
+            isIncludeAndroidResources = true
         }
     }
 
@@ -374,8 +376,10 @@ dependencies {
     implementation("androidx.core:core-ktx:$coreKtxVersion")
     implementation("androidx.appcompat:appcompat:$appcompatVersion")
 
-    // Unit & AndroidX instrumented test dependencies (consumed by W5-E2E-MOBILE).
+    // Unit & AndroidX instrumented test dependencies (consumed by W5-E2E-MOBILE & W6-CI-MATRIX).
     testImplementation("junit:junit:$junitVersion")
+    testImplementation("org.robolectric:robolectric:$robolectricVersion")
+    testImplementation("androidx.test:core:$androidTestCoreVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
 
     androidTestImplementation("androidx.test:core:$androidTestCoreVersion")
