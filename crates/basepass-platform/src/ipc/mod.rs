@@ -35,7 +35,7 @@ use uuid::Uuid;
 pub use peer::{PeerIdentity, PeerPolicy, verify_peer_credentials};
 
 /// macOS App Group container identifier shared with BasePass app extensions.
-pub const MACOS_APP_GROUP_ID: &str = "group.io.basepass.vault";
+pub use crate::keychain::MACOS_APP_GROUP_ID;
 
 /// Default Unix socket filename inside the BasePass runtime / App Group directory.
 pub const DEFAULT_SOCKET_FILENAME: &str = "ipc.sock";
@@ -521,7 +521,14 @@ where
     let challenge = conn.recv_wire().await?;
     let (code, confirm) = pairing.handle_challenge(&challenge)?;
     on_code(code);
-    conn.send_wire(&confirm).await?;
+    if let Err(send_err) = conn.send_wire(&confirm).await {
+        // If the server rejected pairing early and closed the socket, drain its error frame
+        // (e.g. `IpcErrorCode::UserDenied`) before surfacing the transport I/O error.
+        if let Ok(complete) = conn.recv_wire().await {
+            return Ok(pairing.handle_complete(&complete)?);
+        }
+        return Err(send_err);
+    }
 
     let complete = conn.recv_wire().await?;
     Ok(pairing.handle_complete(&complete)?)

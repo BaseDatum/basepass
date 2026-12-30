@@ -9,24 +9,38 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "OS keychain, hardware biometric unlock, authenticated local IPC transport, and native autofill integration hooks"
+description = "OS keychain, hardware biometric unlock, Recovery Kit, process hardening, authenticated local IPC transport, and native autofill integration hooks"
 
 [lints]
 workspace = true
 
+[features]
+default = ["ipc"]
+# Desktop local IPC transport (`interprocess`, `nix`, `basepass-ipc`); disabled by mobile FFI.
+ipc = ["dep:basepass-ipc", "dep:interprocess", "dep:nix"]
+# CTAP2 HID FIDO2 hmac-secret PRF security keys on Linux and macOS (requires libudev on Linux).
+fido2 = ["privatebase-native/fido2"]
+
 [dependencies]
-basepass-ipc.workspace = true
+basepass-crypto.workspace = true
+basepass-ipc = { workspace = true, optional = true }
 device-keys.workspace = true
-interprocess = { version = "2.4.11", features = ["tokio"] }
+getrandom.workspace = true
+interprocess = { version = "2.4.11", features = ["tokio"], optional = true }
+privatebase.workspace = true
+privatebase-native.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(all(unix, not(target_os = "ios"), not(target_os = "android")))'.dependencies]
 dirs = "7.0.0"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.32.0", features = ["socket", "user"] }
+libc = "0.2.192"
+nix = { version = "0.32.0", features = ["socket", "user"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1.2.1"
@@ -34,9 +48,13 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
+base64.workspace = true
+blake3.workspace = true
+serde_json.workspace = true
 tempfile = "3.27.0"

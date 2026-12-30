@@ -3,15 +3,24 @@
 
 //! Operating-system integration layer for BasePass.
 //!
-//! Provides platform-specific hooks for hardware-backed OS keychains, biometric unlock
-//! gates (Touch ID / Face ID, Windows Hello, Android BiometricPrompt, and honest Linux
-//! session fallback), process memory-dump hardening, authenticated local IPC transport
-//! ([`ipc`]), and native autofill/passkey bridges aligned with Private Base's
-//! `device-keys` traits.
+//! Provides platform-specific hooks for:
+//! - Multi-method vault unlock (Master Password Argon2id profiles, Touch ID / Windows Hello /
+//!   FIDO2 `hmac-secret` PRF via `privatebase-native`, M22 double-ceremony and sole-factor rules,
+//!   and headless Linux fallback) ([`unlock`]),
+//! - Private Base Recovery Kit onboarding, 3-word confirmation, offline lock reset, and 72-hour
+//!   delayed device removal ([`recovery`]),
+//! - Process memory-dump and debugger-attachment hardening ([`hardening`]),
+//! - Apple Keychain access-group sharing configuration ([`keychain`]), and
+//! - Authenticated local IPC transport ([`ipc`]).
 
 #![deny(unsafe_code)]
 
+pub mod hardening;
+#[cfg(feature = "ipc")]
 pub mod ipc;
+pub mod keychain;
+pub mod recovery;
+pub mod unlock;
 
 use thiserror::Error;
 

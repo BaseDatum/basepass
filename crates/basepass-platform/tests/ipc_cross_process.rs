@@ -11,7 +11,7 @@
 //!    across OS process boundaries.
 //! 3. Rejection of unpaired child processes before any vault command executes.
 
-#![cfg(any(unix, windows))]
+#![cfg(all(feature = "ipc", any(unix, windows)))]
 
 use std::env;
 use std::process::Command;
