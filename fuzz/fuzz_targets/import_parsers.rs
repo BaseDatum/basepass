@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Fuzz target covering all 12 untrusted vault import parsers in `basepass-import`.
+//! Fuzz target covering all 12 untrusted vault import parsers in `cipharx-import`.
 //!
 //! Dispatches on `data[0] % 12` across Bitwarden (JSON, encrypted JSON, CSV, ZIP),
 //! KeePass KDBX, 1Password 1PUX, Proton Pass ZIP/JSON, Dashlane (JSON, CSV),
@@ -13,9 +13,9 @@
 
 #![no_main]
 
-use basepass_core::ids::VaultId;
-use basepass_import::BrowserFlavor;
-use basepass_ipc::SecretString;
+use cipharx_core::ids::VaultId;
+use cipharx_import::BrowserFlavor;
+use cipharx_ipc::SecretString;
 use libfuzzer_sys::fuzz_target;
 
 /// Fixed deterministic timestamp for reproducible UUIDv7 derivation during fuzzing.
@@ -35,28 +35,28 @@ fuzz_target!(|data: &[u8]| {
     let pw = SecretString::from("fuzz-password");
 
     let result = match selector {
-        0 => basepass_import::bitwarden::parse_bitwarden_json(body, vault_id, FUZZ_NOW_MS),
-        1 => basepass_import::bitwarden::parse_bitwarden_encrypted_json(
+        0 => cipharx_import::bitwarden::parse_bitwarden_json(body, vault_id, FUZZ_NOW_MS),
+        1 => cipharx_import::bitwarden::parse_bitwarden_encrypted_json(
             body,
             &pw,
             vault_id,
             FUZZ_NOW_MS,
         ),
-        2 => basepass_import::bitwarden::parse_bitwarden_csv(body, vault_id, FUZZ_NOW_MS),
-        3 => basepass_import::bitwarden::parse_bitwarden_zip(body, Some(&pw), vault_id, FUZZ_NOW_MS),
-        4 => basepass_import::keepass::import_kdbx(body, Some(&pw), None, vault_id, FUZZ_NOW_MS),
-        5 => basepass_import::onepassword::import_1pux(body, vault_id, FUZZ_NOW_MS),
-        6 => basepass_import::proton::import_proton_zip(body, vault_id, FUZZ_NOW_MS),
-        7 => basepass_import::dashlane::import_dashlane_json(body, vault_id, FUZZ_NOW_MS),
-        8 => basepass_import::dashlane::import_dashlane_csv(body, vault_id, FUZZ_NOW_MS),
-        9 => basepass_import::cxf::import_cxf_json(body, vault_id, FUZZ_NOW_MS),
-        10 => basepass_import::browser_csv::import_browser_csv(
+        2 => cipharx_import::bitwarden::parse_bitwarden_csv(body, vault_id, FUZZ_NOW_MS),
+        3 => cipharx_import::bitwarden::parse_bitwarden_zip(body, Some(&pw), vault_id, FUZZ_NOW_MS),
+        4 => cipharx_import::keepass::import_kdbx(body, Some(&pw), None, vault_id, FUZZ_NOW_MS),
+        5 => cipharx_import::onepassword::import_1pux(body, vault_id, FUZZ_NOW_MS),
+        6 => cipharx_import::proton::import_proton_zip(body, vault_id, FUZZ_NOW_MS),
+        7 => cipharx_import::dashlane::import_dashlane_json(body, vault_id, FUZZ_NOW_MS),
+        8 => cipharx_import::dashlane::import_dashlane_csv(body, vault_id, FUZZ_NOW_MS),
+        9 => cipharx_import::cxf::import_cxf_json(body, vault_id, FUZZ_NOW_MS),
+        10 => cipharx_import::browser_csv::import_browser_csv(
             body,
             BrowserFlavor::AutoDetect,
             vault_id,
             FUZZ_NOW_MS,
         ),
-        _ => basepass_import::csv_generic::parse_generic_csv(body, vault_id, FUZZ_NOW_MS),
+        _ => cipharx_import::csv_generic::parse_generic_csv(body, vault_id, FUZZ_NOW_MS),
     };
 
     if let Ok(bundle) = result {

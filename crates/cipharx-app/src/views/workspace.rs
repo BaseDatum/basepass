@@ -1,0 +1,755 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! 3-pane desktop vault workspace (`SplitView` keyed `"workspace/split"` with `"workspace/sidebar"`,
+//! `"workspace/list"`, and `"workspace/detail"`), virtualized 10,000+ item list (`El::virtual_rows`),
+//! recessed list search bar with OS-aware shortcut hint, and bottom-right pinned toast.
+//!
+//! Layout geometry targets `design/ui-mock/basepass-ui-mock.html` and Contract §5.4 (`200 pt`
+//! resizable sidebar | `300 pt` fixed item list | `1fr` (`680 pt` at `1180 pt`) detail pane),
+//! omitting `SplitView`'s default 48 pt titlebar band so each column owns a flush `38 pt`
+//! window-drag strip via `views::components::drag_strip`.
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use cipharx_core::ItemType;
+use cipharx_core::ids::{ItemId, VaultId};
+use cipharx_core::item::{ItemContent, ItemMetadata, ItemPayload, SecureNoteItem, VaultItem};
+use cipharx_theme::{CipharxExt, Kit, brand, icons, metrics};
+use rune::{Align, Color, Cx, El, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit_core::{ControlSize, IconButton, IconButtonVariant, SplitView, TextInput};
+
+use crate::desktop::shortcuts;
+use crate::responsive_state::{LayoutClass, effective_layout_class};
+use crate::state::{AppState, NavSection, VaultListEntry, ZeroizingVaultState};
+use crate::views::components::{self, AvatarSize, PillTone};
+use crate::views::{
+    audit, detail, generator, import_export, passkeys, requests, responsive, seats, sends,
+    settings, shared_vaults, sidebar, watchtower,
+};
+use crate::worker::WorkerCommand;
+
+/// Fixed base row height in points for virtualized vault list items (`El::virtual_rows`).
+pub const ITEM_ROW_HEIGHT: f32 = metrics::ROW_H;
+
+/// Search input height inside the middle list column (`34 pt`, matching mockup `.search`).
+const SEARCH_BAR_HEIGHT: f32 = 34.0;
+
+/// Quiet `<kbd>` shortcut hint typography inside the search input (`11/14`, JetBrains Mono 500).
+const SEARCH_KBD_STYLE: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(14.0);
+
+/// Monotonic nonce mixed into newly created local item UUIDv7 random tails.
+static NEW_ITEM_NONCE: AtomicU64 = AtomicU64::new(1);
+
+/// Desktop right-of-sidebar pane arrangement for the active [`NavSection`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DesktopMainMode {
+    /// Vault / kind item list (`300 pt` fixed) + flexible detail inspector (`1fr`).
+    ItemListAndDetail,
+    /// Secondary view exposing both a main surface (`workspace/list`) and inspector (`workspace/detail`).
+    SecondarySplit,
+    /// Full-width single-pane view (`Generator`, `Settings`).
+    FullWidthSingle,
+}
+
+/// Render the unlocked 3-pane vault workspace (or delegate to `responsive::workspace_shell` on
+/// `Compact` phone and `Medium` tablet viewports).
+#[must_use]
+pub fn view(
+    state: &AppState,
+    unlocked: &ZeroizingVaultState,
+    cx: &mut Cx<AppState>,
+    k: &Rc<Kit>,
+    ext: &CipharxExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let class = effective_layout_class(cx.window_width(), state.responsive.forced_class);
+    let is_expanded = class == LayoutClass::Expanded;
+    let is_compact = class == LayoutClass::Compact;
+
+    let sidebar_el = if is_expanded {
+        sidebar::view(unlocked, cx.titlebar_inset(), k, ext)
+    } else {
+        sidebar::compact_drawer_view(unlocked, k, ext)
+    };
+
+    let main_pane = match &unlocked.nav {
+        NavSection::AgentSeats => {
+            if is_expanded {
+                seats::main_view(unlocked, k, ext, layer)
+            } else {
+                seats::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::AuditTrail => {
+            if is_expanded {
+                audit::view(state, unlocked, k, ext)
+            } else {
+                audit::compact_view(state, unlocked, k, ext)
+            }
+        }
+        NavSection::Sends => {
+            if is_expanded {
+                sends::main_view(unlocked, k, ext, layer)
+            } else {
+                sends::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Requests => {
+            if is_expanded {
+                requests::main_view(unlocked, k, ext, layer)
+            } else {
+                requests::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Watchtower => {
+            if is_expanded {
+                watchtower::main_view(unlocked, k, ext)
+            } else {
+                watchtower::compact_main_view(unlocked, k, ext)
+            }
+        }
+        NavSection::SharedVaults => {
+            if is_expanded {
+                shared_vaults::main_view(unlocked, k, ext, layer)
+            } else {
+                shared_vaults::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::ImportExport => {
+            if is_expanded {
+                import_export::main_view(unlocked, k, ext, layer)
+            } else {
+                import_export::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Passkeys => {
+            if is_expanded {
+                passkeys::main_view(unlocked, k, ext)
+            } else {
+                passkeys::compact_main_view(unlocked, k, ext)
+            }
+        }
+        NavSection::Generator => {
+            if is_expanded {
+                generator::main_view(unlocked, k, ext)
+            } else {
+                generator::compact_main_view(unlocked, k, ext)
+            }
+        }
+        NavSection::Settings => {
+            if is_expanded {
+                settings::main_view(state, unlocked, k, ext, layer)
+            } else {
+                settings::compact_main_view(state, unlocked, k, ext, layer)
+            }
+        }
+        NavSection::All
+        | NavSection::Favorites
+        | NavSection::Trash
+        | NavSection::ItemType(_)
+        | NavSection::Folder(_)
+        | NavSection::Tag(_)
+        | NavSection::SharedVault(_) => {
+            if is_compact {
+                el().key("workspace/compact-list-placeholder")
+            } else {
+                item_list_view(unlocked, is_expanded, k, ext)
+            }
+        }
+    };
+
+    let detail_el = match &unlocked.nav {
+        NavSection::AgentSeats => seats::inspector_view(unlocked, k, ext),
+        NavSection::AuditTrail => audit::inspector_view(unlocked, k, ext),
+        NavSection::Sends => sends::inspector_view(unlocked, k, ext),
+        NavSection::Requests => requests::inspector_view(unlocked, k, ext),
+        NavSection::Watchtower => watchtower::inspector_view(unlocked, k, ext),
+        NavSection::SharedVaults => shared_vaults::inspector_view(unlocked, k, ext),
+        NavSection::ImportExport => import_export::inspector_view(unlocked, k, ext),
+        NavSection::Passkeys => passkeys::inspector_view(unlocked, k, ext),
+        NavSection::Generator => el().key("workspace/single-pane-sentinel"),
+        NavSection::Settings => {
+            if state.settings_section() == crate::state::SettingsSection::ImportExport {
+                import_export::inspector_view(unlocked, k, ext)
+            } else {
+                el().key("workspace/single-pane-sentinel")
+            }
+        }
+        NavSection::All
+        | NavSection::Favorites
+        | NavSection::Trash
+        | NavSection::ItemType(_)
+        | NavSection::Folder(_)
+        | NavSection::Tag(_)
+        | NavSection::SharedVault(_) => {
+            if is_expanded {
+                detail::view(unlocked, k, ext, layer)
+            } else {
+                // Compact phone renders `compact_detail_view` and Medium tablet renders
+                // `tablet_detail_view` directly inside `responsive::workspace_shell`, avoiding
+                // duplicate overlay mounts into `layer`.
+                el().key("workspace/responsive-detail-placeholder")
+            }
+        }
+    };
+
+    // Non-blocking bottom-right toast pinned directly without a full-viewport wrapper
+    // (`El::pin(left, top, right, bottom)` per Contract §2.1 & §5.4). Offset upward when the
+    // concealed clipboard countdown toast is mounted at `(right: 20, bottom: 20)` so they never
+    // overlap (W8 Seam Blocker B8).
+    if let Some(toast_msg) = &unlocked.toast_message {
+        let bottom_offset = if state.desktop.clipboard_countdown.is_some() {
+            92.0
+        } else {
+            20.0
+        };
+        layer.push(build_workspace_toast(toast_msg, bottom_offset, k));
+    }
+
+    crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
+
+    if !is_expanded {
+        return responsive::workspace_shell(
+            state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
+        )
+        .unwrap_or_else(|| col().key("workspace/responsive-empty").w_full().h_full());
+    }
+
+    let main_panes = match desktop_main_mode(&unlocked.nav) {
+        DesktopMainMode::ItemListAndDetail => row()
+            .key("workspace/panes")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(
+                col()
+                    .key("workspace/list")
+                    .w(metrics::LIST_W)
+                    .min_w(metrics::LIST_W)
+                    .h_full()
+                    .min_h(0.0)
+                    .fill(k.c.layer_01)
+                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+                    .child(main_pane),
+            )
+            .child(
+                col()
+                    .key("workspace/detail")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .fill(k.c.layer_01)
+                    .child(detail_el),
+            ),
+        DesktopMainMode::SecondarySplit => row()
+            .key("workspace/panes")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(
+                col()
+                    .key("workspace/list")
+                    .grow(1.15)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .fill(k.c.layer_01)
+                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+                    .child(main_pane),
+            )
+            .child(
+                col()
+                    .key("workspace/detail")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .fill(k.c.layer_01)
+                    .child(detail_el),
+            ),
+        DesktopMainMode::FullWidthSingle => col()
+            .key("workspace/detail")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .fill(k.c.layer_01)
+            .child(main_pane),
+    };
+
+    SplitView::new(main_panes)
+        .key("workspace/split")
+        .pane_keys("workspace/sidebar", "workspace/main", "workspace/inspector")
+        .sidebar(
+            &state.sidebar_pane,
+            |s: &mut AppState| &mut s.sidebar_pane,
+            sidebar_el,
+        )
+        .titlebar(false)
+        .titlebar_inset(cx.titlebar_inset())
+        .hide_sidebar_toggle()
+        .flat_main(true)
+        .background(Some(k.c.bg_base))
+        .reduced_motion(cx.is_reduced_motion())
+        .build(k)
+}
+
+const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
+    match nav {
+        NavSection::Generator | NavSection::Settings => DesktopMainMode::FullWidthSingle,
+        NavSection::AgentSeats
+        | NavSection::AuditTrail
+        | NavSection::Sends
+        | NavSection::Requests
+        | NavSection::Watchtower
+        | NavSection::SharedVaults
+        | NavSection::ImportExport
+        | NavSection::Passkeys => DesktopMainMode::SecondarySplit,
+        NavSection::All
+        | NavSection::Favorites
+        | NavSection::Trash
+        | NavSection::ItemType(_)
+        | NavSection::Folder(_)
+        | NavSection::Tag(_)
+        | NavSection::SharedVault(_) => DesktopMainMode::ItemListAndDetail,
+    }
+}
+
+fn build_workspace_toast(toast_msg: &str, bottom_offset: f32, k: &Kit) -> El {
+    row()
+        .key("workspace/toast")
+        .pin(None, None, Some(20.0), Some(bottom_offset))
+        .wheel_passes_below()
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .max_w(360.0)
+        .px(14.0)
+        .py(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(k.radius.md)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_strong)
+        .child(
+            icons::circle_check(16.0, k.c.success.icon)
+                .key("workspace/toast-icon")
+                .a11y_hidden(),
+        )
+        .child(
+            text(toast_msg)
+                .key("workspace/toast-text")
+                .font(k.ty.ui_compact)
+                .color(k.c.text_base)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
+fn item_list_view(
+    unlocked: &ZeroizingVaultState,
+    show_header_chrome: bool,
+    k: &Rc<Kit>,
+    ext: &CipharxExt,
+) -> El {
+    let search_has_text = !unlocked.search_edit.text.is_empty();
+    let kbd_border = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_muted
+    };
+
+    let mut search_builder = TextInput::new(&unlocked.search_edit)
+        .leading_icon(&icons::raw::SEARCH)
+        .leading_icon_size(14.0)
+        .placeholder("Search vault...")
+        .label("Search vault")
+        .height(SEARCH_BAR_HEIGHT)
+        .width(None)
+        .on_edit_opt(|s: &mut AppState| s.unlocked_mut().map(|u| &mut u.search_edit))
+        .on_change(|s: &mut AppState, _tx| {
+            if let Some(u) = s.unlocked_mut() {
+                u.recompute_filtered();
+            }
+        });
+
+    if search_has_text {
+        search_builder = search_builder
+            .clear_button()
+            .clear_button_label("Clear search")
+            .on_action(|s: &mut AppState, _tx| {
+                if let Some(u) = s.unlocked_mut() {
+                    u.search_edit.replace_text(String::new());
+                    u.recompute_filtered();
+                }
+            });
+    } else {
+        let hint_text = shortcuts::format_shortcut_hint("K");
+        let kbd_chip = el()
+            .key("workspace/search-kbd")
+            .px(5.0)
+            .py(1.0)
+            .radius(k.radius.xs)
+            .border(1.0, kbd_border)
+            .a11y_hidden()
+            .child(
+                text(hint_text)
+                    .key("workspace/search-kbd-text")
+                    .font(k.text(SEARCH_KBD_STYLE))
+                    .color(k.c.text_faint)
+                    .nowrap(),
+            );
+        search_builder = search_builder.trailing(kbd_chip);
+    }
+
+    let search_bar = row()
+        .key("list/search-row")
+        .w_full()
+        .px(10.0)
+        .pb(8.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            el().key("list/search-wrap")
+                .grow(1.0)
+                .min_w(0.0)
+                .child(search_builder.build(k).key("workspace/search")),
+        )
+        .child(
+            IconButton::new(&icons::raw::PLUS)
+                .variant(IconButtonVariant::Outline)
+                .control_size(ControlSize::Regular)
+                .side(SEARCH_BAR_HEIGHT)
+                .label("New Item")
+                .help("New Item")
+                .press_on_return(true)
+                .on_press(create_new_vault_item)
+                .build(k)
+                .key("workspace/new-item-btn"),
+        );
+
+    let count = unlocked.filtered_indices.len();
+    let list_body = if count == 0 {
+        col()
+            .key("list/empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .center()
+            .padding(24.0)
+            .gap(10.0)
+            .child(
+                brand::mark_mono(36.0, k.c.icon_faint)
+                    .key("list/empty-icon")
+                    .a11y_hidden(),
+            )
+            .child(
+                text("No vault items match this view")
+                    .key("list/empty-title")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .align(Align::Center)
+                    .wrap()
+                    .w_full(),
+            )
+    } else {
+        let row_kit = Rc::clone(k);
+        let row_ext = *ext;
+        let row_height = k.text_size(ITEM_ROW_HEIGHT);
+        let selected_id = unlocked.selected_id;
+        let version_key = (
+            unlocked.list_rev,
+            selected_id,
+            k.c.bg_base.r.to_bits(),
+            k.is_increased_contrast(),
+            k.text_scale().to_bits(),
+        );
+
+        // Enforce `.min_h(0.0)` on EVERY intermediate flex column between the bounded-height
+        // workspace root and `.scroll(..)` so the virtual viewport never collapses to 0 pt.
+        // Never place `.window_drag()` on the scroll viewport or any list row (Contract §2.3).
+        col()
+            .key("list/scroll-viewport")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .key("list/virtual-rows")
+                    .role("list")
+                    .label("Vault items")
+                    .w_full()
+                    .px(6.0)
+                    .pb(6.0)
+                    .focus_group()
+                    .focus_follows()
+                    .virtual_rows(
+                        count,
+                        row_height,
+                        |s: &AppState, i| s.virtual_row_key(i),
+                        move |s: &AppState, i| {
+                            build_virtual_item_row(s, i, &row_kit, &row_ext, row_height)
+                        },
+                    )
+                    .virtual_rows_version(version_key),
+            )
+    };
+
+    let mut root = col()
+        .key("list/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.layer_01);
+
+    if show_header_chrome {
+        root = root
+            .child(components::drag_strip("list/titlebar-drag", 0.0))
+            .child(search_bar);
+    } else {
+        // Medium tablet topbar already owns window drag and the single `workspace/search` input;
+        // add subtle top breathing room above the virtualized item rows.
+        root = root.pt(8.0);
+    }
+
+    root.child(list_body)
+}
+
+fn build_virtual_item_row(
+    state: &AppState,
+    filtered_index: usize,
+    k: &Kit,
+    ext: &CipharxExt,
+    row_height: f32,
+) -> El {
+    let Some(unlocked) = state.unlocked() else {
+        return el().h(row_height);
+    };
+    let Some(&entry_idx) = unlocked.filtered_indices.get(filtered_index) else {
+        return el().h(row_height);
+    };
+    let Some(entry) = unlocked.items.get(entry_idx) else {
+        return el().h(row_height);
+    };
+
+    let item_id = entry.metadata.id;
+    let is_selected = unlocked.selected_id == Some(item_id);
+
+    let subtitle_str = entry
+        .metadata
+        .subtitle
+        .as_deref()
+        .or(entry.metadata.primary_domain.as_deref())
+        .unwrap_or(entry.type_label);
+
+    let mut row_el = row()
+        .w_full()
+        .h(row_height)
+        .px(10.0)
+        .py(6.0)
+        .gap(10.0)
+        .items_center()
+        .radius(k.radius.md)
+        .role("listitem")
+        .label(entry.metadata.title.clone())
+        .a11y_selected(is_selected)
+        .focus_selected(is_selected)
+        .focusable(true)
+        .press_on_return()
+        .fill(if is_selected {
+            ext.primary_soft
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if is_selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .press_fill(k.c.pressed)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| s.select_item(item_id, tx))
+        .child(components::monogram_avatar(
+            format!("list/avatar/{item_id}"),
+            entry.metadata.title.as_str(),
+            AvatarSize::Sm,
+            k,
+            ext,
+        ))
+        .child(
+            col()
+                .key("copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(entry.metadata.title.as_str())
+                        .key("title")
+                        .font(ext.item_title)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .w_full(),
+                )
+                .child(
+                    text(subtitle_str)
+                        .key("subtitle")
+                        .font(ext.item_subtitle)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .w_full(),
+                ),
+        );
+
+    if is_selected {
+        row_el = if k.is_increased_contrast() {
+            row_el.border(1.0, k.c.border_active)
+        } else {
+            row_el.border_sides([0.0, 0.0, 0.0, 2.0], k.c.bg_accent)
+        };
+    }
+
+    if let Some(badge_el) = build_row_trailing_indicator(unlocked, entry, k, ext) {
+        row_el = row_el.child(badge_el);
+    }
+
+    row_el
+}
+
+fn build_row_trailing_indicator(
+    unlocked: &ZeroizingVaultState,
+    entry: &VaultListEntry,
+    k: &Kit,
+    ext: &CipharxExt,
+) -> Option<El> {
+    let cached = unlocked.item_cache.get(&entry.metadata.id);
+    let has_passkey = entry.metadata.item_type == ItemType::Passkey
+        || cached.is_some_and(|item| match &item.payload.content {
+            ItemContent::Login(login) => !login.passkeys.is_empty(),
+            ItemContent::Passkey(_) => true,
+            _ => false,
+        });
+
+    if has_passkey {
+        return Some(components::status_pill(
+            "pill",
+            "PK",
+            None,
+            PillTone::Success,
+            k,
+            ext,
+        ));
+    }
+
+    let has_totp = cached.is_some_and(|item| match &item.payload.content {
+        ItemContent::Login(login) => login.totp.is_some(),
+        _ => false,
+    });
+    if has_totp {
+        return Some(components::status_pill(
+            "pill",
+            "TOTP",
+            None,
+            PillTone::Accent,
+            k,
+            ext,
+        ));
+    }
+
+    if entry.metadata.favorite {
+        return Some(icons::star(13.0, k.c.icon_accent).key("fav").a11y_hidden());
+    }
+
+    None
+}
+
+/// Create a fresh editable vault item matching the active section and open it in edit mode.
+fn create_new_vault_item(state: &mut AppState, tx: &mut Tx) {
+    let now_clock = state.clock;
+    let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
+    let mut to_save: Option<VaultItem> = None;
+
+    if let Some(unlocked) = state.unlocked_mut() {
+        let now_ms = if unix_ms > 0 {
+            unix_ms
+        } else {
+            unlocked.totp_now_unix_secs.saturating_mul(1_000)
+        };
+        let (kind, default_title, content) = match &unlocked.nav {
+            NavSection::ItemType(ItemType::SecureNote) => (
+                ItemType::SecureNote,
+                "Untitled Note",
+                ItemContent::SecureNote(SecureNoteItem::default()),
+            ),
+            NavSection::ItemType(ItemType::Card) => (
+                ItemType::Card,
+                "Untitled Card",
+                ItemContent::Card(Box::default()),
+            ),
+            NavSection::ItemType(ItemType::Identity) => (
+                ItemType::Identity,
+                "Untitled Identity",
+                ItemContent::Identity(Box::default()),
+            ),
+            _ => (
+                ItemType::Login,
+                "Untitled Login",
+                ItemContent::Login(Box::default()),
+            ),
+        };
+
+        let seq = NEW_ITEM_NONCE.fetch_add(1, Ordering::Relaxed);
+        let mut rand_tail = [0u8; 10];
+        rand_tail[..8].copy_from_slice(&seq.to_be_bytes());
+        let len_u16 = (unlocked.items.len() & 0xffff) as u16;
+        rand_tail[8..10].copy_from_slice(&len_u16.to_be_bytes());
+
+        let vault_id = match &unlocked.nav {
+            NavSection::SharedVault(vid) => VaultId::parse_str(vid).ok(),
+            _ => None,
+        }
+        .or_else(|| unlocked.items.first().map(|e| e.metadata.vault_id))
+        .unwrap_or_else(|| VaultId::new_v7(now_ms, rand_tail));
+        let item_id = ItemId::new_v7(now_ms, rand_tail);
+
+        let mut meta = ItemMetadata::new(item_id, vault_id, kind, default_title, now_ms);
+        if let NavSection::Folder(fid) = &unlocked.nav {
+            meta.folder_id = Some(*fid);
+        } else if let NavSection::Tag(tid) = &unlocked.nav
+            && let Some(tag) = unlocked.tags.iter().find(|t| t.id == *tid)
+        {
+            meta.tags.push(tag.name.clone());
+        }
+
+        if let Ok(mut item) = VaultItem::new(meta, ItemPayload::new(content)) {
+            item.sync_metadata_from_payload();
+            let entry = VaultListEntry::from_metadata(item.metadata.clone());
+            unlocked.items.insert(0, entry);
+            unlocked.item_cache.insert(item_id, item.clone());
+            unlocked.selected_id = Some(item_id);
+            unlocked.selected_item = Some(item.clone());
+            unlocked.detail_draft.load_from_item(&item);
+            unlocked.detail_draft.editing = true;
+            unlocked.revealed_fields.clear();
+            unlocked.refresh_selected_strength();
+            if matches!(unlocked.nav, NavSection::Trash) {
+                unlocked.nav = NavSection::All;
+            }
+            unlocked.recompute_filtered();
+            unlocked.set_toast("Created new item", now_clock, tx);
+            to_save = Some(item);
+        }
+    }
+
+    if let (Some(item), Some(worker)) = (to_save, &state.worker) {
+        let _ = worker.send(WorkerCommand::SaveItem {
+            item: Box::new(item),
+        });
+    }
+}

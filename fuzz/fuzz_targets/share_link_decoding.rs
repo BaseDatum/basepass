@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Fuzz target covering BasePass Send / Request share-link fragment, bundle, rows document,
+//! Fuzz target covering CiphArx Send / Request share-link fragment, bundle, rows document,
 //! request manifest, submission sealing, and branded viewer theme decoding:
-//! - `basepass_wasm::viewer::{parse_link_fragment_json, open_send_bundle_at_json,
+//! - `cipharx_wasm::viewer::{parse_link_fragment_json, open_send_bundle_at_json,
 //!   inspect_request_manifest_with_password_json, seal_request_submission_json}`
 //! - `link_core::{decode_link_url, decode_rows_document, validate_theme}`
 //!
@@ -13,7 +13,7 @@
 #![no_main]
 
 use arbitrary::Unstructured;
-use basepass_wasm::viewer::{
+use cipharx_wasm::viewer::{
     inspect_request_manifest_with_password_json, open_send_bundle_at_json,
     parse_link_fragment_json, seal_request_submission_json,
 };

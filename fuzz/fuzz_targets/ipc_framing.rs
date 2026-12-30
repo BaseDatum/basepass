@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Fuzz target covering both BasePass wire framing codecs:
-//! 1. `basepass-ipc`: 4-byte big-endian length-prefixed JSON wire frames (`parse_length_prefix`,
+//! Fuzz target covering both CiphArx wire framing codecs:
+//! 1. `cipharx-ipc`: 4-byte big-endian length-prefixed JSON wire frames (`parse_length_prefix`,
 //!    `decode_payload`, `decode_frame`, and incremental streaming `FrameDecoder`).
-//! 2. `basepass-native-host`: 4-byte native-endian WebExtension stdio frames (`read_native_frame`,
+//! 2. `cipharx-native-host`: 4-byte native-endian WebExtension stdio frames (`read_native_frame`,
 //!    `write_native_frame`).
 //!
 //! Asserts zero panics, strict buffer-cap enforcement on rejection, and deterministic
@@ -14,13 +14,13 @@
 
 use std::io::Cursor;
 
-use basepass_ipc::MAX_FRAME_BYTES;
-use basepass_ipc::codec::{
+use cipharx_ipc::MAX_FRAME_BYTES;
+use cipharx_ipc::codec::{
     FrameDecoder, LENGTH_PREFIX_BYTES, decode_frame, decode_payload, encode_frame,
     parse_length_prefix,
 };
-use basepass_native_host::MAX_NATIVE_FRAME_BYTES;
-use basepass_native_host::framing::{read_native_frame, write_native_frame};
+use cipharx_native_host::MAX_NATIVE_FRAME_BYTES;
+use cipharx_native_host::framing::{read_native_frame, write_native_frame};
 use libfuzzer_sys::fuzz_target;
 
 /// Upper bound on fuzz inputs (slightly above 1 MiB to hit oversized-frame rejections cleanly).
@@ -97,7 +97,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(small_decoder.buffered_len() <= small_cap_limit);
     }
 
-    // 6. WebExtension 4-byte native-endian stdio framing (`basepass-native-host`).
+    // 6. WebExtension 4-byte native-endian stdio framing (`cipharx-native-host`).
     let mut cursor = Cursor::new(data);
     let mut frames_read = 0usize;
     while frames_read < 64 {

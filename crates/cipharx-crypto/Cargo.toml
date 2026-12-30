@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "cipharx-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Thin wrappers over audited cryptographic crates and Private Base sealed envelopes"
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+sealed-envelope.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+uuid = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

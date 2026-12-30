@@ -88,7 +88,7 @@ dependencies = [
 [[package]]
 name = "agent-seat"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "blob-chunks",
@@ -292,7 +292,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "audit-export"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -529,247 +529,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "basepass-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "basepass-crypto",
- "diceware_wordlists",
- "fast_qr",
- "getrandom 0.4.4",
- "passkey-authenticator",
- "passkey-crypto",
- "passkey-types",
- "psl",
- "regex",
- "secrecy",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "totp-rs",
- "url",
- "uuid",
- "zeroize",
- "zxcvbn",
-]
-
-[[package]]
-name = "basepass-crypto"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "chacha20poly1305",
- "getrandom 0.4.4",
- "sealed-envelope",
- "secrecy",
- "serde",
- "subtle",
- "thiserror 2.0.27",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-fuzz"
-version = "0.0.0"
-dependencies = [
- "arbitrary",
- "basepass-core",
- "basepass-import",
- "basepass-ipc",
- "basepass-native-host",
- "basepass-wasm",
- "basepass-win-plugin",
- "ciborium",
- "libfuzzer-sys",
- "link-core",
- "passkey-crypto",
- "passkey-types",
-]
-
-[[package]]
-name = "basepass-import"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.4",
- "argon2",
- "base64 0.23.1",
- "basepass-core",
- "basepass-crypto",
- "basepass-store",
- "cbc 0.2.1",
- "chacha20",
- "csv",
- "flate2",
- "getrandom 0.4.4",
- "hkdf 0.13.0",
- "hmac 0.13.0",
- "keepass",
- "passkey-crypto",
- "pbkdf2",
- "privatebase",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "subtle",
- "thiserror 2.0.27",
- "twofish",
- "uuid",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "basepass-ipc"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "basepass-crypto",
- "blake3",
- "chacha20poly1305",
- "getrandom 0.4.4",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.27",
- "uuid",
- "x-wing",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-native-host"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "basepass-crypto",
- "basepass-ipc",
- "basepass-platform",
- "dirs",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-platform"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "basepass-crypto",
- "basepass-ipc",
- "chacha20poly1305",
- "device-keys",
- "dirs",
- "encrypted-sqlite",
- "getrandom 0.4.4",
- "interprocess",
- "libc",
- "nix",
- "privatebase",
- "privatebase-native",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "widestring",
- "windows-sys 0.61.2",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-store"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "basepass-core",
- "basepass-crypto",
- "evidence-verify",
- "getrandom 0.4.4",
- "hex",
- "link-core",
- "privatebase",
- "privatebase-crdt-merge",
- "serde",
- "serde_json",
- "sqlite-change-capture",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-wasm"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "basepass-core",
- "basepass-crypto",
- "basepass-ipc",
- "basepass-watchtower",
- "blake3",
- "getrandom 0.4.4",
- "hex",
- "js-sys",
- "link-core",
- "passkey-crypto",
- "passkey-types",
- "postcard",
- "serde",
- "serde_json",
- "subtle",
- "url",
- "uuid",
- "wasm-bindgen",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-watchtower"
-version = "0.1.0"
-dependencies = [
- "basepass-core",
- "basepass-crypto",
- "blake3",
- "getrandom 0.4.4",
- "hex",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.27",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "basepass-win-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "basepass-core",
- "basepass-crypto",
- "basepass-ipc",
- "basepass-platform",
- "ciborium",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "windows 0.62.2",
- "windows-core",
- "zeroize",
-]
-
-[[package]]
 name = "bip39"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -874,7 +633,7 @@ dependencies = [
 [[package]]
 name = "blind-token"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -898,7 +657,7 @@ dependencies = [
 [[package]]
 name = "blob-chunks"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1126,6 +885,247 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipharx-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cipharx-crypto",
+ "diceware_wordlists",
+ "fast_qr",
+ "getrandom 0.4.4",
+ "passkey-authenticator",
+ "passkey-crypto",
+ "passkey-types",
+ "psl",
+ "regex",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "totp-rs",
+ "url",
+ "uuid",
+ "zeroize",
+ "zxcvbn",
+]
+
+[[package]]
+name = "cipharx-crypto"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "sealed-envelope",
+ "secrecy",
+ "serde",
+ "subtle",
+ "thiserror 2.0.27",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-fuzz"
+version = "0.0.0"
+dependencies = [
+ "arbitrary",
+ "ciborium",
+ "cipharx-core",
+ "cipharx-import",
+ "cipharx-ipc",
+ "cipharx-native-host",
+ "cipharx-wasm",
+ "cipharx-win-plugin",
+ "libfuzzer-sys",
+ "link-core",
+ "passkey-crypto",
+ "passkey-types",
+]
+
+[[package]]
+name = "cipharx-import"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "argon2",
+ "base64 0.23.1",
+ "cbc 0.2.1",
+ "chacha20",
+ "cipharx-core",
+ "cipharx-crypto",
+ "cipharx-store",
+ "csv",
+ "flate2",
+ "getrandom 0.4.4",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "keepass",
+ "passkey-crypto",
+ "pbkdf2",
+ "privatebase",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror 2.0.27",
+ "twofish",
+ "uuid",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
+name = "cipharx-ipc"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "blake3",
+ "chacha20poly1305",
+ "cipharx-crypto",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.27",
+ "uuid",
+ "x-wing",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-native-host"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "cipharx-crypto",
+ "cipharx-ipc",
+ "cipharx-platform",
+ "dirs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-platform"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "cipharx-crypto",
+ "cipharx-ipc",
+ "device-keys",
+ "dirs",
+ "encrypted-sqlite",
+ "getrandom 0.4.4",
+ "interprocess",
+ "libc",
+ "nix",
+ "privatebase",
+ "privatebase-native",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "widestring",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-store"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cipharx-core",
+ "cipharx-crypto",
+ "evidence-verify",
+ "getrandom 0.4.4",
+ "hex",
+ "link-core",
+ "privatebase",
+ "privatebase-crdt-merge",
+ "serde",
+ "serde_json",
+ "sqlite-change-capture",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-wasm"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "blake3",
+ "cipharx-core",
+ "cipharx-crypto",
+ "cipharx-ipc",
+ "cipharx-watchtower",
+ "getrandom 0.4.4",
+ "hex",
+ "js-sys",
+ "link-core",
+ "passkey-crypto",
+ "passkey-types",
+ "postcard",
+ "serde",
+ "serde_json",
+ "subtle",
+ "url",
+ "uuid",
+ "wasm-bindgen",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-watchtower"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "cipharx-core",
+ "cipharx-crypto",
+ "getrandom 0.4.4",
+ "hex",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.27",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "cipharx-win-plugin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "ciborium",
+ "cipharx-core",
+ "cipharx-crypto",
+ "cipharx-ipc",
+ "cipharx-platform",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "windows 0.62.2",
+ "windows-core",
+ "zeroize",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1214,7 +1214,7 @@ dependencies = [
 [[package]]
 name = "collab-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "automerge",
  "postcard",
@@ -1731,7 +1731,7 @@ dependencies = [
 [[package]]
 name = "device-keys"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -1743,6 +1743,7 @@ dependencies = [
  "hex",
  "hkdf 0.13.0",
  "postcard",
+ "privatebase-argon2-wipe",
  "privatebase-crdt-merge",
  "rand 0.10.5",
  "rand_core 0.10.1",
@@ -1757,7 +1758,7 @@ dependencies = [
 [[package]]
 name = "diagnostics-log"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "hex",
@@ -1968,7 +1969,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "encrypted-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -2043,7 +2044,7 @@ dependencies = [
 [[package]]
 name = "evidence-verify"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "audit-export",
  "base64 0.23.1",
@@ -2927,7 +2928,7 @@ dependencies = [
 [[package]]
 name = "insight-dp"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "getrandom 0.4.4",
  "rand_core 0.10.1",
@@ -2938,7 +2939,7 @@ dependencies = [
 [[package]]
 name = "insight-query"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "hex",
@@ -2952,7 +2953,7 @@ dependencies = [
 [[package]]
 name = "insight-report"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -3547,7 +3548,7 @@ dependencies = [
 [[package]]
 name = "link-core"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3559,6 +3560,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "postcard",
+ "privatebase-argon2-wipe",
  "sealed-envelope",
  "serde",
  "serde_json",
@@ -3572,7 +3574,7 @@ dependencies = [
 [[package]]
 name = "link-viewer-assets"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 
 [[package]]
 name = "linux-raw-sys"
@@ -4302,7 +4304,7 @@ dependencies = [
 [[package]]
 name = "object-store-s3"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "aws-credential-types",
@@ -4511,7 +4513,7 @@ dependencies = [
 [[package]]
 name = "peer-transport"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4533,7 +4535,7 @@ dependencies = [
 [[package]]
 name = "peer-transport-iroh"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4842,7 +4844,7 @@ dependencies = [
 [[package]]
 name = "privatebase"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "agent-seat",
  "async-trait",
@@ -4865,9 +4867,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "privatebase-argon2-wipe"
+version = "0.1.0"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
+dependencies = [
+ "argon2",
+ "zeroize",
+]
+
+[[package]]
 name = "privatebase-atomic-write"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "tempfile",
 ]
@@ -4875,7 +4886,7 @@ dependencies = [
 [[package]]
 name = "privatebase-auth"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4897,7 +4908,7 @@ dependencies = [
 [[package]]
 name = "privatebase-crdt-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "postcard",
  "serde",
@@ -4907,7 +4918,7 @@ dependencies = [
 [[package]]
 name = "privatebase-native"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -4931,7 +4942,7 @@ dependencies = [
 [[package]]
 name = "privatebase-sync-engine"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "audit-export",
@@ -5063,7 +5074,7 @@ checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 [[package]]
 name = "push-wake"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -5315,7 +5326,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relay-server"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -5663,7 +5674,7 @@ dependencies = [
 [[package]]
 name = "sealed-envelope"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "aes-gcm-siv",
  "blake3",
@@ -5879,7 +5890,7 @@ dependencies = [
 [[package]]
 name = "set-reconcile"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "postcard",
@@ -6137,7 +6148,7 @@ dependencies = [
 [[package]]
 name = "sqlite-change-capture"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "blake3",
  "getrandom 0.4.4",
@@ -6849,7 +6860,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "virtual-device-protocol"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "async-trait",
  "blake3",
@@ -7038,7 +7049,7 @@ dependencies = [
 [[package]]
 name = "webhook-inbox"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
 dependencies = [
  "base64 0.23.1",
  "blake3",

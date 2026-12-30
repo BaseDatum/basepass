@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+# UniFFI 0.31 binding configuration for `crates/cipharx-ffi`.
+#
+# Kotlin-only renames avoid target-language method/property collisions without altering
+# Rust, Swift, or C-ABI scaffolding symbols:
+#
+# 1. `FfiVaultHandle.close` conflicts with the `override fun close()` UniFFI generates on
+#    every `AutoCloseable` object wrapper in Kotlin (`conflicting overloads`).
+# 2. `FfiError` variants already use `detail` (not `message`) to avoid conflicting with
+#    `kotlin.Throwable.message`.
+
+[bindings.swift]
+module_name = "CipharxFFI"
+ffi_module_name = "CipharxFFIFFI"
+generate_module_map = true
+
+[bindings.kotlin]
+package_name = "com.basedatum.cipharx.ffi"
+cdylib_name = "cipharx_ffi"
+android = true
+
+[bindings.kotlin.rename]
+"FfiVaultHandle.close" = "shutdown"

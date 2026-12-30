@@ -1,1 +1,1 @@
-{"schema": 1, "app_name": "BasePass", "font": "system", "tokens": {"dark": {"bg": "#12100e", "fg": "#e8dcc8", "accent": "#44c4c0"}, "light": {"bg": "#f7f3eb", "fg": "#1a1612", "accent": "#0b5d63"}}, "links": {"home": "https://basepass.app"}}
+{"schema": 1, "app_name": "CiphArx", "font": "system", "tokens": {"dark": {"bg": "#12100e", "fg": "#e8dcc8", "accent": "#44c4c0"}, "light": {"bg": "#f7f3eb", "fg": "#1a1612", "accent": "#0b5d63"}}, "links": {"home": "https://cipharx.com"}}

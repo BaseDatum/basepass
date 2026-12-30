@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Post-quantum Emergency Access & guardian recovery (`T40`, Seam W4-S4).
+//!
+//! 100% client-side over Private Base synced SQLite (`emergency_access_grants`) with:
+//! - Independent per-guardian **HPKE X-Wing (`X25519 + ML-KEM-768`)** sealed envelopes
+//!   (`alg_id = 0x01`) stored in the declared secret column `sealed_envelope_secret`.
+//! - **RFC 10073 `ML-DSA-65 + Ed25519` composite signatures** on every guardian envelope
+//!   manifest and every recovery transition (`request` / `approve` / `reject` / `revoke`).
+//! - Individually configurable waiting periods (`1h..=30d`), deterministic wait-period
+//!   expiration, owner early approval, owner rejection/revocation (wiping the stored envelope),
+//!   and CRDT `ColumnMergeRule::Ranked` convergence where `Rejected` and `Revoked` outrank
+//!   concurrent auto-approvals.
+
+pub mod crypto;
+pub mod grant;
+pub mod schema;
+
+use std::fmt;
+
+use cipharx_crypto::recipient::{RecipientPublicKey, RecipientSecretKey};
+use cipharx_crypto::signature::{HybridSigningKey, TaggedVerifyingKey};
+use uuid::Uuid;
+
+use crate::{CipharxVault, StoreError, VaultStore as _};
+
+pub use crypto::{
+    EMERGENCY_SIG_CONTEXT, EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyGrantStatus,
+    EmergencyRecoverySecret, PqEmergencyEnvelope, SignedEmergencyTransition,
+    open_emergency_envelope, sign_emergency_transition, verify_emergency_transition,
+};
+pub use grant::{
+    DEFAULT_EMERGENCY_WAIT_SECS, EmergencyGrantRecord, MAX_EMERGENCY_WAIT_SECS,
+    MIN_EMERGENCY_WAIT_SECS,
+};
+pub use schema::{
+    EMERGENCY_ACCESS_DDL, EMERGENCY_ACCESS_INDEX_DDL, EMERGENCY_ACCESS_TABLE,
+    EMERGENCY_GRANT_STATUS_RANK_ORDER, EMERGENCY_SEALED_ENVELOPE_COLUMN,
+    emergency_access_merge_rules, validate_emergency_access_table,
+};
+
+/// Manager for post-quantum Emergency Access & guardian recovery (`T40`).
+pub struct EmergencyAccessManager<'a> {
+    vault: &'a CipharxVault,
+}
+
+impl fmt::Debug for EmergencyAccessManager<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EmergencyAccessManager")
+            .field("vault_id", &self.vault.vault_id())
+            .finish()
+    }
+}
+
+impl<'a> EmergencyAccessManager<'a> {
+    /// Construct an [`EmergencyAccessManager`] operating on `vault`.
+    #[must_use]
+    pub fn new(vault: &'a CipharxVault) -> Self {
+        Self { vault }
+    }
+
+    /// Idempotently create and register `emergency_access_grants` (9-rule CRDT compliant,
+    /// `ColumnMergeRule::Ranked` on `status`, `sealed_envelope_secret` declared as secret column).
+    pub fn ensure_schema(&self) -> Result<(), StoreError> {
+        schema::ensure_schema(self.vault)
+    }
+
+    /// Invite a guardian (`status = Invited`), validating wait period bounds (`1h..=30d`).
+    pub fn invite_guardian(
+        &self,
+        guardian_id: &str,
+        guardian_label: &str,
+        access_level: EmergencyAccessLevel,
+        wait_period_secs: u64,
+        now_ms: u64,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::invite_guardian(
+            self.vault,
+            guardian_id,
+            guardian_label,
+            access_level,
+            wait_period_secs,
+            now_ms,
+        )
+    }
+
+    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) is verified,
+    /// sealing [`EmergencyRecoverySecret`] via X-Wing and signing the manifest with
+    /// `grantor_signing_key` (ML-DSA-65 + Ed25519).
+    pub fn confirm_guardian_and_seal(
+        &self,
+        grant_id: Uuid,
+        guardian_pk: &RecipientPublicKey,
+        recovery_secret: &EmergencyRecoverySecret,
+        grantor_signing_key: &HybridSigningKey,
+        now_ms: u64,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::confirm_guardian_and_seal(
+            self.vault,
+            grant_id,
+            guardian_pk,
+            recovery_secret,
+            grantor_signing_key,
+            now_ms,
+        )
+    }
+
+    /// Optionally pin a guardian's ML-DSA-65 + Ed25519 verifying key on `grant_id` so subsequent
+    /// [`Self::submit_recovery_request`] calls require that exact signing key.
+    pub fn pin_guardian_verifying_key(
+        &self,
+        grant_id: Uuid,
+        guardian_vk: &TaggedVerifyingKey,
+    ) -> Result<(), StoreError> {
+        grant::pin_guardian_verifying_key(self.vault, grant_id, guardian_vk)
+    }
+
+    /// List all Emergency Access grants for this vault (strictly metadata-only).
+    pub fn list_grants(&self) -> Result<Vec<EmergencyGrantRecord>, StoreError> {
+        grant::list_grants(self.vault)
+    }
+
+    /// Fetch a single Emergency Access grant record by `grant_id` (metadata-only).
+    pub fn get_grant(&self, grant_id: Uuid) -> Result<EmergencyGrantRecord, StoreError> {
+        self.vault.ensure_unlocked()?;
+        grant::load_grant(self.vault, grant_id)
+    }
+
+    /// Record a signed guardian emergency access request (`Confirmed -> RecoveryRequested`),
+    /// verifying `transition` with ML-DSA-65 + Ed25519 and starting `wait_period_secs`.
+    pub fn submit_recovery_request(
+        &self,
+        transition: &SignedEmergencyTransition,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::submit_recovery_request(self.vault, transition)
+    }
+
+    /// Owner rejects an active recovery request (`RecoveryRequested -> Rejected`) and wipes the
+    /// stored sealed envelope.
+    pub fn reject_recovery_request(
+        &self,
+        grant_id: Uuid,
+        now_ms: u64,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::reject_recovery_request(self.vault, grant_id, now_ms)
+    }
+
+    /// Owner approves a pending request immediately (`RecoveryRequested -> Approved`), bypassing
+    /// the remaining waiting period.
+    pub fn approve_recovery_request_early(
+        &self,
+        grant_id: Uuid,
+        now_ms: u64,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::approve_recovery_request_early(self.vault, grant_id, now_ms)
+    }
+
+    /// Owner permanently revokes a guardian grant (`* -> Revoked`) and wipes its sealed envelope.
+    pub fn revoke_grant(
+        &self,
+        grant_id: Uuid,
+        now_ms: u64,
+    ) -> Result<EmergencyGrantRecord, StoreError> {
+        grant::revoke_grant(self.vault, grant_id, now_ms)
+    }
+
+    /// Evaluate wait-period expiration at `now_ms`: transitions `RecoveryRequested -> Approved`
+    /// ONLY when `now_ms >= request_expires_at_ms` (never approves `Rejected` or `Revoked`!).
+    pub fn evaluate_wait_periods(
+        &self,
+        now_ms: u64,
+    ) -> Result<Vec<EmergencyGrantRecord>, StoreError> {
+        grant::evaluate_wait_periods(self.vault, now_ms)
+    }
+
+    /// Release the PQ sealed [`PqEmergencyEnvelope`] ONLY if `status == Approved` (or wait period
+    /// has elapsed at `now_ms`), refusing early release, `Rejected`, or `Revoked` grants.
+    pub fn release_envelope(
+        &self,
+        grant_id: Uuid,
+        now_ms: u64,
+    ) -> Result<PqEmergencyEnvelope, StoreError> {
+        grant::release_envelope(self.vault, grant_id, now_ms)
+    }
+
+    /// Offline guardian-side verification & decryption:
+    /// 1. Verifies ML-DSA-65 + Ed25519 composite signature against `expected_grantor_vk`.
+    /// 2. Unwraps X-Wing envelope with `guardian_sk` checking domain AAD.
+    /// 3. Zeroizes intermediate buffers on drop.
+    pub fn open_emergency_envelope(
+        envelope: &PqEmergencyEnvelope,
+        guardian_sk: &RecipientSecretKey,
+        expected_grantor_vk: &TaggedVerifyingKey,
+    ) -> Result<EmergencyRecoverySecret, StoreError> {
+        crypto::open_emergency_envelope(envelope, guardian_sk, expected_grantor_vk)
+    }
+}

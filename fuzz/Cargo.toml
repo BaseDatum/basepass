@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
 [package]
-name = "basepass-fuzz"
+name = "cipharx-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -15,15 +15,15 @@ members = ["."]
 
 [dependencies]
 arbitrary = { version = "1.4.2", features = ["derive"] }
-basepass-core = { path = "../crates/basepass-core" }
-basepass-import = { path = "../crates/basepass-import" }
-basepass-ipc = { path = "../crates/basepass-ipc" }
-basepass-native-host = { path = "../crates/basepass-native-host" }
-basepass-wasm = { path = "../crates/basepass-wasm" }
-basepass-win-plugin = { path = "../crates/basepass-win-plugin" }
+cipharx-core = { path = "../crates/cipharx-core" }
+cipharx-import = { path = "../crates/cipharx-import" }
+cipharx-ipc = { path = "../crates/cipharx-ipc" }
+cipharx-native-host = { path = "../crates/cipharx-native-host" }
+cipharx-wasm = { path = "../crates/cipharx-wasm" }
+cipharx-win-plugin = { path = "../crates/cipharx-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "9ad18789e12e7ff8739926d3b8c96e4a4879fa7e" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 

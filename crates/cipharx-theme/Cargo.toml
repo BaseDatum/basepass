@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "cipharx-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Canonical CiphArx Faience turquoise, Dark Ink, and Bone Rune theme, bundled WOFF2 fonts, and Lucide icon subset"
+
+[lints]
+workspace = true
+
+[dependencies]
+rune.workspace = true
+rune-kit-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+rune = { workspace = true, features = ["cpu-boot", "headless"] }
+rune-headless.workspace = true
