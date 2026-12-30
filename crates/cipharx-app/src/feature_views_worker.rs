@@ -58,8 +58,9 @@ use cipharx_watchtower::{HibpClient, HibpConfig, WatchtowerConfig, WatchtowerEng
 use privatebase::evidence::Period;
 use privatebase::shares::{AcceptShareDestination, ShareKind, ShareOptions};
 
-use crate::w4_views_state::{
-    W4ViewsCommand, W4ViewsEvent, collect_passkey_inventory, encode_hex_lower, parse_import_bundle,
+use crate::feature_views_state::{
+    FeatureViewsCommand, FeatureViewsEvent, collect_passkey_inventory, encode_hex_lower,
+    parse_import_bundle,
 };
 use crate::worker::{WorkerEvent, WorkerInbox};
 
@@ -76,7 +77,7 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Push a locked event or non-fatal `W4ViewsEvent::Error` for a `StoreError`.
+/// Push a locked event or non-fatal `FeatureViewsEvent::Error` for a `StoreError`.
 fn push_store_error(inbox: &WorkerInbox, context: &str, err: StoreError) {
     match err {
         StoreError::Locked | StoreError::SecretHandleInvalidated => {
@@ -85,7 +86,7 @@ fn push_store_error(inbox: &WorkerInbox, context: &str, err: StoreError) {
             });
         }
         other => {
-            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                 message: format!("{context}: {other}"),
             }));
         }
@@ -229,18 +230,18 @@ fn load_shared_vaults_snapshot(
     Ok((summaries, members))
 }
 
-/// Execute one [`W4ViewsCommand`] against `vault` off the UI thread, pushing resulting
+/// Execute one [`FeatureViewsCommand`] against `vault` off the UI thread, pushing resulting
 /// [`WorkerEvent::W4Views`] events into `inbox`.
 ///
 /// Returns `true` when the vault's item list changed and the worker loop should schedule a
 /// `WorkerCommand::RefreshVault`.
-pub async fn handle_w4_views_command(
+pub async fn handle_feature_views_command(
     vault: Option<&Arc<CipharxVault>>,
-    cmd: W4ViewsCommand,
+    cmd: FeatureViewsCommand,
     inbox: &WorkerInbox,
 ) -> bool {
     let Some(vault) = vault else {
-        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
             message: "No vault is currently open.".to_owned(),
         }));
         return false;
@@ -255,16 +256,16 @@ pub async fn handle_w4_views_command(
     }
 
     match cmd {
-        W4ViewsCommand::RunOfflineWatchtower => match load_active_items(vault).await {
+        FeatureViewsCommand::RunOfflineWatchtower => match load_active_items(vault).await {
             Ok(items) => {
                 let report = WatchtowerEngine::new().audit_offline(
                     &items,
                     now_unix_ms(),
                     &WatchtowerConfig::default(),
                 );
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::WatchtowerUpdated(
-                    Box::new(report),
-                )));
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),
+                ));
                 false
             }
             Err(err) => {
@@ -272,7 +273,7 @@ pub async fn handle_w4_views_command(
                 false
             }
         },
-        W4ViewsCommand::RunOptInHibpScan => {
+        FeatureViewsCommand::RunOptInHibpScan => {
             let items = match load_active_items(vault).await {
                 Ok(items) => items,
                 Err(err) => {
@@ -288,47 +289,50 @@ pub async fn handle_w4_views_command(
             let client = match HibpClient::new(HibpConfig::default()) {
                 Ok(client) => client,
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::HibpScanFailed {
-                        message: format!("Failed to initialize HIBP client: {err}"),
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::HibpScanFailed {
+                            message: format!("Failed to initialize HIBP client: {err}"),
+                        },
+                    ));
                     return false;
                 }
             };
             match client.audit_items(&items).await {
                 Ok(breached) => {
                     report.merge_findings(breached);
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::WatchtowerUpdated(
-                        Box::new(report),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),
+                    ));
                 }
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::HibpScanFailed {
-                        message: format!("HIBP breach scan failed: {err}"),
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::HibpScanFailed {
+                            message: format!("HIBP breach scan failed: {err}"),
+                        },
+                    ));
                 }
             }
             false
         }
-        W4ViewsCommand::RefreshSharedVaults => {
+        FeatureViewsCommand::RefreshSharedVaults => {
             match load_shared_vaults_snapshot(vault) {
                 Ok((vaults, members)) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                        vaults,
-                        members,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                    ));
                 }
                 Err(err) => {
                     push_store_error(inbox, "Failed to load Shared Vaults", err);
                 }
             }
             if let Ok(offers) = rbac::list_pending_share_offers(vault) {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedOffersUpdated {
-                    offers,
-                }));
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::SharedOffersUpdated { offers },
+                ));
             }
             false
         }
-        W4ViewsCommand::CreateSharedVault { name, role } => {
+        FeatureViewsCommand::CreateSharedVault { name, role } => {
             let mut opts = ShareOptions::role(role.to_privatebase());
             let clean_name = name.trim();
             if !clean_name.is_empty() {
@@ -336,32 +340,35 @@ pub async fn handle_w4_views_command(
             }
             match rbac::create_shared_vault_with_id(vault, opts).await {
                 Ok((share_id, invite_uri)) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultCreated {
-                        share_id: share_id.clone(),
-                        invite_uri,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedVaultCreated {
+                            share_id: share_id.clone(),
+                            invite_uri,
+                        },
+                    ));
                     if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                            vaults,
-                            members,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                        ));
                     }
                     let mgr = SharedVaultManager::new(vault);
                     if let Ok(members) = mgr.list_members(&share_id) {
                         let rejected_writes =
                             rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
-                            share_id,
-                            members,
-                            rejected_writes,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedMembersLoaded {
+                                share_id,
+                                members,
+                                rejected_writes,
+                            },
+                        ));
                     }
                 }
                 Err(err) => push_store_error(inbox, "Failed to create shared vault", err),
             }
             false
         }
-        W4ViewsCommand::AcceptSharedVaultInvite {
+        FeatureViewsCommand::AcceptSharedVaultInvite {
             invite_uri,
             local_name,
         } => {
@@ -383,42 +390,45 @@ pub async fn handle_w4_views_command(
             {
                 Ok(info) => {
                     let share_id = info.id.to_hex();
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultAccepted {
-                        share_id: share_id.clone(),
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedVaultAccepted {
+                            share_id: share_id.clone(),
+                        },
+                    ));
                     if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                            vaults,
-                            members,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                        ));
                     }
                     if let Ok(offers) = rbac::list_pending_share_offers(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedOffersUpdated {
-                            offers,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedOffersUpdated { offers },
+                        ));
                     }
                 }
                 Err(err) => push_store_error(inbox, "Failed to accept shared vault invite", err),
             }
             false
         }
-        W4ViewsCommand::LoadSharedMembers { share_id } => {
+        FeatureViewsCommand::LoadSharedMembers { share_id } => {
             let mgr = SharedVaultManager::new(vault);
             match mgr.list_members(&share_id) {
                 Ok(members) => {
                     let rejected_writes =
                         rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
-                        share_id,
-                        members,
-                        rejected_writes,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedMembersLoaded {
+                            share_id,
+                            members,
+                            rejected_writes,
+                        },
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to load shared vault members", err),
             }
             false
         }
-        W4ViewsCommand::InviteSharedMember {
+        FeatureViewsCommand::InviteSharedMember {
             share_id,
             role,
             label,
@@ -426,21 +436,22 @@ pub async fn handle_w4_views_command(
             let mgr = SharedVaultManager::new(vault);
             match mgr.invite_member(&share_id, role, label.as_deref()).await {
                 Ok(uri) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedInviteCreated {
-                        invite_uri: secret_string(uri),
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedInviteCreated {
+                            invite_uri: secret_string(uri),
+                        },
+                    ));
                     if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                            vaults,
-                            members,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                        ));
                     }
                 }
                 Err(err) => push_store_error(inbox, "Failed to create shared vault invite", err),
             }
             false
         }
-        W4ViewsCommand::ChangeSharedMemberRole {
+        FeatureViewsCommand::ChangeSharedMemberRole {
             share_id,
             member_id_hex,
             role,
@@ -448,8 +459,8 @@ pub async fn handle_w4_views_command(
             let mgr = SharedVaultManager::new(vault);
             match mgr.set_member_role(&share_id, &member_id_hex, role).await {
                 Ok(member) => {
-                    inbox.push(WorkerEvent::W4Views(
-                        W4ViewsEvent::SharedMemberRoleChanged {
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedMemberRoleChanged {
                             share_id: share_id.clone(),
                             member,
                         },
@@ -457,18 +468,20 @@ pub async fn handle_w4_views_command(
                     if let Ok(members) = mgr.list_members(&share_id) {
                         let rejected_writes =
                             rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
-                            share_id,
-                            members,
-                            rejected_writes,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedMembersLoaded {
+                                share_id,
+                                members,
+                                rejected_writes,
+                            },
+                        ));
                     }
                 }
                 Err(err) => push_store_error(inbox, "Failed to update member role", err),
             }
             false
         }
-        W4ViewsCommand::EvictSharedMember {
+        FeatureViewsCommand::EvictSharedMember {
             share_id,
             member_id_hex,
         } => {
@@ -493,14 +506,13 @@ pub async fn handle_w4_views_command(
                 .await
             {
                 Ok(report) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMemberEvicted(
-                        Box::new(report),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedMemberEvicted(Box::new(report)),
+                    ));
                     if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                            vaults,
-                            members,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                        ));
                     }
                 }
                 Err(err) => {
@@ -509,31 +521,30 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::LeaveSharedVault { share_id } => {
+        FeatureViewsCommand::LeaveSharedVault { share_id } => {
             match rbac::leave_shared_vault(vault, &share_id).await {
                 Ok(()) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultLeft {
-                        share_id,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::SharedVaultLeft { share_id },
+                    ));
                     if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                            vaults,
-                            members,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::SharedVaultsLoaded { vaults, members },
+                        ));
                     }
                 }
                 Err(err) => push_store_error(inbox, "Failed to leave shared vault", err),
             }
             false
         }
-        W4ViewsCommand::ExportComplianceEvidence { share_id } => {
+        FeatureViewsCommand::ExportComplianceEvidence { share_id } => {
             let mgr = SharedVaultManager::new(vault);
             let period = Period::last_days(30, now_unix_ms() / 1_000);
             match mgr.export_and_verify_evidence(&share_id, period).await {
                 Ok(report) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceExported(
-                        Box::new(report),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EvidenceExported(Box::new(report)),
+                    ));
                 }
                 Err(err) => {
                     push_store_error(inbox, "Failed to export .pbevidence compliance pack", err);
@@ -541,7 +552,7 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::SaveComplianceEvidence {
+        FeatureViewsCommand::SaveComplianceEvidence {
             share_id,
             dest_path,
         } => {
@@ -551,18 +562,20 @@ pub async fn handle_w4_views_command(
                 Ok(report) => {
                     let verified_offline = report.verified_offline;
                     if let Err(err) = write_export_file_secure(&dest_path, &report.pack_bytes) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                             message: format!("Failed to write .pbevidence pack: {err}"),
                         }));
                     } else {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceExported(
-                            Box::new(report),
-                        )));
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceSavedToDisk {
-                            share_id,
-                            dest_path,
-                            verified_offline,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::EvidenceExported(Box::new(report)),
+                        ));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::EvidenceSavedToDisk {
+                                share_id,
+                                dest_path,
+                                verified_offline,
+                            },
+                        ));
                     }
                 }
                 Err(err) => {
@@ -571,7 +584,7 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::PreviewImport {
+        FeatureViewsCommand::PreviewImport {
             format,
             bytes,
             password,
@@ -589,20 +602,20 @@ pub async fn handle_w4_views_command(
                     // source bytes off-UI-thread until the user commits or locks the vault.
                     drop(bundle);
                     stash_pending_import_bytes(Some(bytes));
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::ImportPreviewReady(
-                        Box::new(preview),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::ImportPreviewReady(Box::new(preview)),
+                    ));
                 }
                 Err(err) => {
                     stash_pending_import_bytes(None);
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: err.to_string(),
                     }));
                 }
             }
             false
         }
-        W4ViewsCommand::CommitPendingImport {
+        FeatureViewsCommand::CommitPendingImport {
             format,
             bytes,
             password,
@@ -613,7 +626,7 @@ pub async fn handle_w4_views_command(
                 match take_pending_import_bytes() {
                     Some(stashed) => stashed,
                     None => {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                             message: "No pending import file loaded in memory.".to_owned(),
                         }));
                         return false;
@@ -632,7 +645,7 @@ pub async fn handle_w4_views_command(
             ) {
                 Ok(bundle) => bundle,
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: err.to_string(),
                     }));
                     return false;
@@ -645,20 +658,20 @@ pub async fn handle_w4_views_command(
             };
             match commit_import(vault.as_ref(), bundle, &opts, now_ms).await {
                 Ok(report) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::ImportCommitted(
-                        Box::new(report),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::ImportCommitted(Box::new(report)),
+                    ));
                     true
                 }
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: format!("Import commit failed: {err}"),
                     }));
                     false
                 }
             }
         }
-        W4ViewsCommand::ExportVault {
+        FeatureViewsCommand::ExportVault {
             format,
             dest_path,
             password,
@@ -667,7 +680,7 @@ pub async fn handle_w4_views_command(
             match format {
                 ExportFormat::KeePassKdbx4 => {
                     let Some(pw) = password.filter(|p| !p.expose_secret().is_empty()) else {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                             message: "Enter a password to encrypt the KeePass KDBX 4.1 export."
                                 .to_owned(),
                         }));
@@ -696,18 +709,20 @@ pub async fn handle_w4_views_command(
                             if let Err(err) =
                                 write_export_file_secure(&dest_path, bytes.expose_secret())
                             {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!("Failed to write KDBX export file: {err}"),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
-                                    format,
-                                    warnings: Vec::new(),
-                                }));
+                                inbox.push(WorkerEvent::FeatureViews(
+                                    FeatureViewsEvent::VaultExported {
+                                        format,
+                                        warnings: Vec::new(),
+                                    },
+                                ));
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("KDBX export failed: {err}"),
                             }));
                         }
@@ -726,11 +741,11 @@ pub async fn handle_w4_views_command(
                             if let Err(err) =
                                 write_export_file_secure(&dest_path, bytes.expose_secret())
                             {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!("Failed to write FIDO CXF export file: {err}"),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::VaultExported {
                                     format,
                                     warnings: vec![ImportWarning {
                                         code: "cxf_unencrypted_export".to_owned(),
@@ -741,7 +756,7 @@ pub async fn handle_w4_views_command(
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("FIDO CXF export failed: {err}"),
                             }));
                         }
@@ -776,13 +791,13 @@ pub async fn handle_w4_views_command(
                             if let Err(err) =
                                 write_export_file_secure(&dest_path, bytes.expose_secret())
                             {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!(
                                         "Failed to write Bitwarden JSON export file: {err}"
                                     ),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::VaultExported {
                                     format,
                                     warnings: vec![ImportWarning {
                                         code: "bitwarden_json_unencrypted_export".to_owned(),
@@ -793,7 +808,7 @@ pub async fn handle_w4_views_command(
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("Bitwarden JSON export failed: {err}"),
                             }));
                         }
@@ -828,13 +843,13 @@ pub async fn handle_w4_views_command(
                             if let Err(err) =
                                 write_export_file_secure(&dest_path, bytes.expose_secret())
                             {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!(
                                         "Failed to write Bitwarden CSV export file: {err}"
                                     ),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::VaultExported {
                                     format,
                                     warnings: vec![ImportWarning {
                                         code: "bitwarden_csv_unencrypted_export".to_owned(),
@@ -845,7 +860,7 @@ pub async fn handle_w4_views_command(
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("Bitwarden CSV export failed: {err}"),
                             }));
                         }
@@ -868,13 +883,13 @@ pub async fn handle_w4_views_command(
                             if let Err(err) =
                                 write_export_file_secure(&dest_path, bytes.expose_secret())
                             {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!(
                                         "Failed to write Generic CSV export file: {err}"
                                     ),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::VaultExported {
                                     format,
                                     warnings: vec![ImportWarning {
                                         code: "generic_csv_unencrypted_export".to_owned(),
@@ -885,7 +900,7 @@ pub async fn handle_w4_views_command(
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("Generic CSV export failed: {err}"),
                             }));
                         }
@@ -898,13 +913,12 @@ pub async fn handle_w4_views_command(
                     ) {
                         Ok((_report, warnings)) => {
                             restrict_file_mode_owner_only(&dest_path);
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
-                                format,
-                                warnings,
-                            }));
+                            inbox.push(WorkerEvent::FeatureViews(
+                                FeatureViewsEvent::VaultExported { format, warnings },
+                            ));
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("Private Base backup export failed: {err}"),
                             }));
                         }
@@ -913,10 +927,12 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::RefreshPasskeys => match load_active_items(vault).await {
+        FeatureViewsCommand::RefreshPasskeys => match load_active_items(vault).await {
             Ok(items) => {
                 let entries = collect_passkey_inventory(&items);
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::PasskeysLoaded(entries)));
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::PasskeysLoaded(entries),
+                ));
                 false
             }
             Err(err) => {
@@ -924,7 +940,7 @@ pub async fn handle_w4_views_command(
                 false
             }
         },
-        W4ViewsCommand::DeletePasskey {
+        FeatureViewsCommand::DeletePasskey {
             item_id,
             credential_id_hex,
         } => {
@@ -955,15 +971,17 @@ pub async fn handle_w4_views_command(
                     };
                     match result {
                         Ok(()) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::PasskeyDeleted {
-                                item_id,
-                                credential_id_hex,
-                            }));
+                            inbox.push(WorkerEvent::FeatureViews(
+                                FeatureViewsEvent::PasskeyDeleted {
+                                    item_id,
+                                    credential_id_hex,
+                                },
+                            ));
                             if let Ok(items) = load_active_items(vault).await {
                                 let entries = collect_passkey_inventory(&items);
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::PasskeysLoaded(
-                                    entries,
-                                )));
+                                inbox.push(WorkerEvent::FeatureViews(
+                                    FeatureViewsEvent::PasskeysLoaded(entries),
+                                ));
                             }
                             true
                         }
@@ -979,7 +997,7 @@ pub async fn handle_w4_views_command(
                 }
             }
         }
-        W4ViewsCommand::ExportPasskeysMetadata { dest_path } => {
+        FeatureViewsCommand::ExportPasskeysMetadata { dest_path } => {
             match load_active_items(vault).await {
                 Ok(items) => {
                     let entries = collect_passkey_inventory(&items);
@@ -1013,19 +1031,22 @@ pub async fn handle_w4_views_command(
                     })) {
                         Ok(bytes) => {
                             if let Err(err) = write_export_file_secure(&dest_path, &bytes) {
-                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                     message: format!(
                                         "Failed to write passkey metadata export: {err}"
                                     ),
                                 }));
                             } else {
-                                inbox.push(WorkerEvent::W4Views(
-                                    W4ViewsEvent::PasskeysMetadataExported { dest_path, count },
+                                inbox.push(WorkerEvent::FeatureViews(
+                                    FeatureViewsEvent::PasskeysMetadataExported {
+                                        dest_path,
+                                        count,
+                                    },
                                 ));
                             }
                         }
                         Err(err) => {
-                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                                 message: format!("Failed to encode passkey metadata JSON: {err}"),
                             }));
                         }
@@ -1038,7 +1059,7 @@ pub async fn handle_w4_views_command(
                 }
             }
         }
-        W4ViewsCommand::RefreshTravelMode => {
+        FeatureViewsCommand::RefreshTravelMode => {
             let mgr = TravelModeManager::new(vault, travel_mode_state_path());
             if let Err(err) = mgr.ensure_schema() {
                 push_store_error(inbox, "Failed to initialize Travel Mode schema", err);
@@ -1065,16 +1086,15 @@ pub async fn handle_w4_views_command(
             }
             match mgr.load_state() {
                 Ok(state) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeLoaded {
-                        policies,
-                        state,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::TravelModeLoaded { policies, state },
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to load Travel Mode state", err),
             }
             false
         }
-        W4ViewsCommand::SetVaultTravelSafe {
+        FeatureViewsCommand::SetVaultTravelSafe {
             vault_id,
             vault_name,
             safe,
@@ -1097,15 +1117,15 @@ pub async fn handle_w4_views_command(
                 now_unix_ms(),
             ) {
                 Ok(policy) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelPolicyUpdated(
-                        policy,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::TravelPolicyUpdated(policy),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to update Travel Mode policy", err),
             }
             false
         }
-        W4ViewsCommand::ToggleTravelMode { enable } => {
+        FeatureViewsCommand::ToggleTravelMode { enable } => {
             let mgr = TravelModeManager::new(vault, travel_mode_state_path());
             if let Err(err) = mgr.ensure_schema() {
                 push_store_error(inbox, "Failed to initialize Travel Mode schema", err);
@@ -1146,10 +1166,9 @@ pub async fn handle_w4_views_command(
                             report.purged_vaults.len(),
                             report.files_removed,
                         );
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeToggled {
-                            state,
-                            summary,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::TravelModeToggled { state, summary },
+                        ));
                     }
                     Err(err) => push_store_error(inbox, "Failed to enable Travel Mode", err),
                 }
@@ -1165,17 +1184,16 @@ pub async fn handle_w4_views_command(
                             report.restored_vault_ids.len(),
                             report.pending_resync_vault_ids.len(),
                         );
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeToggled {
-                            state,
-                            summary,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::TravelModeToggled { state, summary },
+                        ));
                     }
                     Err(err) => push_store_error(inbox, "Failed to disable Travel Mode", err),
                 }
             }
             false
         }
-        W4ViewsCommand::RefreshEmergencyAccess => {
+        FeatureViewsCommand::RefreshEmergencyAccess => {
             let mgr = EmergencyAccessManager::new(vault);
             if let Err(err) = mgr.ensure_schema() {
                 push_store_error(inbox, "Failed to initialize Emergency Access schema", err);
@@ -1184,15 +1202,15 @@ pub async fn handle_w4_views_command(
             let _ = mgr.evaluate_wait_periods(now_unix_ms());
             match mgr.list_grants() {
                 Ok(grants) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyAccessLoaded(
-                        grants,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EmergencyAccessLoaded(grants),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to load Emergency Access grants", err),
             }
             false
         }
-        W4ViewsCommand::InviteEmergencyGuardian {
+        FeatureViewsCommand::InviteEmergencyGuardian {
             guardian_id,
             label,
             level,
@@ -1205,62 +1223,62 @@ pub async fn handle_w4_views_command(
             }
             match mgr.invite_guardian(&guardian_id, &label, level, wait_secs, now_unix_ms()) {
                 Ok(grant) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
-                        grant,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to invite emergency guardian", err),
             }
             false
         }
-        W4ViewsCommand::ApproveEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::ApproveEmergencyGrant { grant_id } => {
             let mgr = EmergencyAccessManager::new(vault);
             match mgr.approve_recovery_request_early(grant_id, now_unix_ms()) {
                 Ok(grant) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
-                        grant,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to approve recovery request", err),
             }
             false
         }
-        W4ViewsCommand::RejectEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::RejectEmergencyGrant { grant_id } => {
             let mgr = EmergencyAccessManager::new(vault);
             match mgr.reject_recovery_request(grant_id, now_unix_ms()) {
                 Ok(grant) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
-                        grant,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to reject recovery request", err),
             }
             false
         }
-        W4ViewsCommand::RevokeEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::RevokeEmergencyGrant { grant_id } => {
             let mgr = EmergencyAccessManager::new(vault);
             match mgr.revoke_grant(grant_id, now_unix_ms()) {
                 Ok(grant) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
-                        grant,
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to revoke emergency grant", err),
             }
             false
         }
-        W4ViewsCommand::InspectRequestLink { url, password } => {
+        FeatureViewsCommand::InspectRequestLink { url, password } => {
             match responder::inspect_external_request_link(vault, &url, password.as_ref()).await {
                 Ok(prompt) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestLinkInspected(
-                        Box::new(prompt),
-                    )));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::RequestLinkInspected(Box::new(prompt)),
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to open Request link", err),
             }
             false
         }
-        W4ViewsCommand::RespondRequestLink {
+        FeatureViewsCommand::RespondRequestLink {
             url,
             password,
             answers,
@@ -1269,16 +1287,18 @@ pub async fn handle_w4_views_command(
                 .await
             {
                 Ok(receipt) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestLinkSubmitted {
-                        submission_id: receipt.submission_id,
-                        submissions_left: receipt.submissions_left,
-                    }));
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::RequestLinkSubmitted {
+                            submission_id: receipt.submission_id,
+                            submissions_left: receipt.submissions_left,
+                        },
+                    ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to submit Request answer", err),
             }
             false
         }
-        W4ViewsCommand::DownloadRequestFile {
+        FeatureViewsCommand::DownloadRequestFile {
             submission_id,
             field_name,
             dest_path,
@@ -1310,18 +1330,20 @@ pub async fn handle_w4_views_command(
             match found_bytes {
                 Some(bytes) => {
                     if let Err(err) = write_export_file_secure(&dest_path, bytes.expose_secret()) {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                             message: format!("Failed to save submitted file: {err}"),
                         }));
                     } else {
-                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestFileDownloaded {
-                            field_name,
-                            dest_path,
-                        }));
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::RequestFileDownloaded {
+                                field_name,
+                                dest_path,
+                            },
+                        ));
                     }
                 }
                 None => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: format!(
                             "Submitted file field '{field_name}' could not be located."
                         ),
@@ -1330,11 +1352,11 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::DeleteRequestSubmission { submission_id } => {
+        FeatureViewsCommand::DeleteRequestSubmission { submission_id } => {
             match responder::delete_request_submission_record(vault, &submission_id) {
                 Ok(()) => {
-                    inbox.push(WorkerEvent::W4Views(
-                        W4ViewsEvent::RequestSubmissionDeleted { submission_id },
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::RequestSubmissionDeleted { submission_id },
                     ));
                 }
                 Err(err) => push_store_error(inbox, "Failed to delete Request submission", err),

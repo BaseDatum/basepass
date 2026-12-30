@@ -21,6 +21,9 @@ use rune_kit_core::{
     TextInput,
 };
 
+use crate::feature_views_state::{
+    FeatureViewsCommand, PasskeyInventoryEntry, dispatch_feature_views_command,
+};
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
 use crate::views::components::avatar::{AvatarSize, monogram_avatar};
 use crate::views::components::field_card::{field_card, field_row};
@@ -28,12 +31,11 @@ use crate::views::components::status_pill::{PillTone, status_pill};
 use crate::views::responsive::{
     compact_button, compact_icon_button, compact_inspector_button, compact_switch_row,
 };
-use crate::w4_views_state::{PasskeyInventoryEntry, W4ViewsCommand, dispatch_w4_views_command};
 
 /// Render the Passkeys inventory main pane (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let pk_state = &unlocked.w4_views.passkeys;
+    let pk_state = &unlocked.feature_views.passkeys;
     let needle = pk_state.rp_filter_edit.text.trim().to_ascii_lowercase();
 
     let pq_total = pk_state
@@ -122,7 +124,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                         .label("Refresh Passkeys")
                         .press_on_return(true)
                         .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(s, W4ViewsCommand::RefreshPasskeys, tx);
+                            dispatch_feature_views_command(s, FeatureViewsCommand::RefreshPasskeys, tx);
                         })
                         .build(k)
                         .key("passkeys/refresh-btn"),
@@ -151,11 +153,11 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                         .width(Some(240.0))
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.passkeys.rp_filter_edit)
+                                .map(|u| &mut u.feature_views.passkeys.rp_filter_edit)
                         })
                         .on_action(|s: &mut AppState, _tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views
+                                u.feature_views
                                     .passkeys
                                     .rp_filter_edit
                                     .replace_text(String::new());
@@ -169,8 +171,8 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                         .label("Post-quantum only (ML-DSA)")
                         .on_toggle(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.passkeys.pq_only_filter =
-                                    !u.w4_views.passkeys.pq_only_filter;
+                                u.feature_views.passkeys.pq_only_filter =
+                                    !u.feature_views.passkeys.pq_only_filter;
                             }
                         })
                         .build(k)
@@ -351,7 +353,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
 /// card tap or via `"responsive/open-inspector-btn"`.
 #[must_use]
 pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let pk_state = &unlocked.w4_views.passkeys;
+    let pk_state = &unlocked.feature_views.passkeys;
     let needle = pk_state.rp_filter_edit.text.trim().to_ascii_lowercase();
 
     let pq_total = pk_state
@@ -415,6 +417,17 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
                 .gap(8.0)
                 .flex_wrap()
                 .items_center()
+                .child(compact_button(
+                    "Export Metadata",
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::DOWNLOAD),
+                    pk_state.entries.is_empty(),
+                    k,
+                    |_s: &mut AppState, tx: &mut Tx| {
+                        trigger_export_passkeys_metadata(tx);
+                    },
+                )
+                .key("passkeys/export-metadata-btn"))
                 .child(compact_icon_button(
                     "passkeys/refresh-btn",
                     &icons::raw::REFRESH_CW,
@@ -422,7 +435,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
                     k.c.icon_muted,
                     k,
                     |s: &mut AppState, tx: &mut Tx| {
-                        dispatch_w4_views_command(s, W4ViewsCommand::RefreshPasskeys, tx);
+                        dispatch_feature_views_command(s, FeatureViewsCommand::RefreshPasskeys, tx);
                     },
                 ))
                 .child(compact_inspector_button(
@@ -449,11 +462,11 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
                 .width(None)
                 .on_edit_opt(|s: &mut AppState| {
                     s.unlocked_mut()
-                        .map(|u| &mut u.w4_views.passkeys.rp_filter_edit)
+                        .map(|u| &mut u.feature_views.passkeys.rp_filter_edit)
                 })
                 .on_action(|s: &mut AppState, _tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views
+                        u.feature_views
                             .passkeys
                             .rp_filter_edit
                             .replace_text(String::new());
@@ -471,8 +484,9 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
             k,
             |s: &mut AppState, tx: &mut Tx| {
                 let enabled = if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.passkeys.pq_only_filter = !u.w4_views.passkeys.pq_only_filter;
-                    u.w4_views.passkeys.pq_only_filter
+                    u.feature_views.passkeys.pq_only_filter =
+                        !u.feature_views.passkeys.pq_only_filter;
+                    u.feature_views.passkeys.pq_only_filter
                 } else {
                     false
                 };
@@ -710,7 +724,7 @@ fn compact_passkey_row(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
+                u.feature_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
             }
             s.responsive.open_detail();
             tx.announce("Opened Passkeys details", LiveRegion::Polite);
@@ -766,7 +780,7 @@ fn compact_passkey_row(
 /// (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let pk_state = &unlocked.w4_views.passkeys;
+    let pk_state = &unlocked.feature_views.passkeys;
     let mut body = col()
         .key("passkeys/inspector-body")
         .w_full()
@@ -1023,7 +1037,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                                     .press_on_return(true)
                                     .on_press(|s: &mut AppState| {
                                         if let Some(u) = s.unlocked_mut() {
-                                            u.w4_views.passkeys.confirm_delete = None;
+                                            u.feature_views.passkeys.confirm_delete = None;
                                         }
                                     })
                                     .build(k)
@@ -1036,9 +1050,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                                     .icon(&icons::raw::TRASH)
                                     .press_on_return(true)
                                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                        dispatch_w4_views_command(
+                                        dispatch_feature_views_command(
                                             s,
-                                            W4ViewsCommand::DeletePasskey {
+                                            FeatureViewsCommand::DeletePasskey {
                                                 item_id,
                                                 credential_id_hex: del_hex.clone(),
                                             },
@@ -1063,7 +1077,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                     k,
                     move |s: &mut AppState, _tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
-                            u.w4_views.passkeys.confirm_delete =
+                            u.feature_views.passkeys.confirm_delete =
                                 Some((item_id, del_hex.clone(), del_label.clone()));
                         }
                     },
@@ -1158,7 +1172,7 @@ fn passkey_row(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
+                u.feature_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
             }
         })
         .child(monogram_avatar(
@@ -1270,7 +1284,11 @@ fn trigger_export_passkeys_metadata(tx: &mut Tx) {
             Ok(None) => return,
             Err(_) => return,
         };
-        dispatch_w4_views_command(s, W4ViewsCommand::ExportPasskeysMetadata { dest_path }, tx);
+        dispatch_feature_views_command(
+            s,
+            FeatureViewsCommand::ExportPasskeysMetadata { dest_path },
+            tx,
+        );
     });
 }
 

@@ -18,6 +18,10 @@
 
 #![forbid(unsafe_code)]
 
+use cipharx_app::feature_views_state::{
+    scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
+    scene_views_watchtower,
+};
 use cipharx_app::responsive_state::{
     COMPACT_MAX_WIDTH, LayoutClass, MEDIUM_MAX_WIDTH, MOBILE_TOUCH_TARGET_PT, MobilePane,
     MobileTab, PHONE_FLOOR_VIEWPORT_SIZE, PHONE_VIEWPORT_SIZE, RESPONSIVE_SCENES,
@@ -31,10 +35,6 @@ use cipharx_app::state::{
     scene_workspace_seats,
 };
 use cipharx_app::views_state::{scene_views_requests, scene_views_sends};
-use cipharx_app::w4_views_state::{
-    scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
-    scene_views_watchtower,
-};
 use cipharx_app::{AppState, DEFAULT_WINDOW_SIZE, NavSection, build_app};
 use rune::{Env, Key, KeyEvent, Mods, PaintCommand, Runtime, SnapshotFrame};
 use rune_kit_core::swipe_row::swipe_action_key;
@@ -918,4 +918,203 @@ fn system_text_scale_2x_reflows_cleanly_on_phone_views() {
             "[{label}] poll() must return false at rest under 2.0x text scale"
         );
     }
+}
+
+#[test]
+fn phone_favorites_chip_filters_starred_items_and_resets_to_all() {
+    let size = PHONE_VIEWPORT_SIZE;
+    let mut state = AppState::default();
+    scene_responsive_phone_list(&mut state);
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+
+    assert!(
+        rt.find("responsive/chip/favorites").is_some(),
+        "Favorites chip must mount on phone vault list"
+    );
+
+    let is_item_row = |k: &str| {
+        k.strip_prefix("list/item/")
+            .is_some_and(|rest| rest.len() == 36)
+    };
+    let all_rows = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(is_item_row))
+        .count();
+    assert!(all_rows >= 2, "demo vault should have multiple items");
+
+    rt.click("responsive/chip/favorites");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(rt.state.responsive.mobile_favorites_only);
+    assert_eq!(rt.state.responsive.mobile_kind_filter, None);
+    assert_clean_frame(&rt, size, "phone-favorites-chip");
+
+    let fav_rows = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(is_item_row))
+        .count();
+    let expected_favs = rt.state.unlocked().map_or(0, |u| {
+        u.items
+            .iter()
+            .filter(|e| !e.metadata.is_deleted() && e.metadata.favorite)
+            .count()
+    });
+    assert_eq!(fav_rows, expected_favs);
+    assert!(
+        fav_rows < all_rows,
+        "Favorites chip must filter out non-favorite items"
+    );
+
+    rt.click("responsive/chip/all");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    assert!(!rt.state.responsive.mobile_favorites_only);
+}
+
+#[test]
+fn tablet_detail_footer_avoids_duplicate_vault_word() {
+    let size = TABLET_VIEWPORT_SIZE;
+    let state = AppState::new_unlocked(demo_vault_state("Personal Vault"));
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    let snap = rt.frame_snapshot(1.0 / 60.0);
+
+    let texts = painted_texts(&snap);
+    assert!(
+        texts.iter().all(|t| !t.contains("Vault Personal Vault")),
+        "tablet detail footer must not repeat 'Vault': {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("Personal Vault")),
+        "tablet detail footer should include vault name"
+    );
+}
+
+#[test]
+fn compact_shared_vaults_exposes_member_role_and_evict_controls() {
+    let size = PHONE_VIEWPORT_SIZE;
+    let mut state = AppState::default();
+    scene_views_shared_vaults(&mut state);
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    assert_clean_frame(&rt, size, "compact-shared-vaults-rbac");
+
+    let role_btns: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.contains("role-change-btn-"))
+        })
+        .collect();
+    let evict_btns: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.contains("evict-btn-")))
+        .collect();
+    assert!(
+        !role_btns.is_empty(),
+        "compact Shared Vaults must expose role-change buttons for non-local members"
+    );
+    assert!(
+        !evict_btns.is_empty(),
+        "compact Shared Vaults must expose Evict buttons for non-local members"
+    );
+    for btn in role_btns.iter().chain(evict_btns.iter()) {
+        assert!(
+            btn.rect[3] >= MOBILE_TOUCH_TARGET_PT - 0.5,
+            "compact RBAC button {:?} height {} < 44 pt",
+            btn.key,
+            btn.rect[3]
+        );
+    }
+}
+
+#[test]
+fn compact_passkeys_exposes_export_metadata_button() {
+    let size = PHONE_VIEWPORT_SIZE;
+    let mut state = AppState::default();
+    scene_views_passkeys(&mut state);
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    assert_clean_frame(&rt, size, "compact-passkeys-export");
+
+    let rect = find_rect_by_key(&rt, "passkeys/export-metadata-btn")
+        .expect("compact Passkeys header must expose passkeys/export-metadata-btn");
+    assert!(
+        rect[3] >= MOBILE_TOUCH_TARGET_PT - 0.5,
+        "passkeys/export-metadata-btn height {} < 44 pt",
+        rect[3]
+    );
+}
+
+#[test]
+fn seats_grant_modal_scope_search_filters_items_preserving_selection() {
+    let size = DEFAULT_WINDOW_SIZE;
+    let mut state = AppState::default();
+    scene_workspace_seats(&mut state);
+    if let Some(u) = state.unlocked_mut() {
+        u.seat_modal.open = true;
+    }
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+
+    assert!(
+        rt.find("seats/scope-search").is_some(),
+        "Grant Agent Seat modal must mount seats/scope-search input"
+    );
+
+    let unfiltered = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("seats/scope-item/"))
+        })
+        .count();
+    assert!(unfiltered >= 2, "expected multiple active scope items");
+
+    rt.update(|s, _tx| {
+        if let Some(u) = s.unlocked_mut() {
+            if let Some(first) = u.items.first() {
+                u.seat_modal.selected_item_ids.push(first.metadata.id);
+            }
+            u.seat_modal
+                .scope_search_edit
+                .replace_text("github".to_owned());
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+
+    let filtered = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("seats/scope-item/"))
+        })
+        .count();
+    assert_eq!(filtered, 1, "scope search 'github' should match 1 item");
+    assert_eq!(
+        rt.state
+            .unlocked()
+            .map_or(0, |u| u.seat_modal.selected_item_ids.len()),
+        1,
+        "filtering scope items must preserve selected_item_ids"
+    );
 }

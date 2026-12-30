@@ -16,10 +16,10 @@ use cipharx_theme::{CipharxExt, Kit, icons};
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Dialog, Switch};
 
+use crate::feature_views_state::{FeatureViewsCommand, dispatch_feature_views_command};
 use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::{FieldCard, FieldRow, PillTone, status_pill};
-use crate::w4_views_state::{W4ViewsCommand, dispatch_w4_views_command};
 
 /// Desktop Travel Mode main pane (`NavSection::TravelMode`, Seam W10-S5).
 #[must_use]
@@ -40,11 +40,6 @@ pub fn main_view(
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .radial_gradient(
-            [0.92, 0.04],
-            260.0,
-            [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
-        )
         .child(
             col()
                 .key("travel-mode/scroll")
@@ -89,7 +84,7 @@ pub fn compact_main_view(
 /// Desktop right-hand inspector summarizing Travel Mode guarantees & purged re-sync records.
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let tm = &unlocked.w4_views.travel_mode;
+    let tm = &unlocked.feature_views.travel_mode;
     let safe_count = tm.policies.iter().filter(|p| p.safe_for_travel).count();
     let non_safe_count = tm.policies.len().saturating_sub(safe_count);
 
@@ -183,6 +178,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
+        .radial_gradient(
+            [0.92, 0.04],
+            320.0,
+            [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
+        )
         .child(
             col()
                 .key("travel-mode/inspector-scroll")
@@ -200,7 +200,7 @@ fn travel_mode_body(
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
-    let tm = &unlocked.w4_views.travel_mode;
+    let tm = &unlocked.feature_views.travel_mode;
     let pad_x = if compact { 14.0 } else { 24.0 };
     let safe_count = tm.policies.iter().filter(|p| p.safe_for_travel).count();
     let purge_candidates = tm.policies.len().saturating_sub(safe_count);
@@ -247,10 +247,10 @@ fn travel_mode_body(
                 .press_on_return(true)
                 .on_press(|s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.travel_mode.busy = true;
-                        u.w4_views.travel_mode.error_message = None;
+                        u.feature_views.travel_mode.busy = true;
+                        u.feature_views.travel_mode.error_message = None;
                     }
-                    dispatch_w4_views_command(s, W4ViewsCommand::RefreshTravelMode, tx);
+                    dispatch_feature_views_command(s, FeatureViewsCommand::RefreshTravelMode, tx);
                 })
                 .build(k)
                 .key("travel-mode/refresh-btn")
@@ -317,12 +317,12 @@ fn travel_mode_body(
             .press_on_return(true)
             .on_press(|s: &mut AppState, tx: &mut Tx| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.travel_mode.busy = true;
-                    u.w4_views.travel_mode.error_message = None;
+                    u.feature_views.travel_mode.busy = true;
+                    u.feature_views.travel_mode.error_message = None;
                 }
-                dispatch_w4_views_command(
+                dispatch_feature_views_command(
                     s,
-                    W4ViewsCommand::ToggleTravelMode { enable: false },
+                    FeatureViewsCommand::ToggleTravelMode { enable: false },
                     tx,
                 );
             })
@@ -343,7 +343,7 @@ fn travel_mode_body(
             .press_on_return(true)
             .on_press(|s: &mut AppState| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.travel_mode.confirm_enable_open = true;
+                    u.feature_views.travel_mode.confirm_enable_open = true;
                 }
             })
             .build(k)
@@ -557,9 +557,9 @@ fn policy_row(policy: &VaultTravelPolicy, compact: bool, k: &Kit, ext: &CipharxE
                     Switch::new(safe)
                         .label("Safe")
                         .on_toggle_tx(move |s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::SetVaultTravelSafe {
+                                FeatureViewsCommand::SetVaultTravelSafe {
                                     vault_id,
                                     vault_name: vault_name.clone(),
                                     safe: !safe,
@@ -579,7 +579,7 @@ fn mount_confirm_dialog(
     _ext: &CipharxExt,
     layer: &mut Vec<El>,
 ) {
-    let tm = &unlocked.w4_views.travel_mode;
+    let tm = &unlocked.feature_views.travel_mode;
     if !tm.confirm_enable_open {
         return;
     }
@@ -612,7 +612,7 @@ fn mount_confirm_dialog(
         .body_padded(true)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.travel_mode.confirm_enable_open = false;
+                u.feature_views.travel_mode.confirm_enable_open = false;
             }
         })
         .footer(
@@ -628,7 +628,7 @@ fn mount_confirm_dialog(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.travel_mode.confirm_enable_open = false;
+                                u.feature_views.travel_mode.confirm_enable_open = false;
                             }
                         })
                         .build(k)
@@ -643,13 +643,13 @@ fn mount_confirm_dialog(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.travel_mode.confirm_enable_open = false;
-                                u.w4_views.travel_mode.busy = true;
-                                u.w4_views.travel_mode.error_message = None;
+                                u.feature_views.travel_mode.confirm_enable_open = false;
+                                u.feature_views.travel_mode.busy = true;
+                                u.feature_views.travel_mode.error_message = None;
                             }
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::ToggleTravelMode { enable: true },
+                                FeatureViewsCommand::ToggleTravelMode { enable: true },
                                 tx,
                             );
                         })

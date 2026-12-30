@@ -16,16 +16,18 @@ use cipharx_watchtower::{IssueSeverity, WatchtowerFinding, WatchtowerIssueKind, 
 use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, ProgressCircle, Switch};
 
+use crate::feature_views_state::{
+    FeatureViewsCommand, WatchtowerFilter, dispatch_feature_views_command,
+};
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
-use crate::w4_views_state::{W4ViewsCommand, WatchtowerFilter, dispatch_w4_views_command};
 
 /// Render the Watchtower security dashboard main pane (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let wt = &unlocked.w4_views.watchtower;
+    let wt = &unlocked.feature_views.watchtower;
 
     let header = row()
         .key("watchtower/header")
@@ -64,7 +66,11 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                 .icon(&icons::raw::REFRESH_CW)
                 .press_on_return(true)
                 .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    dispatch_w4_views_command(s, W4ViewsCommand::RunOfflineWatchtower, tx);
+                    dispatch_feature_views_command(
+                        s,
+                        FeatureViewsCommand::RunOfflineWatchtower,
+                        tx,
+                    );
                 })
                 .build(k)
                 .key("watchtower/refresh-btn"),
@@ -128,9 +134,9 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                                     .icon(&icons::raw::SHIELD_CHECK)
                                     .press_on_return(true)
                                     .on_press(|s: &mut AppState, tx: &mut Tx| {
-                                        dispatch_w4_views_command(
+                                        dispatch_feature_views_command(
                                             s,
-                                            W4ViewsCommand::RunOfflineWatchtower,
+                                            FeatureViewsCommand::RunOfflineWatchtower,
                                             tx,
                                         );
                                     })
@@ -175,7 +181,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
 /// `"responsive/open-inspector-btn"`.
 #[must_use]
 pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let wt = &unlocked.w4_views.watchtower;
+    let wt = &unlocked.feature_views.watchtower;
 
     let header = col()
         .key("watchtower/header")
@@ -214,7 +220,11 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
                         false,
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(s, W4ViewsCommand::RunOfflineWatchtower, tx);
+                            dispatch_feature_views_command(
+                                s,
+                                FeatureViewsCommand::RunOfflineWatchtower,
+                                tx,
+                            );
                         },
                     )
                     .key("watchtower/refresh-btn"),
@@ -291,9 +301,9 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
                                     false,
                                     k,
                                     |s: &mut AppState, tx: &mut Tx| {
-                                        dispatch_w4_views_command(
+                                        dispatch_feature_views_command(
                                             s,
-                                            W4ViewsCommand::RunOfflineWatchtower,
+                                            FeatureViewsCommand::RunOfflineWatchtower,
                                             tx,
                                         );
                                     },
@@ -602,9 +612,9 @@ fn compact_filter_pills_row(report: &WatchtowerReport, active: WatchtowerFilter,
                 k,
                 move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.watchtower.filter = filter;
-                        u.w4_views.watchtower.selected_finding_index =
-                            u.w4_views.watchtower.report.as_ref().and_then(|r| {
+                        u.feature_views.watchtower.filter = filter;
+                        u.feature_views.watchtower.selected_finding_index =
+                            u.feature_views.watchtower.report.as_ref().and_then(|r| {
                                 r.findings
                                     .iter()
                                     .position(|finding| filter.matches_finding(finding))
@@ -661,9 +671,9 @@ fn compact_hibp_privacy_card(
             k,
             |s: &mut AppState, tx: &mut Tx| {
                 let enabled = if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.watchtower.hibp_opt_in = !u.w4_views.watchtower.hibp_opt_in;
-                    u.w4_views.watchtower.last_hibp_error = None;
-                    u.w4_views.watchtower.hibp_opt_in
+                    u.feature_views.watchtower.hibp_opt_in = !u.feature_views.watchtower.hibp_opt_in;
+                    u.feature_views.watchtower.last_hibp_error = None;
+                    u.feature_views.watchtower.hibp_opt_in
                 } else {
                     false
                 };
@@ -690,13 +700,13 @@ fn compact_hibp_privacy_card(
                 k,
                 |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        if !u.w4_views.watchtower.hibp_opt_in {
+                        if !u.feature_views.watchtower.hibp_opt_in {
                             return;
                         }
-                        u.w4_views.watchtower.hibp_scanning = true;
-                        u.w4_views.watchtower.last_hibp_error = None;
+                        u.feature_views.watchtower.hibp_scanning = true;
+                        u.feature_views.watchtower.last_hibp_error = None;
                     }
-                    dispatch_w4_views_command(s, W4ViewsCommand::RunOptInHibpScan, tx);
+                    dispatch_feature_views_command(s, FeatureViewsCommand::RunOptInHibpScan, tx);
                 },
             )
             .key("watchtower/hibp-scan-btn")
@@ -771,7 +781,7 @@ fn compact_findings_list(
                 .border(1.0, row_border(selected, k))
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.watchtower.selected_finding_index = Some(orig_idx);
+                        u.feature_views.watchtower.selected_finding_index = Some(orig_idx);
                     }
                     s.responsive.open_detail();
                     tx.announce("Opened Watchtower details", LiveRegion::Polite);
@@ -862,7 +872,7 @@ fn compact_findings_list(
 /// (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let wt = &unlocked.w4_views.watchtower;
+    let wt = &unlocked.feature_views.watchtower;
     let mut body = col()
         .key("watchtower/inspector-body")
         .w_full()
@@ -1181,9 +1191,9 @@ fn filter_pills_row(report: &WatchtowerReport, active: WatchtowerFilter, k: &Kit
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.watchtower.filter = filter;
-                        u.w4_views.watchtower.selected_finding_index =
-                            u.w4_views.watchtower.report.as_ref().and_then(|r| {
+                        u.feature_views.watchtower.filter = filter;
+                        u.feature_views.watchtower.selected_finding_index =
+                            u.feature_views.watchtower.report.as_ref().and_then(|r| {
                                 r.findings
                                     .iter()
                                     .position(|finding| filter.matches_finding(finding))
@@ -1241,9 +1251,9 @@ fn hibp_privacy_card(
                         .label("Allow opt-in HIBP range queries")
                         .on_toggle(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.watchtower.hibp_opt_in =
-                                    !u.w4_views.watchtower.hibp_opt_in;
-                                u.w4_views.watchtower.last_hibp_error = None;
+                                u.feature_views.watchtower.hibp_opt_in =
+                                    !u.feature_views.watchtower.hibp_opt_in;
+                                u.feature_views.watchtower.last_hibp_error = None;
                             }
                         })
                         .build(k)
@@ -1262,13 +1272,13 @@ fn hibp_privacy_card(
                     .press_on_return(true)
                     .on_press(|s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
-                            if !u.w4_views.watchtower.hibp_opt_in {
+                            if !u.feature_views.watchtower.hibp_opt_in {
                                 return;
                             }
-                            u.w4_views.watchtower.hibp_scanning = true;
-                            u.w4_views.watchtower.last_hibp_error = None;
+                            u.feature_views.watchtower.hibp_scanning = true;
+                            u.feature_views.watchtower.last_hibp_error = None;
                         }
-                        dispatch_w4_views_command(s, W4ViewsCommand::RunOptInHibpScan, tx);
+                        dispatch_feature_views_command(s, FeatureViewsCommand::RunOptInHibpScan, tx);
                     })
                     .build(k)
                     .key("watchtower/hibp-scan-btn"),
@@ -1379,7 +1389,7 @@ fn finding_row(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.watchtower.selected_finding_index = Some(orig_idx);
+                u.feature_views.watchtower.selected_finding_index = Some(orig_idx);
             }
         })
         .child(

@@ -18,12 +18,12 @@ use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Dialog, Field, SegmentedControl, TextInput,
 };
 
+use crate::feature_views_state::{
+    FeatureViewsCommand, dispatch_feature_views_command, submit_invite_emergency_guardian,
+};
 use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::{FieldCard, FieldRow, PillTone, status_pill};
-use crate::w4_views_state::{
-    W4ViewsCommand, dispatch_w4_views_command, submit_invite_emergency_guardian,
-};
 
 /// Wait-period presets (`1h..=30d`, matching `MIN_EMERGENCY_WAIT_SECS..=MAX_EMERGENCY_WAIT_SECS`).
 const WAIT_PRESETS: &[(u64, &str)] = &[
@@ -53,11 +53,6 @@ pub fn main_view(
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .radial_gradient(
-            [0.92, 0.04],
-            260.0,
-            [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
-        )
         .child(
             col()
                 .key("emergency-access/scroll")
@@ -102,7 +97,7 @@ pub fn compact_main_view(
 /// Desktop right-hand inspector showing selected guardian grant details and owner controls.
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let ea = &unlocked.w4_views.emergency_access;
+    let ea = &unlocked.feature_views.emergency_access;
     let selected = ea
         .selected_grant_id
         .and_then(|id| ea.grants.iter().find(|g| g.grant_id == id))
@@ -212,11 +207,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                         .press_on_return(true)
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.busy = true;
+                                u.feature_views.emergency_access.busy = true;
                             }
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::ApproveEmergencyGrant { grant_id },
+                                FeatureViewsCommand::ApproveEmergencyGrant { grant_id },
                                 tx,
                             );
                         })
@@ -233,11 +228,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                         .press_on_return(true)
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.busy = true;
+                                u.feature_views.emergency_access.busy = true;
                             }
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::RejectEmergencyGrant { grant_id },
+                                FeatureViewsCommand::RejectEmergencyGrant { grant_id },
                                 tx,
                             );
                         })
@@ -260,11 +255,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                     .press_on_return(true)
                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
-                            u.w4_views.emergency_access.busy = true;
+                            u.feature_views.emergency_access.busy = true;
                         }
-                        dispatch_w4_views_command(
+                        dispatch_feature_views_command(
                             s,
-                            W4ViewsCommand::RevokeEmergencyGrant { grant_id },
+                            FeatureViewsCommand::RevokeEmergencyGrant { grant_id },
                             tx,
                         );
                     })
@@ -305,6 +300,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
+        .radial_gradient(
+            [0.92, 0.04],
+            320.0,
+            [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
+        )
         .child(
             col()
                 .key("emergency-access/inspector-scroll")
@@ -322,7 +322,7 @@ fn emergency_access_body(
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
-    let ea = &unlocked.w4_views.emergency_access;
+    let ea = &unlocked.feature_views.emergency_access;
     let pad_x = if compact { 14.0 } else { 24.0 };
 
     let header = row()
@@ -368,11 +368,11 @@ fn emergency_access_body(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.busy = true;
+                                u.feature_views.emergency_access.busy = true;
                             }
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::RefreshEmergencyAccess,
+                                FeatureViewsCommand::RefreshEmergencyAccess,
                                 tx,
                             );
                         })
@@ -388,8 +388,8 @@ fn emergency_access_body(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.invite_modal_open = true;
-                                u.w4_views.emergency_access.error_message = None;
+                                u.feature_views.emergency_access.invite_modal_open = true;
+                                u.feature_views.emergency_access.error_message = None;
                             }
                         })
                         .build(k)
@@ -464,9 +464,9 @@ fn emergency_access_body(
                         .control_size(ControlSize::Regular)
                         .press_on_return(true)
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::ApproveEmergencyGrant { grant_id },
+                                FeatureViewsCommand::ApproveEmergencyGrant { grant_id },
                                 tx,
                             );
                         })
@@ -481,9 +481,9 @@ fn emergency_access_body(
                         .control_size(ControlSize::Regular)
                         .press_on_return(true)
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::RejectEmergencyGrant { grant_id },
+                                FeatureViewsCommand::RejectEmergencyGrant { grant_id },
                                 tx,
                             );
                         })
@@ -503,9 +503,9 @@ fn emergency_access_body(
                     .control_size(ControlSize::Regular)
                     .press_on_return(true)
                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                        dispatch_w4_views_command(
+                        dispatch_feature_views_command(
                             s,
-                            W4ViewsCommand::RevokeEmergencyGrant { grant_id },
+                            FeatureViewsCommand::RevokeEmergencyGrant { grant_id },
                             tx,
                         );
                     })
@@ -575,7 +575,7 @@ fn guardian_row(
         .label(format!("{}, {}", grant.guardian_label, status_label))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.emergency_access.selected_grant_id = Some(grant_id);
+                u.feature_views.emergency_access.selected_grant_id = Some(grant_id);
             }
         });
 
@@ -628,7 +628,7 @@ fn no_escrow_callout(key: &'static str, k: &Kit) -> El {
 }
 
 fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
-    let ea = &unlocked.w4_views.emergency_access;
+    let ea = &unlocked.feature_views.emergency_access;
     if !ea.invite_modal_open {
         return;
     }
@@ -656,7 +656,7 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.emergency_access.invite_wait_secs = secs;
+                        u.feature_views.emergency_access.invite_wait_secs = secs;
                     }
                 })
                 .build(k)
@@ -679,7 +679,7 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.emergency_access.invite_label_edit)
+                                .map(|u| &mut u.feature_views.emergency_access.invite_label_edit)
                         })
                         .build(k)
                         .key("emergency-access/invite-label-input"),
@@ -696,8 +696,9 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
                         .placeholder("privatebase://addr/v1/... or email")
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.emergency_access.invite_guardian_id_edit)
+                            s.unlocked_mut().map(|u| {
+                                &mut u.feature_views.emergency_access.invite_guardian_id_edit
+                            })
                         })
                         .build(k)
                         .key("emergency-access/invite-id-input"),
@@ -715,7 +716,7 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
                         .label("Access Level")
                         .on_pick(|s: &mut AppState, idx: usize, _tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.invite_level = if idx == 0 {
+                                u.feature_views.emergency_access.invite_level = if idx == 0 {
                                     EmergencyAccessLevel::ViewOnly
                                 } else {
                                     EmergencyAccessLevel::Takeover
@@ -748,7 +749,7 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
         .body_scrollable(true)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.emergency_access.reset_invite_modal();
+                u.feature_views.emergency_access.reset_invite_modal();
             }
         })
         .child(body)
@@ -765,7 +766,7 @@ fn mount_invite_dialog(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.emergency_access.reset_invite_modal();
+                                u.feature_views.emergency_access.reset_invite_modal();
                             }
                         })
                         .build(k)

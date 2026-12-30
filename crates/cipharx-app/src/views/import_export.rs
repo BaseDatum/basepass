@@ -29,17 +29,17 @@ use rune_kit_core::{
 };
 use zeroize::Zeroizing;
 
+use crate::feature_views_state::{
+    FeatureViewsCommand, FeatureViewsEvent, ImportWizardStep, MAX_IMPORT_FILE_BYTES,
+    dispatch_feature_views_command, export_default_filename, export_format_label,
+    export_format_slug, import_format_label, import_format_slug, import_format_uses_password,
+    submit_import_commit, submit_import_preview,
+};
 use crate::state::{AppState, ZeroizingVaultState, item_type_short_label};
 use crate::views::components::field_card::field_card;
 use crate::views::components::status_pill::{PillTone, status_pill};
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
 use crate::views_state::format_byte_size;
-use crate::w4_views_state::{
-    ImportWizardStep, MAX_IMPORT_FILE_BYTES, W4ViewsCommand, W4ViewsEvent,
-    dispatch_w4_views_command, export_default_filename, export_format_label, export_format_slug,
-    import_format_label, import_format_slug, import_format_uses_password, submit_import_commit,
-    submit_import_preview,
-};
 use crate::worker::{WorkerCommand, WorkerEvent};
 
 /// Render the Import & Export wizard main pane (Seam W4-S5 frozen signature).
@@ -73,7 +73,7 @@ fn desktop_view_inner(
     ext: &CipharxExt,
     _include_titlebar: bool,
 ) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
 
     let header = row()
         .key("import-export/header")
@@ -113,7 +113,7 @@ fn desktop_view_inner(
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.import_export.reset_import_wizard();
+                        u.feature_views.import_export.reset_import_wizard();
                     }
                 })
                 .build(k)
@@ -206,7 +206,7 @@ pub fn compact_main_view(
     layer: &mut Vec<El>,
 ) -> El {
     let _ = layer;
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
 
     let header = col()
         .key("import-export/header")
@@ -253,7 +253,7 @@ pub fn compact_main_view(
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.import_export.reset_import_wizard();
+                                u.feature_views.import_export.reset_import_wizard();
                             }
                             tx.announce("Reset import wizard", LiveRegion::Polite);
                         },
@@ -522,9 +522,9 @@ fn compact_format_option_row(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.import_export.selected_import_format = fmt;
-                u.w4_views.import_export.step = ImportWizardStep::Configure;
-                u.w4_views.import_export.error_message = None;
+                u.feature_views.import_export.selected_import_format = fmt;
+                u.feature_views.import_export.step = ImportWizardStep::Configure;
+                u.feature_views.import_export.error_message = None;
             }
             tx.announce(format!("Selected {label}"), LiveRegion::Polite);
         })
@@ -555,7 +555,7 @@ fn compact_format_option_row(
 }
 
 fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
     let fmt = ie.selected_import_format;
     let file_summary = match (&ie.source_file_name, &ie.source_bytes) {
         (Some(name), Some(bytes)) => format!(
@@ -590,7 +590,7 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ci
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.import_export.step = ImportWizardStep::ChooseFormat;
+                                u.feature_views.import_export.step = ImportWizardStep::ChooseFormat;
                             }
                             tx.announce("Returned to format selection", LiveRegion::Polite);
                         },
@@ -653,7 +653,7 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ci
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.import_export.import_password_edit)
+                                .map(|u| &mut u.feature_views.import_export.import_password_edit)
                         })
                         .build(k)
                         .key("import-export/import-password-input"),
@@ -671,9 +671,9 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ci
         k,
         |s: &mut AppState, tx: &mut Tx| {
             let enabled = if let Some(u) = s.unlocked_mut() {
-                u.w4_views.import_export.folders_as_tags =
-                    !u.w4_views.import_export.folders_as_tags;
-                u.w4_views.import_export.folders_as_tags
+                u.feature_views.import_export.folders_as_tags =
+                    !u.feature_views.import_export.folders_as_tags;
+                u.feature_views.import_export.folders_as_tags
             } else {
                 false
             };
@@ -712,7 +712,7 @@ fn compact_preview_step_card(
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
     let source_name = ie.source_file_name.as_deref().unwrap_or("Selected Export");
 
     let summary_badges = preview_metrics_row(preview, k, ext);
@@ -783,9 +783,9 @@ fn compact_preview_step_card(
         k,
         |s: &mut AppState, tx: &mut Tx| {
             let enabled = if let Some(u) = s.unlocked_mut() {
-                u.w4_views.import_export.folders_as_tags =
-                    !u.w4_views.import_export.folders_as_tags;
-                u.w4_views.import_export.folders_as_tags
+                u.feature_views.import_export.folders_as_tags =
+                    !u.feature_views.import_export.folders_as_tags;
+                u.feature_views.import_export.folders_as_tags
             } else {
                 false
             };
@@ -829,7 +829,7 @@ fn compact_preview_step_card(
                     k,
                     |s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
-                            u.w4_views.import_export.step = ImportWizardStep::Configure;
+                            u.feature_views.import_export.step = ImportWizardStep::Configure;
                         }
                         tx.announce("Returned to import configuration", LiveRegion::Polite);
                     },
@@ -886,7 +886,7 @@ fn compact_complete_step_card(report: &ImportReport, k: &Kit, ext: &CipharxExt) 
             k,
             |s: &mut AppState, tx: &mut Tx| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.reset_import_wizard();
+                    u.feature_views.import_export.reset_import_wizard();
                 }
                 tx.announce("Started new import", LiveRegion::Polite);
             },
@@ -901,7 +901,7 @@ fn compact_complete_step_card(report: &ImportReport, k: &Kit, ext: &CipharxExt) 
 /// mandatory v1 attachment-exclusion warning callout (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
     let export_formats = [
         ExportFormat::KeePassKdbx4,
         ExportFormat::BitwardenJson,
@@ -984,8 +984,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                 .border(1.0, row_border(active, k))
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.import_export.selected_export_format = fmt;
-                        u.w4_views.import_export.error_message = None;
+                        u.feature_views.import_export.selected_export_format = fmt;
+                        u.feature_views.import_export.error_message = None;
                     }
                     tx.announce(
                         format!("Selected export format {fmt_label}"),
@@ -1061,7 +1061,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.import_export.export_password_edit)
+                                .map(|u| &mut u.feature_views.import_export.export_password_edit)
                         })
                         .build(k)
                         .key("import-export/export-password-input"),
@@ -1373,9 +1373,9 @@ fn format_option_row(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.import_export.selected_import_format = fmt;
-                u.w4_views.import_export.step = ImportWizardStep::Configure;
-                u.w4_views.import_export.error_message = None;
+                u.feature_views.import_export.selected_import_format = fmt;
+                u.feature_views.import_export.step = ImportWizardStep::Configure;
+                u.feature_views.import_export.error_message = None;
             }
         })
         .child(
@@ -1405,7 +1405,7 @@ fn format_option_row(
 }
 
 fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
     let fmt = ie.selected_import_format;
     let file_summary = match (&ie.source_file_name, &ie.source_bytes) {
         (Some(name), Some(bytes)) => format!(
@@ -1441,7 +1441,7 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.import_export.step = ImportWizardStep::ChooseFormat;
+                                u.feature_views.import_export.step = ImportWizardStep::ChooseFormat;
                             }
                         })
                         .build(k)
@@ -1505,7 +1505,7 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.import_export.import_password_edit)
+                                .map(|u| &mut u.feature_views.import_export.import_password_edit)
                         })
                         .build(k)
                         .key("import-export/import-password-input"),
@@ -1520,8 +1520,8 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt
             .label("Import source folders as CiphArx tags instead of folders")
             .on_toggle(|s: &mut AppState| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.folders_as_tags =
-                        !u.w4_views.import_export.folders_as_tags;
+                    u.feature_views.import_export.folders_as_tags =
+                        !u.feature_views.import_export.folders_as_tags;
                 }
             })
             .build(k)
@@ -1708,7 +1708,7 @@ fn preview_step_card(
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
-    let ie = &unlocked.w4_views.import_export;
+    let ie = &unlocked.feature_views.import_export;
     let source_name = ie.source_file_name.as_deref().unwrap_or("Selected Export");
 
     let mut card = field_card("import-export/preview-card")
@@ -1780,8 +1780,8 @@ fn preview_step_card(
             .label("Map source folders to CiphArx tags")
             .on_toggle(|s: &mut AppState| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.folders_as_tags =
-                        !u.w4_views.import_export.folders_as_tags;
+                    u.feature_views.import_export.folders_as_tags =
+                        !u.feature_views.import_export.folders_as_tags;
                 }
             })
             .build(k)
@@ -1800,7 +1800,7 @@ fn preview_step_card(
                     .press_on_return(true)
                     .on_press(|s: &mut AppState| {
                         if let Some(u) = s.unlocked_mut() {
-                            u.w4_views.import_export.step = ImportWizardStep::Configure;
+                            u.feature_views.import_export.step = ImportWizardStep::Configure;
                         }
                     })
                     .build(k)
@@ -1866,7 +1866,7 @@ fn complete_step_card(report: &ImportReport, k: &Kit, ext: &CipharxExt) -> El {
             .press_on_return(true)
             .on_press(|s: &mut AppState| {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.reset_import_wizard();
+                    u.feature_views.import_export.reset_import_wizard();
                 }
             })
             .build(k)
@@ -1897,7 +1897,12 @@ fn row_border(selected: bool, k: &Kit) -> Color {
 
 fn trigger_pick_import_file(state: &mut AppState, format: ImportFormat, tx: &mut Tx) {
     let password = state.unlocked().and_then(|u| {
-        let raw = u.w4_views.import_export.import_password_edit.text.clone();
+        let raw = u
+            .feature_views
+            .import_export
+            .import_password_edit
+            .text
+            .clone();
         (!raw.is_empty()).then(|| secret_string(raw))
     });
     let mut opts = FileDialogOptions::new().add_to_recent(false);
@@ -1908,7 +1913,7 @@ fn trigger_pick_import_file(state: &mut AppState, format: ImportFormat, tx: &mut
             Ok(None) => return,
             Err(err) => {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.error_message =
+                    u.feature_views.import_export.error_message =
                         Some(format!("File picker error: {err}"));
                 }
                 return;
@@ -1916,16 +1921,16 @@ fn trigger_pick_import_file(state: &mut AppState, format: ImportFormat, tx: &mut
         };
         let file_name = handle.name().to_owned();
         if let Some(u) = s.unlocked_mut() {
-            u.w4_views.import_export.source_file_name = Some(file_name);
-            u.w4_views.import_export.error_message = None;
-            u.w4_views.import_export.busy = true;
+            u.feature_views.import_export.source_file_name = Some(file_name);
+            u.feature_views.import_export.error_message = None;
+            u.feature_views.import_export.busy = true;
         }
         if let Some(worker) = s.worker.clone() {
             spawn_import_file_read(format, password, handle, worker);
         } else {
             // Standalone/headless fixture path: zero filesystem I/O on UI thread.
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.import_export.busy = false;
+                u.feature_views.import_export.busy = false;
             }
             let _ = tx;
         }
@@ -1945,7 +1950,7 @@ fn spawn_import_file_read(
             let reader = match handle.reader() {
                 Ok(r) => r,
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: format!("Unable to open import file: {err}"),
                     }));
                     return;
@@ -1954,29 +1959,36 @@ fn spawn_import_file_read(
             let mut buf = Zeroizing::new(Vec::new());
             let limit = (MAX_IMPORT_FILE_BYTES as u64).saturating_add(1);
             if let Err(err) = reader.take(limit).read_to_end(&mut buf) {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                     message: format!("Unable to read import file: {err}"),
                 }));
                 return;
             }
             if buf.len() > MAX_IMPORT_FILE_BYTES {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                     message: "Import file exceeds the 64 MiB maximum size.".to_owned(),
                 }));
                 return;
             }
             let raw = std::mem::take(&mut *buf);
-            let _ = worker.send(WorkerCommand::W4Views(W4ViewsCommand::PreviewImport {
-                format,
-                bytes: secret_bytes(raw),
-                password,
-            }));
+            let _ = worker.send(WorkerCommand::FeatureViews(
+                FeatureViewsCommand::PreviewImport {
+                    format,
+                    bytes: secret_bytes(raw),
+                    password,
+                },
+            ));
         });
 }
 
 fn trigger_export_save_dialog(state: &mut AppState, format: ExportFormat, tx: &mut Tx) {
     let password = state.unlocked().and_then(|u| {
-        let raw = u.w4_views.import_export.export_password_edit.text.clone();
+        let raw = u
+            .feature_views
+            .import_export
+            .export_password_edit
+            .text
+            .clone();
         (!raw.is_empty()).then(|| secret_string(raw))
     });
     let mut opts = FileDialogOptions::new().add_to_recent(false);
@@ -1989,19 +2001,19 @@ fn trigger_export_save_dialog(state: &mut AppState, format: ExportFormat, tx: &m
             Ok(None) => return,
             Err(err) => {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.import_export.error_message =
+                    u.feature_views.import_export.error_message =
                         Some(format!("Save dialog error: {err}"));
                 }
                 return;
             }
         };
         if let Some(u) = s.unlocked_mut() {
-            u.w4_views.import_export.busy = true;
-            u.w4_views.import_export.error_message = None;
+            u.feature_views.import_export.busy = true;
+            u.feature_views.import_export.error_message = None;
         }
-        dispatch_w4_views_command(
+        dispatch_feature_views_command(
             s,
-            W4ViewsCommand::ExportVault {
+            FeatureViewsCommand::ExportVault {
                 format,
                 dest_path,
                 password,

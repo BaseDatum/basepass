@@ -78,7 +78,7 @@ impl PersistedAppSettings {
             clipboard_clear_secs: crate::desktop::security::configured_clipboard_clear_secs(),
             hibp_opt_in: state
                 .unlocked()
-                .is_some_and(|u| u.w4_views.watchtower.hibp_opt_in),
+                .is_some_and(|u| u.feature_views.watchtower.hibp_opt_in),
             quick_access_accelerator: state.desktop.shortcuts.quick_access_accelerator.clone(),
             lock_accelerator: state.desktop.shortcuts.lock_accelerator.clone(),
             relay_endpoint: state.client_config.relay_endpoint.clone(),
@@ -106,7 +106,7 @@ impl PersistedAppSettings {
         crate::desktop::security::set_configured_clipboard_clear_secs(clear_secs);
 
         if let Some(unlocked) = state.unlocked_mut() {
-            unlocked.w4_views.watchtower.hibp_opt_in = self.hibp_opt_in;
+            unlocked.feature_views.watchtower.hibp_opt_in = self.hibp_opt_in;
         }
 
         if !self.quick_access_accelerator.trim().is_empty() {

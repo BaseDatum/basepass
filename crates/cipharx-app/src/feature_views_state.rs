@@ -579,7 +579,7 @@ impl fmt::Debug for EmergencyAccessViewState {
 
 /// Aggregated Wave 4 + Wave 10 feature-views state embedded on `ZeroizingVaultState`.
 #[derive(Default, Debug)]
-pub struct W4ViewsState {
+pub struct FeatureViewsState {
     pub watchtower: WatchtowerViewState,
     pub shared_vaults: SharedVaultsViewState,
     pub import_export: ImportExportViewState,
@@ -588,7 +588,7 @@ pub struct W4ViewsState {
     pub emergency_access: EmergencyAccessViewState,
 }
 
-impl W4ViewsState {
+impl FeatureViewsState {
     /// Zeroize every password input, raw import bytes, invite URI, and sensitive preview on vault
     /// lock.
     pub fn clear_and_zeroize(&mut self) {
@@ -604,52 +604,52 @@ impl W4ViewsState {
 /// Dismiss any open Wave 4 / Wave 10 modal on `Escape`.
 pub fn dismiss_open_overlay(unlocked: &mut ZeroizingVaultState) -> bool {
     if unlocked
-        .w4_views
+        .feature_views
         .shared_vaults
         .confirm_evict_member
         .is_some()
     {
-        unlocked.w4_views.shared_vaults.confirm_evict_member = None;
+        unlocked.feature_views.shared_vaults.confirm_evict_member = None;
         return true;
     }
     if unlocked
-        .w4_views
+        .feature_views
         .shared_vaults
         .confirm_leave_share_id
         .is_some()
     {
-        unlocked.w4_views.shared_vaults.confirm_leave_share_id = None;
+        unlocked.feature_views.shared_vaults.confirm_leave_share_id = None;
         return true;
     }
-    if unlocked.w4_views.shared_vaults.invite_modal_open {
-        unlocked.w4_views.shared_vaults.reset_invite_modal();
+    if unlocked.feature_views.shared_vaults.invite_modal_open {
+        unlocked.feature_views.shared_vaults.reset_invite_modal();
         return true;
     }
-    if unlocked.w4_views.shared_vaults.create_modal_open {
-        unlocked.w4_views.shared_vaults.reset_create_modal();
+    if unlocked.feature_views.shared_vaults.create_modal_open {
+        unlocked.feature_views.shared_vaults.reset_create_modal();
         return true;
     }
-    if unlocked.w4_views.shared_vaults.accept_modal_open {
-        unlocked.w4_views.shared_vaults.reset_accept_modal();
+    if unlocked.feature_views.shared_vaults.accept_modal_open {
+        unlocked.feature_views.shared_vaults.reset_accept_modal();
         return true;
     }
-    if unlocked.w4_views.passkeys.confirm_delete.is_some() {
-        unlocked.w4_views.passkeys.confirm_delete = None;
+    if unlocked.feature_views.passkeys.confirm_delete.is_some() {
+        unlocked.feature_views.passkeys.confirm_delete = None;
         return true;
     }
-    if unlocked.w4_views.travel_mode.confirm_enable_open {
-        unlocked.w4_views.travel_mode.confirm_enable_open = false;
+    if unlocked.feature_views.travel_mode.confirm_enable_open {
+        unlocked.feature_views.travel_mode.confirm_enable_open = false;
         return true;
     }
-    if unlocked.w4_views.emergency_access.invite_modal_open {
-        unlocked.w4_views.emergency_access.reset_invite_modal();
+    if unlocked.feature_views.emergency_access.invite_modal_open {
+        unlocked.feature_views.emergency_access.reset_invite_modal();
         return true;
     }
     false
 }
 
 /// Off-UI-thread commands for T22 + Wave 10 secondary views (Seam W4-S5 / W10-S5).
-pub enum W4ViewsCommand {
+pub enum FeatureViewsCommand {
     RunOfflineWatchtower,
     RunOptInHibpScan,
     RefreshSharedVaults,
@@ -756,7 +756,7 @@ pub enum W4ViewsCommand {
     },
 }
 
-impl fmt::Debug for W4ViewsCommand {
+impl fmt::Debug for FeatureViewsCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RunOfflineWatchtower => f.write_str("RunOfflineWatchtower"),
@@ -935,7 +935,7 @@ impl fmt::Debug for W4ViewsCommand {
 }
 
 /// Off-UI-thread events delivered back to `AppState` for T22 + Wave 10 secondary views.
-pub enum W4ViewsEvent {
+pub enum FeatureViewsEvent {
     WatchtowerUpdated(Box<WatchtowerReport>),
     HibpScanFailed {
         message: String,
@@ -1024,7 +1024,7 @@ pub enum W4ViewsEvent {
     },
 }
 
-impl fmt::Debug for W4ViewsEvent {
+impl fmt::Debug for FeatureViewsEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WatchtowerUpdated(report) => f
@@ -1425,16 +1425,21 @@ pub fn collect_passkey_inventory(items: &[VaultItem]) -> Vec<PasskeyInventoryEnt
 // Event Application & Command Dispatch
 // ---------------------------------------------------------------------------
 
-/// Apply an off-UI-thread [`W4ViewsEvent`] delivered by `w4_views_worker` onto `AppState`.
-pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64, tx: &mut Tx) {
+/// Apply an off-UI-thread [`FeatureViewsEvent`] delivered by `feature_views_worker` onto `AppState`.
+pub fn apply_feature_views_event(
+    state: &mut AppState,
+    event: FeatureViewsEvent,
+    now: f64,
+    tx: &mut Tx,
+) {
     let Some(unlocked) = state.unlocked_mut() else {
         return;
     };
 
     match event {
-        W4ViewsEvent::WatchtowerUpdated(report) => {
+        FeatureViewsEvent::WatchtowerUpdated(report) => {
             unlocked.watchtower_summary = Some(report.summary.clone());
-            let wt = &mut unlocked.w4_views.watchtower;
+            let wt = &mut unlocked.feature_views.watchtower;
             wt.hibp_scanning = false;
             wt.last_hibp_error = None;
             if report.findings.is_empty() {
@@ -1449,13 +1454,13 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             wt.report = Some(*report);
             unlocked.set_toast(format!("Watchtower score updated ({score}/100)"), now, tx);
         }
-        W4ViewsEvent::HibpScanFailed { message } => {
-            unlocked.w4_views.watchtower.hibp_scanning = false;
-            unlocked.w4_views.watchtower.last_hibp_error = Some(message.clone());
+        FeatureViewsEvent::HibpScanFailed { message } => {
+            unlocked.feature_views.watchtower.hibp_scanning = false;
+            unlocked.feature_views.watchtower.last_hibp_error = Some(message.clone());
             tx.announce(message, LiveRegion::Assertive);
         }
-        W4ViewsEvent::SharedVaultsLoaded { vaults, members } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedVaultsLoaded { vaults, members } => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.vaults = vaults;
             sv.members = members;
@@ -1467,12 +1472,12 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 sv.selected_share_id = sv.vaults.first().map(|v| v.share_id.clone());
             }
         }
-        W4ViewsEvent::SharedMembersLoaded {
+        FeatureViewsEvent::SharedMembersLoaded {
             share_id,
             members,
             rejected_writes,
         } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             if sv.selected_share_id.as_deref() == Some(share_id.as_str())
                 || sv.selected_share_id.is_none()
@@ -1482,36 +1487,36 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 sv.rejected_writes = rejected_writes;
             }
         }
-        W4ViewsEvent::SharedOffersUpdated { offers } => {
-            unlocked.w4_views.shared_vaults.pending_offers = offers;
+        FeatureViewsEvent::SharedOffersUpdated { offers } => {
+            unlocked.feature_views.shared_vaults.pending_offers = offers;
         }
-        W4ViewsEvent::SharedVaultCreated {
+        FeatureViewsEvent::SharedVaultCreated {
             share_id,
             invite_uri,
         } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.selected_share_id = Some(share_id);
             sv.last_invite_uri = Some(invite_uri);
             sv.reset_create_modal();
             unlocked.set_toast("Shared vault created", now, tx);
         }
-        W4ViewsEvent::SharedVaultAccepted { share_id } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedVaultAccepted { share_id } => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.selected_share_id = Some(share_id);
             sv.reset_accept_modal();
             unlocked.set_toast("Joined shared vault", now, tx);
         }
-        W4ViewsEvent::SharedInviteCreated { invite_uri } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedInviteCreated { invite_uri } => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.last_invite_uri = Some(invite_uri);
             sv.reset_invite_modal();
             unlocked.set_toast("Shared vault invite link created", now, tx);
         }
-        W4ViewsEvent::SharedMemberRoleChanged { share_id, member } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedMemberRoleChanged { share_id, member } => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             if sv.selected_share_id.as_deref() == Some(share_id.as_str())
                 && let Some(slot) = sv
@@ -1523,8 +1528,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             }
             unlocked.set_toast("Member role updated", now, tx);
         }
-        W4ViewsEvent::SharedMemberEvicted(report) => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedMemberEvicted(report) => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.confirm_evict_member = None;
             sv.members
@@ -1541,8 +1546,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::SharedVaultLeft { share_id } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::SharedVaultLeft { share_id } => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             sv.confirm_leave_share_id = None;
             sv.vaults.retain(|v| v.share_id != share_id);
@@ -1553,8 +1558,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             }
             unlocked.set_toast("Left shared vault", now, tx);
         }
-        W4ViewsEvent::EvidenceExported(report) => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+        FeatureViewsEvent::EvidenceExported(report) => {
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             let verified = report.verified_offline;
             sv.last_evidence_report = Some(*report);
@@ -1568,12 +1573,12 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::EvidenceSavedToDisk {
+        FeatureViewsEvent::EvidenceSavedToDisk {
             share_id: _,
             dest_path,
             verified_offline,
         } => {
-            let sv = &mut unlocked.w4_views.shared_vaults;
+            let sv = &mut unlocked.feature_views.shared_vaults;
             sv.error_message = None;
             let file_name = dest_path
                 .file_name()
@@ -1591,8 +1596,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::ImportPreviewReady(preview) => {
-            let ie = &mut unlocked.w4_views.import_export;
+        FeatureViewsEvent::ImportPreviewReady(preview) => {
+            let ie = &mut unlocked.feature_views.import_export;
             ie.busy = false;
             ie.error_message = None;
             let total = preview.total_items;
@@ -1604,8 +1609,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::ImportCommitted(report) => {
-            let ie = &mut unlocked.w4_views.import_export;
+        FeatureViewsEvent::ImportCommitted(report) => {
+            let ie = &mut unlocked.feature_views.import_export;
             ie.busy = false;
             ie.error_message = None;
             let imported_items = report.imported_items;
@@ -1620,8 +1625,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::VaultExported { format, warnings } => {
-            let ie = &mut unlocked.w4_views.import_export;
+        FeatureViewsEvent::VaultExported { format, warnings } => {
+            let ie = &mut unlocked.feature_views.import_export;
             ie.busy = false;
             ie.error_message = None;
             ie.last_export_warnings = warnings;
@@ -1632,8 +1637,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::PasskeysLoaded(entries) => {
-            let pk = &mut unlocked.w4_views.passkeys;
+        FeatureViewsEvent::PasskeysLoaded(entries) => {
+            let pk = &mut unlocked.feature_views.passkeys;
             pk.entries = entries;
             if pk
                 .selected_credential_id_hex
@@ -1646,11 +1651,11 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                     .map(PasskeyInventoryEntry::credential_id_hex);
             }
         }
-        W4ViewsEvent::PasskeyDeleted {
+        FeatureViewsEvent::PasskeyDeleted {
             item_id: _,
             credential_id_hex,
         } => {
-            let pk = &mut unlocked.w4_views.passkeys;
+            let pk = &mut unlocked.feature_views.passkeys;
             pk.confirm_delete = None;
             pk.entries
                 .retain(|e| e.credential_id_hex() != credential_id_hex);
@@ -1662,28 +1667,28 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             }
             unlocked.set_toast("Passkey removed from vault", now, tx);
         }
-        W4ViewsEvent::PasskeysMetadataExported { dest_path, count } => {
+        FeatureViewsEvent::PasskeysMetadataExported { dest_path, count } => {
             let file_name = dest_path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("passkeys-metadata.json")
                 .to_owned();
-            unlocked.w4_views.passkeys.last_exported_path = Some(dest_path);
+            unlocked.feature_views.passkeys.last_exported_path = Some(dest_path);
             unlocked.set_toast(
                 format!("Exported {count} passkey metadata record(s) to {file_name}"),
                 now,
                 tx,
             );
         }
-        W4ViewsEvent::TravelModeLoaded { policies, state } => {
-            let tm = &mut unlocked.w4_views.travel_mode;
+        FeatureViewsEvent::TravelModeLoaded { policies, state } => {
+            let tm = &mut unlocked.feature_views.travel_mode;
             tm.busy = false;
             tm.error_message = None;
             tm.policies = policies;
             tm.state = state;
         }
-        W4ViewsEvent::TravelPolicyUpdated(policy) => {
-            let tm = &mut unlocked.w4_views.travel_mode;
+        FeatureViewsEvent::TravelPolicyUpdated(policy) => {
+            let tm = &mut unlocked.feature_views.travel_mode;
             tm.busy = false;
             tm.error_message = None;
             let label = policy.vault_name.clone();
@@ -1707,8 +1712,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::TravelModeToggled { state, summary } => {
-            let tm = &mut unlocked.w4_views.travel_mode;
+        FeatureViewsEvent::TravelModeToggled { state, summary } => {
+            let tm = &mut unlocked.feature_views.travel_mode;
             tm.busy = false;
             tm.confirm_enable_open = false;
             tm.error_message = None;
@@ -1716,8 +1721,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             tm.last_report_message = Some(summary.clone());
             unlocked.set_toast(summary, now, tx);
         }
-        W4ViewsEvent::EmergencyAccessLoaded(grants) => {
-            let ea = &mut unlocked.w4_views.emergency_access;
+        FeatureViewsEvent::EmergencyAccessLoaded(grants) => {
+            let ea = &mut unlocked.feature_views.emergency_access;
             ea.busy = false;
             ea.error_message = None;
             ea.grants = grants;
@@ -1728,8 +1733,8 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 ea.selected_grant_id = ea.grants.first().map(|g| g.grant_id);
             }
         }
-        W4ViewsEvent::EmergencyGrantUpdated(grant) => {
-            let ea = &mut unlocked.w4_views.emergency_access;
+        FeatureViewsEvent::EmergencyGrantUpdated(grant) => {
+            let ea = &mut unlocked.feature_views.emergency_access;
             ea.busy = false;
             ea.error_message = None;
             ea.reset_invite_modal();
@@ -1751,7 +1756,7 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             };
             unlocked.set_toast(msg, now, tx);
         }
-        W4ViewsEvent::RequestLinkInspected(prompt) => {
+        FeatureViewsEvent::RequestLinkInspected(prompt) => {
             let reqs = &mut unlocked.views.requests;
             reqs.respond_busy = false;
             reqs.respond_error = None;
@@ -1771,7 +1776,7 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 .collect();
             reqs.respond_prompt = Some(*prompt);
         }
-        W4ViewsEvent::RequestLinkSubmitted {
+        FeatureViewsEvent::RequestLinkSubmitted {
             submission_id,
             submissions_left,
         } => {
@@ -1790,7 +1795,7 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
             reqs.respond_receipt_summary = Some(summary.clone());
             unlocked.set_toast(summary, now, tx);
         }
-        W4ViewsEvent::RequestFileDownloaded {
+        FeatureViewsEvent::RequestFileDownloaded {
             field_name,
             dest_path,
         } => {
@@ -1801,13 +1806,13 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 .to_owned();
             unlocked.set_toast(format!("Saved submitted file to {file_name}"), now, tx);
         }
-        W4ViewsEvent::RequestSubmissionDeleted { submission_id } => {
+        FeatureViewsEvent::RequestSubmissionDeleted { submission_id } => {
             unlocked.views.requests.submissions.retain(|s| {
                 s.pb_submission_id != submission_id && s.id.to_string() != submission_id
             });
             unlocked.set_toast("Deleted submission record", now, tx);
         }
-        W4ViewsEvent::SendFilePicked {
+        FeatureViewsEvent::SendFilePicked {
             file_name,
             file_mime,
             bytes,
@@ -1826,24 +1831,24 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
                 tx,
             );
         }
-        W4ViewsEvent::Error { message } => {
-            unlocked.w4_views.watchtower.hibp_scanning = false;
-            unlocked.w4_views.import_export.busy = false;
-            unlocked.w4_views.travel_mode.busy = false;
-            unlocked.w4_views.emergency_access.busy = false;
+        FeatureViewsEvent::Error { message } => {
+            unlocked.feature_views.watchtower.hibp_scanning = false;
+            unlocked.feature_views.import_export.busy = false;
+            unlocked.feature_views.travel_mode.busy = false;
+            unlocked.feature_views.emergency_access.busy = false;
             unlocked.views.requests.respond_busy = false;
             match unlocked.nav {
                 NavSection::SharedVaults => {
-                    unlocked.w4_views.shared_vaults.error_message = Some(message.clone());
+                    unlocked.feature_views.shared_vaults.error_message = Some(message.clone());
                 }
                 NavSection::ImportExport => {
-                    unlocked.w4_views.import_export.error_message = Some(message.clone());
+                    unlocked.feature_views.import_export.error_message = Some(message.clone());
                 }
                 NavSection::TravelMode => {
-                    unlocked.w4_views.travel_mode.error_message = Some(message.clone());
+                    unlocked.feature_views.travel_mode.error_message = Some(message.clone());
                 }
                 NavSection::EmergencyAccess => {
-                    unlocked.w4_views.emergency_access.error_message = Some(message.clone());
+                    unlocked.feature_views.emergency_access.error_message = Some(message.clone());
                 }
                 NavSection::Requests => {
                     if unlocked.views.requests.respond_modal_open {
@@ -1859,11 +1864,11 @@ pub fn apply_w4_views_event(state: &mut AppState, event: W4ViewsEvent, now: f64,
     }
 }
 
-/// Dispatch a [`W4ViewsCommand`] to the background vault worker when attached, or execute a
+/// Dispatch a [`FeatureViewsCommand`] to the background vault worker when attached, or execute a
 /// deterministic in-memory transition in standalone/headless test mode (zero network, zero disk).
-pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: &mut Tx) {
+pub fn dispatch_feature_views_command(state: &mut AppState, cmd: FeatureViewsCommand, tx: &mut Tx) {
     if let Some(worker) = &state.worker {
-        let _ = worker.send(WorkerCommand::W4Views(cmd));
+        let _ = worker.send(WorkerCommand::FeatureViews(cmd));
         return;
     }
 
@@ -1873,28 +1878,28 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
     });
 
     match cmd {
-        W4ViewsCommand::RunOfflineWatchtower => {
+        FeatureViewsCommand::RunOfflineWatchtower => {
             let items: Vec<VaultItem> = state
                 .unlocked()
                 .map(|u| u.item_cache.values().cloned().collect())
                 .unwrap_or_default();
             let report =
                 WatchtowerEngine::new().audit_offline(&items, now_ms, &WatchtowerConfig::default());
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::WatchtowerUpdated(Box::new(report)),
+                FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::RunOptInHibpScan => {
+        FeatureViewsCommand::RunOptInHibpScan => {
             let opted_in = state
                 .unlocked()
-                .is_some_and(|u| u.w4_views.watchtower.hibp_opt_in);
+                .is_some_and(|u| u.feature_views.watchtower.hibp_opt_in);
             if !opted_in {
-                apply_w4_views_event(
+                apply_feature_views_event(
                     state,
-                    W4ViewsEvent::HibpScanFailed {
+                    FeatureViewsEvent::HibpScanFailed {
                         message: "Enable opt-in HIBP breach checks before running a network scan."
                             .to_owned(),
                     },
@@ -1903,9 +1908,9 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 );
                 return;
             }
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::HibpScanFailed {
+                FeatureViewsEvent::HibpScanFailed {
                     message: "HIBP network checks require a live vault worker connection (offline in headless mode)."
                         .to_owned(),
                 },
@@ -1913,16 +1918,16 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::RefreshSharedVaults => {}
-        W4ViewsCommand::CreateSharedVault { name, role } => {
+        FeatureViewsCommand::RefreshSharedVaults => {}
+        FeatureViewsCommand::CreateSharedVault { name, role } => {
             let seq = state
                 .unlocked()
-                .map_or(1, |u| u.w4_views.shared_vaults.vaults.len() + 1);
+                .map_or(1, |u| u.feature_views.shared_vaults.vaults.len() + 1);
             let share_id = format!("share_demo_{seq:04}");
             let vault_id = VaultId::new_v7(now_ms, [0x44; 10]);
             if let Some(unlocked) = state.unlocked_mut() {
                 unlocked
-                    .w4_views
+                    .feature_views
                     .shared_vaults
                     .vaults
                     .push(SharedVaultSummary {
@@ -1934,7 +1939,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                         key_version: 1,
                         tenant_id_hex: None,
                     });
-                unlocked.w4_views.shared_vaults.members = vec![SharedMemberInfo {
+                unlocked.feature_views.shared_vaults.members = vec![SharedMemberInfo {
                     member_id_hex: "owner_demo_0001".to_owned(),
                     label: Some("You (Owner)".to_owned()),
                     role: VaultRole::Owner,
@@ -1943,9 +1948,9 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
             }
             let _ = role;
             let invite_uri = secret_string(format!("privatebase://share/v1/{share_id}#invite-new"));
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedVaultCreated {
+                FeatureViewsEvent::SharedVaultCreated {
                     share_id,
                     invite_uri,
                 },
@@ -1953,13 +1958,13 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::AcceptSharedVaultInvite {
+        FeatureViewsCommand::AcceptSharedVaultInvite {
             invite_uri: _,
             local_name,
         } => {
             let seq = state
                 .unlocked()
-                .map_or(1, |u| u.w4_views.shared_vaults.vaults.len() + 1);
+                .map_or(1, |u| u.feature_views.shared_vaults.vaults.len() + 1);
             let share_id = format!("share_joined_{seq:04}");
             let vault_id = VaultId::new_v7(now_ms, [0x45; 10]);
             if let Some(unlocked) = state.unlocked_mut() {
@@ -1969,7 +1974,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                     local_name.trim().to_owned()
                 };
                 unlocked
-                    .w4_views
+                    .feature_views
                     .shared_vaults
                     .vaults
                     .push(SharedVaultSummary {
@@ -1982,21 +1987,21 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                         tenant_id_hex: None,
                     });
             }
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedVaultAccepted { share_id },
+                FeatureViewsEvent::SharedVaultAccepted { share_id },
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::LoadSharedMembers { share_id } => {
+        FeatureViewsCommand::LoadSharedMembers { share_id } => {
             let existing = state
                 .unlocked()
-                .map(|u| u.w4_views.shared_vaults.members.clone())
+                .map(|u| u.feature_views.shared_vaults.members.clone())
                 .unwrap_or_default();
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedMembersLoaded {
+                FeatureViewsEvent::SharedMembersLoaded {
                     share_id,
                     members: existing,
                     rejected_writes: Vec::new(),
@@ -2005,7 +2010,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::InviteSharedMember {
+        FeatureViewsCommand::InviteSharedMember {
             share_id,
             role,
             label,
@@ -2016,9 +2021,9 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
             if let Some(unlocked) = state.unlocked_mut() {
-                let seq = unlocked.w4_views.shared_vaults.members.len() + 1;
+                let seq = unlocked.feature_views.shared_vaults.members.len() + 1;
                 unlocked
-                    .w4_views
+                    .feature_views
                     .shared_vaults
                     .members
                     .push(SharedMemberInfo {
@@ -2028,7 +2033,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                         is_local: false,
                     });
                 if let Some(vault) = unlocked
-                    .w4_views
+                    .feature_views
                     .shared_vaults
                     .vaults
                     .iter_mut()
@@ -2038,29 +2043,29 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 }
             }
             let uri = secret_string(format!("privatebase://share/v1/{share_id}#invite-demo"));
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedInviteCreated { invite_uri: uri },
+                FeatureViewsEvent::SharedInviteCreated { invite_uri: uri },
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::ChangeSharedMemberRole {
+        FeatureViewsCommand::ChangeSharedMemberRole {
             share_id,
             member_id_hex,
             role,
         } => {
             let label = state.unlocked().and_then(|u| {
-                u.w4_views
+                u.feature_views
                     .shared_vaults
                     .members
                     .iter()
                     .find(|m| m.member_id_hex == member_id_hex)
                     .and_then(|m| m.label.clone())
             });
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedMemberRoleChanged {
+                FeatureViewsEvent::SharedMemberRoleChanged {
                     share_id,
                     member: SharedMemberInfo {
                         member_id_hex,
@@ -2073,14 +2078,14 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::EvictSharedMember {
+        FeatureViewsCommand::EvictSharedMember {
             share_id,
             member_id_hex,
         } => {
             let prev_ver = state
                 .unlocked()
                 .and_then(|u| {
-                    u.w4_views
+                    u.feature_views
                         .shared_vaults
                         .vaults
                         .iter()
@@ -2098,17 +2103,22 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 recipient_envelopes: Vec::new(),
                 pb_removal_summary: "Removed member and rotated share epoch key.".to_owned(),
             };
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::SharedMemberEvicted(Box::new(report)),
+                FeatureViewsEvent::SharedMemberEvicted(Box::new(report)),
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::LeaveSharedVault { share_id } => {
-            apply_w4_views_event(state, W4ViewsEvent::SharedVaultLeft { share_id }, now, tx);
+        FeatureViewsCommand::LeaveSharedVault { share_id } => {
+            apply_feature_views_event(
+                state,
+                FeatureViewsEvent::SharedVaultLeft { share_id },
+                now,
+                tx,
+            );
         }
-        W4ViewsCommand::ExportComplianceEvidence { share_id } => {
+        FeatureViewsCommand::ExportComplianceEvidence { share_id } => {
             let end_secs = now_ms / 1_000;
             let start_secs = end_secs.saturating_sub(30 * 86_400);
             let report = EvidenceExportReport {
@@ -2121,20 +2131,20 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                     r#"{{"share_id":"{share_id}","verified_offline":true,"exceptions":0}}"#
                 ),
             };
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::EvidenceExported(Box::new(report)),
+                FeatureViewsEvent::EvidenceExported(Box::new(report)),
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::SaveComplianceEvidence {
+        FeatureViewsCommand::SaveComplianceEvidence {
             share_id,
             dest_path,
         } => {
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::EvidenceSavedToDisk {
+                FeatureViewsEvent::EvidenceSavedToDisk {
                     share_id,
                     dest_path,
                     verified_offline: true,
@@ -2143,7 +2153,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::PreviewImport {
+        FeatureViewsCommand::PreviewImport {
             format,
             bytes,
             password,
@@ -2158,17 +2168,17 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
             ) {
                 Ok(bundle) => {
                     let preview = bundle.preview();
-                    apply_w4_views_event(
+                    apply_feature_views_event(
                         state,
-                        W4ViewsEvent::ImportPreviewReady(Box::new(preview)),
+                        FeatureViewsEvent::ImportPreviewReady(Box::new(preview)),
                         now,
                         tx,
                     );
                 }
                 Err(err) => {
-                    apply_w4_views_event(
+                    apply_feature_views_event(
                         state,
-                        W4ViewsEvent::Error {
+                        FeatureViewsEvent::Error {
                             message: err.to_string(),
                         },
                         now,
@@ -2177,7 +2187,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 }
             }
         }
-        W4ViewsCommand::CommitPendingImport {
+        FeatureViewsCommand::CommitPendingImport {
             format,
             bytes,
             password,
@@ -2230,7 +2240,8 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                         unlocked.recompute_filtered();
                         let all_items: Vec<VaultItem> =
                             unlocked.item_cache.values().cloned().collect();
-                        unlocked.w4_views.passkeys.entries = collect_passkey_inventory(&all_items);
+                        unlocked.feature_views.passkeys.entries =
+                            collect_passkey_inventory(&all_items);
                     }
 
                     let report = ImportReport {
@@ -2242,17 +2253,17 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                         skipped,
                         warnings,
                     };
-                    apply_w4_views_event(
+                    apply_feature_views_event(
                         state,
-                        W4ViewsEvent::ImportCommitted(Box::new(report)),
+                        FeatureViewsEvent::ImportCommitted(Box::new(report)),
                         now,
                         tx,
                     );
                 }
                 Err(err) => {
-                    apply_w4_views_event(
+                    apply_feature_views_event(
                         state,
-                        W4ViewsEvent::Error {
+                        FeatureViewsEvent::Error {
                             message: err.to_string(),
                         },
                         now,
@@ -2261,7 +2272,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 }
             }
         }
-        W4ViewsCommand::ExportVault {
+        FeatureViewsCommand::ExportVault {
             format,
             dest_path: _,
             password,
@@ -2271,9 +2282,9 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                     .as_ref()
                     .is_none_or(|p| p.expose_secret().is_empty())
             {
-                apply_w4_views_event(
+                apply_feature_views_event(
                     state,
-                    W4ViewsEvent::Error {
+                    FeatureViewsEvent::Error {
                         message: "Enter an export password to encrypt the KeePass KDBX 4.1 file."
                             .to_owned(),
                     },
@@ -2300,28 +2311,28 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 }],
                 ExportFormat::KeePassKdbx4 => Vec::new(),
             };
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::VaultExported { format, warnings },
+                FeatureViewsEvent::VaultExported { format, warnings },
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::RefreshPasskeys => {
+        FeatureViewsCommand::RefreshPasskeys => {
             let items: Vec<VaultItem> = state
                 .unlocked()
                 .map(|u| u.item_cache.values().cloned().collect())
                 .unwrap_or_default();
             let entries = collect_passkey_inventory(&items);
-            apply_w4_views_event(state, W4ViewsEvent::PasskeysLoaded(entries), now, tx);
+            apply_feature_views_event(state, FeatureViewsEvent::PasskeysLoaded(entries), now, tx);
         }
-        W4ViewsCommand::DeletePasskey {
+        FeatureViewsCommand::DeletePasskey {
             item_id,
             credential_id_hex,
         } => {
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::PasskeyDeleted {
+                FeatureViewsEvent::PasskeyDeleted {
                     item_id,
                     credential_id_hex,
                 },
@@ -2329,34 +2340,34 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::ExportPasskeysMetadata { dest_path } => {
+        FeatureViewsCommand::ExportPasskeysMetadata { dest_path } => {
             let count = state
                 .unlocked()
-                .map_or(0, |u| u.w4_views.passkeys.entries.len());
-            apply_w4_views_event(
+                .map_or(0, |u| u.feature_views.passkeys.entries.len());
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::PasskeysMetadataExported { dest_path, count },
+                FeatureViewsEvent::PasskeysMetadataExported { dest_path, count },
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::RefreshTravelMode => {}
-        W4ViewsCommand::SetVaultTravelSafe {
+        FeatureViewsCommand::RefreshTravelMode => {}
+        FeatureViewsCommand::SetVaultTravelSafe {
             vault_id,
             vault_name,
             safe,
         } => {
             let share_id = state.unlocked().and_then(|u| {
-                u.w4_views
+                u.feature_views
                     .travel_mode
                     .policies
                     .iter()
                     .find(|p| p.vault_id == vault_id)
                     .and_then(|p| p.share_id.clone())
             });
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::TravelPolicyUpdated(VaultTravelPolicy {
+                FeatureViewsEvent::TravelPolicyUpdated(VaultTravelPolicy {
                     vault_id,
                     vault_name,
                     share_id,
@@ -2367,12 +2378,12 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::ToggleTravelMode { enable } => {
+        FeatureViewsCommand::ToggleTravelMode { enable } => {
             let (next_state, summary) = if enable {
                 let purged: Vec<PurgedVaultRecord> = state
                     .unlocked()
                     .map(|u| {
-                        u.w4_views
+                        u.feature_views
                             .travel_mode
                             .policies
                             .iter()
@@ -2406,9 +2417,9 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                     "Travel Mode disabled; vaults queued for Private Base re-sync".to_owned(),
                 )
             };
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::TravelModeToggled {
+                FeatureViewsEvent::TravelModeToggled {
                     state: next_state,
                     summary,
                 },
@@ -2416,8 +2427,8 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::RefreshEmergencyAccess => {}
-        W4ViewsCommand::InviteEmergencyGuardian {
+        FeatureViewsCommand::RefreshEmergencyAccess => {}
+        FeatureViewsCommand::InviteEmergencyGuardian {
             guardian_id,
             label,
             level,
@@ -2425,7 +2436,7 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
         } => {
             let seq = state
                 .unlocked()
-                .map_or(1, |u| u.w4_views.emergency_access.grants.len() + 1)
+                .map_or(1, |u| u.feature_views.emergency_access.grants.len() + 1)
                 as u8;
             let grant = EmergencyGrantRecord {
                 grant_id: Uuid::from_bytes([
@@ -2444,11 +2455,16 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 resolved_at_ms: None,
                 has_sealed_envelope: false,
             };
-            apply_w4_views_event(state, W4ViewsEvent::EmergencyGrantUpdated(grant), now, tx);
+            apply_feature_views_event(
+                state,
+                FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                now,
+                tx,
+            );
         }
-        W4ViewsCommand::ApproveEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::ApproveEmergencyGrant { grant_id } => {
             if let Some(mut grant) = state.unlocked().and_then(|u| {
-                u.w4_views
+                u.feature_views
                     .emergency_access
                     .grants
                     .iter()
@@ -2457,12 +2473,17 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
             }) {
                 grant.status = EmergencyGrantStatus::Approved;
                 grant.resolved_at_ms = Some(now_ms);
-                apply_w4_views_event(state, W4ViewsEvent::EmergencyGrantUpdated(grant), now, tx);
+                apply_feature_views_event(
+                    state,
+                    FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    now,
+                    tx,
+                );
             }
         }
-        W4ViewsCommand::RejectEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::RejectEmergencyGrant { grant_id } => {
             if let Some(mut grant) = state.unlocked().and_then(|u| {
-                u.w4_views
+                u.feature_views
                     .emergency_access
                     .grants
                     .iter()
@@ -2472,12 +2493,17 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 grant.status = EmergencyGrantStatus::Rejected;
                 grant.resolved_at_ms = Some(now_ms);
                 grant.has_sealed_envelope = false;
-                apply_w4_views_event(state, W4ViewsEvent::EmergencyGrantUpdated(grant), now, tx);
+                apply_feature_views_event(
+                    state,
+                    FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    now,
+                    tx,
+                );
             }
         }
-        W4ViewsCommand::RevokeEmergencyGrant { grant_id } => {
+        FeatureViewsCommand::RevokeEmergencyGrant { grant_id } => {
             if let Some(mut grant) = state.unlocked().and_then(|u| {
-                u.w4_views
+                u.feature_views
                     .emergency_access
                     .grants
                     .iter()
@@ -2487,14 +2513,19 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 grant.status = EmergencyGrantStatus::Revoked;
                 grant.resolved_at_ms = Some(now_ms);
                 grant.has_sealed_envelope = false;
-                apply_w4_views_event(state, W4ViewsEvent::EmergencyGrantUpdated(grant), now, tx);
+                apply_feature_views_event(
+                    state,
+                    FeatureViewsEvent::EmergencyGrantUpdated(grant),
+                    now,
+                    tx,
+                );
             }
         }
-        W4ViewsCommand::InspectRequestLink { url, password: _ } => {
+        FeatureViewsCommand::InspectRequestLink { url, password: _ } => {
             if url.trim().is_empty() {
-                apply_w4_views_event(
+                apply_feature_views_event(
                     state,
-                    W4ViewsEvent::Error {
+                    FeatureViewsEvent::Error {
                         message: "Paste a Request link URL to inspect.".to_owned(),
                     },
                     now,
@@ -2515,21 +2546,21 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                     required: true,
                 }],
             };
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::RequestLinkInspected(Box::new(prompt)),
+                FeatureViewsEvent::RequestLinkInspected(Box::new(prompt)),
                 now,
                 tx,
             );
         }
-        W4ViewsCommand::RespondRequestLink {
+        FeatureViewsCommand::RespondRequestLink {
             url: _,
             password: _,
             answers: _,
         } => {
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::RequestLinkSubmitted {
+                FeatureViewsEvent::RequestLinkSubmitted {
                     submission_id: "rs_demo_0001".to_owned(),
                     submissions_left: Some(0),
                 },
@@ -2537,14 +2568,14 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::DownloadRequestFile {
+        FeatureViewsCommand::DownloadRequestFile {
             submission_id: _,
             field_name,
             dest_path,
         } => {
-            apply_w4_views_event(
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::RequestFileDownloaded {
+                FeatureViewsEvent::RequestFileDownloaded {
                     field_name,
                     dest_path,
                 },
@@ -2552,10 +2583,10 @@ pub fn dispatch_w4_views_command(state: &mut AppState, cmd: W4ViewsCommand, tx: 
                 tx,
             );
         }
-        W4ViewsCommand::DeleteRequestSubmission { submission_id } => {
-            apply_w4_views_event(
+        FeatureViewsCommand::DeleteRequestSubmission { submission_id } => {
+            apply_feature_views_event(
                 state,
-                W4ViewsEvent::RequestSubmissionDeleted { submission_id },
+                FeatureViewsEvent::RequestSubmissionDeleted { submission_id },
                 now,
                 tx,
             );
@@ -2569,16 +2600,16 @@ pub fn submit_create_shared_vault(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let sv = &mut unlocked.w4_views.shared_vaults;
+        let sv = &mut unlocked.feature_views.shared_vaults;
         let name = sv.create_name_edit.text.trim().to_owned();
         if name.is_empty() {
             sv.error_message = Some("Enter a name for the new Shared Vault.".to_owned());
             return;
         }
         let role = sv.create_role.clone();
-        W4ViewsCommand::CreateSharedVault { name, role }
+        FeatureViewsCommand::CreateSharedVault { name, role }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 /// Submit the Accept Shared Vault Invite modal form and dispatch `AcceptSharedVaultInvite`.
@@ -2587,19 +2618,19 @@ pub fn submit_accept_shared_invite(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let sv = &mut unlocked.w4_views.shared_vaults;
+        let sv = &mut unlocked.feature_views.shared_vaults;
         let uri = sv.accept_uri_edit.text.trim().to_owned();
         if uri.is_empty() {
             sv.error_message = Some("Paste a privatebase://share/v1/... invite URI.".to_owned());
             return;
         }
         let local_name = sv.accept_name_edit.text.trim().to_owned();
-        W4ViewsCommand::AcceptSharedVaultInvite {
+        FeatureViewsCommand::AcceptSharedVaultInvite {
             invite_uri: secret_string(uri),
             local_name,
         }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 /// Submit the Invite Emergency Guardian modal form and dispatch `InviteEmergencyGuardian`.
@@ -2608,7 +2639,7 @@ pub fn submit_invite_emergency_guardian(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let ea = &mut unlocked.w4_views.emergency_access;
+        let ea = &mut unlocked.feature_views.emergency_access;
         let guardian_id = ea.invite_guardian_id_edit.text.trim().to_owned();
         let label = ea.invite_label_edit.text.trim().to_owned();
         if guardian_id.is_empty() || label.is_empty() {
@@ -2620,14 +2651,14 @@ pub fn submit_invite_emergency_guardian(state: &mut AppState, tx: &mut Tx) {
         let wait_secs = ea.invite_wait_secs;
         ea.busy = true;
         ea.error_message = None;
-        W4ViewsCommand::InviteEmergencyGuardian {
+        FeatureViewsCommand::InviteEmergencyGuardian {
             guardian_id,
             label,
             level,
             wait_secs,
         }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 /// Submit the Shared Vault Invite Member modal form and dispatch `InviteSharedMember`.
@@ -2636,7 +2667,7 @@ pub fn submit_shared_invite(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let sv = &mut unlocked.w4_views.shared_vaults;
+        let sv = &mut unlocked.feature_views.shared_vaults;
         let Some(share_id) = sv
             .selected_share_id
             .clone()
@@ -2648,13 +2679,13 @@ pub fn submit_shared_invite(state: &mut AppState, tx: &mut Tx) {
         let raw_label = sv.invite_label_edit.text.trim().to_owned();
         let label = (!raw_label.is_empty()).then_some(raw_label);
         let role = sv.invite_role.clone();
-        W4ViewsCommand::InviteSharedMember {
+        FeatureViewsCommand::InviteSharedMember {
             share_id,
             role,
             label,
         }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 /// Trigger preview parsing of the currently loaded import source bytes.
@@ -2663,7 +2694,7 @@ pub fn submit_import_preview(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let ie = &mut unlocked.w4_views.import_export;
+        let ie = &mut unlocked.feature_views.import_export;
         let Some(bytes) = ie.source_bytes.clone() else {
             ie.error_message = Some("Choose an export file to preview first.".to_owned());
             return;
@@ -2672,13 +2703,13 @@ pub fn submit_import_preview(state: &mut AppState, tx: &mut Tx) {
         let password = (!pw_text.is_empty()).then(|| secret_string(pw_text));
         ie.busy = true;
         ie.error_message = None;
-        W4ViewsCommand::PreviewImport {
+        FeatureViewsCommand::PreviewImport {
             format: ie.selected_import_format,
             bytes,
             password,
         }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 /// Commit the currently previewed import source bytes into the open vault.
@@ -2688,7 +2719,7 @@ pub fn submit_import_commit(state: &mut AppState, tx: &mut Tx) {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let ie = &mut unlocked.w4_views.import_export;
+        let ie = &mut unlocked.feature_views.import_export;
         let bytes = if let Some(b) = ie.source_bytes.clone() {
             b
         } else if has_worker && ie.preview.is_some() {
@@ -2703,14 +2734,14 @@ pub fn submit_import_commit(state: &mut AppState, tx: &mut Tx) {
         let folders_as_tags = ie.folders_as_tags;
         ie.busy = true;
         ie.error_message = None;
-        W4ViewsCommand::CommitPendingImport {
+        FeatureViewsCommand::CommitPendingImport {
             format: ie.selected_import_format,
             bytes,
             password,
             folders_as_tags,
         }
     };
-    dispatch_w4_views_command(state, cmd, tx);
+    dispatch_feature_views_command(state, cmd, tx);
 }
 
 fn active_vault_id(state: &AppState) -> VaultId {
@@ -2721,11 +2752,11 @@ fn active_vault_id(state: &AppState) -> VaultId {
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic Wave 4 Headless Scenes (Section 9.1 — `W4_VIEWS_SCENES`)
+// Deterministic Wave 4 Headless Scenes (Section 9.1 — `FEATURE_VIEWS_SCENES`)
 // ---------------------------------------------------------------------------
 
 /// Mandatory Wave 4 + Wave 10 `W4-APP-VIEWS` headless scenes appended to `state::SCENES`.
-pub const W4_VIEWS_SCENES: &[SceneEntry] = &[
+pub const FEATURE_VIEWS_SCENES: &[SceneEntry] = &[
     ("views-watchtower", scene_views_watchtower),
     ("views-shared-vaults", scene_views_shared_vaults),
     ("views-import-export", scene_views_import_export),
@@ -2801,9 +2832,9 @@ pub fn scene_views_watchtower(state: &mut AppState) {
         &WatchtowerConfig::default(),
     );
     unlocked.watchtower_summary = Some(report.summary.clone());
-    unlocked.w4_views.watchtower.selected_finding_index =
+    unlocked.feature_views.watchtower.selected_finding_index =
         (!report.findings.is_empty()).then_some(0);
-    unlocked.w4_views.watchtower.report = Some(report);
+    unlocked.feature_views.watchtower.report = Some(report);
     unlocked.nav = NavSection::Watchtower;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
@@ -2823,7 +2854,7 @@ pub fn scene_views_shared_vaults(state: &mut AppState) {
     let eng_share_id = "sh_9f8e7d6c5b4a3210fedcba9876543210".to_owned();
     let fin_share_id = "sh_11223344556677889900aabbccddeeff".to_owned();
 
-    unlocked.w4_views.shared_vaults.vaults = vec![
+    unlocked.feature_views.shared_vaults.vaults = vec![
         SharedVaultSummary {
             vault_id: eng_vault_id,
             share_id: eng_share_id.clone(),
@@ -2843,8 +2874,8 @@ pub fn scene_views_shared_vaults(state: &mut AppState) {
             tenant_id_hex: None,
         },
     ];
-    unlocked.w4_views.shared_vaults.selected_share_id = Some(eng_share_id.clone());
-    unlocked.w4_views.shared_vaults.members = vec![
+    unlocked.feature_views.shared_vaults.selected_share_id = Some(eng_share_id.clone());
+    unlocked.feature_views.shared_vaults.members = vec![
         SharedMemberInfo {
             member_id_hex: "a1b2c3d4e5f60718293a4b5c6d7e8f90".to_owned(),
             label: Some("Alice Example (You)".to_owned()),
@@ -2870,7 +2901,7 @@ pub fn scene_views_shared_vaults(state: &mut AppState) {
             is_local: false,
         },
     ];
-    unlocked.w4_views.shared_vaults.last_rotation_report = Some(EvictionRotationReport {
+    unlocked.feature_views.shared_vaults.last_rotation_report = Some(EvictionRotationReport {
         share_id: eng_share_id.clone(),
         removed_member_id_hex: "f0e1d2c3b4a5968778695a4b3c2d1e0f".to_owned(),
         previous_key_version: 2,
@@ -2880,7 +2911,7 @@ pub fn scene_views_shared_vaults(state: &mut AppState) {
         pb_removal_summary: "member=f0e1d2c3 new_epoch=4 keeps_copies=false: epoch rotated"
             .to_owned(),
     });
-    unlocked.w4_views.shared_vaults.last_evidence_report = Some(EvidenceExportReport {
+    unlocked.feature_views.shared_vaults.last_evidence_report = Some(EvidenceExportReport {
         share_id: eng_share_id,
         period_start_unix_secs: SCENE_UNIX_SECS.saturating_sub(30 * 86_400),
         period_end_unix_secs: SCENE_UNIX_SECS,
@@ -2912,7 +2943,7 @@ pub fn scene_views_import_export(state: &mut AppState) {
     counts_by_type.insert(ItemType::SshKey, 8);
     counts_by_type.insert(ItemType::Passkey, 5);
 
-    let ie = &mut unlocked.w4_views.import_export;
+    let ie = &mut unlocked.feature_views.import_export;
     ie.step = ImportWizardStep::Preview;
     ie.selected_import_format = ImportFormat::BitwardenJson;
     ie.selected_export_format = ExportFormat::PrivateBaseBackup;
@@ -3054,10 +3085,10 @@ pub fn scene_views_passkeys(state: &mut AppState) {
             passkey: classical_eddsa,
         },
     ];
-    unlocked.w4_views.passkeys.selected_credential_id_hex = entries
+    unlocked.feature_views.passkeys.selected_credential_id_hex = entries
         .first()
         .map(PasskeyInventoryEntry::credential_id_hex);
-    unlocked.w4_views.passkeys.entries = entries;
+    unlocked.feature_views.passkeys.entries = entries;
     unlocked.nav = NavSection::Passkeys;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
@@ -3079,7 +3110,7 @@ pub fn scene_views_travel_mode(state: &mut AppState) {
     let work_id = VaultId::new_v7(SCENE_UNIX_MS + 100, [0x22; 10]);
     let family_id = VaultId::new_v7(SCENE_UNIX_MS + 200, [0x23; 10]);
 
-    unlocked.w4_views.travel_mode.policies = vec![
+    unlocked.feature_views.travel_mode.policies = vec![
         VaultTravelPolicy {
             vault_id: personal_id,
             vault_name: "Personal Vault".to_owned(),
@@ -3102,7 +3133,7 @@ pub fn scene_views_travel_mode(state: &mut AppState) {
             updated_at_ms: SCENE_UNIX_MS - 7_200_000,
         },
     ];
-    unlocked.w4_views.travel_mode.state = TravelModeState::default();
+    unlocked.feature_views.travel_mode.state = TravelModeState::default();
     unlocked.nav = NavSection::TravelMode;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
@@ -3126,7 +3157,7 @@ pub fn scene_views_emergency_access(state: &mut AppState) {
     let g2 = Uuid::from_bytes([0x71, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
     let g3 = Uuid::from_bytes([0x71, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]);
 
-    unlocked.w4_views.emergency_access.grants = vec![
+    unlocked.feature_views.emergency_access.grants = vec![
         EmergencyGrantRecord {
             grant_id: g1,
             vault_id,
@@ -3173,7 +3204,7 @@ pub fn scene_views_emergency_access(state: &mut AppState) {
             has_sealed_envelope: false,
         },
     ];
-    unlocked.w4_views.emergency_access.selected_grant_id = Some(g1);
+    unlocked.feature_views.emergency_access.selected_grant_id = Some(g1);
     unlocked.nav = NavSection::EmergencyAccess;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));

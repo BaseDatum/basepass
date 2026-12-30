@@ -19,14 +19,14 @@ use rune_kit_core::{
     IconButtonVariant, TextInput,
 };
 
+use crate::feature_views_state::{
+    FeatureViewsCommand, dispatch_feature_views_command, submit_accept_shared_invite,
+    submit_create_shared_vault, submit_shared_invite,
+};
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
 use crate::views::responsive::{compact_button, compact_icon_button, compact_inspector_button};
-use crate::w4_views_state::{
-    W4ViewsCommand, dispatch_w4_views_command, submit_accept_shared_invite,
-    submit_create_shared_vault, submit_shared_invite,
-};
 
 /// Render the Shared Vaults main pane and mount the Invite Member modal into `layer` when open
 /// (Seam W4-S5 frozen signature).
@@ -37,7 +37,7 @@ pub fn main_view(
     ext: &CipharxExt,
     layer: &mut Vec<El>,
 ) -> El {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let selected_vault = sv
         .selected_share_id
         .as_deref()
@@ -85,7 +85,7 @@ pub fn main_view(
                         .label("Refresh Shared Vaults")
                         .press_on_return(true)
                         .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(s, W4ViewsCommand::RefreshSharedVaults, tx);
+                            dispatch_feature_views_command(s, FeatureViewsCommand::RefreshSharedVaults, tx);
                         })
                         .build(k)
                         .key("shared-vaults/refresh-btn"),
@@ -98,8 +98,8 @@ pub fn main_view(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_accept_modal();
-                                u.w4_views.shared_vaults.accept_modal_open = true;
+                                u.feature_views.shared_vaults.reset_accept_modal();
+                                u.feature_views.shared_vaults.accept_modal_open = true;
                             }
                         })
                         .build(k)
@@ -113,8 +113,8 @@ pub fn main_view(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_create_modal();
-                                u.w4_views.shared_vaults.create_modal_open = true;
+                                u.feature_views.shared_vaults.reset_create_modal();
+                                u.feature_views.shared_vaults.create_modal_open = true;
                             }
                         })
                         .build(k)
@@ -129,8 +129,8 @@ pub fn main_view(
                         .press_on_return(true)
                         .on_press(|s: &mut AppState| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_invite_modal();
-                                u.w4_views.shared_vaults.invite_modal_open = true;
+                                u.feature_views.shared_vaults.reset_invite_modal();
+                                u.feature_views.shared_vaults.invite_modal_open = true;
                             }
                         })
                         .build(k)
@@ -251,7 +251,7 @@ pub fn compact_main_view(
     ext: &CipharxExt,
     layer: &mut Vec<El>,
 ) -> El {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let selected_vault = sv
         .selected_share_id
         .as_deref()
@@ -294,7 +294,11 @@ pub fn compact_main_view(
                     k.c.icon_muted,
                     k,
                     |s: &mut AppState, tx: &mut Tx| {
-                        dispatch_w4_views_command(s, W4ViewsCommand::RefreshSharedVaults, tx);
+                        dispatch_feature_views_command(
+                            s,
+                            FeatureViewsCommand::RefreshSharedVaults,
+                            tx,
+                        );
                     },
                 ))
                 .child(
@@ -306,8 +310,8 @@ pub fn compact_main_view(
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_create_modal();
-                                u.w4_views.shared_vaults.create_modal_open = true;
+                                u.feature_views.shared_vaults.reset_create_modal();
+                                u.feature_views.shared_vaults.create_modal_open = true;
                             }
                             tx.announce("Opened create shared vault dialog", LiveRegion::Polite);
                         },
@@ -323,8 +327,8 @@ pub fn compact_main_view(
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_accept_modal();
-                                u.w4_views.shared_vaults.accept_modal_open = true;
+                                u.feature_views.shared_vaults.reset_accept_modal();
+                                u.feature_views.shared_vaults.accept_modal_open = true;
                             }
                             tx.announce("Opened accept invite dialog", LiveRegion::Polite);
                         },
@@ -340,8 +344,8 @@ pub fn compact_main_view(
                         k,
                         |s: &mut AppState, tx: &mut Tx| {
                             if let Some(u) = s.unlocked_mut() {
-                                u.w4_views.shared_vaults.reset_invite_modal();
-                                u.w4_views.shared_vaults.invite_modal_open = true;
+                                u.feature_views.shared_vaults.reset_invite_modal();
+                                u.feature_views.shared_vaults.invite_modal_open = true;
                             }
                             tx.announce("Opened invite member dialog", LiveRegion::Polite);
                         },
@@ -510,13 +514,13 @@ fn compact_shared_vault_card(
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.selected_share_id = Some(select_id.clone());
-                u.w4_views.shared_vaults.confirm_evict_member = None;
-                u.w4_views.shared_vaults.confirm_leave_share_id = None;
+                u.feature_views.shared_vaults.selected_share_id = Some(select_id.clone());
+                u.feature_views.shared_vaults.confirm_evict_member = None;
+                u.feature_views.shared_vaults.confirm_leave_share_id = None;
             }
-            dispatch_w4_views_command(
+            dispatch_feature_views_command(
                 s,
-                W4ViewsCommand::LoadSharedMembers {
+                FeatureViewsCommand::LoadSharedMembers {
                     share_id: select_id.clone(),
                 },
                 tx,
@@ -691,6 +695,64 @@ fn compact_members_rbac_section(
                         .w_full(),
                 );
 
+            if !member.is_local
+                && vault.my_role.can_manage_agent_seats()
+                && member.role != VaultRole::Owner
+            {
+                let next_role = next_cyclable_role(&member.role);
+                let next_label = role_label(&next_role);
+                let share_for_role = vault.share_id.clone();
+                let member_for_role = member.member_id_hex.clone();
+                let member_for_evict = member.member_id_hex.clone();
+                let display_for_evict = display.to_owned();
+                member_col = member_col.child(
+                    row()
+                        .key("actions")
+                        .w_full()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .items_center()
+                        .child(
+                            compact_button(
+                                format!("Set {next_label}"),
+                                ButtonVariant::Outline,
+                                None,
+                                false,
+                                k,
+                                move |s: &mut AppState, tx: &mut Tx| {
+                                    dispatch_feature_views_command(
+                                        s,
+                                        FeatureViewsCommand::ChangeSharedMemberRole {
+                                            share_id: share_for_role.clone(),
+                                            member_id_hex: member_for_role.clone(),
+                                            role: next_role.clone(),
+                                        },
+                                        tx,
+                                    );
+                                },
+                            )
+                            .key(format!("role-change-btn-{}", member.member_id_hex)),
+                        )
+                        .child(
+                            compact_button(
+                                "Evict",
+                                ButtonVariant::Danger,
+                                None,
+                                false,
+                                k,
+                                move |s: &mut AppState, _tx: &mut Tx| {
+                                    if let Some(u) = s.unlocked_mut() {
+                                        u.feature_views.shared_vaults.confirm_evict_member = Some(
+                                            (member_for_evict.clone(), display_for_evict.clone()),
+                                        );
+                                    }
+                                },
+                            )
+                            .key(format!("evict-btn-{}", member.member_id_hex)),
+                        ),
+                );
+            }
+
             if idx + 1 < total {
                 member_col = member_col.border_sides([0.0, 0.0, 1.0, 0.0], divider_color);
             }
@@ -707,7 +769,7 @@ fn compact_members_rbac_section(
 /// rotation status, and `.pbevidence` compliance export card (Seam W4-S5 frozen signature).
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let mut body = col()
         .key("shared-vaults/inspector-body")
         .w_full()
@@ -887,11 +949,11 @@ fn shared_vault_card(vault: &SharedVaultSummary, selected: bool, k: &Kit, ext: &
         .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.selected_share_id = Some(select_id.clone());
+                u.feature_views.shared_vaults.selected_share_id = Some(select_id.clone());
             }
-            dispatch_w4_views_command(
+            dispatch_feature_views_command(
                 s,
-                W4ViewsCommand::LoadSharedMembers {
+                FeatureViewsCommand::LoadSharedMembers {
                     share_id: select_id.clone(),
                 },
                 tx,
@@ -1085,9 +1147,9 @@ fn members_rbac_section(
                             .control_size(ControlSize::Small)
                             .press_on_return(true)
                             .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                dispatch_w4_views_command(
+                                dispatch_feature_views_command(
                                     s,
-                                    W4ViewsCommand::ChangeSharedMemberRole {
+                                    FeatureViewsCommand::ChangeSharedMemberRole {
                                         share_id: share_for_role.clone(),
                                         member_id_hex: member_for_role.clone(),
                                         role: next_role.clone(),
@@ -1105,7 +1167,7 @@ fn members_rbac_section(
                             .press_on_return(true)
                             .on_press(move |s: &mut AppState| {
                                 if let Some(u) = s.unlocked_mut() {
-                                    u.w4_views.shared_vaults.confirm_evict_member =
+                                    u.feature_views.shared_vaults.confirm_evict_member =
                                         Some((member_for_evict.clone(), display_for_evict.clone()));
                                 }
                             })
@@ -1318,9 +1380,9 @@ fn evidence_export_card(
                     false,
                     k,
                     move |s: &mut AppState, tx: &mut Tx| {
-                        dispatch_w4_views_command(
+                        dispatch_feature_views_command(
                             s,
-                            W4ViewsCommand::ExportComplianceEvidence {
+                            FeatureViewsCommand::ExportComplianceEvidence {
                                 share_id: export_share_id.clone(),
                             },
                             tx,
@@ -1357,15 +1419,15 @@ fn trigger_save_evidence_pack(share_id: String, tx: &mut Tx) {
             Ok(None) => return,
             Err(err) => {
                 if let Some(u) = s.unlocked_mut() {
-                    u.w4_views.shared_vaults.error_message =
+                    u.feature_views.shared_vaults.error_message =
                         Some(format!("Save dialog error: {err}"));
                 }
                 return;
             }
         };
-        dispatch_w4_views_command(
+        dispatch_feature_views_command(
             s,
-            W4ViewsCommand::SaveComplianceEvidence {
+            FeatureViewsCommand::SaveComplianceEvidence {
                 share_id: share_id.clone(),
                 dest_path,
             },
@@ -1430,9 +1492,9 @@ fn pending_offers_banner(
                         .control_size(ControlSize::Small)
                         .press_on_return(true)
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            dispatch_w4_views_command(
+                            dispatch_feature_views_command(
                                 s,
-                                W4ViewsCommand::AcceptSharedVaultInvite {
+                                FeatureViewsCommand::AcceptSharedVaultInvite {
                                     invite_uri: secret_string(invite_url.clone()),
                                     local_name: local_name.clone(),
                                 },
@@ -1496,7 +1558,7 @@ fn leave_vault_card(vault: &SharedVaultSummary, k: &Kit, ext: &CipharxExt) -> El
                 k,
                 move |s: &mut AppState, _tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.confirm_leave_share_id = Some(share_id.clone());
+                        u.feature_views.shared_vaults.confirm_leave_share_id = Some(share_id.clone());
                     }
                 },
             )
@@ -1520,7 +1582,7 @@ fn mount_all_shared_vault_modals(
     k: &Kit,
     layer: &mut Vec<El>,
 ) {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     if sv.invite_modal_open {
         mount_invite_member_modal(unlocked, selected_vault, k, layer);
     }
@@ -1541,7 +1603,7 @@ fn mount_all_shared_vault_modals(
 }
 
 fn mount_create_shared_vault_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let role_choices = [VaultRole::Admin, VaultRole::Editor, VaultRole::Viewer];
     let mut role_row = row()
         .key("shared-vaults/create-role-row")
@@ -1562,7 +1624,7 @@ fn mount_create_shared_vault_modal(unlocked: &ZeroizingVaultState, k: &Kit, laye
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.create_role = choice.clone();
+                        u.feature_views.shared_vaults.create_role = choice.clone();
                     }
                 })
                 .build(k)
@@ -1584,7 +1646,7 @@ fn mount_create_shared_vault_modal(unlocked: &ZeroizingVaultState, k: &Kit, laye
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.shared_vaults.create_name_edit)
+                                .map(|u| &mut u.feature_views.shared_vaults.create_name_edit)
                         })
                         .build(k)
                         .key("shared-vaults/create-name-input"),
@@ -1616,7 +1678,7 @@ fn mount_create_shared_vault_modal(unlocked: &ZeroizingVaultState, k: &Kit, laye
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.reset_create_modal();
+                        u.feature_views.shared_vaults.reset_create_modal();
                     }
                 })
                 .build(k)
@@ -1644,14 +1706,14 @@ fn mount_create_shared_vault_modal(unlocked: &ZeroizingVaultState, k: &Kit, laye
         .footer(footer)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.reset_create_modal();
+                u.feature_views.shared_vaults.reset_create_modal();
             }
         })
         .build(k, layer);
 }
 
 fn mount_accept_shared_invite_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let form = col()
         .key("shared-vaults/accept-form")
         .w_full()
@@ -1667,7 +1729,7 @@ fn mount_accept_shared_invite_modal(unlocked: &ZeroizingVaultState, k: &Kit, lay
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.shared_vaults.accept_uri_edit)
+                                .map(|u| &mut u.feature_views.shared_vaults.accept_uri_edit)
                         })
                         .build(k)
                         .key("shared-vaults/accept-uri-input"),
@@ -1685,7 +1747,7 @@ fn mount_accept_shared_invite_modal(unlocked: &ZeroizingVaultState, k: &Kit, lay
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.shared_vaults.accept_name_edit)
+                                .map(|u| &mut u.feature_views.shared_vaults.accept_name_edit)
                         })
                         .build(k)
                         .key("shared-vaults/accept-name-input"),
@@ -1704,7 +1766,7 @@ fn mount_accept_shared_invite_modal(unlocked: &ZeroizingVaultState, k: &Kit, lay
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.reset_accept_modal();
+                        u.feature_views.shared_vaults.reset_accept_modal();
                     }
                 })
                 .build(k)
@@ -1734,7 +1796,7 @@ fn mount_accept_shared_invite_modal(unlocked: &ZeroizingVaultState, k: &Kit, lay
         .footer(footer)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.reset_accept_modal();
+                u.feature_views.shared_vaults.reset_accept_modal();
             }
         })
         .build(k, layer);
@@ -1759,7 +1821,7 @@ fn mount_confirm_evict_modal(
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.confirm_evict_member = None;
+                        u.feature_views.shared_vaults.confirm_evict_member = None;
                     }
                 })
                 .build(k)
@@ -1772,11 +1834,11 @@ fn mount_confirm_evict_modal(
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.confirm_evict_member = None;
+                        u.feature_views.shared_vaults.confirm_evict_member = None;
                     }
-                    dispatch_w4_views_command(
+                    dispatch_feature_views_command(
                         s,
-                        W4ViewsCommand::EvictSharedMember {
+                        FeatureViewsCommand::EvictSharedMember {
                             share_id: share_id.clone(),
                             member_id_hex: member_id_hex.clone(),
                         },
@@ -1806,7 +1868,7 @@ fn mount_confirm_evict_modal(
     .footer(footer)
     .on_close(|s: &mut AppState| {
         if let Some(u) = s.unlocked_mut() {
-            u.w4_views.shared_vaults.confirm_evict_member = None;
+            u.feature_views.shared_vaults.confirm_evict_member = None;
         }
     })
     .build(k, layer);
@@ -1824,7 +1886,7 @@ fn mount_confirm_leave_modal(share_id: &str, k: &Kit, layer: &mut Vec<El>) {
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.confirm_leave_share_id = None;
+                        u.feature_views.shared_vaults.confirm_leave_share_id = None;
                     }
                 })
                 .build(k)
@@ -1837,11 +1899,11 @@ fn mount_confirm_leave_modal(share_id: &str, k: &Kit, layer: &mut Vec<El>) {
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.confirm_leave_share_id = None;
+                        u.feature_views.shared_vaults.confirm_leave_share_id = None;
                     }
-                    dispatch_w4_views_command(
+                    dispatch_feature_views_command(
                         s,
-                        W4ViewsCommand::LeaveSharedVault {
+                        FeatureViewsCommand::LeaveSharedVault {
                             share_id: target_id.clone(),
                         },
                         tx,
@@ -1863,7 +1925,7 @@ fn mount_confirm_leave_modal(share_id: &str, k: &Kit, layer: &mut Vec<El>) {
         .footer(footer)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.confirm_leave_share_id = None;
+                u.feature_views.shared_vaults.confirm_leave_share_id = None;
             }
         })
         .build(k, layer);
@@ -1875,7 +1937,7 @@ fn mount_invite_member_modal(
     k: &Kit,
     layer: &mut Vec<El>,
 ) {
-    let sv = &unlocked.w4_views.shared_vaults;
+    let sv = &unlocked.feature_views.shared_vaults;
     let vault_label = selected.map_or("Shared Vault", |v| v.name.as_str());
 
     let role_choices = [VaultRole::Admin, VaultRole::Editor, VaultRole::Viewer];
@@ -1899,7 +1961,7 @@ fn mount_invite_member_modal(
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.invite_role = choice.clone();
+                        u.feature_views.shared_vaults.invite_role = choice.clone();
                     }
                 })
                 .build(k)
@@ -1921,7 +1983,7 @@ fn mount_invite_member_modal(
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
-                                .map(|u| &mut u.w4_views.shared_vaults.invite_label_edit)
+                                .map(|u| &mut u.feature_views.shared_vaults.invite_label_edit)
                         })
                         .build(k)
                         .key("shared-vaults/invite-label-input"),
@@ -1963,7 +2025,7 @@ fn mount_invite_member_modal(
                 .press_on_return(true)
                 .on_press(|s: &mut AppState| {
                     if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.shared_vaults.reset_invite_modal();
+                        u.feature_views.shared_vaults.reset_invite_modal();
                     }
                 })
                 .build(k)
@@ -1991,7 +2053,7 @@ fn mount_invite_member_modal(
         .footer(footer)
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.reset_invite_modal();
+                u.feature_views.shared_vaults.reset_invite_modal();
             }
         })
         .build(k, layer);

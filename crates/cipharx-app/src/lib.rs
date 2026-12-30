@@ -19,14 +19,14 @@ use rune::{App, AppSpec, Cx, El, Key, KeyEvent, PowerEvent, Tx, Waker};
 pub mod config;
 pub mod desktop;
 pub mod desktop_state;
+pub mod feature_views_state;
+pub mod feature_views_worker;
 pub mod responsive_state;
 pub mod settings_store;
 pub mod state;
 pub mod views;
 pub mod views_state;
 pub mod views_worker;
-pub mod w4_views_state;
-pub mod w4_views_worker;
 pub mod worker;
 
 pub use config::{
@@ -133,7 +133,7 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 unlocked.security_prompt.clear_and_close();
                 return true;
             }
-            if crate::w4_views_state::dismiss_open_overlay(unlocked) {
+            if crate::feature_views_state::dismiss_open_overlay(unlocked) {
                 return true;
             }
             if crate::views_state::dismiss_open_overlay(unlocked) {

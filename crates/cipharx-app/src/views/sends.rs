@@ -24,6 +24,7 @@ use rune_kit_core::{
 };
 use zeroize::Zeroizing;
 
+use crate::feature_views_state::FeatureViewsEvent;
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
@@ -33,7 +34,6 @@ use crate::views_state::{
     MAX_ATTACHMENT_UPLOAD_BYTES, SendPasswordChoice, ViewsCommand, dispatch_views_command,
     format_byte_size, submit_create_send,
 };
-use crate::w4_views_state::W4ViewsEvent;
 use crate::worker::{WorkerEvent, WorkerInbox};
 
 /// Render the Sends main pane and mount Create Send / QR modals into `layer` when open
@@ -1201,9 +1201,10 @@ fn trigger_pick_send_file(tx: &mut Tx) {
             Ok(Some(h)) => h,
             Ok(None) => return,
             Err(err) => {
-                s.inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
-                    message: format!("File picker error: {err}"),
-                }));
+                s.inbox
+                    .push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                        message: format!("File picker error: {err}"),
+                    }));
                 return;
             }
         };
@@ -1220,7 +1221,7 @@ fn spawn_send_file_read(handle: FileHandle, inbox: WorkerInbox) {
             let reader = match handle.reader() {
                 Ok(r) => r,
                 Err(err) => {
-                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: format!("Unable to open selected file: {err}"),
                     }));
                     return;
@@ -1229,23 +1230,25 @@ fn spawn_send_file_read(handle: FileHandle, inbox: WorkerInbox) {
             let mut buf = Zeroizing::new(Vec::new());
             let limit = (MAX_ATTACHMENT_UPLOAD_BYTES as u64).saturating_add(1);
             if let Err(err) = reader.take(limit).read_to_end(&mut buf) {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                     message: format!("Unable to read selected file: {err}"),
                 }));
                 return;
             }
             if buf.len() > MAX_ATTACHMENT_UPLOAD_BYTES {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                     message: "Selected Send file exceeds the 64 MiB maximum size.".to_owned(),
                 }));
                 return;
             }
             let raw = std::mem::take(&mut *buf);
-            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SendFilePicked {
-                file_name,
-                file_mime,
-                bytes: secret_bytes(raw),
-            }));
+            inbox.push(WorkerEvent::FeatureViews(
+                FeatureViewsEvent::SendFilePicked {
+                    file_name,
+                    file_mime,
+                    bytes: secret_bytes(raw),
+                },
+            ));
         });
 }
 

@@ -65,6 +65,7 @@ pub struct UnlockedVaultSnapshot {
     pub audit_entries: Vec<AgentAuditEntry>,
     pub activity_events: Vec<ActivityEvent>,
     pub watchtower_summary: Option<WatchtowerSummary>,
+    pub sync_summary: Option<VaultSyncSummary>,
     pub now_unix_secs: u64,
 }
 
@@ -80,6 +81,7 @@ impl fmt::Debug for UnlockedVaultSnapshot {
             .field("audit_entries", &self.audit_entries.len())
             .field("activity_events", &self.activity_events.len())
             .field("watchtower_summary", &self.watchtower_summary)
+            .field("sync_summary", &self.sync_summary)
             .finish()
     }
 }
@@ -298,7 +300,7 @@ pub enum WorkerCommand {
     /// Wave 3 feature views command (attachments, Sends, Requests).
     Views(crate::views_state::ViewsCommand),
     /// Wave 4 feature views command (Watchtower, Shared Vaults, Import/Export, Passkeys).
-    W4Views(crate::w4_views_state::W4ViewsCommand),
+    FeatureViews(crate::feature_views_state::FeatureViewsCommand),
     /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
     Desktop(crate::desktop_state::DesktopCommand),
     /// Shut down the background worker cleanly.
@@ -542,7 +544,7 @@ impl fmt::Debug for WorkerCommand {
                 .field("reason", reason)
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
-            Self::W4Views(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
+            Self::FeatureViews(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
             Self::Desktop(cmd) => f.debug_tuple("Desktop").field(cmd).finish(),
             Self::Shutdown => f.write_str("Shutdown"),
         }
@@ -646,7 +648,7 @@ pub enum WorkerEvent {
     /// Wave 3 feature views event (attachments, Sends, Requests).
     Views(crate::views_state::ViewsEvent),
     /// Wave 4 feature views event (Watchtower, Shared Vaults, Import/Export, Passkeys).
-    W4Views(crate::w4_views_state::W4ViewsEvent),
+    FeatureViews(crate::feature_views_state::FeatureViewsEvent),
     /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
     Desktop(crate::desktop_state::DesktopEvent),
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
@@ -810,7 +812,7 @@ impl fmt::Debug for WorkerEvent {
                 .field("summary", summary)
                 .finish(),
             Self::Views(ev) => f.debug_tuple("Views").field(ev).finish(),
-            Self::W4Views(ev) => f.debug_tuple("W4Views").field(ev).finish(),
+            Self::FeatureViews(ev) => f.debug_tuple("W4Views").field(ev).finish(),
             Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
             Self::Error { message } => f.debug_struct("Error").field("message", message).finish(),
         }
@@ -1033,7 +1035,7 @@ async fn run_worker_loop(
             WorkerCommand::Shutdown => {
                 state.ipc_approvals.cancel_all();
                 state.ctap_bridge.cancel_all();
-                crate::w4_views_worker::clear_pending_import_bytes();
+                crate::feature_views_worker::clear_pending_import_bytes();
                 if let Some(mut srv) = state.ipc_server.take() {
                     srv.stop(&inbox);
                 }
@@ -1150,7 +1152,7 @@ async fn run_worker_loop(
                 {
                     let _ = vault.privatebase().agents().unsubscribe(sub_id);
                 }
-                crate::w4_views_worker::clear_pending_import_bytes();
+                crate::feature_views_worker::clear_pending_import_bytes();
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
                         Ok(_) => {
@@ -2273,8 +2275,8 @@ async fn run_worker_loop(
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
             }
-            WorkerCommand::W4Views(w4_cmd) => {
-                if crate::w4_views_worker::handle_w4_views_command(
+            WorkerCommand::FeatureViews(w4_cmd) => {
+                if crate::feature_views_worker::handle_feature_views_command(
                     state.vault.as_ref(),
                     w4_cmd,
                     &inbox,
@@ -2950,6 +2952,8 @@ async fn load_snapshot(
         )
     };
 
+    let sync_summary = vault.sync_summary().ok();
+
     Ok(UnlockedVaultSnapshot {
         vault_name: vault_name.to_owned(),
         items,
@@ -2960,6 +2964,7 @@ async fn load_snapshot(
         audit_entries,
         activity_events,
         watchtower_summary,
+        sync_summary,
         now_unix_secs: now_ms / 1_000,
     })
 }

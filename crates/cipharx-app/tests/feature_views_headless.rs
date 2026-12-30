@@ -3,7 +3,7 @@
 
 //! Headless Rune verification suite for Wave 4 `W4-APP-VIEWS` (T22, Seam W4-S5).
 //!
-//! Exercises all 4 mandatory `W4_VIEWS_SCENES` (`views-watchtower`, `views-shared-vaults`,
+//! Exercises all 4 mandatory `FEATURE_VIEWS_SCENES` (`views-watchtower`, `views-shared-vaults`,
 //! `views-import-export`, `views-passkeys`) across Dark, Light, and Increased Contrast modes,
 //! verifying 0 duplicate sibling keys (`strict_keys(true)`), 0 layout overflows, 0 animating
 //! frames and `poll() == false` at rest, opt-in HIBP guardrails, Shared Vault isolation &
@@ -15,11 +15,11 @@
 
 use std::path::PathBuf;
 
-use cipharx_app::w4_views_state::{
-    ImportWizardStep, W4_VIEWS_SCENES, W4ViewsCommand, W4ViewsEvent, WatchtowerFilter,
-    dispatch_w4_views_command, scene_views_import_export, scene_views_passkeys,
-    scene_views_shared_vaults, scene_views_watchtower, submit_import_commit, submit_import_preview,
-    submit_shared_invite,
+use cipharx_app::feature_views_state::{
+    FEATURE_VIEWS_SCENES, FeatureViewsCommand, FeatureViewsEvent, ImportWizardStep,
+    WatchtowerFilter, dispatch_feature_views_command, scene_views_import_export,
+    scene_views_passkeys, scene_views_shared_vaults, scene_views_watchtower, submit_import_commit,
+    submit_import_preview, submit_shared_invite,
 };
 use cipharx_app::{AppState, DEFAULT_WINDOW_SIZE, NavSection, build_app};
 use cipharx_crypto::secret::{REDACTED, secret_bytes, secret_string};
@@ -91,7 +91,7 @@ fn assert_clean_frame(rt: &Runtime<AppState>, window_size: (f32, f32), label: &s
 }
 
 #[test]
-fn all_w4_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
+fn all_feature_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
     let expected_names = [
         "views-watchtower",
         "views-shared-vaults",
@@ -100,11 +100,11 @@ fn all_w4_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
         "views-travel-mode",
         "views-emergency-access",
     ];
-    let actual_names: Vec<&str> = W4_VIEWS_SCENES.iter().map(|&(name, _)| name).collect();
+    let actual_names: Vec<&str> = FEATURE_VIEWS_SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(actual_names, expected_names);
 
     let size = DEFAULT_WINDOW_SIZE;
-    for &(scene_name, apply_scene) in W4_VIEWS_SCENES {
+    for &(scene_name, apply_scene) in FEATURE_VIEWS_SCENES {
         let mut state = AppState::default();
         apply_scene(&mut state);
         let dark = state.theme_override.is_none_or(|ov| ov.dark);
@@ -186,16 +186,16 @@ fn watchtower_view_filters_hibp_opt_in_and_jumps_to_affected_item() {
     assert!(
         rt.state
             .unlocked()
-            .is_some_and(|u| !u.w4_views.watchtower.hibp_opt_in)
+            .is_some_and(|u| !u.feature_views.watchtower.hibp_opt_in)
     );
     rt.update(|s, tx| {
-        dispatch_w4_views_command(s, W4ViewsCommand::RunOptInHibpScan, tx);
+        dispatch_feature_views_command(s, FeatureViewsCommand::RunOptInHibpScan, tx);
     });
     rt.frame(1.0 / 60.0);
     assert!(
         rt.state
             .unlocked()
-            .and_then(|u| u.w4_views.watchtower.last_hibp_error.as_deref())
+            .and_then(|u| u.feature_views.watchtower.last_hibp_error.as_deref())
             .is_some_and(|msg| msg.contains("Enable opt-in"))
     );
 
@@ -205,13 +205,15 @@ fn watchtower_view_filters_hibp_opt_in_and_jumps_to_affected_item() {
     assert!(
         rt.state
             .unlocked()
-            .is_some_and(|u| u.w4_views.watchtower.hibp_opt_in)
+            .is_some_and(|u| u.feature_views.watchtower.hibp_opt_in)
     );
 
     rt.click("watchtower/filter/weak");
     rt.frame(1.0 / 60.0);
     assert_eq!(
-        rt.state.unlocked().map(|u| u.w4_views.watchtower.filter),
+        rt.state
+            .unlocked()
+            .map(|u| u.feature_views.watchtower.filter),
         Some(WatchtowerFilter::Weak)
     );
     assert_clean_frame(&rt, size, "watchtower-weak-filter");
@@ -221,8 +223,8 @@ fn watchtower_view_filters_hibp_opt_in_and_jumps_to_affected_item() {
         .state
         .unlocked()
         .and_then(|u| {
-            let idx = u.w4_views.watchtower.selected_finding_index?;
-            u.w4_views
+            let idx = u.feature_views.watchtower.selected_finding_index?;
+            u.feature_views
                 .watchtower
                 .report
                 .as_ref()?
@@ -295,33 +297,33 @@ fn shared_vaults_view_isolation_notice_invite_modal_and_evidence_export() {
     assert!(
         rt.state
             .unlocked()
-            .is_some_and(|u| !u.w4_views.shared_vaults.invite_modal_open),
+            .is_some_and(|u| !u.feature_views.shared_vaults.invite_modal_open),
         "Escape must close shared-vaults/invite-modal"
     );
 
     // Create a member invite and confirm invite URI is populated and redacted in Debug.
     rt.update(|s, tx| {
         if let Some(u) = s.unlocked_mut() {
-            u.w4_views.shared_vaults.invite_modal_open = true;
-            u.w4_views
+            u.feature_views.shared_vaults.invite_modal_open = true;
+            u.feature_views
                 .shared_vaults
                 .invite_label_edit
                 .replace_text("Jordan — Release Eng");
-            u.w4_views.shared_vaults.invite_role = VaultRole::Viewer;
+            u.feature_views.shared_vaults.invite_role = VaultRole::Viewer;
         }
         submit_shared_invite(s, tx);
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.state.unlocked().is_some_and(|u| {
-        !u.w4_views.shared_vaults.invite_modal_open
-            && u.w4_views.shared_vaults.last_invite_uri.is_some()
+        !u.feature_views.shared_vaults.invite_modal_open
+            && u.feature_views.shared_vaults.last_invite_uri.is_some()
     }));
     let dbg = format!(
         "{:?}",
         rt.state
             .unlocked()
             .expect("unlocked")
-            .w4_views
+            .feature_views
             .shared_vaults
     );
     assert!(dbg.contains(REDACTED));
@@ -331,7 +333,7 @@ fn shared_vaults_view_isolation_notice_invite_modal_and_evidence_export() {
     rt.click("shared-vaults/export-evidence-btn");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.unlocked().is_some_and(|u| {
-        u.w4_views
+        u.feature_views
             .shared_vaults
             .last_evidence_report
             .as_ref()
@@ -382,7 +384,7 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     }"#;
     rt.update(|s, tx| {
         if let Some(u) = s.unlocked_mut() {
-            let ie = &mut u.w4_views.import_export;
+            let ie = &mut u.feature_views.import_export;
             ie.reset_import_wizard();
             ie.selected_import_format = ImportFormat::BitwardenEncryptedJson;
             ie.source_file_name = Some("restricted.json".to_owned());
@@ -395,7 +397,7 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     assert_eq!(
         rt.state
             .unlocked()
-            .and_then(|u| u.w4_views.import_export.error_message.as_deref()),
+            .and_then(|u| u.feature_views.import_export.error_message.as_deref()),
         Some(BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE)
     );
     assert!(rt.find("import-export/error-callout").is_some());
@@ -419,7 +421,7 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     let initial_count = rt.state.unlocked().map_or(0, |u| u.items.len());
     rt.update(|s, tx| {
         if let Some(u) = s.unlocked_mut() {
-            let ie = &mut u.w4_views.import_export;
+            let ie = &mut u.feature_views.import_export;
             ie.reset_import_wizard();
             ie.selected_import_format = ImportFormat::BitwardenJson;
             ie.source_file_name = Some("bw-unencrypted.json".to_owned());
@@ -430,12 +432,14 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     });
     rt.frame(1.0 / 60.0);
     assert_eq!(
-        rt.state.unlocked().map(|u| u.w4_views.import_export.step),
+        rt.state
+            .unlocked()
+            .map(|u| u.feature_views.import_export.step),
         Some(ImportWizardStep::Preview)
     );
     assert_eq!(
         rt.state.unlocked().and_then(|u| u
-            .w4_views
+            .feature_views
             .import_export
             .preview
             .as_ref()
@@ -446,7 +450,9 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     rt.update(submit_import_commit);
     rt.frame(1.0 / 60.0);
     assert_eq!(
-        rt.state.unlocked().map(|u| u.w4_views.import_export.step),
+        rt.state
+            .unlocked()
+            .map(|u| u.feature_views.import_export.step),
         Some(ImportWizardStep::Complete)
     );
     assert_eq!(
@@ -456,14 +462,14 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
     assert!(
         rt.state
             .unlocked()
-            .is_some_and(|u| u.w4_views.import_export.source_bytes.is_none()),
+            .is_some_and(|u| u.feature_views.import_export.source_bytes.is_none()),
         "raw import source_bytes must be wiped immediately after commit"
     );
 
-    // 3. Verify Debug redaction on W4ViewsCommand & W4ViewsEvent.
+    // 3. Verify Debug redaction on FeatureViewsCommand & FeatureViewsEvent.
     let dbg_cmd = format!(
         "{:?}",
-        W4ViewsCommand::ExportVault {
+        FeatureViewsCommand::ExportVault {
             format: ExportFormat::KeePassKdbx4,
             dest_path: PathBuf::from("/tmp/out.kdbx"),
             password: Some(secret_string("TOP-SECRET-EXPORT-PASS".to_owned())),
@@ -474,14 +480,14 @@ fn import_export_bitwarden_preview_account_restricted_and_zeroization() {
 
     let dbg_ev = format!(
         "{:?}",
-        W4ViewsEvent::SharedInviteCreated {
+        FeatureViewsEvent::SharedInviteCreated {
             invite_uri: secret_string("privatebase://share/v1/secret-token".to_owned()),
         }
     );
     assert!(dbg_ev.contains(REDACTED));
     assert!(!dbg_ev.contains("secret-token"));
 
-    // 4. Locking via Cmd+L immediately drops & zeroizes ZeroizingVaultState + W4ViewsState.
+    // 4. Locking via Cmd+L immediately drops & zeroizes ZeroizingVaultState + FeatureViewsState.
     rt.key(KeyEvent {
         key: Key::Text("l".to_owned()),
         mods: Mods::CMD,
@@ -536,7 +542,7 @@ fn passkeys_view_displays_pq_and_classical_badges_filters_and_jumps_to_item() {
     assert!(
         rt.state
             .unlocked()
-            .is_some_and(|u| u.w4_views.passkeys.pq_only_filter)
+            .is_some_and(|u| u.feature_views.passkeys.pq_only_filter)
     );
     assert!(pq_joined.contains("PQ · ML-DSA-65"));
     assert!(
@@ -549,7 +555,7 @@ fn passkeys_view_displays_pq_and_classical_badges_filters_and_jumps_to_item() {
     let expected_item_id = rt
         .state
         .unlocked()
-        .and_then(|u| u.w4_views.passkeys.entries.first().map(|e| e.item_id))
+        .and_then(|u| u.feature_views.passkeys.entries.first().map(|e| e.item_id))
         .expect("first passkey item_id");
     rt.click("passkeys/open-item-btn");
     rt.frame(1.0 / 60.0);

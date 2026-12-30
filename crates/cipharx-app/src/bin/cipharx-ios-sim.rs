@@ -108,7 +108,7 @@ fn on_mobile_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bo
             return true;
         }
         if let Some(unlocked) = state.unlocked_mut() {
-            if cipharx_app::w4_views_state::dismiss_open_overlay(unlocked) {
+            if cipharx_app::feature_views_state::dismiss_open_overlay(unlocked) {
                 return true;
             }
             if cipharx_app::views_state::dismiss_open_overlay(unlocked) {

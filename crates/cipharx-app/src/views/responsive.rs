@@ -47,15 +47,31 @@ use crate::worker::WorkerCommand;
 
 static MOBILE_NEW_ITEM_NONCE: AtomicU64 = AtomicU64::new(1);
 
-/// Quiet horizontal kind-filter chips rendered on phone vault lists (Wave 10 §5.C).
-const PHONE_KIND_CHIPS: &[(Option<ItemType>, &str, &str)] = &[
-    (None, "all", "All"),
-    (Some(ItemType::Login), "logins", "Logins"),
-    (Some(ItemType::Passkey), "passkeys", "Passkeys"),
-    (Some(ItemType::SshKey), "ssh", "SSH"),
-    (Some(ItemType::Card), "cards", "Cards"),
-    (Some(ItemType::SecureNote), "notes", "Notes"),
-    (Some(ItemType::ApiCredential), "api", "API"),
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PhoneFilterChip {
+    All,
+    Favorites,
+    Kind(ItemType),
+}
+
+/// Quiet horizontal kind-filter chips rendered on phone vault lists.
+const PHONE_KIND_CHIPS: &[(PhoneFilterChip, &str, &str)] = &[
+    (PhoneFilterChip::All, "all", "All"),
+    (PhoneFilterChip::Favorites, "favorites", "Favorites"),
+    (PhoneFilterChip::Kind(ItemType::Login), "logins", "Logins"),
+    (
+        PhoneFilterChip::Kind(ItemType::Passkey),
+        "passkeys",
+        "Passkeys",
+    ),
+    (PhoneFilterChip::Kind(ItemType::SshKey), "ssh", "SSH"),
+    (PhoneFilterChip::Kind(ItemType::Card), "cards", "Cards"),
+    (
+        PhoneFilterChip::Kind(ItemType::SecureNote),
+        "notes",
+        "Notes",
+    ),
+    (PhoneFilterChip::Kind(ItemType::ApiCredential), "api", "API"),
 ];
 
 /// Touch-friendly row height in logical points for the compact mobile virtualized item list
@@ -615,7 +631,7 @@ fn phone_bottom_tab_bar(
 }
 
 fn phone_kind_chips_bar(
-    active_kind: Option<ItemType>,
+    active_chip: PhoneFilterChip,
     safe: [f32; 4],
     k: &Kit,
     ext: &CipharxExt,
@@ -635,8 +651,8 @@ fn phone_kind_chips_bar(
         .gap(6.0)
         .items_center();
 
-    for &(kind, slug, label) in PHONE_KIND_CHIPS {
-        let selected = active_kind == kind;
+    for &(chip_filter, slug, label) in PHONE_KIND_CHIPS {
+        let selected = active_chip == chip_filter;
         let pill_fill = if selected {
             ext.primary_soft
         } else {
@@ -670,7 +686,20 @@ fn phone_kind_chips_bar(
             .min_h(MOBILE_TOUCH_TARGET_PT)
             .center()
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                s.responsive.mobile_kind_filter = kind;
+                match chip_filter {
+                    PhoneFilterChip::All => {
+                        s.responsive.mobile_favorites_only = false;
+                        s.responsive.mobile_kind_filter = None;
+                    }
+                    PhoneFilterChip::Favorites => {
+                        s.responsive.mobile_favorites_only = true;
+                        s.responsive.mobile_kind_filter = None;
+                    }
+                    PhoneFilterChip::Kind(kind) => {
+                        s.responsive.mobile_favorites_only = false;
+                        s.responsive.mobile_kind_filter = Some(kind);
+                    }
+                }
                 tx.announce(format!("Filtered vault to {label}"), LiveRegion::Polite);
             })
             .child(
@@ -715,10 +744,14 @@ fn mobile_item_list_view(
     ext: &CipharxExt,
 ) -> El {
     let show_chips = show_kind_chips(&unlocked.nav);
-    let active_kind = if show_chips {
-        state.responsive.mobile_kind_filter
+    let active_chip = if !show_chips {
+        PhoneFilterChip::All
+    } else if state.responsive.mobile_favorites_only {
+        PhoneFilterChip::Favorites
+    } else if let Some(kind) = state.responsive.mobile_kind_filter {
+        PhoneFilterChip::Kind(kind)
     } else {
-        None
+        PhoneFilterChip::All
     };
 
     let heading_el = col()
@@ -745,7 +778,7 @@ fn mobile_item_list_view(
         .child(heading_el);
 
     if show_chips {
-        wrapper = wrapper.child(phone_kind_chips_bar(active_kind, safe, k, ext));
+        wrapper = wrapper.child(phone_kind_chips_bar(active_chip, safe, k, ext));
     }
 
     let row_height = k.text_size(metrics::ROW_H).max(MOBILE_ITEM_ROW_HEIGHT);
@@ -762,10 +795,10 @@ fn mobile_item_list_view(
         k.text_scale().to_bits(),
         row_height.to_bits(),
         open_swipe,
-        active_kind,
+        active_chip,
     );
 
-    let body = if let Some(kind) = active_kind {
+    let body = if active_chip != PhoneFilterChip::All {
         let matching_indices: Rc<[usize]> = unlocked
             .filtered_indices
             .iter()
@@ -774,7 +807,11 @@ fn mobile_item_list_view(
                 unlocked
                     .items
                     .get(entry_idx)
-                    .is_some_and(|entry| entry.metadata.item_type == kind)
+                    .is_some_and(|entry| match active_chip {
+                        PhoneFilterChip::All => true,
+                        PhoneFilterChip::Favorites => entry.metadata.favorite,
+                        PhoneFilterChip::Kind(kind) => entry.metadata.item_type == kind,
+                    })
             })
             .collect();
 
@@ -1490,13 +1527,18 @@ fn compact_inspector_body(
         stack = stack.child(tag_chips_row("detail/tags", &item.metadata.tags, k));
     }
 
-    // Quiet metadata footer
+    // Quiet metadata footer (avoid repeating "Vault" when vault_name already contains it)
+    let vault_label = if unlocked.vault_name.to_ascii_lowercase().contains("vault") {
+        unlocked.vault_name.clone()
+    } else {
+        format!("Vault {}", unlocked.vault_name)
+    };
     stack = stack.child(
         text(format!(
-            "Revision {} · {} · Vault {}",
+            "Revision {} · {} · {}",
             item.metadata.rev,
             item_type_short_label(item.metadata.item_type),
-            unlocked.vault_name
+            vault_label
         ))
         .key("detail/metadata-footer")
         .font(k.ty.text_xsmall)
@@ -3265,7 +3307,7 @@ fn section_title(unlocked: &ZeroizingVaultState) -> &str {
             .find(|t| t.id == *tid)
             .map_or("Tag", |t| t.name.as_str()),
         NavSection::SharedVault(id) => unlocked
-            .w4_views
+            .feature_views
             .shared_vaults
             .vaults
             .iter()

@@ -1118,35 +1118,68 @@ fn build_grant_seat_modal(
 }
 
 fn scope_item_picker(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
+    let needle = unlocked
+        .seat_modal
+        .scope_search_edit
+        .text
+        .trim()
+        .to_ascii_lowercase();
     let active_items: Vec<_> = unlocked
         .items
         .iter()
         .filter(|e| !e.metadata.is_deleted())
+        .filter(|e| {
+            if needle.is_empty() {
+                return true;
+            }
+            e.metadata.title.to_ascii_lowercase().contains(&needle)
+                || e.metadata
+                    .subtitle
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().contains(&needle))
+                || e.metadata
+                    .tags
+                    .iter()
+                    .any(|t| t.to_ascii_lowercase().contains(&needle))
+        })
         .collect();
     let mut list = col().key("seats/scope-list").w_full().gap(6.0);
-    for entry in active_items {
-        let item_id = entry.metadata.id;
-        let checked = unlocked.seat_modal.selected_item_ids.contains(&item_id);
+    if active_items.is_empty() {
         list = list.child(
-            Checkbox::new(checked)
-                .label(entry.metadata.title.clone())
-                .on_toggle(move |s: &mut AppState| {
-                    if let Some(u) = s.unlocked_mut() {
-                        if let Some(pos) = u
-                            .seat_modal
-                            .selected_item_ids
-                            .iter()
-                            .position(|&id| id == item_id)
-                        {
-                            u.seat_modal.selected_item_ids.remove(pos);
-                        } else {
-                            u.seat_modal.selected_item_ids.push(item_id);
-                        }
-                    }
-                })
-                .build(k)
-                .key(format!("seats/scope-item/{item_id}")),
+            text(if needle.is_empty() {
+                "No active vault items available."
+            } else {
+                "No vault items match this filter."
+            })
+            .key("seats/scope-empty")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint),
         );
+    } else {
+        for entry in active_items {
+            let item_id = entry.metadata.id;
+            let checked = unlocked.seat_modal.selected_item_ids.contains(&item_id);
+            list = list.child(
+                Checkbox::new(checked)
+                    .label(entry.metadata.title.clone())
+                    .on_toggle(move |s: &mut AppState| {
+                        if let Some(u) = s.unlocked_mut() {
+                            if let Some(pos) = u
+                                .seat_modal
+                                .selected_item_ids
+                                .iter()
+                                .position(|&id| id == item_id)
+                            {
+                                u.seat_modal.selected_item_ids.remove(pos);
+                            } else {
+                                u.seat_modal.selected_item_ids.push(item_id);
+                            }
+                        }
+                    })
+                    .build(k)
+                    .key(format!("seats/scope-item/{item_id}")),
+            );
+        }
     }
 
     col()
@@ -1158,6 +1191,18 @@ fn scope_item_picker(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
                 .key("seats/scope-heading")
                 .font(k.ty.small_medium)
                 .color(k.c.text_muted),
+        )
+        .child(
+            TextInput::new(&unlocked.seat_modal.scope_search_edit)
+                .label("Filter scoped vault items")
+                .placeholder("Filter vault items by title, subtitle, or tag...")
+                .width(None)
+                .on_edit_opt(|s: &mut AppState| {
+                    s.unlocked_mut()
+                        .map(|u| &mut u.seat_modal.scope_search_edit)
+                })
+                .build(k)
+                .key("seats/scope-search"),
         )
         .child(
             col()

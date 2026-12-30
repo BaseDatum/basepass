@@ -1025,6 +1025,7 @@ pub struct SeatGrantModalState {
     pub open: bool,
     pub label_edit: TextEdit,
     pub provider_edit: TextEdit,
+    pub scope_search_edit: TextEdit,
     pub selected_item_ids: Vec<ItemId>,
     pub ttl_secs: u64,
     pub allow_proposals: bool,
@@ -1040,6 +1041,7 @@ impl Default for SeatGrantModalState {
             open: false,
             label_edit: TextEdit::new(String::new()),
             provider_edit: TextEdit::new(String::new()),
+            scope_search_edit: TextEdit::new(String::new()),
             selected_item_ids: Vec::new(),
             ttl_secs: 3_600,
             allow_proposals: false,
@@ -1098,6 +1100,7 @@ impl SeatGrantModalState {
         self.open = false;
         self.label_edit.replace_text(String::new());
         self.provider_edit.replace_text(String::new());
+        self.scope_search_edit.replace_text(String::new());
         self.selected_item_ids.clear();
         self.ttl_secs = 3_600;
         self.allow_proposals = false;
@@ -1192,7 +1195,7 @@ pub struct ZeroizingVaultState {
     pub pinned_attachment_refs: HashSet<String>,
     pub security_prompt: SecurityPromptModalState,
     pub views: crate::views_state::ViewsState,
-    pub w4_views: crate::w4_views_state::W4ViewsState,
+    pub feature_views: crate::feature_views_state::FeatureViewsState,
 }
 
 impl ZeroizingVaultState {
@@ -1249,7 +1252,7 @@ impl ZeroizingVaultState {
             pinned_attachment_refs: HashSet::new(),
             security_prompt: SecurityPromptModalState::default(),
             views: crate::views_state::ViewsState::default(),
-            w4_views: crate::w4_views_state::W4ViewsState::default(),
+            feature_views: crate::feature_views_state::FeatureViewsState::default(),
         }
     }
 
@@ -1283,6 +1286,9 @@ impl ZeroizingVaultState {
         self.audit_entries = snapshot.audit_entries;
         self.activity_events = snapshot.activity_events;
         self.watchtower_summary = snapshot.watchtower_summary;
+        if snapshot.sync_summary.is_some() {
+            self.sync_summary = snapshot.sync_summary;
+        }
         if snapshot.now_unix_secs > 0 {
             self.totp_now_unix_secs = snapshot.now_unix_secs;
         }
@@ -1505,7 +1511,7 @@ impl Drop for ZeroizingVaultState {
         self.pinned_attachment_refs.clear();
         self.security_prompt.clear_and_close();
         self.views.clear_and_zeroize();
-        self.w4_views.clear_and_zeroize();
+        self.feature_views.clear_and_zeroize();
     }
 }
 
@@ -1523,7 +1529,7 @@ impl fmt::Debug for ZeroizingVaultState {
             .field("audit_rows_len", &self.audit_rows.len())
             .field("last_invite", &self.last_invite.as_ref().map(|_| REDACTED))
             .field("views", &self.views)
-            .field("w4_views", &self.w4_views)
+            .field("feature_views", &self.feature_views)
             .finish()
     }
 }
@@ -2006,7 +2012,7 @@ impl AppState {
         let need_shared_refresh = matches!(&nav, NavSection::SharedVault(_))
             && self
                 .unlocked()
-                .is_some_and(|u| u.w4_views.shared_vaults.vaults.is_empty());
+                .is_some_and(|u| u.feature_views.shared_vaults.vaults.is_empty());
         let worker_cmd = match &nav {
             NavSection::Sends => Some(WorkerCommand::Views(
                 crate::views_state::ViewsCommand::RefreshSends,
@@ -2014,23 +2020,23 @@ impl AppState {
             NavSection::Requests => Some(WorkerCommand::Views(
                 crate::views_state::ViewsCommand::RefreshRequests,
             )),
-            NavSection::Watchtower => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RunOfflineWatchtower,
+            NavSection::Watchtower => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RunOfflineWatchtower,
             )),
-            NavSection::SharedVaults => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+            NavSection::SharedVaults => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshSharedVaults,
             )),
-            NavSection::SharedVault(_) if need_shared_refresh => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+            NavSection::SharedVault(_) if need_shared_refresh => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshSharedVaults,
             )),
-            NavSection::Passkeys => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RefreshPasskeys,
+            NavSection::Passkeys => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshPasskeys,
             )),
-            NavSection::TravelMode => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RefreshTravelMode,
+            NavSection::TravelMode => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshTravelMode,
             )),
-            NavSection::EmergencyAccess => Some(WorkerCommand::W4Views(
-                crate::w4_views_state::W4ViewsCommand::RefreshEmergencyAccess,
+            NavSection::EmergencyAccess => Some(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshEmergencyAccess,
             )),
             NavSection::Settings if self.settings_section == SettingsSection::SyncAndDevices => {
                 Some(WorkerCommand::RefreshSyncStatus)
@@ -2742,8 +2748,8 @@ impl AppState {
                 );
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-                    let _ = worker.send(WorkerCommand::W4Views(
-                        crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+                    let _ = worker.send(WorkerCommand::FeatureViews(
+                        crate::feature_views_state::FeatureViewsCommand::RefreshSharedVaults,
                     ));
                 }
                 tx.instant();
@@ -3002,8 +3008,8 @@ impl AppState {
             WorkerEvent::Views(ev) => {
                 crate::views_state::apply_views_event(self, ev, now, tx);
             }
-            WorkerEvent::W4Views(ev) => {
-                crate::w4_views_state::apply_w4_views_event(self, ev, now, tx);
+            WorkerEvent::FeatureViews(ev) => {
+                crate::feature_views_state::apply_feature_views_event(self, ev, now, tx);
             }
             WorkerEvent::Desktop(ev) => {
                 crate::desktop::apply_desktop_event(self, ev, now, tx);
@@ -3108,27 +3114,27 @@ pub const SCENES: &[SceneEntry] = &[
     ),
     (
         "views-watchtower",
-        crate::w4_views_state::scene_views_watchtower,
+        crate::feature_views_state::scene_views_watchtower,
     ),
     (
         "views-shared-vaults",
-        crate::w4_views_state::scene_views_shared_vaults,
+        crate::feature_views_state::scene_views_shared_vaults,
     ),
     (
         "views-import-export",
-        crate::w4_views_state::scene_views_import_export,
+        crate::feature_views_state::scene_views_import_export,
     ),
     (
         "views-passkeys",
-        crate::w4_views_state::scene_views_passkeys,
+        crate::feature_views_state::scene_views_passkeys,
     ),
     (
         "views-travel-mode",
-        crate::w4_views_state::scene_views_travel_mode,
+        crate::feature_views_state::scene_views_travel_mode,
     ),
     (
         "views-emergency-access",
-        crate::w4_views_state::scene_views_emergency_access,
+        crate::feature_views_state::scene_views_emergency_access,
     ),
     (
         "responsive-phone-list",
@@ -3567,9 +3573,24 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         passkey_available_count: 0,
         health_score: 100,
     });
+    st.sync_summary = Some(VaultSyncSummary {
+        badge: cipharx_store::SyncBadgeState::Synced,
+        label: "Synced · Private Base · E2EE".to_owned(),
+        is_sync_running: true,
+        fully_synced: true,
+        connected_peers: 2,
+        pending_changes: 0,
+        parked_updates: 0,
+        local_peer_addr: Some("pb://demo-local-peer".to_owned()),
+        virtual_device_endpoint: None,
+        relay_balance_used_bytes: None,
+        relay_balance_limit_bytes: None,
+        is_stuck: false,
+        blocking_conditions: Vec::new(),
+    });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).
-    st.w4_views.shared_vaults.vaults = vec![
+    st.feature_views.shared_vaults.vaults = vec![
         cipharx_store::SharedVaultSummary {
             vault_id: VaultId::new_v7(SCENE_UNIX_MS + 41, [0x61; 10]),
             share_id: "sh_demo_family_0001".to_owned(),

@@ -159,9 +159,12 @@ pub struct ResponsiveState {
     pub mobile_pane: MobilePane,
     pub mobile_tab: MobileTab,
     pub mobile_search_open: bool,
-    /// Quiet horizontal kind-filter chip selection on phone vault lists (`All`, `Logins`,
-    /// `Passkeys`, `Cards`, `Notes`). `None` shows all items in the active vault section.
+    /// Quiet horizontal kind-filter chip selection on phone vault lists (`All`, `Favorites`,
+    /// `Logins`, `Passkeys`, `SSH`, `Cards`, `Notes`, `API`). `None` shows all items in the
+    /// active vault section (unless `mobile_favorites_only` is set).
     pub mobile_kind_filter: Option<ItemType>,
+    /// Whether the phone vault list `Favorites` filter chip is active.
+    pub mobile_favorites_only: bool,
     /// Optional explicit override for unit tests; live & CLI `--size` scenes use `None` (driven
     /// by `cx.window_width()`).
     pub forced_class: Option<LayoutClass>,
@@ -216,6 +219,7 @@ impl ResponsiveState {
         self.mobile_tab = MobileTab::for_nav(nav);
         self.mobile_pane = MobilePane::List;
         self.mobile_kind_filter = None;
+        self.mobile_favorites_only = false;
     }
 
     /// Dismiss the topmost open responsive overlay (actions sheet, navigation drawer, swipe
@@ -256,6 +260,7 @@ impl ResponsiveState {
         self.mobile_tab = MobileTab::Vault;
         self.mobile_search_open = false;
         self.mobile_kind_filter = None;
+        self.mobile_favorites_only = false;
     }
 }
 
@@ -401,7 +406,7 @@ pub fn scene_responsive_tablet_split(state: &mut AppState) {
 /// phone `Compact` layout (`390x844`) with health score card, filter chips, opt-in HIBP privacy
 /// card, finding cards, and inspector push trigger.
 pub fn scene_responsive_phone_watchtower(state: &mut AppState) {
-    crate::w4_views_state::scene_views_watchtower(state);
+    crate::feature_views_state::scene_views_watchtower(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
     state.responsive.mobile_tab = MobileTab::Watchtower;
@@ -412,7 +417,7 @@ pub fn scene_responsive_phone_watchtower(state: &mut AppState) {
 /// in phone `Compact` layout (`390x844`) verifying Bitwarden dry-run preview and `"Export Vault"`
 /// inspector push -> `MobilePane::Detail`.
 pub fn scene_responsive_phone_import_export(state: &mut AppState) {
-    crate::w4_views_state::scene_views_import_export(state);
+    crate::feature_views_state::scene_views_import_export(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
     state.responsive.mobile_tab = MobileTab::Settings;
@@ -434,7 +439,7 @@ pub fn scene_responsive_phone_audit(state: &mut AppState) {
 /// `Compact` layout (`390x844`) verifying post-quantum `ML-DSA-65` + classical passkey cards and
 /// inspector push.
 pub fn scene_responsive_phone_passkeys(state: &mut AppState) {
-    crate::w4_views_state::scene_views_passkeys(state);
+    crate::feature_views_state::scene_views_passkeys(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
     state.responsive.mobile_tab = MobileTab::Vault;
@@ -568,6 +573,7 @@ mod tests {
         st.mobile_tab = MobileTab::Settings;
         st.mobile_search_open = true;
         st.mobile_kind_filter = Some(ItemType::Login);
+        st.mobile_favorites_only = true;
         st.reset_on_lock();
         assert!(!st.nav_drawer.is_open());
         assert!(!st.actions_sheet.is_open());
@@ -575,6 +581,7 @@ mod tests {
         assert_eq!(st.mobile_tab, MobileTab::Vault);
         assert!(!st.mobile_search_open);
         assert_eq!(st.mobile_kind_filter, None);
+        assert!(!st.mobile_favorites_only);
     }
 
     #[test]
@@ -607,6 +614,7 @@ mod tests {
     fn on_nav_selected_clears_kind_filter_and_syncs_tab() {
         let mut st = ResponsiveState {
             mobile_kind_filter: Some(ItemType::Card),
+            mobile_favorites_only: true,
             ..Default::default()
         };
         st.open_detail();
@@ -615,5 +623,6 @@ mod tests {
         assert_eq!(st.mobile_tab, MobileTab::Generator);
         assert_eq!(st.mobile_pane, MobilePane::List);
         assert_eq!(st.mobile_kind_filter, None);
+        assert!(!st.mobile_favorites_only);
     }
 }

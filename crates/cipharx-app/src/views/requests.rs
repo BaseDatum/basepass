@@ -22,6 +22,7 @@ use rune_kit_core::{
     IconButtonVariant, Switch, TextArea, TextInput,
 };
 
+use crate::feature_views_state::{FeatureViewsCommand, dispatch_feature_views_command};
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::field_card;
 use crate::views::components::status_pill::{PillTone, status_pill};
@@ -31,7 +32,6 @@ use crate::views_state::{
     RequestFieldDraft, ViewsCommand, dispatch_views_command, format_byte_size,
     submit_create_request,
 };
-use crate::w4_views_state::{W4ViewsCommand, dispatch_w4_views_command};
 
 /// Render the Requests main pane and mount the Create Request dialog into `layer` when open
 /// (Seam W3-S3 frozen signature).
@@ -890,9 +890,9 @@ fn submission_card(
                 .label("Delete submission record")
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    dispatch_w4_views_command(
+                    dispatch_feature_views_command(
                         s,
-                        W4ViewsCommand::DeleteRequestSubmission {
+                        FeatureViewsCommand::DeleteRequestSubmission {
                             submission_id: delete_sub_id.clone(),
                         },
                         tx,
@@ -1095,9 +1095,9 @@ fn trigger_save_request_file(
                 return;
             }
         };
-        dispatch_w4_views_command(
+        dispatch_feature_views_command(
             s,
-            W4ViewsCommand::DownloadRequestFile {
+            FeatureViewsCommand::DownloadRequestFile {
                 submission_id,
                 field_name: field_name.clone(),
                 dest_path,
@@ -1595,9 +1595,9 @@ fn mount_respond_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &
                     let password = (!pw.is_empty()).then(|| secret_string(pw));
                     u.views.requests.respond_busy = true;
                     u.views.requests.respond_error = None;
-                    W4ViewsCommand::InspectRequestLink { url, password }
+                    FeatureViewsCommand::InspectRequestLink { url, password }
                 };
-                dispatch_w4_views_command(s, cmd, tx);
+                dispatch_feature_views_command(s, cmd, tx);
             })
             .build(k)
             .key("requests/respond-inspect-btn"),
@@ -1693,13 +1693,13 @@ fn mount_respond_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &
                             .collect();
                         u.views.requests.respond_busy = true;
                         u.views.requests.respond_error = None;
-                        W4ViewsCommand::RespondRequestLink {
+                        FeatureViewsCommand::RespondRequestLink {
                             url,
                             password,
                             answers,
                         }
                     };
-                    dispatch_w4_views_command(s, cmd, tx);
+                    dispatch_feature_views_command(s, cmd, tx);
                 })
                 .build(k)
                 .key("requests/respond-submit-btn"),

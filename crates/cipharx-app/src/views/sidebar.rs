@@ -153,7 +153,7 @@ fn build_sidebar(
         ext,
     ));
 
-    for vault in &unlocked.w4_views.shared_vaults.vaults {
+    for vault in &unlocked.feature_views.shared_vaults.vaults {
         let vault_id_str = vault.vault_id.to_string();
         let target = NavSection::SharedVault(vault_id_str.clone());
         let selected = unlocked.nav == target;
@@ -190,7 +190,7 @@ fn build_sidebar(
             key: "sidebar/nav/shared-vaults".to_owned(),
             label: "Shared Vaults",
             target: NavSection::SharedVaults,
-            count: unlocked.w4_views.shared_vaults.vaults.len(),
+            count: unlocked.feature_views.shared_vaults.vaults.len(),
             count_tone: CountTone::Neutral,
             selected: matches!(unlocked.nav, NavSection::SharedVaults),
             compact,
@@ -216,7 +216,7 @@ fn build_sidebar(
     // 2. KINDS (Ruling #1 + W8.5 owner ruling: Logins, Passkeys, Cards, Notes, Identities,
     //    SSH Keys, API Keys, Sends — with Requests nested under Sends, not as its own Kinds row)
     let passkeys_count = unlocked
-        .w4_views
+        .feature_views
         .passkeys
         .entries
         .len()
@@ -344,7 +344,7 @@ fn build_sidebar(
         .filter(|s| s.status == "active")
         .count();
     let watchtower_findings = unlocked
-        .w4_views
+        .feature_views
         .watchtower
         .report
         .as_ref()
@@ -383,14 +383,14 @@ fn build_sidebar(
             "sidebar/nav/travel-mode",
             "Travel Mode",
             NavSection::TravelMode,
-            usize::from(unlocked.w4_views.travel_mode.state.active),
+            usize::from(unlocked.feature_views.travel_mode.state.active),
             CountTone::Neutral,
         ),
         (
             "sidebar/nav/emergency-access",
             "Emergency Access",
             NavSection::EmergencyAccess,
-            unlocked.w4_views.emergency_access.grants.len(),
+            unlocked.feature_views.emergency_access.grants.len(),
             CountTone::Neutral,
         ),
     ];
