@@ -11,13 +11,47 @@ repository.workspace = true
 homepage.workspace = true
 description = "Cross-platform GPU GUI application for BasePass built on anomalyco/rune"
 
+[lib]
+name = "basepass_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "basepass-app"
 path = "src/main.rs"
+
+[features]
+default = []
+# Enable Rune CLI headless tooling (`--scene`, `--tree`, `--snap`, `--help`) for audits.
+tooling = ["rune/tooling", "rune/cpu-boot", "rune/png"]
 
 [lints]
 workspace = true
 
 [dependencies]
+basepass-agent.workspace = true
+basepass-core.workspace = true
+basepass-crypto.workspace = true
+basepass-ipc.workspace = true
+basepass-platform.workspace = true
+basepass-store.workspace = true
 basepass-theme.workspace = true
+basepass-watchtower.workspace = true
+privatebase.workspace = true
 rune.workspace = true
+rune-kit-core = { workspace = true, features = [
+    "extra-widgets",
+    "markdown",
+    "menu",
+    "number-pad",
+    "shell-layout",
+    "swipe-row",
+    "table",
+] }
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+rune = { workspace = true, features = ["cpu-boot", "headless"] }
+rune-headless.workspace = true
+tempfile = "3.27.0"

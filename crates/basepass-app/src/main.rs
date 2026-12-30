@@ -1,51 +1,89 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Cross-platform GPU graphical application for BasePass built on `anomalyco/rune`.
+//! Cross-platform GPU graphical application binary for BasePass built on `anomalyco/rune`.
 //!
-//! Renders the responsive desktop, tablet, and mobile vault workspace using the Faience
-//! turquoise, Dark Ink, and Bone design tokens from `basepass-theme`, keeping all
-//! cryptographic and Private Base storage I/O off the UI thread.
+//! Hardens the process against core dumps and debugger attachment on startup, spawns the
+//! off-UI-thread vault worker on interactive launches (staying purely in-memory when running
+//! headless `--scene` / `--tree` / `--snap` audits), and runs `basepass_app::build_app`.
 
 #![forbid(unsafe_code)]
 
-use basepass_theme::{ThemeMode, palette};
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, text};
+use std::path::PathBuf;
 
-#[derive(Default)]
-struct AppState {
-    dark: bool,
-}
+use basepass_app::worker::{VaultWorkerHandle, WorkerCommand};
+use basepass_app::{AppState, PrivateBaseClientConfig, build_app};
+use basepass_store::VaultProfile;
 
-fn view(state: &AppState, _cx: &mut Cx<AppState>) -> El {
-    let mode = if state.dark {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    let tokens = palette(mode);
-    let t = tok::theme(state.dark);
+/// Default personal vault SQLite database filename (frozen Contract §8.2).
+const PERSONAL_DB_FILENAME: &str = "personal.db";
 
-    col()
-        .w_full()
-        .h_full()
-        .center()
-        .gap(12.0)
-        .fill(t.bg)
-        .child(text("BasePass").font(type_::TITLE).color(t.text))
-        .child(
-            text(tokens.accent)
-                .font(type_::BODY)
-                .color(t.text_secondary),
-        )
+/// Resolve the default per-user data directory for BasePass without blocking I/O.
+fn default_personal_vault_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("BasePass")
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local)
+                .join("BasePass")
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg)
+                .join("basepass")
+                .join(PERSONAL_DB_FILENAME);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("basepass")
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    PathBuf::from(PERSONAL_DB_FILENAME)
 }
 
 fn main() {
-    rune::run(AppSpec::new(
-        "BasePass",
-        (1024.0, 680.0),
-        || AppState { dark: true },
-        view,
-    ));
+    // Apply OS process hardening (disable core dumps / ptrace where supported) before any secret
+    // material enters process memory.
+    let _hardening = basepass_platform::hardening::harden_current_process();
+
+    let mut state = AppState::default();
+
+    // Keep `--scene ... --tree ... --snap ...` headless audits deterministic with zero background
+    // threads or filesystem side effects; load env-overridable client config and spawn the
+    // dedicated Tokio worker on live GUI launches.
+    if !rune::is_headless() {
+        state = state.with_client_config(PrivateBaseClientConfig::from_env());
+        if let Ok(worker) = VaultWorkerHandle::spawn(state.inbox.clone()) {
+            let db_path = default_personal_vault_path();
+            let _ = worker.send(WorkerCommand::OpenVault {
+                path: db_path,
+                vault_name: state.vault_name.clone(),
+                profile: VaultProfile::Desktop,
+                client_config: state.client_config.clone(),
+            });
+            state.attach_worker(worker);
+        }
+    }
+
+    build_app(state).run();
 }
