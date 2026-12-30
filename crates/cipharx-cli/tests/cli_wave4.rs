@@ -31,6 +31,8 @@
 //!    attachment-exclusion warning on stderr + Recovery Kit restore round-trip), all `0600` on Unix.
 //! 9. S3 `PairedCredentialFile` adoption + Ruling #3 ephemeral `CX_SESSION` zero-disk-persistence.
 
+use std::io::Write as _;
+use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1324,4 +1326,175 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
         decoded.password.expose_secret(),
         "wave4-ephemeral-master-pw"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flags() {
+    let dir = TempDir::new().expect("create tempdir");
+    let db_path = dir.path().join("subprocess-vault.db");
+    let master_pw = "Subprocess-Vault-Pass!2026";
+
+    // Create a real password-locked vault on disk using the fast mobile-low-memory KDF profile.
+    {
+        let vault = CipharxVault::open(
+            &db_path,
+            VaultOpenOptions::new("subprocess-vault")
+                .with_profile(VaultProfile::Mobile)
+                .with_privatebase_options(
+                    privatebase::Options::new()
+                        .lan_discovery(false)
+                        .network_enabled(false),
+                ),
+        )
+        .await
+        .expect("open subprocess vault");
+        cipharx_platform::unlock::UnlockController::configure_master_password(
+            vault.privatebase(),
+            &secret_string(master_pw.to_owned()),
+            cipharx_platform::unlock::KdfTargetProfile::MobileLowMemory,
+        )
+        .expect("configure master password");
+        let login = VaultItem::new(
+            ItemMetadata::new(
+                ItemId::new_v7(TEST_NOW_MS, [77; 10]),
+                vault.vault_id(),
+                ItemType::Login,
+                "Subprocess Login",
+                TEST_NOW_MS,
+            ),
+            ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+                username: Some("ci@example.com".to_owned()),
+                password: Some(secret_string("SubprocessSecret#42".to_owned())),
+                ..LoginItem::default()
+            }))),
+        )
+        .expect("login item");
+        vault.put_item(&login, TEST_NOW_MS).await.expect("put item");
+        vault.lock().expect("lock vault");
+        vault.close().await;
+    }
+
+    let cx_bin = env!("CARGO_BIN_EXE_cx");
+
+    // 1. Locked vault with Stdio::null() and no env credentials fails fast with auth exit code 4.
+    let locked_out = ProcessCommand::new(cx_bin)
+        .args(["unlock", "--no-ipc", "--vault"])
+        .arg(&db_path)
+        .env_remove("CX_SESSION")
+        .env_remove("CIPHARX_MASTER_PASSWORD")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn cx unlock without credentials");
+    assert_eq!(
+        locked_out.status.code(),
+        Some(CliExitCode::VaultLockedOrAuth.as_u8() as i32),
+        "stderr: {}",
+        String::from_utf8_lossy(&locked_out.stderr)
+    );
+
+    // 2. Unlock via CIPHARX_MASTER_PASSWORD + Stdio::null() emits a valid CX_SESSION token.
+    let unlock_out = ProcessCommand::new(cx_bin)
+        .args(["unlock", "--no-ipc", "--raw", "--vault"])
+        .arg(&db_path)
+        .env_remove("CX_SESSION")
+        .env("CIPHARX_MASTER_PASSWORD", master_pw)
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn cx unlock --raw");
+    assert!(
+        unlock_out.status.success(),
+        "unlock failed: {}",
+        String::from_utf8_lossy(&unlock_out.stderr)
+    );
+    let session_token = String::from_utf8(unlock_out.stdout)
+        .expect("utf8 token")
+        .trim()
+        .to_owned();
+    assert!(session_token.starts_with(CX_SESSION_PREFIX));
+
+    // 3. `cx import` without `--yes` and Stdio::null() fails fast with preview warning (no hang).
+    let bw_path = dir.path().join("sub-bw.json");
+    std::fs::write(
+        &bw_path,
+        r#"{"encrypted":false,"folders":[],"items":[{"id":"i1","type":1,"name":"From Subprocess","login":{"username":"u","password":"p"}}]}"#,
+    )
+    .expect("write bw json");
+    let import_no_yes = ProcessCommand::new(cx_bin)
+        .args(["import"])
+        .arg(&bw_path)
+        .args(["--format", "bitwarden-json", "--vault"])
+        .arg(&db_path)
+        .env("CX_SESSION", &session_token)
+        .env_remove("CIPHARX_MASTER_PASSWORD")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn cx import without --yes");
+    assert_eq!(
+        import_no_yes.status.code(),
+        Some(CliExitCode::UsageOrValidation.as_u8() as i32)
+    );
+    assert!(String::from_utf8_lossy(&import_no_yes.stderr).contains("Import Preview"));
+
+    // 4. `cx export --format cxf` without `--yes` and Stdio::null() fails fast (no hang).
+    let cxf_path = dir.path().join("sub.cxf");
+    let cxf_no_yes = ProcessCommand::new(cx_bin)
+        .args(["export", "--format", "cxf", "--out"])
+        .arg(&cxf_path)
+        .args(["--vault"])
+        .arg(&db_path)
+        .env("CX_SESSION", &session_token)
+        .env_remove("CIPHARX_MASTER_PASSWORD")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn cx export cxf without --yes");
+    assert_eq!(
+        cxf_no_yes.status.code(),
+        Some(CliExitCode::UsageOrValidation.as_u8() as i32)
+    );
+    assert!(!cxf_path.exists());
+
+    // 5. `cx export --format kdbx --password-stdin` with Stdio::null() fails fast (empty stdin).
+    let kdbx_path = dir.path().join("sub.kdbx");
+    let kdbx_null = ProcessCommand::new(cx_bin)
+        .args(["export", "--format", "kdbx", "--password-stdin", "--out"])
+        .arg(&kdbx_path)
+        .args(["--vault"])
+        .arg(&db_path)
+        .env("CX_SESSION", &session_token)
+        .env_remove("CIPHARX_MASTER_PASSWORD")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn cx export kdbx null stdin");
+    assert_eq!(
+        kdbx_null.status.code(),
+        Some(CliExitCode::UsageOrValidation.as_u8() as i32)
+    );
+    assert!(!kdbx_path.exists());
+
+    // 6. `cx export --format kdbx --password-stdin` with piped password succeeds cleanly.
+    let mut kdbx_child = ProcessCommand::new(cx_bin)
+        .args(["export", "--format", "kdbx", "--password-stdin", "--out"])
+        .arg(&kdbx_path)
+        .args(["--vault"])
+        .arg(&db_path)
+        .env("CX_SESSION", &session_token)
+        .env_remove("CIPHARX_MASTER_PASSWORD")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cx export kdbx piped stdin");
+    {
+        let mut child_stdin = kdbx_child.stdin.take().expect("take child stdin");
+        child_stdin
+            .write_all(b"PipedKdbxPass!2026\n")
+            .expect("write kdbx password");
+    }
+    let kdbx_ok = kdbx_child.wait_with_output().expect("wait kdbx export");
+    assert!(
+        kdbx_ok.status.success(),
+        "piped kdbx export failed: {}",
+        String::from_utf8_lossy(&kdbx_ok.stderr)
+    );
+    assert!(kdbx_path.exists());
 }

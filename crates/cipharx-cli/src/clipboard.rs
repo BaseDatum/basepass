@@ -17,7 +17,7 @@
 //!   and compares digests in constant time (`subtle::ConstantTimeEq`). If the user copied
 //!   different text before the timer elapsed, their new clipboard content is left untouched.
 
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, IsTerminal as _, Read as _, Write as _};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -208,6 +208,12 @@ pub fn parse_clear_payload(input: &str) -> Result<([u8; 32], [u8; 32], u64), Cli
 /// Execute the detached `cx __clipboard-clear` worker: read `(salt, digest, delay_secs)` from
 /// stdin, sleep `delay_secs`, and clear the OS clipboard iff its salted BLAKE3 digest still matches.
 pub fn run_detached_clear_worker_from_stdin() -> Result<bool, ClipboardError> {
+    if io::stdin().is_terminal() {
+        return Err(ClipboardError::InvalidClearPayload(
+            "cannot read detached clipboard clear payload from an interactive terminal (TTY)"
+                .to_owned(),
+        ));
+    }
     let mut buf = String::new();
     io::stdin()
         .take(512)

@@ -35,7 +35,8 @@ use crate::commands::{
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     generate_uuid_v7, now_unix_ms, now_unix_secs, open_and_unlock_vault, prompt_masked_secret,
-    prompt_text, read_secret_from_stdin, resolve_vault_path, style_dim, style_heading,
+    prompt_text, read_secret_from_stdin, resolve_vault_path, stdin_is_interactive, style_dim,
+    style_heading,
 };
 
 /// Arguments for `cx list`.
@@ -325,17 +326,30 @@ pub async fn execute_get(
 pub async fn run_add(args: AddArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
-    let result = execute_add(&vault, args, None, now_unix_ms()).await;
+    let result =
+        execute_add_with_prompt(&vault, args, None, now_unix_ms(), stdin_is_interactive()).await;
     vault.close().await;
     result
 }
 
 /// Testable core implementation of `cx add` accepting an optional pre-read `stdin_secret`.
+///
+/// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_add(
     vault: &CipharxVault,
     args: AddArgs,
     stdin_secret: Option<SecretString>,
     now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_add_with_prompt(vault, args, stdin_secret, now_ms, false).await
+}
+
+async fn execute_add_with_prompt(
+    vault: &CipharxVault,
+    args: AddArgs,
+    stdin_secret: Option<SecretString>,
+    now_ms: u64,
+    allow_prompt: bool,
 ) -> Result<CommandOutput, CliError> {
     let item_type = parse_item_type(&args.item_type)?;
     if item_type == ItemType::Passkey {
@@ -347,12 +361,17 @@ pub async fn execute_add(
     let title = match args.title {
         Some(t) if !t.trim().is_empty() => t.trim().to_owned(),
         Some(_) => return Err(CliError::usage("--title must not be empty")),
-        None => {
+        None if allow_prompt && stdin_is_interactive() => {
             let prompted = prompt_text("Item title:", None)?;
             if prompted.trim().is_empty() {
                 return Err(CliError::usage("item title must not be empty"));
             }
             prompted.trim().to_owned()
+        }
+        None => {
+            return Err(CliError::usage(
+                "missing required --title in non-interactive mode",
+            ));
         }
     };
 
@@ -374,7 +393,7 @@ pub async fn execute_add(
         item_type,
         ItemType::Login | ItemType::SecureNote | ItemType::ApiCredential
     ) {
-        if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        if allow_prompt && stdin_is_interactive() {
             let label = match item_type {
                 ItemType::Login => "Password (leave blank to skip):",
                 ItemType::SecureNote => "Note body:",

@@ -38,6 +38,9 @@ pub const ENV_CX_SESSION: &str = "CX_SESSION";
 /// Environment variable supplying a master password for non-interactive CLI access.
 pub const ENV_MASTER_PASSWORD: &str = "CIPHARX_MASTER_PASSWORD";
 
+/// Environment variable disabling interactive TTY prompts (`1`, `true`, or `yes`).
+pub const ENV_NON_INTERACTIVE: &str = "CIPHARX_NON_INTERACTIVE";
+
 /// Environment variable overriding the default local CiphArx vault database path.
 pub const ENV_VAULT_PATH: &str = "CIPHARX_VAULT_PATH";
 
@@ -86,6 +89,22 @@ pub fn generate_uuid_v7(now_ms: u64) -> Result<Uuid, CliError> {
 #[must_use]
 pub fn color_enabled() -> bool {
     io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+/// Return `true` when interactive terminal prompting is possible (`stdin` and `stderr` are both
+/// TTYs and `CIPHARX_NON_INTERACTIVE` is not set to a truthy value).
+#[must_use]
+pub fn stdin_is_interactive() -> bool {
+    if let Ok(raw) = std::env::var(ENV_NON_INTERACTIVE) {
+        let trimmed = raw.trim();
+        if trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+        {
+            return false;
+        }
+    }
+    io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
 /// Format a section heading with subtle accent styling when color is enabled.
@@ -261,7 +280,7 @@ pub fn resolve_master_password_for_cli(
         return Ok(secret_string(raw_pw));
     }
 
-    if allow_prompt && io::stdin().is_terminal() {
+    if allow_prompt && stdin_is_interactive() {
         return prompt_masked_secret(prompt_message);
     }
 
@@ -272,9 +291,9 @@ pub fn resolve_master_password_for_cli(
 
 /// Prompt interactively for a secret with zero-echo masking via `inquire`.
 pub fn prompt_masked_secret(message: &str) -> Result<SecretString, CliError> {
-    if !io::stdin().is_terminal() {
+    if !stdin_is_interactive() {
         return Err(CliError::auth(
-            "interactive secret prompt requires a terminal (TTY); pass --password-stdin or set CX_SESSION",
+            "interactive secret prompt requires a terminal (TTY); pass --password-stdin or set CX_SESSION / CIPHARX_MASTER_PASSWORD",
         ));
     }
     let raw = Password::new(message)
@@ -287,7 +306,7 @@ pub fn prompt_masked_secret(message: &str) -> Result<SecretString, CliError> {
 
 /// Prompt interactively for a non-secret text value via `inquire::Text`.
 pub fn prompt_text(message: &str, default: Option<&str>) -> Result<String, CliError> {
-    if !io::stdin().is_terminal() {
+    if !stdin_is_interactive() {
         return Err(CliError::usage(format!(
             "missing required argument ({message}) in non-interactive mode"
         )));
@@ -303,7 +322,7 @@ pub fn prompt_text(message: &str, default: Option<&str>) -> Result<String, CliEr
 
 /// Prompt interactively for a yes/no confirmation via `inquire::Confirm`.
 pub fn prompt_confirm(message: &str, default: bool) -> Result<bool, CliError> {
-    if !io::stdin().is_terminal() {
+    if !stdin_is_interactive() {
         return Err(CliError::usage(format!(
             "interactive confirmation ({message}) requires a terminal (TTY); pass --yes to confirm"
         )));
@@ -436,8 +455,14 @@ pub fn write_secret_file_atomic(
     Ok(())
 }
 
-/// Read a single secret value from stdin into a [`SecretString`], trimming trailing line endings.
+/// Read a single secret value from piped stdin into a [`SecretString`], trimming trailing line
+/// endings. Fails fast if stdin is an interactive terminal (TTY) so `--password-stdin` never hangs.
 pub fn read_secret_from_stdin() -> Result<SecretString, CliError> {
+    if io::stdin().is_terminal() {
+        return Err(CliError::usage(
+            "cannot read secret from stdin when stdin is an interactive terminal (TTY); pipe input or omit --password-stdin",
+        ));
+    }
     let mut raw = Zeroizing::new(String::new());
     io::stdin()
         .read_to_string(&mut raw)

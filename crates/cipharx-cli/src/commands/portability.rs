@@ -26,7 +26,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use cipharx_core::ids::{ItemId, VaultId};
@@ -59,8 +58,8 @@ use zeroize::Zeroizing;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     DEFAULT_SECRET_FILE_MODE, now_unix_ms, open_and_unlock_vault, prompt_confirm,
-    prompt_masked_secret, read_secret_from_stdin, resolve_vault_path, style_dim, style_heading,
-    style_warn, write_secret_file_atomic,
+    prompt_masked_secret, read_secret_from_stdin, resolve_vault_path, stdin_is_interactive,
+    style_dim, style_heading, style_warn, write_secret_file_atomic,
 };
 
 /// CLI `--format` selector for `cx import`.
@@ -202,7 +201,14 @@ pub async fn run_import(args: ImportArgs) -> Result<CommandOutput, CliError> {
         } else {
             None
         };
-        return execute_import_privatebase_backup(&args, &target_db_path, stdin_kit, None).await;
+        return execute_import_privatebase_backup_with_prompt(
+            &args,
+            &target_db_path,
+            stdin_kit,
+            None,
+            stdin_is_interactive(),
+        )
+        .await;
     }
 
     let stdin_password = if args.password_stdin {
@@ -213,17 +219,36 @@ pub async fn run_import(args: ImportArgs) -> Result<CommandOutput, CliError> {
 
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
-    let result = execute_import(&vault, &args, stdin_password, now_unix_ms()).await;
+    let result = execute_import_with_prompt(
+        &vault,
+        &args,
+        stdin_password,
+        now_unix_ms(),
+        stdin_is_interactive(),
+    )
+    .await;
     vault.close().await;
     result
 }
 
 /// Testable core implementation of `cx import` against an already-open [`CipharxVault`].
+///
+/// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_import(
     vault: &CipharxVault,
     args: &ImportArgs,
     stdin_password: Option<SecretString>,
     now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_import_with_prompt(vault, args, stdin_password, now_ms, false).await
+}
+
+async fn execute_import_with_prompt(
+    vault: &CipharxVault,
+    args: &ImportArgs,
+    stdin_password: Option<SecretString>,
+    now_ms: u64,
+    allow_prompt: bool,
 ) -> Result<CommandOutput, CliError> {
     if args.file.as_os_str().is_empty() {
         return Err(CliError::usage("import file path must not be empty"));
@@ -270,7 +295,7 @@ pub async fn execute_import(
     ) {
         Ok(b) => b,
         Err(ImportError::PasswordRequired { format }) if password.is_none() => {
-            if std::io::stdin().is_terminal() {
+            if allow_prompt && stdin_is_interactive() {
                 let prompted =
                     prompt_masked_secret(&format!("Password to decrypt {format:?} export:"))?;
                 password = Some(prompted);
@@ -306,7 +331,7 @@ pub async fn execute_import(
 
     if !args.yes {
         let preview_text = render_import_preview_human(&preview);
-        if std::io::stdin().is_terminal() {
+        if allow_prompt && stdin_is_interactive() {
             eprintln!("{preview_text}");
             let confirmed = prompt_confirm("Commit this import into the vault?", false)?;
             if !confirmed {
@@ -332,11 +357,30 @@ pub async fn execute_import(
 }
 
 /// Testable implementation of `cx import --format privatebase-backup`.
+///
+/// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_import_privatebase_backup(
     args: &ImportArgs,
     target_db_path: &Path,
     stdin_kit: Option<SecretString>,
     privatebase_options: Option<privatebase::Options>,
+) -> Result<CommandOutput, CliError> {
+    execute_import_privatebase_backup_with_prompt(
+        args,
+        target_db_path,
+        stdin_kit,
+        privatebase_options,
+        false,
+    )
+    .await
+}
+
+async fn execute_import_privatebase_backup_with_prompt(
+    args: &ImportArgs,
+    target_db_path: &Path,
+    stdin_kit: Option<SecretString>,
+    privatebase_options: Option<privatebase::Options>,
+    allow_prompt: bool,
 ) -> Result<CommandOutput, CliError> {
     let meta = fs::metadata(&args.file).map_err(|err| {
         CliError::general(format!(
@@ -370,7 +414,7 @@ pub async fn execute_import_privatebase_backup(
 
     if !args.yes {
         let preview_text = render_import_preview_human(&preview);
-        if std::io::stdin().is_terminal() {
+        if allow_prompt && stdin_is_interactive() {
             eprintln!("{preview_text}");
             let confirmed = prompt_confirm(
                 &format!(
@@ -392,7 +436,7 @@ pub async fn execute_import_privatebase_backup(
 
     let kit_words = match stdin_kit {
         Some(kit) => kit,
-        None if std::io::stdin().is_terminal() => {
+        None if allow_prompt && stdin_is_interactive() => {
             prompt_masked_secret("Recovery Kit (24 words or privatebase-kit:v1:...):")?
         }
         None => {
@@ -456,17 +500,36 @@ pub async fn run_export(args: ExportArgs) -> Result<CommandOutput, CliError> {
 
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
-    let result = execute_export(&vault, &args, stdin_password, now_unix_ms()).await;
+    let result = execute_export_with_prompt(
+        &vault,
+        &args,
+        stdin_password,
+        now_unix_ms(),
+        stdin_is_interactive(),
+    )
+    .await;
     vault.close().await;
     result
 }
 
 /// Testable core implementation of `cx export` against an already-open [`CipharxVault`].
+///
+/// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_export(
     vault: &CipharxVault,
     args: &ExportArgs,
     stdin_password: Option<SecretString>,
     now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_export_with_prompt(vault, args, stdin_password, now_ms, false).await
+}
+
+async fn execute_export_with_prompt(
+    vault: &CipharxVault,
+    args: &ExportArgs,
+    stdin_password: Option<SecretString>,
+    now_ms: u64,
+    allow_prompt: bool,
 ) -> Result<CommandOutput, CliError> {
     if args.out.as_os_str().is_empty() {
         return Err(CliError::usage("--out path must not be empty"));
@@ -476,7 +539,7 @@ pub async fn execute_export(
         CliExportFormat::Kdbx => {
             let export_password = match stdin_password {
                 Some(pw) => pw,
-                None if std::io::stdin().is_terminal() => {
+                None if allow_prompt && stdin_is_interactive() => {
                     prompt_masked_secret("Password to encrypt exported KDBX 4 archive:")?
                 }
                 None => {
@@ -511,7 +574,7 @@ pub async fn execute_export(
         }
         CliExportFormat::Cxf => {
             if !args.yes {
-                if std::io::stdin().is_terminal() {
+                if allow_prompt && stdin_is_interactive() {
                     let confirmed = prompt_confirm(
                         "FIDO CXF export writes UNENCRYPTED JSON containing plaintext secrets. Continue?",
                         false,

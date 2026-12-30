@@ -25,7 +25,7 @@ use crate::commands::resolve_item_id;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     now_unix_ms, open_and_unlock_vault, prompt_masked_secret, read_secret_from_stdin,
-    resolve_vault_path, style_dim, style_heading,
+    resolve_vault_path, stdin_is_interactive, style_dim, style_heading,
 };
 
 /// Top-level arguments for `cx sends <subcommand>`.
@@ -119,20 +119,41 @@ pub async fn run_sends(args: SendsArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
     let service = SendService::new(&vault);
-    let result =
-        execute_sends_with_service(&vault, &service, args.command, None, now_unix_ms()).await;
+    let result = execute_sends_with_service_and_prompt(
+        &vault,
+        &service,
+        args.command,
+        None,
+        now_unix_ms(),
+        stdin_is_interactive(),
+    )
+    .await;
     vault.close().await;
     result
 }
 
 /// Testable core implementation of `cx sends` accepting an explicit [`SendService`] and optional
 /// pre-read `stdin_secret`.
+///
+/// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_sends_with_service(
     vault: &CipharxVault,
     service: &SendService<'_>,
     command: SendsCommand,
     stdin_secret: Option<SecretString>,
     now_ms: u64,
+) -> Result<CommandOutput, CliError> {
+    execute_sends_with_service_and_prompt(vault, service, command, stdin_secret, now_ms, false)
+        .await
+}
+
+async fn execute_sends_with_service_and_prompt(
+    vault: &CipharxVault,
+    service: &SendService<'_>,
+    command: SendsCommand,
+    stdin_secret: Option<SecretString>,
+    now_ms: u64,
+    allow_prompt: bool,
 ) -> Result<CommandOutput, CliError> {
     match command {
         SendsCommand::Create {
@@ -188,8 +209,12 @@ pub async fn execute_sends_with_service(
                         sec
                     } else if text_stdin {
                         read_secret_from_stdin()?
-                    } else {
+                    } else if allow_prompt && stdin_is_interactive() {
                         prompt_masked_secret("Send secret text:")?
+                    } else {
+                        return Err(CliError::usage(
+                            "Send secret text requires --text-stdin or an interactive terminal (TTY)",
+                        ));
                     };
                     req.text = Some(text);
                 }
@@ -210,7 +235,13 @@ pub async fn execute_sends_with_service(
                     } else if text_stdin {
                         req.password = Some(read_secret_from_stdin()?);
                     } else if req.username.is_none() {
-                        req.password = Some(prompt_masked_secret("Credential password:")?);
+                        if allow_prompt && stdin_is_interactive() {
+                            req.password = Some(prompt_masked_secret("Credential password:")?);
+                        } else {
+                            return Err(CliError::usage(
+                                "Credential Send requires --from-item, --text-stdin, --username, or an interactive terminal (TTY)",
+                            ));
+                        }
                     }
                 }
                 SendKind::File => {

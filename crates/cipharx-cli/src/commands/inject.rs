@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::{self, IsTerminal as _, Read as _};
 use std::path::PathBuf;
 
 use cipharx_crypto::secret::{ExposeSecret, SecretString, secret_string};
@@ -206,6 +206,11 @@ fn read_template_source(in_file: Option<&std::path::Path>) -> Result<String, Cli
             })
         }
         None => {
+            if io::stdin().is_terminal() {
+                return Err(CliError::usage(
+                    "cx inject without --in-file requires piped template input on stdin (stdin is a TTY); pass --in-file <PATH> or pipe stdin",
+                ));
+            }
             let mut buf = String::new();
             io::stdin().read_to_string(&mut buf).map_err(|err| {
                 CliError::general(format!("failed reading template from stdin: {err}"))
