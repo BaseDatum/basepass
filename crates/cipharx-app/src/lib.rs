@@ -21,6 +21,7 @@ pub mod desktop;
 pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
+pub mod onboarding_state;
 pub mod responsive_state;
 pub mod settings_store;
 pub mod state;
@@ -36,6 +37,7 @@ pub use config::{
     ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR, PrivateBaseClientConfig,
     PrivateBaseProjectConfig,
 };
+pub use onboarding_state::{OnboardingStage, OnboardingState, OnboardingStep};
 pub use state::{
     AppState, LockedState, NavSection, SettingsSection, ThemePreference, VaultSession,
     ZeroizingVaultState,
@@ -84,6 +86,20 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         state.lock(tx);
         return true;
+    }
+
+    if state.session.is_onboarding() {
+        // During guided onboarding, block Escape from dismissing mandatory steps (especially
+        // Recovery Kit confirmation) and block desktop workspace shortcuts. Only allow CTAP
+        // prompt dismissal if a hardware security key prompt is open on Step 5.
+        if state.desktop.ctap_prompt.is_some() && crate::desktop::handle_capture_key(state, ev, tx)
+        {
+            return true;
+        }
+        if ev.key == Key::Escape {
+            return true;
+        }
+        return false;
     }
 
     if crate::desktop::handle_capture_key(state, ev, tx) {

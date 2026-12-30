@@ -46,9 +46,26 @@ fn main() {
         match VaultWorkerHandle::spawn(state.inbox.clone()) {
             Ok(worker) => {
                 let db_path = default_personal_vault_path();
-                if let Some(locked) = state.locked_mut() {
-                    locked.is_first_run =
-                        cipharx_app::worker::vault_requires_first_run_setup(&db_path);
+                let initial_stage =
+                    cipharx_app::onboarding_state::vault_initial_onboarding_stage(&db_path);
+                match initial_stage {
+                    cipharx_app::OnboardingStage::NotStarted => {
+                        state.enter_onboarding_fresh();
+                    }
+                    cipharx_app::OnboardingStage::RecoveryKitPending => {
+                        state.onboarding_stage = cipharx_app::OnboardingStage::RecoveryKitPending;
+                        if let Some(locked) = state.locked_mut() {
+                            locked.is_first_run = false;
+                            locked.pending_recovery_kit_resume = true;
+                        }
+                    }
+                    cipharx_app::OnboardingStage::Complete => {
+                        state.onboarding_stage = cipharx_app::OnboardingStage::Complete;
+                        if let Some(locked) = state.locked_mut() {
+                            locked.is_first_run = false;
+                            locked.pending_recovery_kit_resume = false;
+                        }
+                    }
                 }
                 let _ = worker.send(WorkerCommand::OpenVault {
                     path: db_path,

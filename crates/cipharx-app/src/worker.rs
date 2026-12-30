@@ -51,6 +51,11 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::onboarding_state::{
+    OnboardingStage, resolve_vault_onboarding_stage, save_onboarding_stage,
+    vault_initial_onboarding_stage,
+};
+
 /// Default Private Base service identifier used for OS keychain and biometric adapters.
 pub const CIPHARX_SERVICE_NAME: &str = "com.basedatum.cipharx.vault";
 
@@ -265,12 +270,19 @@ pub enum WorkerCommand {
         request_id_hex: String,
     },
     StartQrRecoveryRequest,
+    CancelQrRecoveryRequest,
     ApproveQrRecoveryRequest {
         request_code: String,
     },
     ConfirmQrRecoveryApproval {
         approve: bool,
     },
+    // Guided first-run onboarding commands:
+    EnrollOnboardingBiometric,
+    EnrollOnboardingPasskeyPrf {
+        rp_id: String,
+    },
+    CompleteOnboarding,
     // Paired IPC Clients & Account Erasure (G15 / P2):
     RevokeIpcClient {
         client_id: Uuid,
@@ -505,11 +517,18 @@ impl fmt::Debug for WorkerCommand {
                 .field("request_id_hex", request_id_hex)
                 .finish(),
             Self::StartQrRecoveryRequest => f.write_str("StartQrRecoveryRequest"),
+            Self::CancelQrRecoveryRequest => f.write_str("CancelQrRecoveryRequest"),
             Self::ApproveQrRecoveryRequest { .. } => f.write_str("ApproveQrRecoveryRequest"),
             Self::ConfirmQrRecoveryApproval { approve } => f
                 .debug_struct("ConfirmQrRecoveryApproval")
                 .field("approve", approve)
                 .finish(),
+            Self::EnrollOnboardingBiometric => f.write_str("EnrollOnboardingBiometric"),
+            Self::EnrollOnboardingPasskeyPrf { rp_id } => f
+                .debug_struct("EnrollOnboardingPasskeyPrf")
+                .field("rp_id", rp_id)
+                .finish(),
+            Self::CompleteOnboarding => f.write_str("CompleteOnboarding"),
             Self::RevokeIpcClient { client_id } => f
                 .debug_struct("RevokeIpcClient")
                 .field("client_id", client_id)
@@ -559,6 +578,7 @@ pub enum WorkerEvent {
         vault_name: String,
         is_locked: bool,
         is_first_run: bool,
+        onboarding_stage: OnboardingStage,
         parked_updates_count: u64,
         biometric_available: bool,
         biometric_label: String,
@@ -580,6 +600,12 @@ pub enum WorkerEvent {
     RecoveryKitReady(Box<RecoveryKitArtifact>),
     /// Recovery Kit 3-word confirmation succeeded.
     RecoveryKitConfirmed,
+    /// Recovery Kit 3-word confirmation rejected (wrong confirmation words).
+    RecoveryKitConfirmRejected { message: String },
+    /// Biometric unlock enrolled during guided onboarding.
+    OnboardingBiometricEnrolled,
+    /// Hardware security key (Passkey PRF) enrolled during guided onboarding.
+    OnboardingPasskeyEnrolled,
     /// Recovery Kit reset-lock succeeded; vault is ready to unlock or unlocked.
     RecoveryResetSucceeded,
     /// Agent seat granted successfully; carries invite URL and optional cloud warning.
@@ -662,6 +688,7 @@ impl fmt::Debug for WorkerEvent {
                 vault_name,
                 is_locked,
                 is_first_run,
+                onboarding_stage,
                 parked_updates_count,
                 biometric_available,
                 biometric_label,
@@ -671,6 +698,7 @@ impl fmt::Debug for WorkerEvent {
                 .field("vault_name", vault_name)
                 .field("is_locked", is_locked)
                 .field("is_first_run", is_first_run)
+                .field("onboarding_stage", onboarding_stage)
                 .field("parked_updates_count", parked_updates_count)
                 .field("biometric_available", biometric_available)
                 .field("biometric_label", biometric_label)
@@ -704,6 +732,12 @@ impl fmt::Debug for WorkerEvent {
                 .field("words", &REDACTED)
                 .finish(),
             Self::RecoveryKitConfirmed => f.write_str("RecoveryKitConfirmed"),
+            Self::RecoveryKitConfirmRejected { message } => f
+                .debug_struct("RecoveryKitConfirmRejected")
+                .field("message", message)
+                .finish(),
+            Self::OnboardingBiometricEnrolled => f.write_str("OnboardingBiometricEnrolled"),
+            Self::OnboardingPasskeyEnrolled => f.write_str("OnboardingPasskeyEnrolled"),
             Self::RecoveryResetSucceeded => f.write_str("RecoveryResetSucceeded"),
             Self::SeatGranted(invite) => f
                 .debug_struct("SeatGranted")
@@ -958,6 +992,12 @@ impl VaultWorkerHandle {
     pub fn inbox(&self) -> &WorkerInbox {
         &self.inbox
     }
+
+    /// Returns `true` once the background worker loop has exited and closed its command channel.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
 }
 
 /// Return current wall-clock Unix milliseconds (used strictly inside the background worker).
@@ -993,6 +1033,9 @@ struct WorkerState {
     adapters: DesktopAdapterBundle,
     pending_recovery_kit: Option<privatebase::RecoveryKit>,
     pending_qr_approval: Option<PendingApproval>,
+    qr_request_task: Option<tokio::task::JoinHandle<()>>,
+    onboarding_stage: OnboardingStage,
+    onboarding_session_password: Option<SecretString>,
     watch_guard: Option<privatebase::WatchGuard>,
     blob_subscription: Option<BlobSubscription>,
     agent_event_sub_id: Option<u64>,
@@ -1030,6 +1073,9 @@ async fn run_worker_loop(
         adapters,
         pending_recovery_kit: None,
         pending_qr_approval: None,
+        qr_request_task: None,
+        onboarding_stage: OnboardingStage::NotStarted,
+        onboarding_session_password: None,
         watch_guard: None,
         blob_subscription: None,
         agent_event_sub_id: None,
@@ -1069,9 +1115,17 @@ async fn run_worker_loop(
                 }
                 state.pending_recovery_kit = None;
                 state.pending_qr_approval = None;
-                state.vault = None;
+                if let Some(task) = state.qr_request_task.take() {
+                    task.abort();
+                }
+                state.onboarding_session_password = None;
                 if let Ok(mut slot) = state.shared_vault.write() {
                     *slot = None;
+                }
+                if let Some(arc_vault) = state.vault.take()
+                    && let Ok(v) = Arc::try_unwrap(arc_vault)
+                {
+                    v.close().await;
                 }
                 break;
             }
@@ -1161,6 +1215,10 @@ async fn run_worker_loop(
                 state.ipc_approvals.cancel_all();
                 state.pending_recovery_kit = None;
                 state.pending_qr_approval = None;
+                if let Some(task) = state.qr_request_task.take() {
+                    task.abort();
+                }
+                state.onboarding_session_password = None;
                 state.blob_subscription = None;
                 if let (Some(sub_id), Some(vault)) =
                     (state.agent_event_sub_id.take(), state.vault.as_ref())
@@ -2012,12 +2070,51 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::StartQrRecoveryRequest => {
+                if let Some(prev) = state.qr_request_task.take() {
+                    prev.abort();
+                }
                 let Some(target_path) = state.vault_path.clone() else {
                     inbox.push(WorkerEvent::Error {
                         message: "No local vault path is configured.".to_owned(),
                     });
                     continue;
                 };
+                // On a brand-new first-run launch, `OpenVault` created an empty unconfigured
+                // placeholder database before the user chose "Join an existing vault". Safely
+                // release and remove that empty placeholder (only when unconfigured and holding
+                // zero vault items) so `PrivateBase::recover_request_with` does not trigger
+                // `E7504` (`RecoveryWouldReplaceLocalAccount`).
+                let has_lock_envelope =
+                    privatebase::sync_engine::app_lock::envelope_path_for(&target_path).exists();
+                if state.onboarding_stage == OnboardingStage::NotStarted && !has_lock_envelope {
+                    let placeholder_is_empty = match state.vault.as_ref() {
+                        None => true,
+                        Some(v) => v
+                            .list_items(&ItemFilter {
+                                include_trashed: true,
+                                ..ItemFilter::default()
+                            })
+                            .await
+                            .map(|items| items.is_empty())
+                            .unwrap_or(false),
+                    };
+                    if placeholder_is_empty {
+                        if let Some(task) = state.change_task.take() {
+                            task.abort();
+                        }
+                        state.watch_guard = None;
+                        state.pending_recovery_kit = None;
+                        if let Ok(mut slot) = state.shared_vault.write() {
+                            *slot = None;
+                        }
+                        if let Some(arc_vault) = state.vault.take()
+                            && let Ok(v) = Arc::try_unwrap(arc_vault)
+                        {
+                            v.close().await;
+                        }
+                        remove_empty_first_run_placeholder(&target_path);
+                    }
+                }
                 let mut pb_opts =
                     privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
                         CIPHARX_SERVICE_NAME,
@@ -2044,29 +2141,142 @@ async fn run_worker_loop(
                         let vault_name = state.vault_name.clone();
                         let profile = state.vault_profile;
                         let client_config = state.client_config.clone();
-                        tokio::spawn(async move {
+                        state.qr_request_task = Some(tokio::spawn(async move {
                             match req.wait().await {
                                 Ok(recovered_pb) => {
                                     recovered_pb.close().await;
+                                    // Private Base Recovery Kits belong to the account, not per
+                                    // device. Joining an existing account delivers the account's
+                                    // SharedRecoveryVault directly, so mark onboarding Complete
+                                    // and never generate a second Recovery Kit.
+                                    let _ = save_onboarding_stage(
+                                        &target_path,
+                                        OnboardingStage::Complete,
+                                    );
+                                    task_inbox.push(WorkerEvent::QrRecoveryCompleted {
+                                        device_id_hex: "recovered".to_owned(),
+                                    });
                                     let _ = refresh_cmd_tx.send(WorkerCommand::OpenVault {
                                         path: target_path,
                                         vault_name,
                                         profile,
                                         client_config,
                                     });
-                                    task_inbox.push(WorkerEvent::QrRecoveryCompleted {
-                                        device_id_hex: "recovered".to_owned(),
-                                    });
                                 }
                                 Err(err) => task_inbox.push(WorkerEvent::Error {
                                     message: format!("QR device recovery did not complete: {err}"),
                                 }),
                             }
-                        });
+                        }));
                     }
                     Err(err) => inbox.push(WorkerEvent::Error {
                         message: format!("Failed to start QR recovery request: {err}"),
                     }),
+                }
+            }
+            WorkerCommand::CancelQrRecoveryRequest => {
+                if let Some(task) = state.qr_request_task.take() {
+                    task.abort();
+                }
+            }
+            WorkerCommand::EnrollOnboardingBiometric => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let Some(password) = state.onboarding_session_password.as_ref() else {
+                        inbox.push(WorkerEvent::Error {
+                            message: "Master password session expired; enable biometrics in Settings -> Security."
+                                .to_owned(),
+                        });
+                        continue;
+                    };
+                    let prompt = BiometricPromptOptions {
+                        title: "Enable Biometric Unlock".to_owned(),
+                        subtitle: Some(state.vault_name.clone()),
+                        reason: "Authenticate to enable biometric unlock for CiphArx".to_owned(),
+                        allow_device_credential_fallback: false,
+                    };
+                    match UnlockController::configure_biometric(
+                        vault.privatebase(),
+                        password,
+                        &prompt,
+                        state.adapters.biometric.as_ref(),
+                    ) {
+                        Ok(()) => {
+                            inbox.push(WorkerEvent::OnboardingBiometricEnrolled);
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Biometric enrollment failed: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::EnrollOnboardingPasskeyPrf { rp_id } => {
+                let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "No vault database is open.".to_owned(),
+                    });
+                    continue;
+                };
+                let current_password = state.onboarding_session_password.clone();
+                let bridge = Arc::clone(&state.ctap_bridge);
+                let task_inbox = inbox.clone();
+                tokio::spawn(async move {
+                    #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+                    {
+                        let bridge_for_clear = Arc::clone(&bridge);
+                        let v = Arc::clone(&vault);
+                        let res = tokio::task::spawn_blocking(move || {
+                            let auth =
+                                cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "cipharx-fido2",
+                                "FIDO2 Hardware Security Key",
+                                rp_id,
+                                auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            UnlockController::enroll_passkey_prf(
+                                v.privatebase(),
+                                &gate,
+                                current_password.as_ref(),
+                            )
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                        })
+                        .await;
+                        bridge_for_clear.clear_prompt();
+                        match res {
+                            Ok(Ok(())) => {
+                                task_inbox.push(WorkerEvent::OnboardingPasskeyEnrolled);
+                                refresh_recovery_center_state(&vault, &task_inbox);
+                            }
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error { message: msg }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF enrollment task aborted: {err}"),
+                            }),
+                        }
+                    }
+                    #[cfg(not(any(
+                        target_os = "macos",
+                        all(feature = "fido2", target_os = "linux")
+                    )))]
+                    {
+                        let _ = (vault, bridge, rp_id, current_password);
+                        task_inbox.push(WorkerEvent::Error {
+                            message: crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                .to_owned(),
+                        });
+                    }
+                });
+            }
+            WorkerCommand::CompleteOnboarding => {
+                // Immediately drop & zeroize the temporary onboarding session password.
+                state.onboarding_session_password = None;
+                if state.onboarding_stage != OnboardingStage::RecoveryKitPending {
+                    state.onboarding_stage = OnboardingStage::Complete;
+                    if let Some(path) = state.vault_path.as_ref() {
+                        let _ = save_onboarding_stage(path, OnboardingStage::Complete);
+                    }
                 }
             }
             WorkerCommand::ApproveQrRecoveryRequest { request_code } => {
@@ -2399,7 +2609,30 @@ async fn run_worker_loop(
 /// immediately on Frame 1 before the background open completes.
 #[must_use]
 pub fn vault_requires_first_run_setup(db_path: &std::path::Path) -> bool {
-    !db_path.exists() || !privatebase::sync_engine::app_lock::envelope_path_for(db_path).exists()
+    vault_initial_onboarding_stage(db_path) == OnboardingStage::NotStarted
+}
+
+/// Remove an unconfigured, zero-item first-run placeholder database and its Private Base sidecar
+/// files before starting a QR device-join recovery request on `db_path`.
+fn remove_empty_first_run_placeholder(db_path: &Path) {
+    let _ = fs::remove_file(db_path);
+    for suffix in [
+        "-wal",
+        "-shm",
+        "-journal",
+        ".privatebase-account.json",
+        ".privatebase-recovery",
+        ".privatebase-kit-pending",
+        ".privatebase-auth",
+        ".privatebase-auth-seen",
+        ".privatebase-pending",
+        ".privatebase-lock",
+        ".cipharx-onboarding",
+    ] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let _ = fs::remove_file(PathBuf::from(sidecar));
+    }
 }
 
 async fn handle_open_vault(
@@ -2499,9 +2732,11 @@ async fn handle_open_vault(
         }
         Err(_) => false,
     };
-    let is_first_run = !existed_before_open || !has_unlock_gate;
-    // Never treat an unconfigured first-run vault as unlocked: the user must choose and confirm a
-    // master password before entering the workspace.
+    let onboarding_stage =
+        resolve_vault_onboarding_stage(&path, existed_before_open, has_unlock_gate);
+    let is_first_run = onboarding_stage == OnboardingStage::NotStarted;
+    // Never treat an unconfigured first-run vault as unlocked: the user must complete onboarding
+    // (master password + confirmed Recovery Kit, or Join from another device) first.
     let is_locked = vault.is_locked() || is_first_run;
     let parked_updates_count = vault.park_status().parked_count;
     let biometric_available = matches!(
@@ -2514,6 +2749,7 @@ async fn handle_open_vault(
     state.vault_name = vault_name.clone();
     state.vault_path = Some(path);
     state.vault_profile = profile;
+    state.onboarding_stage = onboarding_stage;
     state.vault = Some(Arc::clone(&vault));
     if let Ok(mut slot) = state.shared_vault.write() {
         *slot = Some(Arc::clone(&vault));
@@ -2523,13 +2759,14 @@ async fn handle_open_vault(
         vault_name: vault_name.clone(),
         is_locked,
         is_first_run,
+        onboarding_stage,
         parked_updates_count,
         biometric_available,
         biometric_label,
         keystore_status,
     });
 
-    if !is_locked && !is_first_run {
+    if !is_locked && !is_first_run && onboarding_stage == OnboardingStage::Complete {
         attach_unlocked_subscriptions(state, cmd_tx, inbox);
         if let Ok(snapshot) =
             load_snapshot(&vault, &vault_name, &state.watchtower, &state.client_config).await
@@ -2588,7 +2825,9 @@ async fn handle_unlock_password(
     let has_master_password = pb
         .unlock_status()
         .is_ok_and(|status| status.has_master_password);
+    let mut configured_new_vault = false;
     let unlock_res: Result<(), UnlockError> = if !has_master_password && configure_if_unset {
+        configured_new_vault = true;
         UnlockController::configure_master_password(
             pb,
             password,
@@ -2605,6 +2844,7 @@ async fn handle_unlock_password(
         match UnlockController::unlock_with_password(pb, password) {
             Ok(_) => Ok(()),
             Err(UnlockError::MethodNotConfigured) if configure_if_unset => {
+                configured_new_vault = true;
                 UnlockController::configure_master_password(
                     pb,
                     password,
@@ -2624,6 +2864,20 @@ async fn handle_unlock_password(
 
     match unlock_res {
         Ok(_) => {
+            if configured_new_vault {
+                state.onboarding_stage = OnboardingStage::RecoveryKitPending;
+                state.onboarding_session_password = Some(password.clone());
+                if let Some(path) = state.vault_path.as_ref()
+                    && let Err(err) =
+                        save_onboarding_stage(path, OnboardingStage::RecoveryKitPending)
+                {
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("failed to persist onboarding stage: {err}"),
+                    });
+                }
+            } else if state.onboarding_stage == OnboardingStage::RecoveryKitPending {
+                state.onboarding_session_password = Some(password.clone());
+            }
             if let Err(err) = vault.on_unlocked() {
                 inbox.push(WorkerEvent::Error {
                     message: format!("unlocked vault but failed to initialize schema: {err}"),
@@ -2796,9 +3050,13 @@ fn handle_confirm_recovery_kit(
     match RecoveryService::confirm_kit(vault.privatebase(), kit, &borrowed) {
         Ok(()) => {
             state.pending_recovery_kit = None;
+            state.onboarding_stage = OnboardingStage::Complete;
+            if let Some(path) = state.vault_path.as_ref() {
+                let _ = save_onboarding_stage(path, OnboardingStage::Complete);
+            }
             inbox.push(WorkerEvent::RecoveryKitConfirmed);
         }
-        Err(err) => inbox.push(WorkerEvent::Error {
+        Err(err) => inbox.push(WorkerEvent::RecoveryKitConfirmRejected {
             message: format!("Recovery Kit confirmation failed: {err}"),
         }),
     }

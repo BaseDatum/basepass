@@ -42,6 +42,9 @@ use rune_kit_core::{PaneState, PopupBackdrop, TableState};
 use uuid::Uuid;
 
 use crate::config::PrivateBaseClientConfig;
+use crate::desktop::ctap_prompt;
+use crate::feature_views_state::{FeatureViewsEvent, ImportWizardStep};
+use crate::onboarding_state::{OnboardingStage, OnboardingState, OnboardingStep};
 use crate::worker::{
     UnlockedVaultSnapshot, VaultWorkerHandle, WorkerCommand, WorkerEvent, WorkerInbox,
 };
@@ -343,6 +346,7 @@ pub struct LockedState {
     /// First-run vault creation password confirmation (`TextEdit::secure()`).
     pub confirm_password_edit: TextEdit,
     pub is_first_run: bool,
+    pub pending_recovery_kit_resume: bool,
     pub parked_updates_count: u64,
     pub backup_restore_path: Option<PathBuf>,
     pub qr_approval_request_uri: Option<String>,
@@ -369,6 +373,7 @@ impl Default for LockedState {
             password_edit: TextEdit::new(String::new()).secure(),
             confirm_password_edit: TextEdit::new(String::new()).secure(),
             is_first_run: false,
+            pending_recovery_kit_resume: false,
             parked_updates_count: 0,
             backup_restore_path: None,
             qr_approval_request_uri: None,
@@ -1544,23 +1549,30 @@ impl fmt::Debug for ZeroizingVaultState {
     }
 }
 
-/// Top-level vault session state machine: strictly either [`Locked`](Self::Locked) or
-/// [`Unlocked`](Self::Unlocked).
+/// Top-level vault session state machine: strictly [`Onboarding`](Self::Onboarding),
+/// [`Locked`](Self::Locked), or [`Unlocked`](Self::Unlocked).
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum VaultSession {
+    Onboarding(Box<OnboardingState>),
     Locked(LockedState),
     Unlocked(Box<ZeroizingVaultState>),
 }
 
 impl VaultSession {
+    /// Returns `true` when the guided first-run onboarding flow is active.
+    #[must_use]
+    pub const fn is_onboarding(&self) -> bool {
+        matches!(self, Self::Onboarding(_))
+    }
+
     /// Returns `true` when the vault is currently locked.
     #[must_use]
     pub const fn is_locked(&self) -> bool {
         matches!(self, Self::Locked(_))
     }
 
-    /// Returns `true` when the vault is currently unlocked.
+    /// Returns `true` when the vault is currently unlocked in the workspace.
     #[must_use]
     pub const fn is_unlocked(&self) -> bool {
         matches!(self, Self::Unlocked(_))
@@ -1577,6 +1589,7 @@ pub struct AppState {
     pub vault_name: String,
     pub sidebar_pane: PaneState,
     pub detail_pane: PaneState,
+    pub onboarding_stage: OnboardingStage,
     pub session: VaultSession,
     pub worker: Option<VaultWorkerHandle>,
     pub inbox: WorkerInbox,
@@ -1603,6 +1616,7 @@ impl fmt::Debug for AppState {
             .field("theme_preference", &self.theme_preference)
             .field("theme_override", &self.theme_override)
             .field("settings_section", &self.settings_section)
+            .field("onboarding_stage", &self.onboarding_stage)
             .field("session", &self.session)
             .field("desktop", &self.desktop)
             .field("responsive", &self.responsive)
@@ -1627,6 +1641,7 @@ impl AppState {
             sidebar_pane: PaneState::new(metrics::SIDEBAR_W)
                 .range(metrics::SIDEBAR_MIN_W, metrics::SIDEBAR_MAX_W),
             detail_pane: PaneState::new(460.0).range(320.0, 720.0),
+            onboarding_stage: OnboardingStage::Complete,
             session: VaultSession::Locked(LockedState::default()),
             worker: None,
             inbox: WorkerInbox::new(),
@@ -1655,6 +1670,7 @@ impl AppState {
             sidebar_pane: PaneState::new(metrics::SIDEBAR_W)
                 .range(metrics::SIDEBAR_MIN_W, metrics::SIDEBAR_MAX_W),
             detail_pane: PaneState::new(460.0).range(320.0, 720.0),
+            onboarding_stage: OnboardingStage::Complete,
             session: VaultSession::Unlocked(Box::new(state)),
             worker: None,
             inbox: WorkerInbox::new(),
@@ -1734,12 +1750,381 @@ impl AppState {
         };
     }
 
+    /// Borrow [`OnboardingState`] if guided onboarding is active.
+    #[must_use]
+    pub fn onboarding(&self) -> Option<&OnboardingState> {
+        match &self.session {
+            VaultSession::Onboarding(ob) => Some(ob),
+            VaultSession::Locked(_) | VaultSession::Unlocked(_) => None,
+        }
+    }
+
+    /// Mutably borrow [`OnboardingState`] if guided onboarding is active.
+    pub fn onboarding_mut(&mut self) -> Option<&mut OnboardingState> {
+        match &mut self.session {
+            VaultSession::Onboarding(ob) => Some(ob),
+            VaultSession::Locked(_) | VaultSession::Unlocked(_) => None,
+        }
+    }
+
+    /// Enter fresh guided onboarding at Step 1 (Welcome), clearing any active session.
+    pub fn enter_onboarding_fresh(&mut self) {
+        self.onboarding_stage = OnboardingStage::NotStarted;
+        let ob = OnboardingState::new_welcome(
+            self.biometric_available,
+            self.biometric_label.clone(),
+            ctap_prompt::is_passkey_prf_supported_on_platform(),
+            self.keystore_status,
+        );
+        self.session = VaultSession::Onboarding(Box::new(ob));
+    }
+
+    /// Navigate one step backward inside guided onboarding when permitted.
+    ///
+    /// On Step 4 (Recovery Kit), Back is strictly disabled once the vault has been created or the
+    /// kit has been generated.
+    pub fn onboarding_go_back(&mut self, tx: &mut Tx) {
+        let mut cancel_qr = false;
+        if let Some(ob) = self.onboarding_mut() {
+            if !ob.can_go_back() {
+                return;
+            }
+            ob.error_message = None;
+            ob.status_message = None;
+            match ob.step {
+                OnboardingStep::ChoosePath => {
+                    ob.step = OnboardingStep::Welcome;
+                }
+                OnboardingStep::JoinDevice => {
+                    ob.qr_request_uri = None;
+                    ob.qr_sas_words = None;
+                    ob.join_request_pending = false;
+                    ob.step = OnboardingStep::ChoosePath;
+                    cancel_qr = true;
+                }
+                OnboardingStep::MasterPassword => {
+                    ob.wipe_password_buffers();
+                    ob.step = OnboardingStep::ChoosePath;
+                }
+                OnboardingStep::RecoveryKit => {
+                    // Only reachable when `!ob.vault_created && ob.recovery_artifact.is_none()`.
+                    ob.step = OnboardingStep::MasterPassword;
+                }
+                OnboardingStep::Welcome | OnboardingStep::Biometrics | OnboardingStep::Import => {}
+            }
+        }
+        if cancel_qr && let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::CancelQrRecoveryRequest);
+        }
+        tx.announce("Returned to previous onboarding step", LiveRegion::Polite);
+    }
+
+    /// Start the Join-from-another-device flow (Step 2b) inside the guided onboarding frame.
+    pub fn start_onboarding_join(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            ob.step = OnboardingStep::JoinDevice;
+            ob.error_message = None;
+            ob.status_message = None;
+            ob.join_request_pending = true;
+        } else {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::StartQrRecoveryRequest);
+            tx.announce("Generating device approval QR code", LiveRegion::Polite);
+        } else if let Some(ob) = self.onboarding_mut() {
+            // Standalone/headless preview without a live worker.
+            ob.join_request_pending = false;
+            ob.qr_request_uri = Some(
+                "privatebase-recover://v1/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
+                    .to_owned(),
+            );
+            ob.qr_sas_words = Some([
+                "amber".to_owned(),
+                "cedar".to_owned(),
+                "lotus".to_owned(),
+                "river".to_owned(),
+            ]);
+            tx.announce("Device approval QR code ready", LiveRegion::Polite);
+        }
+    }
+
+    /// Submit Step 3 (Master password): validate non-empty matching passwords, wipe UI editors,
+    /// configure the vault on the background worker, and advance into mandatory Step 4 (Recovery Kit).
+    pub fn submit_onboarding_master_password(&mut self, tx: &mut Tx) {
+        let password = {
+            let Some(ob) = self.onboarding_mut() else {
+                return;
+            };
+            if ob.step != OnboardingStep::MasterPassword || ob.creating_vault {
+                return;
+            }
+            let pw = ob.password_edit.text.as_str();
+            let confirm = ob.confirm_password_edit.text.as_str();
+            if pw.is_empty() {
+                ob.error_message = Some("Enter a master password to create your vault.".to_owned());
+                tx.announce("Master password required", LiveRegion::Assertive);
+                return;
+            }
+            if pw != confirm {
+                ob.error_message =
+                    Some("Master passwords do not match. Re-enter both fields.".to_owned());
+                tx.announce("Master passwords do not match", LiveRegion::Assertive);
+                return;
+            }
+            let secret = secret_string(std::mem::take(&mut ob.password_edit.text));
+            ob.wipe_password_buffers();
+            ob.error_message = None;
+            ob.creating_vault = true;
+            secret
+        };
+
+        self.onboarding_stage = OnboardingStage::RecoveryKitPending;
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::UnlockPassword {
+                password,
+                configure_if_unset: true,
+            });
+            tx.announce("Creating encrypted vault", LiveRegion::Polite);
+        } else {
+            let vault_name = self.vault_name.clone();
+            if let Some(ob) = self.onboarding_mut() {
+                ob.creating_vault = false;
+                ob.vault_created = true;
+                ob.pending_vault = Some(Box::new(ZeroizingVaultState::new(vault_name)));
+                ob.recovery_artifact = Some(demo_recovery_kit_artifact());
+                ob.step = OnboardingStep::RecoveryKit;
+                tx.instant();
+                tx.announce(
+                    "Vault created. Save and confirm your Recovery Kit to continue.",
+                    LiveRegion::Polite,
+                );
+            }
+        }
+    }
+
+    /// Submit Step 4 (Mandatory Recovery Kit 3-word confirmation).
+    pub fn submit_onboarding_recovery_confirm(&mut self, tx: &mut Tx) {
+        let answers = {
+            let Some(ob) = self.onboarding_mut() else {
+                return;
+            };
+            if ob.step != OnboardingStep::RecoveryKit || ob.confirming_kit {
+                return;
+            }
+            let Some(artifact) = &ob.recovery_artifact else {
+                ob.error_message = Some("Recovery Kit is still preparing.".to_owned());
+                return;
+            };
+            let positions = artifact.confirmation_positions;
+            let answers: [(u8, String); 3] = [
+                (
+                    positions[0],
+                    ob.confirm_word_edits[0].text.trim().to_owned(),
+                ),
+                (
+                    positions[1],
+                    ob.confirm_word_edits[1].text.trim().to_owned(),
+                ),
+                (
+                    positions[2],
+                    ob.confirm_word_edits[2].text.trim().to_owned(),
+                ),
+            ];
+            if answers.iter().any(|(_, w)| w.is_empty()) {
+                ob.error_message = Some("Enter all three confirmation words.".to_owned());
+                tx.announce(
+                    "All three confirmation words are required",
+                    LiveRegion::Assertive,
+                );
+                return;
+            }
+            ob.error_message = None;
+            ob.confirming_kit = true;
+            answers
+        };
+
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::ConfirmRecoveryKit { answers });
+        } else {
+            let matched = self.onboarding().is_some_and(|ob| {
+                ob.recovery_artifact.as_ref().is_some_and(|artifact| {
+                    let words: Vec<&str> =
+                        artifact.words.expose_secret().split_whitespace().collect();
+                    answers.iter().all(|(pos, ans)| {
+                        let idx = usize::from(pos.saturating_sub(1));
+                        words
+                            .get(idx)
+                            .is_some_and(|expected| expected.eq_ignore_ascii_case(ans))
+                    })
+                })
+            });
+            if matched {
+                self.handle_onboarding_recovery_kit_confirmed(tx);
+            } else if let Some(ob) = self.onboarding_mut() {
+                ob.confirming_kit = false;
+                ob.error_message = Some(
+                    "One or more confirmation words did not match your Recovery Kit. Check the numbered words above and try again."
+                        .to_owned(),
+                );
+                tx.announce("Confirmation words did not match", LiveRegion::Assertive);
+            }
+        }
+    }
+
+    fn handle_onboarding_recovery_kit_confirmed(&mut self, tx: &mut Tx) {
+        self.onboarding_stage = OnboardingStage::Complete;
+        if let Some(ob) = self.onboarding_mut() {
+            ob.recovery_kit_confirmed = true;
+            ob.wipe_recovery_phrase_buffers();
+            ob.error_message = None;
+            ob.status_message = Some("Recovery Kit confirmed.".to_owned());
+            if ob.has_platform_unlock_options() {
+                ob.step = OnboardingStep::Biometrics;
+                tx.announce(
+                    "Recovery Kit confirmed. Optional biometric unlock step.",
+                    LiveRegion::Polite,
+                );
+            } else {
+                ob.step = OnboardingStep::Import;
+                tx.announce(
+                    "Recovery Kit confirmed. Optional Bitwarden import step.",
+                    LiveRegion::Polite,
+                );
+            }
+        }
+        tx.instant();
+    }
+
+    /// Opt in to platform biometric unlock on Step 5 (never enabled unless explicitly clicked).
+    pub fn trigger_onboarding_biometric_enroll(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            if !ob.biometric_available || ob.biometric_enrolling || ob.biometric_enabled {
+                return;
+            }
+            ob.error_message = None;
+            ob.biometric_enrolling = true;
+        } else {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::EnrollOnboardingBiometric);
+            tx.announce("Enrolling biometric unlock", LiveRegion::Polite);
+        } else if let Some(ob) = self.onboarding_mut() {
+            ob.biometric_enrolling = false;
+            ob.biometric_enabled = true;
+            ob.status_message = Some(format!("{} enabled.", ob.biometric_label));
+            tx.announce("Biometric unlock enabled", LiveRegion::Polite);
+        }
+    }
+
+    /// Opt in to FIDO2 hardware security key (Passkey PRF) unlock on Step 5.
+    pub fn trigger_onboarding_passkey_enroll(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            if !ob.passkey_available || ob.passkey_enrolling || ob.passkey_enabled {
+                return;
+            }
+            ob.error_message = None;
+            ob.passkey_enrolling = true;
+        } else {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::EnrollOnboardingPasskeyPrf {
+                rp_id: ctap_prompt::CIPHARX_UNLOCK_RP_ID.to_owned(),
+            });
+            tx.announce("Setting up hardware security key", LiveRegion::Polite);
+        } else if let Some(ob) = self.onboarding_mut() {
+            ob.passkey_enrolling = false;
+            ob.passkey_enabled = true;
+            ob.status_message = Some("Hardware security key enrolled.".to_owned());
+            tx.announce("Hardware security key enrolled", LiveRegion::Polite);
+        }
+    }
+
+    /// Advance from Step 5 (Biometrics) to Step 6 (Import).
+    pub fn advance_from_onboarding_biometrics(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            if ob.step != OnboardingStep::Biometrics {
+                return;
+            }
+            ob.error_message = None;
+            ob.status_message = None;
+            ob.step = OnboardingStep::Import;
+        }
+        tx.announce(
+            "Moved to optional Bitwarden import step",
+            LiveRegion::Polite,
+        );
+    }
+
+    /// Complete guided onboarding and enter Step 7 (Workspace).
+    ///
+    /// **Security invariant:** returns `false` and refuses to enter the workspace if the Recovery
+    /// Kit has not been confirmed (unless the user joined an existing account via Step 2b).
+    pub fn finish_onboarding(&mut self, tx: &mut Tx) -> bool {
+        let can_finish = match &self.session {
+            VaultSession::Onboarding(ob) => {
+                ob.can_enter_workspace() && !self.onboarding_stage.blocks_workspace()
+            }
+            VaultSession::Locked(_) | VaultSession::Unlocked(_) => false,
+        };
+        if !can_finish {
+            if let Some(ob) = self.onboarding_mut() {
+                ob.error_message =
+                    Some("Confirm your Recovery Kit before entering your vault.".to_owned());
+            }
+            tx.announce(
+                "Recovery Kit must be confirmed before opening vault",
+                LiveRegion::Assertive,
+            );
+            return false;
+        }
+
+        let mut pending = if let VaultSession::Onboarding(ob) = &mut self.session {
+            ob.wipe_password_buffers();
+            ob.wipe_recovery_phrase_buffers();
+            ob.pending_vault.take()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| Box::new(ZeroizingVaultState::new(self.vault_name.clone())));
+
+        if let Some(first_idx) = pending.filtered_indices.first().copied()
+            && let Some(first_id) = pending.items.get(first_idx).map(|e| e.metadata.id)
+        {
+            pending.selected_id = Some(first_id);
+            if let Some(worker) = &self.worker {
+                let _ = worker.send(WorkerCommand::LoadItem { item_id: first_id });
+            }
+        }
+
+        self.onboarding_stage = OnboardingStage::Complete;
+        self.session = VaultSession::Unlocked(pending);
+
+        crate::desktop::tray::sync_active_tray_menu(
+            true,
+            &self.desktop.shortcuts.quick_access_accelerator,
+            &self.desktop.shortcuts.lock_accelerator,
+        );
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::CompleteOnboarding);
+            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+            let _ = worker.send(WorkerCommand::FeatureViews(
+                crate::feature_views_state::FeatureViewsCommand::RefreshSharedVaults,
+            ));
+        }
+        tx.instant();
+        tx.announce("Vault ready", LiveRegion::Polite);
+        true
+    }
+
     /// Borrow [`LockedState`] if locked.
     #[must_use]
     pub const fn locked(&self) -> Option<&LockedState> {
         match &self.session {
             VaultSession::Locked(l) => Some(l),
-            VaultSession::Unlocked(_) => None,
+            VaultSession::Onboarding(_) | VaultSession::Unlocked(_) => None,
         }
     }
 
@@ -1747,7 +2132,7 @@ impl AppState {
     pub const fn locked_mut(&mut self) -> Option<&mut LockedState> {
         match &mut self.session {
             VaultSession::Locked(l) => Some(l),
-            VaultSession::Unlocked(_) => None,
+            VaultSession::Onboarding(_) | VaultSession::Unlocked(_) => None,
         }
     }
 
@@ -1756,7 +2141,7 @@ impl AppState {
     pub fn unlocked(&self) -> Option<&ZeroizingVaultState> {
         match &self.session {
             VaultSession::Unlocked(u) => Some(u),
-            VaultSession::Locked(_) => None,
+            VaultSession::Onboarding(_) | VaultSession::Locked(_) => None,
         }
     }
 
@@ -1764,7 +2149,7 @@ impl AppState {
     pub fn unlocked_mut(&mut self) -> Option<&mut ZeroizingVaultState> {
         match &mut self.session {
             VaultSession::Unlocked(u) => Some(u),
-            VaultSession::Locked(_) => None,
+            VaultSession::Onboarding(_) | VaultSession::Locked(_) => None,
         }
     }
 
@@ -1780,6 +2165,8 @@ impl AppState {
         locked.biometric_available = self.biometric_available;
         locked.biometric_label = self.biometric_label.clone();
         locked.keystore_status = self.keystore_status;
+        locked.pending_recovery_kit_resume =
+            self.onboarding_stage == OnboardingStage::RecoveryKitPending;
         // Replacing `VaultSession::Unlocked(Box<ZeroizingVaultState>)` immediately invokes
         // `ZeroizingVaultState::drop`, zeroizing every in-memory secret buffer.
         self.session = VaultSession::Locked(locked);
@@ -2834,6 +3221,7 @@ impl AppState {
                 vault_name,
                 is_locked,
                 is_first_run,
+                onboarding_stage,
                 parked_updates_count,
                 biometric_available,
                 biometric_label,
@@ -2843,27 +3231,114 @@ impl AppState {
                 self.biometric_available = biometric_available;
                 self.biometric_label = biometric_label.clone();
                 self.keystore_status = keystore_status;
-                if is_locked || is_first_run {
-                    if self.session.is_unlocked() {
-                        self.lock(tx);
+                self.onboarding_stage = onboarding_stage;
+
+                match onboarding_stage {
+                    OnboardingStage::NotStarted => {
+                        if let Some(ob) = self.onboarding_mut() {
+                            ob.biometric_available = biometric_available;
+                            ob.biometric_label = biometric_label;
+                            ob.passkey_available =
+                                ctap_prompt::is_passkey_prf_supported_on_platform();
+                            ob.keystore_status = keystore_status;
+                        } else {
+                            self.enter_onboarding_fresh();
+                        }
                     }
-                    if let Some(locked) = self.locked_mut() {
-                        locked.is_first_run = is_first_run;
-                        locked.parked_updates_count = parked_updates_count;
-                        locked.biometric_available = biometric_available;
-                        locked.biometric_label = biometric_label;
-                        locked.keystore_status = keystore_status;
+                    OnboardingStage::RecoveryKitPending => {
+                        if self.session.is_unlocked() {
+                            self.lock(tx);
+                        }
+                        if is_locked && !self.session.is_locked() {
+                            let mut locked = LockedState::default();
+                            locked.is_first_run = false;
+                            locked.pending_recovery_kit_resume = true;
+                            locked.parked_updates_count = parked_updates_count;
+                            locked.biometric_available = biometric_available;
+                            locked.biometric_label = biometric_label;
+                            locked.keystore_status = keystore_status;
+                            self.session = VaultSession::Locked(locked);
+                        } else if let Some(locked) = self.locked_mut() {
+                            locked.is_first_run = false;
+                            locked.pending_recovery_kit_resume = true;
+                            locked.parked_updates_count = parked_updates_count;
+                            locked.biometric_available = biometric_available;
+                            locked.biometric_label = biometric_label;
+                            locked.keystore_status = keystore_status;
+                        }
                     }
-                } else if let Some(locked) = self.locked_mut() {
-                    locked.is_first_run = is_first_run;
-                    locked.parked_updates_count = parked_updates_count;
-                    locked.biometric_available = biometric_available;
-                    locked.biometric_label = biometric_label;
-                    locked.keystore_status = keystore_status;
+                    OnboardingStage::Complete => {
+                        // If we are finishing a Join-from-device flow, stay in Onboarding until
+                        // the immediately following `Unlocked` event lands us in Step 7.
+                        let joining = self.onboarding().is_some_and(|ob| {
+                            ob.joined_existing_account || ob.step == OnboardingStep::JoinDevice
+                        });
+                        if !joining {
+                            if is_locked {
+                                if self.session.is_unlocked() {
+                                    self.lock(tx);
+                                }
+                                if !self.session.is_locked() {
+                                    self.session = VaultSession::Locked(LockedState::default());
+                                }
+                            }
+                            if let Some(locked) = self.locked_mut() {
+                                locked.is_first_run = is_first_run;
+                                locked.pending_recovery_kit_resume = false;
+                                locked.parked_updates_count = parked_updates_count;
+                                locked.biometric_available = biometric_available;
+                                locked.biometric_label = biometric_label;
+                                locked.keystore_status = keystore_status;
+                            }
+                        }
+                    }
                 }
             }
             WorkerEvent::Unlocked(snapshot) => {
                 let mut st = ZeroizingVaultState::from_snapshot(*snapshot);
+
+                // Hard invariant: never enter the workspace while Recovery Kit confirmation is
+                // pending (either newly created in Step 3 or resumed after a crash/quit).
+                let joining_existing = self.onboarding().is_some_and(|ob| {
+                    ob.joined_existing_account || ob.step == OnboardingStep::JoinDevice
+                });
+                let must_confirm_kit = !joining_existing
+                    && (self.onboarding_stage == OnboardingStage::RecoveryKitPending
+                        || self
+                            .onboarding()
+                            .is_some_and(|ob| !ob.recovery_kit_confirmed));
+
+                if must_confirm_kit {
+                    self.onboarding_stage = OnboardingStage::RecoveryKitPending;
+                    let need_prepare = if let Some(ob) = self.onboarding_mut() {
+                        ob.creating_vault = false;
+                        ob.vault_created = true;
+                        ob.step = OnboardingStep::RecoveryKit;
+                        ob.pending_vault = Some(Box::new(st));
+                        ob.error_message = None;
+                        ob.recovery_artifact.is_none()
+                    } else {
+                        let ob = OnboardingState::resume_at_recovery_kit(
+                            Box::new(st),
+                            self.biometric_available,
+                            self.biometric_label.clone(),
+                            ctap_prompt::is_passkey_prf_supported_on_platform(),
+                            self.keystore_status,
+                        );
+                        self.session = VaultSession::Onboarding(Box::new(ob));
+                        true
+                    };
+                    if need_prepare && let Some(worker) = &self.worker {
+                        let _ = worker.send(WorkerCommand::PrepareRecoveryKit);
+                    }
+                    tx.instant();
+                    tx.announce(
+                        "Save and confirm your Recovery Kit to continue",
+                        LiveRegion::Polite,
+                    );
+                    return;
+                }
+
                 if let Some(first_idx) = st.filtered_indices.first().copied()
                     && let Some(first_id) = st.items.get(first_idx).map(|e| e.metadata.id)
                 {
@@ -2872,6 +3347,7 @@ impl AppState {
                         let _ = worker.send(WorkerCommand::LoadItem { item_id: first_id });
                     }
                 }
+                self.onboarding_stage = OnboardingStage::Complete;
                 self.session = VaultSession::Unlocked(Box::new(st));
                 crate::desktop::tray::sync_active_tray_menu(
                     true,
@@ -2890,6 +3366,13 @@ impl AppState {
             WorkerEvent::VaultRefreshed(snapshot) => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.apply_snapshot(*snapshot);
+                } else if let Some(ob) = self.onboarding_mut() {
+                    if let Some(pending) = ob.pending_vault.as_mut() {
+                        pending.apply_snapshot(*snapshot);
+                    } else {
+                        ob.pending_vault =
+                            Some(Box::new(ZeroizingVaultState::from_snapshot(*snapshot)));
+                    }
                 }
             }
             WorkerEvent::VaultLocked { .. } => {
@@ -2901,6 +3384,10 @@ impl AppState {
                 if let Some(locked) = self.locked_mut() {
                     locked.trigger_reject_shake(message, now, tx);
                     tx.announce("Unlock failed", LiveRegion::Assertive);
+                } else if let Some(ob) = self.onboarding_mut() {
+                    ob.creating_vault = false;
+                    ob.error_message = Some(message);
+                    tx.announce("Vault setup failed", LiveRegion::Assertive);
                 }
             }
             WorkerEvent::ItemLoaded(item) => {
@@ -2931,15 +3418,48 @@ impl AppState {
                 }
             }
             WorkerEvent::RecoveryKitReady(artifact) => {
-                if let Some(locked) = self.locked_mut() {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.recovery_artifact = Some(*artifact);
+                    ob.error_message = None;
+                } else if let Some(locked) = self.locked_mut() {
                     locked.recovery_modal.artifact = Some(*artifact);
                 }
             }
             WorkerEvent::RecoveryKitConfirmed => {
-                if let Some(locked) = self.locked_mut() {
+                if self.session.is_onboarding() {
+                    self.handle_onboarding_recovery_kit_confirmed(tx);
+                } else if let Some(locked) = self.locked_mut() {
                     locked.recovery_modal.confirmed = true;
                     locked.recovery_modal.clear_and_close();
                     tx.announce("Recovery Kit confirmed", LiveRegion::Polite);
+                }
+            }
+            WorkerEvent::RecoveryKitConfirmRejected { message } => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.confirming_kit = false;
+                    ob.error_message = Some(message);
+                    tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
+                } else if let Some(locked) = self.locked_mut() {
+                    locked.recovery_modal.error_message = Some(message);
+                    tx.announce("Recovery Kit confirmation failed", LiveRegion::Assertive);
+                }
+            }
+            WorkerEvent::OnboardingBiometricEnrolled => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.biometric_enrolling = false;
+                    ob.biometric_enabled = true;
+                    ob.error_message = None;
+                    ob.status_message = Some(format!("{} enabled.", ob.biometric_label));
+                    tx.announce("Biometric unlock enabled", LiveRegion::Polite);
+                }
+            }
+            WorkerEvent::OnboardingPasskeyEnrolled => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.passkey_enrolling = false;
+                    ob.passkey_enabled = true;
+                    ob.error_message = None;
+                    ob.status_message = Some("Hardware security key enrolled.".to_owned());
+                    tx.announce("Hardware security key enrolled", LiveRegion::Polite);
                 }
             }
             WorkerEvent::RecoveryResetSucceeded => {
@@ -3000,6 +3520,10 @@ impl AppState {
                 let msg = format!("Saved {label} to {}", dest_path.display());
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.set_toast(msg, now, tx);
+                } else if let Some(ob) = self.onboarding_mut() {
+                    ob.pdf_saved_path = Some(dest_path);
+                    ob.status_message = Some(msg.clone());
+                    tx.announce(msg, LiveRegion::Polite);
                 } else {
                     tx.announce(msg, LiveRegion::Polite);
                 }
@@ -3067,6 +3591,12 @@ impl AppState {
                 request_code,
                 sas_words,
             } => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.join_request_pending = false;
+                    ob.qr_request_uri = Some(request_code.clone());
+                    ob.qr_sas_words = Some(sas_words.clone());
+                    ob.error_message = None;
+                }
                 if let Some(locked) = self.locked_mut() {
                     locked.qr_approval_request_uri = Some(request_code.clone());
                     locked.qr_approval_sas_words = Some(sas_words.clone());
@@ -3078,6 +3608,14 @@ impl AppState {
                 }
             }
             WorkerEvent::QrRecoveryCompleted { device_id_hex } => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.join_request_pending = false;
+                    ob.joined_existing_account = true;
+                    ob.qr_request_uri = None;
+                    ob.qr_sas_words = None;
+                    ob.status_message = Some("Device approved. Opening your vault...".to_owned());
+                    self.onboarding_stage = OnboardingStage::Complete;
+                }
                 if let Some(locked) = self.locked_mut() {
                     locked.qr_approval_request_uri = None;
                     locked.qr_approval_sas_words = None;
@@ -3141,7 +3679,47 @@ impl AppState {
                 crate::views_state::apply_views_event(self, ev, now, tx);
             }
             WorkerEvent::FeatureViews(ev) => {
-                crate::feature_views_state::apply_feature_views_event(self, ev, now, tx);
+                if let Some(ob) = self.onboarding_mut() {
+                    match ev {
+                        FeatureViewsEvent::ImportPreviewReady(preview) => {
+                            let total = preview.total_items;
+                            ob.import_state.busy = false;
+                            ob.import_state.error_message = None;
+                            ob.import_state.preview = Some(*preview);
+                            ob.import_state.step = ImportWizardStep::Preview;
+                            ob.status_message =
+                                Some(format!("Import preview ready ({total} item(s) detected)"));
+                            tx.announce(
+                                format!("Import preview ready with {total} items"),
+                                LiveRegion::Polite,
+                            );
+                        }
+                        FeatureViewsEvent::ImportCommitted(report) => {
+                            let imported = report.imported_items;
+                            ob.import_state.busy = false;
+                            ob.import_state.error_message = None;
+                            ob.import_state.last_import_report = Some(*report);
+                            ob.import_state.step = ImportWizardStep::Complete;
+                            ob.import_state.source_bytes = None;
+                            ob.import_state
+                                .import_password_edit
+                                .replace_text(String::new());
+                            ob.status_message = Some(format!("Imported {imported} item(s)"));
+                            tx.announce(
+                                format!("Imported {imported} items into your vault"),
+                                LiveRegion::Polite,
+                            );
+                        }
+                        FeatureViewsEvent::Error { message } => {
+                            ob.import_state.busy = false;
+                            ob.import_state.error_message = Some(message.clone());
+                            ob.error_message = Some(message);
+                        }
+                        _ => {}
+                    }
+                } else {
+                    crate::feature_views_state::apply_feature_views_event(self, ev, now, tx);
+                }
             }
             WorkerEvent::Desktop(ev) => {
                 crate::desktop::apply_desktop_event(self, ev, now, tx);
@@ -3149,6 +3727,13 @@ impl AppState {
             WorkerEvent::Error { message } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.set_toast(message, now, tx);
+                } else if let Some(ob) = self.onboarding_mut() {
+                    ob.creating_vault = false;
+                    ob.confirming_kit = false;
+                    ob.join_request_pending = false;
+                    ob.biometric_enrolling = false;
+                    ob.passkey_enrolling = false;
+                    ob.error_message = Some(message);
                 } else if let Some(locked) = self.locked_mut() {
                     locked.error_message = Some(message);
                 }
@@ -3309,6 +3894,38 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "responsive-phone-settings",
         crate::responsive_state::scene_responsive_phone_settings,
+    ),
+    (
+        "onboarding-welcome",
+        crate::onboarding_state::scene_onboarding_welcome,
+    ),
+    (
+        "onboarding-choose",
+        crate::onboarding_state::scene_onboarding_choose,
+    ),
+    (
+        "onboarding-join",
+        crate::onboarding_state::scene_onboarding_join,
+    ),
+    (
+        "onboarding-master-password",
+        crate::onboarding_state::scene_onboarding_master_password,
+    ),
+    (
+        "onboarding-recovery-kit",
+        crate::onboarding_state::scene_onboarding_recovery_kit,
+    ),
+    (
+        "onboarding-biometrics",
+        crate::onboarding_state::scene_onboarding_biometrics,
+    ),
+    (
+        "onboarding-import",
+        crate::onboarding_state::scene_onboarding_import,
+    ),
+    (
+        "workspace-empty",
+        crate::onboarding_state::scene_workspace_empty,
     ),
 ];
 
@@ -3819,9 +4436,9 @@ pub fn large_vault_state(count: usize) -> ZeroizingVaultState {
     st
 }
 
-fn demo_recovery_kit_artifact() -> RecoveryKitArtifact {
+pub fn demo_recovery_kit_artifact() -> RecoveryKitArtifact {
     RecoveryKitArtifact {
-        fingerprint: "BP-KIT-7F9A-3C21-E840".to_owned(),
+        fingerprint: "CX-KIT-7F9A-3C21-E840".to_owned(),
         created_at_unix_secs: SCENE_UNIX_SECS,
         confirmation_positions: [3, 11, 22],
         words: SecretString::from(
