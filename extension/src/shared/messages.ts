@@ -47,6 +47,7 @@ export interface SerializedPasskeyCreateOptions {
   readonly userVerification?: "required" | "preferred" | "discouraged";
   readonly discoverable?: boolean;
   readonly prfEvalFirstB64?: string;
+  readonly prfEvalSecondB64?: string;
 }
 
 export interface SerializedPasskeyGetOptions {
@@ -63,6 +64,7 @@ export interface PasskeyCreateReply {
   readonly error?: string;
   readonly fallbackToBrowser?: boolean;
   readonly credentialIdB64?: string;
+  readonly authenticatorDataB64?: string;
   readonly attestationObjectB64?: string;
   readonly clientDataJsonB64?: string;
   readonly publicKeyB64?: string;
@@ -194,6 +196,11 @@ export type PopupToBackgroundMessage =
       readonly clearAfterSecs?: number;
     }
   | {
+      readonly type: "POPUP_COPY_GENERATED";
+      readonly value: string;
+      readonly clearAfterSecs?: number;
+    }
+  | {
       readonly type: "POPUP_GENERATE_SECRET";
       readonly config: GeneratorConfigInput;
     }
@@ -255,6 +262,7 @@ export interface PopupActionReply {
   readonly error?: string;
   readonly code?: string;
   readonly clearAfterSecs?: number;
+  readonly desktopUnavailable?: boolean;
   readonly items?: readonly MatchCandidate[];
   readonly generated?: GeneratedSecretResult;
   readonly strength?: StrengthReportResult;

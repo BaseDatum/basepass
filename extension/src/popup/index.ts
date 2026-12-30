@@ -15,11 +15,106 @@ import type {
   MatchCandidate,
   PopupActionReply,
   PopupStateReply,
+  PopupToBackgroundMessage,
 } from "../shared/messages.ts";
 
 type PopupTab = "vault" | "generator" | "security";
 
+export interface ClipboardWriterLike {
+  writeText(text: string): Promise<void>;
+}
+
+export interface CopyGeneratedOutcome {
+  readonly ok: boolean;
+  readonly via: "desktop_ipc" | "browser_clipboard" | "none";
+  readonly message: string;
+  readonly tone: "success" | "info" | "error";
+}
+
+/**
+ * Copy a freshly generated secret using BasePass Desktop's concealed auto-clearing clipboard
+ * (`POPUP_COPY_GENERATED` -> `clipboard_copy` with `concealed: true`). Falls back to
+ * `navigator.clipboard.writeText` ONLY when desktop IPC is unavailable, reporting an honest
+ * status message (never bypassing explicit user denial).
+ */
+export async function copyGeneratedSecret(
+  value: string,
+  sendMessage: (message: PopupToBackgroundMessage) => Promise<PopupActionReply>,
+  clipboard?: ClipboardWriterLike,
+  clearAfterSecs = 30,
+): Promise<CopyGeneratedOutcome> {
+  if (value.length === 0) {
+    return { ok: false, via: "none", message: "No generated secret to copy.", tone: "error" };
+  }
+
+  let ipcUnavailable = false;
+  let ipcError = "Concealed clipboard copy failed.";
+  try {
+    const reply = await sendMessage({
+      type: "POPUP_COPY_GENERATED",
+      value,
+      clearAfterSecs,
+    });
+    if (reply.ok) {
+      const secs = reply.clearAfterSecs ?? clearAfterSecs;
+      return {
+        ok: true,
+        via: "desktop_ipc",
+        message:
+          reply.message ??
+          `Copied generated secret via BasePass Desktop (concealed, auto-clears in ${secs}s).`,
+        tone: "success",
+      };
+    }
+    ipcUnavailable = Boolean(reply.desktopUnavailable);
+    if (reply.error !== undefined && reply.error.length > 0) {
+      ipcError = reply.error;
+    }
+  } catch (err) {
+    ipcUnavailable = true;
+    if (err instanceof Error && err.message.length > 0) {
+      ipcError = err.message;
+    }
+  }
+
+  const fallbackClipboard =
+    clipboard ??
+    (typeof navigator !== "undefined"
+      ? (navigator.clipboard as ClipboardWriterLike | undefined)
+      : undefined);
+
+  if (ipcUnavailable && fallbackClipboard !== undefined) {
+    try {
+      await fallbackClipboard.writeText(value);
+      return {
+        ok: true,
+        via: "browser_clipboard",
+        message:
+          "Desktop IPC unavailable; copied to browser clipboard (not concealed, no auto-clear).",
+        tone: "info",
+      };
+    } catch {
+      return {
+        ok: false,
+        via: "none",
+        message: "Desktop IPC unavailable and browser clipboard write failed.",
+        tone: "error",
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    via: "none",
+    message: ipcError,
+    tone: "error",
+  };
+}
+
 function byId<T extends HTMLElement>(id: string): T | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
   return document.getElementById(id) as T | null;
 }
 
@@ -405,12 +500,17 @@ async function bootstrapPopup(): Promise<void> {
     if (latestGeneratedValue.length === 0) {
       return;
     }
-    void navigator.clipboard?.writeText(latestGeneratedValue).then(() => {
-      setBanner("Generated secret copied to clipboard.", "success");
+    void copyGeneratedSecret(
+      latestGeneratedValue,
+      (msg) => ext.runtime.sendMessage<PopupActionReply>(msg),
+    ).then((outcome) => {
+      setBanner(outcome.message, outcome.tone);
     });
   });
 
   await refreshState();
 }
 
-void bootstrapPopup();
+if (typeof document !== "undefined") {
+  void bootstrapPopup();
+}

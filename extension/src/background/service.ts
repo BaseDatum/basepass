@@ -51,6 +51,19 @@ export interface BackgroundServiceOptions {
   readonly defaultClientLabel?: string;
 }
 
+export interface FillActiveTabResult {
+  readonly ok: boolean;
+  readonly action:
+    | "filled"
+    | "opened_popup"
+    | "blocked_insecure_url"
+    | "no_active_tab"
+    | "unavailable"
+    | "fill_failed";
+  readonly message?: string;
+  readonly error?: string;
+}
+
 const DEFAULT_CLIENT_LABEL = "BasePass Browser Extension";
 const DEFAULT_CLIPBOARD_CLEAR_SECS = 30;
 
@@ -137,6 +150,8 @@ export class BackgroundService {
           message.field,
           message.clearAfterSecs,
         );
+      case "POPUP_COPY_GENERATED":
+        return await this.handlePopupCopyGenerated(message.value, message.clearAfterSecs);
       case "POPUP_GENERATE_SECRET":
         return this.handleGenerateSecret(message.config);
       case "POPUP_ESTIMATE_STRENGTH":
@@ -195,6 +210,145 @@ export class BackgroundService {
       return { hostAvailable: true, paired: true, locked: st.locked };
     } catch {
       return { hostAvailable: false, paired: false, locked: true };
+    }
+  }
+
+  /**
+   * Handle the explicit `basepass-fill-active` keyboard shortcut (`Ctrl/Cmd+Shift+L`).
+   *
+   * Queries the active tab, enforces a strict `https://` (or loopback) URL check, and:
+   *   - Opens the extension popup when unpaired, locked, zero matches, or multiple matches exist.
+   *   - When exactly one login matches on a secure URL, triggers a single-use top-frame fill
+   *     with `allowInsecureHttp = false` (cross-origin iframes reject `APPLY_FILL_FROM_POPUP`).
+   */
+  async handleFillActiveTab(
+    openPopup?: () => Promise<void> | void,
+  ): Promise<FillActiveTabResult> {
+    if (this.tabs === null) {
+      return { ok: false, action: "unavailable", error: "Tabs API unavailable." };
+    }
+
+    let activeTabUrl: string | undefined;
+    let activeTabId: number | undefined;
+    try {
+      const activeTabs = await this.tabs.query({ active: true, currentWindow: true });
+      const activeTab = activeTabs[0];
+      activeTabId = activeTab?.id;
+      activeTabUrl = activeTab?.url;
+    } catch (err) {
+      return {
+        ok: false,
+        action: "no_active_tab",
+        error: err instanceof Error ? err.message : "Failed to query active tab.",
+      };
+    }
+
+    if (activeTabId === undefined || activeTabUrl === undefined || activeTabUrl.length === 0) {
+      return {
+        ok: false,
+        action: "no_active_tab",
+        error: "Active tab does not expose a fillable URL.",
+      };
+    }
+
+    const sec = classifyPageSecurity(activeTabUrl, activeTabUrl, true);
+    if (!sec.eligible || sec.isInsecureHttp) {
+      return {
+        ok: false,
+        action: "blocked_insecure_url",
+        error:
+          sec.warning ??
+          "Keyboard autofill is restricted to HTTPS or loopback URLs.",
+      };
+    }
+
+    const notifyPopup = async (): Promise<void> => {
+      if (openPopup !== undefined) {
+        try {
+          await openPopup();
+        } catch {
+          // Popup open may be unavailable outside interactive browser shortcut contexts.
+        }
+      }
+    };
+
+    try {
+      const info = await this.nativeHost.hostInfo();
+      if (!info.paired) {
+        await notifyPopup();
+        return {
+          ok: false,
+          action: "opened_popup",
+          error: "Extension is not paired with BasePass Desktop.",
+        };
+      }
+
+      const status = await this.nativeHost.status();
+      if (status.locked) {
+        await notifyPopup();
+        return {
+          ok: false,
+          action: "opened_popup",
+          error: "Vault is locked.",
+        };
+      }
+
+      const queried = await this.nativeHost.itemQuery({
+        uri: activeTabUrl,
+        item_type: "login",
+        limit: 25,
+      });
+      const matches = this.filterMatchingItems(queried.items, activeTabUrl);
+      if (matches.length !== 1) {
+        await notifyPopup();
+        return {
+          ok: false,
+          action: "opened_popup",
+          error:
+            matches.length === 0
+              ? "No saved logins match the active tab."
+              : "Multiple saved logins match; opened BasePass popup to choose.",
+        };
+      }
+
+      const match = matches[0];
+      if (match === undefined) {
+        await notifyPopup();
+        return {
+          ok: false,
+          action: "opened_popup",
+          error: "No saved logins match the active tab.",
+        };
+      }
+
+      const fillReply = await this.handlePopupFillTab(
+        activeTabId,
+        match.vaultId,
+        match.itemId,
+        false,
+      );
+      if (fillReply.ok) {
+        const res: { ok: true; action: "filled"; message?: string } = {
+          ok: true,
+          action: "filled",
+        };
+        if (fillReply.message !== undefined) {
+          res.message = fillReply.message;
+        }
+        return res;
+      }
+      return {
+        ok: false,
+        action: "fill_failed",
+        error: fillReply.error ?? "Failed to fill active tab.",
+      };
+    } catch (err) {
+      await notifyPopup();
+      return {
+        ok: false,
+        action: "opened_popup",
+        error: err instanceof Error ? err.message : "Unable to reach BasePass Desktop.",
+      };
     }
   }
 
@@ -761,6 +915,43 @@ export class BackgroundService {
       return {
         ok: false,
         error: err instanceof Error ? err.message : "Clipboard copy denied or failed.",
+      };
+    }
+  }
+
+  private async handlePopupCopyGenerated(
+    value: string,
+    clearAfterSecs?: number,
+  ): Promise<PopupActionReply> {
+    if (value.length === 0) {
+      return { ok: false, desktopUnavailable: false, error: "No generated secret to copy." };
+    }
+
+    const requestedSecs = clearAfterSecs ?? DEFAULT_CLIPBOARD_CLEAR_SECS;
+    try {
+      const copied = await this.nativeHost.clipboardCopy({
+        value,
+        concealed: true,
+        clearAfterSecs: requestedSecs,
+      });
+      const effectiveSecs = copied.clear_after_secs ?? requestedSecs;
+      return {
+        ok: true,
+        clearAfterSecs: effectiveSecs,
+        message: `Copied generated secret via BasePass Desktop (concealed, auto-clears in ${effectiveSecs}s).`,
+      };
+    } catch (err) {
+      const desktopUnavailable =
+        !(err instanceof NativeHostError) ||
+        err.code === "host_unavailable" ||
+        err.code === "pairing_required" ||
+        err.code === "not_paired" ||
+        err.code === "vault_locked" ||
+        err.code === "timeout";
+      return {
+        ok: false,
+        desktopUnavailable,
+        error: err instanceof Error ? err.message : "Concealed clipboard copy denied or failed.",
       };
     }
   }

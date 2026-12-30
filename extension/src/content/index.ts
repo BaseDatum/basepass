@@ -31,6 +31,168 @@ import { InlineAutofillOverlay } from "./overlay.ts";
 
 const PASSKEY_BRIDGE_CHANNEL = "io.basepass.webauthn.bridge.v1" as const;
 
+export interface NavigatorActivationLike {
+  readonly userActivation?: {
+    readonly isActive?: boolean;
+  };
+}
+
+export interface PasskeyRelayRuntime {
+  sendMessage<TResponse = unknown>(message: unknown): Promise<TResponse>;
+}
+
+export interface PasskeyBridgeInboundMessage {
+  readonly channel?: string;
+  readonly direction?: string;
+  readonly requestId?: string;
+  readonly action?: string;
+  readonly options?: unknown;
+}
+
+/**
+ * Read the browser's live `navigator.userActivation?.isActive` flag for passkey relay gating.
+ * Fails closed (`false`) when `navigator` or `userActivation` is unavailable.
+ */
+export function hasActiveUserGesture(nav?: NavigatorActivationLike | null): boolean {
+  const target =
+    nav !== undefined
+      ? nav
+      : typeof navigator !== "undefined"
+        ? (navigator as Navigator & NavigatorActivationLike)
+        : null;
+  return Boolean(target?.userActivation?.isActive ?? false);
+}
+
+/**
+ * Evaluate whether a frame is permitted to accept a popup/shortcut `APPLY_FILL_FROM_POPUP`
+ * instruction. Refuses non-HTTP(S) pages, unconfirmed insecure HTTP pages, and cross-origin
+ * iframes (so top-frame credentials are never silently pushed into embedded third-party frames).
+ */
+export function evaluatePopupFillFrameSecurity(
+  pageUrl: string,
+  frameUrl: string,
+  isTopFrame: boolean,
+  allowInsecureHttp: boolean,
+): { readonly allowed: boolean; readonly error?: string } {
+  const sec = classifyPageSecurity(pageUrl, frameUrl, isTopFrame);
+  if (!sec.eligible) {
+    return { allowed: false, error: sec.warning ?? "Page not eligible for autofill." };
+  }
+  if (sec.isCrossOriginFrame) {
+    return {
+      allowed: false,
+      error: sec.warning ?? "Refusing to push top-frame credentials into a cross-origin iframe.",
+    };
+  }
+  if (sec.isInsecureHttp && !allowInsecureHttp) {
+    return {
+      allowed: false,
+      error: sec.warning ?? "Page uses unencrypted HTTP and requires explicit confirmation.",
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Relay a single validated MAIN-world passkey bridge message to the background worker using
+ * live `navigator.userActivation?.isActive` (never hardcoding `userGesture: true`).
+ */
+export async function relayPasskeyBridgeMessage(
+  data: PasskeyBridgeInboundMessage | null | undefined,
+  origin: string,
+  runtime: PasskeyRelayRuntime,
+  postResponse: (envelope: Record<string, unknown>, targetOrigin: string) => void,
+  nav?: NavigatorActivationLike | null,
+): Promise<boolean> {
+  if (
+    data === null ||
+    data === undefined ||
+    typeof data !== "object" ||
+    data.channel !== PASSKEY_BRIDGE_CHANNEL ||
+    data.direction !== "page_to_extension" ||
+    typeof data.requestId !== "string"
+  ) {
+    return false;
+  }
+
+  const requestId = data.requestId;
+  const userGesture = hasActiveUserGesture(nav);
+
+  if (data.action === "create") {
+    try {
+      const reply = await runtime.sendMessage<PasskeyCreateReply>({
+        type: "PASSKEY_CREATE_REQUEST",
+        origin,
+        options: data.options as SerializedPasskeyCreateOptions,
+        userGesture,
+      });
+      postResponse(
+        {
+          channel: PASSKEY_BRIDGE_CHANNEL,
+          direction: "extension_to_page",
+          requestId,
+          ok: reply.ok,
+          fallbackToBrowser: reply.fallbackToBrowser,
+          error: reply.error,
+          payload: reply.ok ? reply : undefined,
+        },
+        origin,
+      );
+    } catch (err) {
+      postResponse(
+        {
+          channel: PASSKEY_BRIDGE_CHANNEL,
+          direction: "extension_to_page",
+          requestId,
+          ok: false,
+          fallbackToBrowser: true,
+          error: err instanceof Error ? err.message : "Passkey bridge relay failed.",
+        },
+        origin,
+      );
+    }
+    return true;
+  }
+
+  if (data.action === "get") {
+    try {
+      const reply = await runtime.sendMessage<PasskeyGetReply>({
+        type: "PASSKEY_GET_REQUEST",
+        origin,
+        options: data.options as SerializedPasskeyGetOptions,
+        userGesture,
+      });
+      postResponse(
+        {
+          channel: PASSKEY_BRIDGE_CHANNEL,
+          direction: "extension_to_page",
+          requestId,
+          ok: reply.ok,
+          fallbackToBrowser: reply.fallbackToBrowser,
+          error: reply.error,
+          payload: reply.ok ? reply : undefined,
+        },
+        origin,
+      );
+    } catch (err) {
+      postResponse(
+        {
+          channel: PASSKEY_BRIDGE_CHANNEL,
+          direction: "extension_to_page",
+          requestId,
+          ok: false,
+          fallbackToBrowser: true,
+          error: err instanceof Error ? err.message : "Passkey bridge relay failed.",
+        },
+        origin,
+      );
+    }
+    return true;
+  }
+
+  return false;
+}
+
 function getTopPageUrl(): string {
   try {
     if (window.top !== null && window.top !== window) {
@@ -200,9 +362,14 @@ function bootstrapContentScript(): void {
     }
 
     const msg = rawMessage as ContentApplyFillMessage;
-    const sec = classifyPageSecurity(getTopPageUrl(), window.location.href, isTopFrameContext());
-    if (!sec.eligible || (sec.isInsecureHttp && !msg.allowInsecureHttp)) {
-      sendResponse({ ok: false, error: sec.warning ?? "Page not eligible for autofill." });
+    const frameCheck = evaluatePopupFillFrameSecurity(
+      getTopPageUrl(),
+      window.location.href,
+      isTopFrameContext(),
+      msg.allowInsecureHttp,
+    );
+    if (!frameCheck.allowed) {
+      sendResponse({ ok: false, error: frameCheck.error ?? "Page not eligible for autofill." });
       return false;
     }
 
@@ -224,70 +391,14 @@ function bootstrapContentScript(): void {
     if (event.source !== window || event.origin !== window.location.origin) {
       return;
     }
-    const data = event.data as {
-      channel?: string;
-      direction?: string;
-      requestId?: string;
-      action?: string;
-      options?: unknown;
-    } | null;
-
-    if (
-      data === null ||
-      typeof data !== "object" ||
-      data.channel !== PASSKEY_BRIDGE_CHANNEL ||
-      data.direction !== "page_to_extension" ||
-      typeof data.requestId !== "string"
-    ) {
-      return;
-    }
-
-    const requestId = data.requestId;
-    if (data.action === "create") {
-      void ext.runtime
-        .sendMessage<PasskeyCreateReply>({
-          type: "PASSKEY_CREATE_REQUEST",
-          origin: window.location.origin,
-          options: data.options as SerializedPasskeyCreateOptions,
-          userGesture: true,
-        })
-        .then((reply) => {
-          window.postMessage(
-            {
-              channel: PASSKEY_BRIDGE_CHANNEL,
-              direction: "extension_to_page",
-              requestId,
-              ok: reply.ok,
-              fallbackToBrowser: reply.fallbackToBrowser,
-              error: reply.error,
-              payload: reply.ok ? reply : undefined,
-            },
-            window.location.origin,
-          );
-        });
-    } else if (data.action === "get") {
-      void ext.runtime
-        .sendMessage<PasskeyGetReply>({
-          type: "PASSKEY_GET_REQUEST",
-          origin: window.location.origin,
-          options: data.options as SerializedPasskeyGetOptions,
-          userGesture: true,
-        })
-        .then((reply) => {
-          window.postMessage(
-            {
-              channel: PASSKEY_BRIDGE_CHANNEL,
-              direction: "extension_to_page",
-              requestId,
-              ok: reply.ok,
-              fallbackToBrowser: reply.fallbackToBrowser,
-              error: reply.error,
-              payload: reply.ok ? reply : undefined,
-            },
-            window.location.origin,
-          );
-        });
-    }
+    void relayPasskeyBridgeMessage(
+      event.data as PasskeyBridgeInboundMessage | null,
+      window.location.origin,
+      ext.runtime,
+      (envelope, targetOrigin) => {
+        window.postMessage(envelope, targetOrigin);
+      },
+    );
   });
 }
 

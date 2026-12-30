@@ -14,8 +14,43 @@ import { isExtensionMessage } from "../shared/messages.ts";
 import { loadPairedModeWasm } from "../wasm/loader.ts";
 import { NativeHostClient } from "./native_host.ts";
 import { BackgroundService } from "./service.ts";
+import type { FillActiveTabResult } from "./service.ts";
 
 const HEALTH_ALARM_NAME = "basepass-health-check";
+
+export const COMMAND_FILL_ACTIVE = "basepass-fill-active" as const;
+export const COMMAND_LOCK_VAULT = "basepass-lock-vault" as const;
+
+interface RawActionGlobal {
+  readonly browser?: { readonly action?: { openPopup?: () => Promise<void> } };
+  readonly chrome?: { readonly action?: { openPopup?: () => Promise<void> } };
+}
+
+async function tryOpenActionPopup(): Promise<void> {
+  const g = globalThis as unknown as RawActionGlobal;
+  const openPopup = g.browser?.action?.openPopup ?? g.chrome?.action?.openPopup;
+  if (typeof openPopup === "function") {
+    await openPopup();
+  }
+}
+
+/**
+ * Dispatch a registered MV3 keyboard shortcut command (`basepass-lock-vault` or
+ * `basepass-fill-active`). Exported for unit testing.
+ */
+export async function dispatchBackgroundCommand(
+  command: string,
+  service: BackgroundService,
+  openPopup: () => Promise<void> | void = tryOpenActionPopup,
+): Promise<FillActiveTabResult | unknown> {
+  if (command === COMMAND_LOCK_VAULT) {
+    return await service.handleMessage({ type: "POPUP_LOCK" });
+  }
+  if (command === COMMAND_FILL_ACTIVE) {
+    return await service.handleFillActiveTab(openPopup);
+  }
+  return undefined;
+}
 
 let servicePromise: Promise<BackgroundService> | null = null;
 
@@ -95,9 +130,9 @@ function bootstrapBackground(): void {
 
   if (ext.commands !== undefined) {
     ext.commands.onCommand.addListener((command) => {
-      if (command === "basepass-lock-vault") {
-        void getService().then((service) => service.handleMessage({ type: "POPUP_LOCK" }));
-      }
+      void getService().then((service) =>
+        dispatchBackgroundCommand(command, service, tryOpenActionPopup),
+      );
     });
   }
 }
