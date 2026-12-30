@@ -73,8 +73,9 @@ pub(crate) fn windows_pipe_namespace_name(raw: &str) -> Result<String, SshAgentE
         ));
     }
 
-    let bare = if trimmed.len() >= WINDOWS_PIPE_PREFIX.len()
-        && trimmed[..WINDOWS_PIPE_PREFIX.len()].eq_ignore_ascii_case(WINDOWS_PIPE_PREFIX)
+    let bare = if trimmed
+        .get(..WINDOWS_PIPE_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(WINDOWS_PIPE_PREFIX))
     {
         &trimmed[WINDOWS_PIPE_PREFIX.len()..]
     } else {

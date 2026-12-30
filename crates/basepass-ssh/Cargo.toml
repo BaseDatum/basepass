@@ -22,11 +22,12 @@ basepass-platform.workspace = true
 basepass-store.workspace = true
 futures = "0.3.34"
 hex = "0.4.3"
-rsa = { version = "0.9.10", default-features = false, features = ["std", "sha2"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "pkcs1v15", "getrandom"] }
 serde.workspace = true
-sha2 = "0.10.9"
-ssh-agent-lib = "0.6.0"
-ssh-key = { version = "0.6.7", features = [
+sha2 = "0.11.3"
+# Prerelease pin required until upstream tags ssh-agent-lib 0.7.0 final (compatible with ssh-key 0.7 / rsa 0.10 / signature 3).
+ssh-agent-lib = "0.7.0-rc.0"
+ssh-key = { version = "0.7.1", features = [
     "std",
     "encryption",
     "ed25519",
@@ -52,7 +53,7 @@ nix = { version = "0.32.0", features = ["user"] }
 widestring = "1.2.1"
 
 [dev-dependencies]
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
 privatebase.workspace = true
-ssh-key = { version = "0.6.7", features = ["getrandom"] }
 tempfile = "3.27.0"
 uuid.workspace = true

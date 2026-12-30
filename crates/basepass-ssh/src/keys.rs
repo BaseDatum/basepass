@@ -5,7 +5,7 @@
 //! (`Seam W4-S3`).
 //!
 //! Private keys are parsed and decrypted only transiently for a single signature operation
-//! and zeroized on drop (`ssh_key::PrivateKey` and `rsa::RsaPrivateKey` both wipe secret
+//! and zeroized on drop (`ssh_key::PrivateKey` and `rsa::PrivateKey` both wipe secret
 //! buffers on drop). No private key bytes or passphrases are ever cached or logged.
 
 use basepass_core::ids::ItemId;
@@ -185,7 +185,7 @@ fn is_ssh_publickey_userauth(data: &[u8]) -> bool {
     !pubkey_blob.is_empty() && cursor.is_empty()
 }
 
-/// Parse and validate the public key + SHA-256 fingerprint of a vault [`SshKeyItem`] using `ssh-key 0.6.7`.
+/// Parse and validate the public key + SHA-256 fingerprint of a vault [`SshKeyItem`] using `ssh-key 0.7`.
 pub fn parse_vault_ssh_public_key(
     item_id: ItemId,
     title: &str,
@@ -223,7 +223,7 @@ pub fn parse_vault_ssh_public_key(
         .map(str::trim)
         .filter(|c| !c.is_empty())
         .or_else(|| {
-            let pk_comment = pk.comment().trim();
+            let pk_comment = pk.comment().as_str_lossy().trim();
             (!pk_comment.is_empty()).then_some(pk_comment)
         })
         .unwrap_or_else(|| title.trim())
@@ -301,11 +301,11 @@ pub(crate) fn decrypt_vault_private_key(item: &SshKeyItem) -> Result<PrivateKey,
     Ok(decrypted)
 }
 
-/// Sign `data` with an [`RsaKeypair`] using `rsa 0.9` directly with `[p, q]` CRT primes.
+/// Sign `data` with an [`RsaKeypair`] using `rsa 0.10` / `ssh-key 0.7` while enforcing the
+/// 2048-bit minimum modulus floor and honoring RFC 8332 `rsa-sha2-256` / `rsa-sha2-512` flags.
 ///
-/// Works around an upstream bug in `ssh-key 0.6.7` (`TryFrom<&RsaKeypair> for rsa::RsaPrivateKey`
-/// passes `[p, p]` instead of `[p, q]`) and honors RFC 8332 `rsa-sha2-256` / `rsa-sha2-512` flags.
-/// Legacy SHA-1 `ssh-rsa` is never emitted.
+/// Legacy SHA-1 `ssh-rsa` is never emitted (`ssh-key`'s `sha1` feature is disabled and any
+/// non-SHA-2 hash is rejected).
 pub(crate) fn sign_rsa_with_hash(
     key: &RsaKeypair,
     data: &[u8],
@@ -315,21 +315,8 @@ pub(crate) fn sign_rsa_with_hash(
     use rsa::signature::{SignatureEncoding as _, Signer as _};
     use rsa::traits::PublicKeyParts as _;
 
-    let private_key = rsa::RsaPrivateKey::from_components(
-        rsa::BigUint::try_from(&key.public.n)
-            .map_err(|_| SshAgentError::InvalidKey("invalid RSA modulus".to_owned()))?,
-        rsa::BigUint::try_from(&key.public.e)
-            .map_err(|_| SshAgentError::InvalidKey("invalid RSA public exponent".to_owned()))?,
-        rsa::BigUint::try_from(&key.private.d)
-            .map_err(|_| SshAgentError::InvalidKey("invalid RSA private exponent".to_owned()))?,
-        vec![
-            rsa::BigUint::try_from(&key.private.p)
-                .map_err(|_| SshAgentError::InvalidKey("invalid RSA prime factor p".to_owned()))?,
-            rsa::BigUint::try_from(&key.private.q)
-                .map_err(|_| SshAgentError::InvalidKey("invalid RSA prime factor q".to_owned()))?,
-        ],
-    )
-    .map_err(|_| SshAgentError::InvalidKey("RSA private key failed validation".to_owned()))?;
+    let private_key = rsa::PrivateKey::try_from(key)
+        .map_err(|_| SshAgentError::InvalidKey("RSA private key failed validation".to_owned()))?;
 
     if private_key.size().saturating_mul(8) < MIN_RSA_KEY_BITS {
         return Err(SshAgentError::InvalidKey(
@@ -338,12 +325,12 @@ pub(crate) fn sign_rsa_with_hash(
     }
 
     let sig_bytes = match hash {
-        HashAlg::Sha256 => SigningKey::<rsa::sha2::Sha256>::new(private_key)
+        HashAlg::Sha256 => SigningKey::<sha2::Sha256>::new(private_key)
             .try_sign(data)
             .map_err(|_| SshAgentError::SigningFailed("RSA-SHA256 signing failed".to_owned()))?
             .to_bytes()
             .into_vec(),
-        HashAlg::Sha512 => SigningKey::<rsa::sha2::Sha512>::new(private_key)
+        HashAlg::Sha512 => SigningKey::<sha2::Sha512>::new(private_key)
             .try_sign(data)
             .map_err(|_| SshAgentError::SigningFailed("RSA-SHA512 signing failed".to_owned()))?
             .to_bytes()

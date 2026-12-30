@@ -27,7 +27,7 @@ use basepass_ssh::ssh_agent_lib::proto::{
     AddIdentity, PrivateCredential, PublicCredential, RemoveIdentity, SignRequest,
     signature as agent_sig_flags,
 };
-use basepass_ssh::ssh_key::rand_core::OsRng;
+use basepass_ssh::ssh_key::rand_core::UnwrapErr;
 use basepass_ssh::ssh_key::{
     Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey, Signature, SshSig,
 };
@@ -39,8 +39,9 @@ use basepass_ssh::{
     verify_git_sshsig,
 };
 use basepass_store::{BasePassVault, VaultOpenOptions, VaultProfile, VaultStore};
+use getrandom::SysRng;
 use privatebase::{LockConfig, Options, QuickstartKeystore};
-use rsa::signature::Verifier as _;
+use rsa::signature::{Signer as _, Verifier as _};
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
 
@@ -101,7 +102,7 @@ fn make_ssh_item(
     let fingerprint = private_key.fingerprint(HashAlg::Sha256).to_string();
     let pem = match passphrase {
         Some(pass) => private_key
-            .encrypt(&mut OsRng, pass)
+            .encrypt(&mut SysRng, pass)
             .expect("encrypt key")
             .to_openssh(LineEnding::LF)
             .expect("encode encrypted pem"),
@@ -173,7 +174,8 @@ fn ed25519_ecdsa_and_rsa_keys_parse_fingerprint_and_sign_with_rfc8332_flags() {
     let item_id = ItemId::new_v7(1_767_052_800_000, [0x01; 10]);
 
     // 1. Ed25519 key (unencrypted)
-    let ed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("ed25519 keygen");
+    let ed_priv =
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("ed25519 keygen");
     let ed_item = make_ssh_item(&ed_priv, SshKeyType::Ed25519, None, "alice@basedatum.dev");
     let ed_entry = parse_vault_ssh_public_key(item_id, "Ed25519 Key", &ed_item).expect("parse");
     assert_eq!(ed_entry.algorithm, "ssh-ed25519");
@@ -200,7 +202,7 @@ fn ed25519_ecdsa_and_rsa_keys_parse_fingerprint_and_sign_with_rfc8332_flags() {
 
     // 2. ECDSA P-256 key (passphrase-encrypted OpenSSH PEM)
     let ecdsa_priv = PrivateKey::random(
-        &mut OsRng,
+        &mut UnwrapErr(SysRng),
         Algorithm::Ecdsa {
             curve: EcdsaCurve::NistP256,
         },
@@ -288,6 +290,20 @@ fn ed25519_ecdsa_and_rsa_keys_parse_fingerprint_and_sign_with_rfc8332_flags() {
         .key_data()
         .verify(payload, &rsa_def_sig)
         .expect("verify rsa default");
+
+    // Legacy SHA-1 `ssh-rsa` signing and verification are strictly rejected (`sha1` feature disabled)
+    let rsa_priv = PrivateKey::from_openssh(TEST_RSA_3072_PRIVATE_KEY).expect("rsa priv");
+    let rsa_kp = rsa_priv.key_data().rsa().expect("rsa keypair");
+    assert!(
+        (rsa_kp, Option::<HashAlg>::None).try_sign(payload).is_err(),
+        "legacy SHA-1 ssh-rsa signing must be rejected"
+    );
+    let legacy_sha1_sig = Signature::new(Algorithm::Rsa { hash: None }, rsa_def_sig.as_bytes())
+        .expect("build legacy sha1 signature container");
+    assert!(
+        rsa_pk.key_data().verify(payload, &legacy_sha1_sig).is_err(),
+        "legacy SHA-1 ssh-rsa verification must be rejected"
+    );
 }
 
 #[test]
@@ -308,7 +324,7 @@ fn classify_sign_payload_distinguishes_git_sshsig_other_sshsig_userauth_and_unkn
         }
     );
 
-    let ed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("ed25519");
+    let ed_priv = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("ed25519");
     let blob = ed_priv.public_key().to_bytes().expect("blob");
     let userauth = build_userauth_payload("deploy", "ssh-ed25519", &blob);
     assert_eq!(
@@ -337,7 +353,7 @@ fn git_sshsig_sign_verify_and_config_helpers() {
     .as_bytes();
 
     // Ed25519 Git SSHSIG round-trip
-    let ed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("ed25519");
+    let ed_priv = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("ed25519");
     let ed_item = make_ssh_item(&ed_priv, SshKeyType::Ed25519, None, "alice@basedatum.dev");
     let pem = sign_git_sshsig(&ed_item, commit_payload).expect("sign git ed25519");
     assert!(pem.starts_with("-----BEGIN SSH SIGNATURE-----"));
@@ -457,7 +473,7 @@ async fn ssh_agent_server_end_to_end_approval_denial_lock_and_socket_permissions
         .expect("configure master password");
 
     let now_ms = 1_767_052_800_000_u64;
-    let ed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("ed25519");
+    let ed_priv = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("ed25519");
     let ed_ssh = make_ssh_item(&ed_priv, SshKeyType::Ed25519, None, "work@basedatum.dev");
     let ed_id = ItemId::new_v7(now_ms, [0x11; 10]);
     let ed_vault_item = VaultItem::new(
@@ -478,7 +494,7 @@ async fn ssh_agent_server_end_to_end_approval_denial_lock_and_socket_permissions
 
     // Encrypted ECDSA key
     let ecdsa_priv = PrivateKey::random(
-        &mut OsRng,
+        &mut UnwrapErr(SysRng),
         Algorithm::Ecdsa {
             curve: EcdsaCurve::NistP256,
         },
@@ -508,7 +524,8 @@ async fn ssh_agent_server_end_to_end_approval_denial_lock_and_socket_permissions
         .expect("put ecdsa item");
 
     // Trashed SSH key MUST NEVER be listed or usable by the agent.
-    let trashed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("trashed");
+    let trashed_priv =
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("trashed");
     let trashed_ssh = make_ssh_item(&trashed_priv, SshKeyType::Ed25519, None, "deleted-key");
     let trashed_id = ItemId::new_v7(now_ms + 2, [0x33; 10]);
     let trashed_item = VaultItem::new(

@@ -88,7 +88,8 @@ pub fn sign_git_sshsig(item: &SshKeyItem, payload: &[u8]) -> Result<String, SshA
     let private_key = decrypt_vault_private_key(item)?;
     let sshsig = match private_key.key_data() {
         KeypairData::Rsa(rsa_kp) => {
-            // Use `SshSig::signed_data` + fixed RSA signer to avoid `ssh-key 0.6.7`'s `[p, p]` bug.
+            // Use `SshSig::signed_data` + `sign_rsa_with_hash` to enforce the 2048-bit RSA floor
+            // and explicit RFC 8332 `rsa-sha2-512` (never legacy SHA-1 `ssh-rsa`).
             let signed_data = SshSig::signed_data(GIT_SSHSIG_NAMESPACE, HashAlg::Sha512, payload)
                 .map_err(|e| {
                 SshAgentError::SigningFailed(format!("failed to build SSHSIG payload: {e}"))
