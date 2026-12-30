@@ -25,10 +25,31 @@ pub const BASEPASS_AAGUID: Aaguid = Aaguid::new_empty();
 /// passing them to the CTAP2 `hmac-secret` authenticator layer.
 const WEBAUTHN_PRF_SALT_PREFIX: &[u8] = b"WebAuthn PRF\x00";
 
+/// Returns `true` if `origin` is a well-formed Android Credential Manager native app origin
+/// (`android:apk-key-hash:<base64url-sha256>`).
+fn is_valid_android_apk_key_hash_origin(origin: &Url) -> bool {
+    if origin.scheme() != "android" {
+        return false;
+    }
+    let Some(digest_b64) = origin.as_str().strip_prefix("android:apk-key-hash:") else {
+        return false;
+    };
+    (43..=44).contains(&digest_b64.len())
+        && digest_b64
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
+}
+
 /// Validates that `rp_id` is a valid WebAuthn Relying Party ID for `origin` using
-/// [`crate::uri::is_valid_rp_id`] (Public Suffix List + HTTPS/localhost rules).
+/// [`crate::uri::is_valid_rp_id`] (Public Suffix List + HTTPS/localhost rules, plus
+/// Android Credential Manager `android:apk-key-hash:<sha256>` native app origins).
 pub fn validate_rp_id(rp_id: &str, origin: &Url) -> Result<(), PasskeyError> {
-    if rp_id.is_empty() || !crate::uri::is_valid_rp_id(rp_id, origin) {
+    let valid = if is_valid_android_apk_key_hash_origin(origin) {
+        crate::uri::is_valid_rp_id_syntax(rp_id) && !rp_id.eq_ignore_ascii_case("localhost")
+    } else {
+        crate::uri::is_valid_rp_id(rp_id, origin)
+    };
+    if rp_id.is_empty() || !valid {
         return Err(PasskeyError::InvalidRpId {
             rp_id: rp_id.to_owned(),
             origin: origin.as_str().to_owned(),
@@ -329,6 +350,7 @@ where
         mut request: make_credential::Request,
         now_ms: i64,
     ) -> Result<make_credential::Response, PasskeyError> {
+        let _ = crate::passkey::validate_client_data_hash(request.client_data_hash.as_ref())?;
         validate_rp_id(&request.rp.id, origin)?;
         request.rp.id = request.rp.id.to_ascii_lowercase();
         self.inner.store_mut().set_now_ms(now_ms);
@@ -354,6 +376,7 @@ where
         origin: &Url,
         mut request: get_assertion::Request,
     ) -> Result<get_assertion::Response, PasskeyError> {
+        let _ = crate::passkey::validate_client_data_hash(request.client_data_hash.as_ref())?;
         validate_rp_id(&request.rp_id, origin)?;
         request.rp_id = request.rp_id.to_ascii_lowercase();
 

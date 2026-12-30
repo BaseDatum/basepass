@@ -39,6 +39,15 @@ pub use self::authenticator::{
 pub use self::store::{BasePassCredentialStore, InMemoryPasskeyStorage, PasskeyStorage};
 pub use self::stored::{PrfEvaluation, PrfSeeds, StoredPasskey};
 
+/// Expected byte length of a SHA-256 WebAuthn `clientDataHash`.
+pub const CLIENT_DATA_HASH_LEN: usize = 32;
+
+/// Validate that a caller-supplied pre-hashed `clientDataHash` is exactly 32 bytes (SHA-256).
+pub fn validate_client_data_hash(hash: &[u8]) -> Result<[u8; CLIENT_DATA_HASH_LEN], PasskeyError> {
+    hash.try_into()
+        .map_err(|_| PasskeyError::InvalidClientDataHash(hash.len()))
+}
+
 /// Errors returned by the BasePass passkey engine and credential store adapter.
 ///
 /// Error messages never include private keys, PRF seeds, or raw user handles.
@@ -47,6 +56,10 @@ pub enum PasskeyError {
     /// Relying Party ID failed WebAuthn origin / Public Suffix List validation.
     #[error("relying party ID '{rp_id}' is not valid for origin '{origin}'")]
     InvalidRpId { rp_id: String, origin: String },
+
+    /// Supplied pre-hashed `clientDataHash` was not exactly 32 bytes (SHA-256).
+    #[error("invalid clientDataHash length: expected {CLIENT_DATA_HASH_LEN} bytes, got {0}")]
+    InvalidClientDataHash(usize),
 
     /// Requested or stored COSE algorithm identifier is unsupported.
     #[error("unsupported COSE algorithm identifier: {0}")]

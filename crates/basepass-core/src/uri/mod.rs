@@ -10,7 +10,7 @@
 mod domain;
 mod matcher;
 
-pub use domain::{is_public_suffix, is_valid_rp_id, registrable_domain};
+pub use domain::{is_public_suffix, is_valid_rp_id, is_valid_rp_id_syntax, registrable_domain};
 pub use matcher::{
     MAX_REGEX_COMPILED_BYTES, MAX_REGEX_DFA_BYTES, MAX_REGEX_NEST_LIMIT, MAX_REGEX_PATTERN_BYTES,
     MatchMode, UriError, compile_regex, extract_primary_domain, matches,

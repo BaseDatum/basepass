@@ -75,6 +75,19 @@ pub fn is_public_suffix(host: &str) -> bool {
         .is_some_and(|suffix| suffix.is_known() && suffix.trim().as_bytes() == canonical.as_bytes())
 }
 
+/// Return `true` if `rp_id` is syntactically a valid WebAuthn Relying Party ID domain
+/// (non-empty DNS domain, not an IP literal, not a public suffix, or `"localhost"`).
+#[must_use]
+pub fn is_valid_rp_id_syntax(rp_id: &str) -> bool {
+    if rp_id.is_empty() || rp_id.starts_with('.') || rp_id.ends_with('.') {
+        return false;
+    }
+    let Some(normalized_rp) = normalize_domain_host(rp_id) else {
+        return false;
+    };
+    normalized_rp == "localhost" || registrable_domain(&normalized_rp).is_some()
+}
+
 /// Validate a WebAuthn Relying Party ID (`rp_id`) against a caller `origin`.
 ///
 /// Enforces WebAuthn Level 2/3 RP ID rules:

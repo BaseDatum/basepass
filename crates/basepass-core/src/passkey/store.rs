@@ -336,9 +336,9 @@ fn map_storage_error(err: PasskeyError) -> StatusCode {
         | PasskeyError::InvalidBackupFlags
         | PasskeyError::InvalidPrfSeedLength(_) => Ctap2Error::InvalidCredential.into(),
         PasskeyError::UnsupportedAlgorithm(_) => Ctap2Error::UnsupportedAlgorithm.into(),
-        PasskeyError::SignCountRegression { .. } | PasskeyError::SignCountOverflow => {
-            Ctap2Error::InvalidParameter.into()
-        }
+        PasskeyError::SignCountRegression { .. }
+        | PasskeyError::SignCountOverflow
+        | PasskeyError::InvalidClientDataHash(_) => Ctap2Error::InvalidParameter.into(),
         PasskeyError::Ctap2(code) => code,
         PasskeyError::InvalidRpId { .. }
         | PasskeyError::PrfNotSupported

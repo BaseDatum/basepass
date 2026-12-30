@@ -198,7 +198,10 @@ pub enum IpcRequest {
         user_name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_display_name: Option<String>,
+        #[serde(default)]
         challenge_b64: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_data_hash_b64: Option<String>,
         /// Ordered list of requested COSE algorithm identifiers (e.g. `-7` ES256, `-8` EdDSA).
         pub_key_cred_params: Vec<i32>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -215,7 +218,10 @@ pub enum IpcRequest {
     PasskeyGet {
         origin: String,
         rp_id: String,
+        #[serde(default)]
         challenge_b64: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_data_hash_b64: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         allow_credential_ids_b64: Vec<String>,
         #[serde(default)]

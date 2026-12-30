@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Public, client-safe Private Base project identifiers and environment variable names
+//! shared across all BasePass crates (including `wasm32` and mobile FFI).
+//!
+//! Never place secret keys here. Only the public publishable key (`pb_pub_*`) and public
+//! project identifiers belong in client code.
+
+/// Canonical production Private Base project ID (hex) for BasePass.
+pub const DEFAULT_PRIVATEBASE_APP_ID: &str = "16b298ce987a15b1100107555f7a8ca2";
+
+/// Canonical production Private Base project ID as 16 raw bytes.
+pub const DEFAULT_PRIVATEBASE_APP_ID_BYTES: [u8; 16] = [
+    0x16, 0xb2, 0x98, 0xce, 0x98, 0x7a, 0x15, 0xb1, 0x10, 0x01, 0x07, 0x55, 0x5f, 0x7a, 0x8c, 0xa2,
+];
+
+/// Canonical production Private Base publishable key for BasePass (public, client-safe).
+pub const DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY: &str =
+    "pb_pub_live_9d8f2bccd9bfd2dbf0d1155d3b82892e";
+
+/// Canonical Private Base region for BasePass production.
+pub const DEFAULT_PRIVATEBASE_REGION: &str = "eu-central";
+
+/// Canonical Private Base deployment environment for BasePass.
+pub const DEFAULT_PRIVATEBASE_ENVIRONMENT: &str = "production";
+
+/// Canonical Private Base hosted-auth issuer URL for BasePass.
+pub const DEFAULT_PRIVATEBASE_AUTH_ISSUER: &str =
+    "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2";
+
+/// Canonical Private Base hosted-auth JWKS endpoint URL for BasePass.
+pub const DEFAULT_PRIVATEBASE_JWKS_URL: &str = "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2/.well-known/jwks.json";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_APP_ID`].
+pub const ENV_PRIVATEBASE_APP_ID: &str = "BASEPASS_PRIVATEBASE_APP_ID";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY`].
+pub const ENV_PRIVATEBASE_PUBLISHABLE_KEY: &str = "BASEPASS_PRIVATEBASE_PUBLISHABLE_KEY";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_REGION`].
+pub const ENV_PRIVATEBASE_REGION: &str = "BASEPASS_PRIVATEBASE_REGION";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_ENVIRONMENT`].
+pub const ENV_PRIVATEBASE_ENVIRONMENT: &str = "BASEPASS_PRIVATEBASE_ENVIRONMENT";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_AUTH_ISSUER`].
+pub const ENV_PRIVATEBASE_AUTH_ISSUER: &str = "BASEPASS_PRIVATEBASE_AUTH_ISSUER";
+
+/// Environment variable overriding [`DEFAULT_PRIVATEBASE_JWKS_URL`].
+pub const ENV_PRIVATEBASE_JWKS_URL: &str = "BASEPASS_PRIVATEBASE_JWKS_URL";
