@@ -1,0 +1,593 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Dynamic loader and FFI wrappers for Windows 11 24H2+ `webauthn.dll` passkey plugin APIs.
+//!
+//! Microsoft's `webauthnplugin.h` / `pluginauthenticator.h` exports are loaded dynamically
+//! from `System32\webauthn.dll` via `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)` and
+//! `GetProcAddress` so the binary compiles cleanly against `windows = "0.62.2"` and degrades
+//! gracefully with [`WinPluginError::UnsupportedWindowsBuild`] on pre-24H2 Windows builds
+//! instead of failing process startup at load time.
+
+use std::ptr;
+
+use uuid::Uuid;
+use windows::Win32::Foundation::{ERROR_CANCELLED, FreeLibrary, HMODULE, HWND};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
+use windows_core::{BOOL, GUID, HRESULT, PCWSTR, s, w};
+
+use crate::ctap::encode_authenticator_get_info_cbor;
+use crate::handler::{AddAuthenticatorConfig, CredentialMetadataEntry};
+use crate::{PluginAuthenticatorState, WinPluginError};
+
+/// Maximum operation signing public key size accepted from `webauthn.dll` (16 KiB guard).
+const MAX_OP_SIGNING_PUBKEY_BYTES: usize = 16 * 1024;
+
+/// Maximum user-verification response size accepted from `webauthn.dll` (64 KiB guard).
+const MAX_UV_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Convert an RFC 4122 [`Uuid`] to a Win32 COM [`GUID`].
+#[must_use]
+pub const fn uuid_to_guid(uuid: Uuid) -> GUID {
+    GUID::from_u128(uuid.as_u128())
+}
+
+/// Convert a Win32 COM [`GUID`] to an RFC 4122 [`Uuid`].
+#[must_use]
+pub const fn guid_to_uuid(guid: GUID) -> Uuid {
+    Uuid::from_u128(guid.to_u128())
+}
+
+/// `WEBAUTHN_PLUGIN_ADD_AUTHENTICATOR_OPTIONS` (`webauthnplugin.h`).
+#[repr(C)]
+pub struct WebAuthnPluginAddAuthenticatorOptions {
+    pub pclsid: *const GUID,
+    pub pwsz_plugin_name: PCWSTR,
+    pub pwsz_plugin_rp_id: PCWSTR,
+    pub pwsz_light_theme_logo: PCWSTR,
+    pub pwsz_dark_theme_logo: PCWSTR,
+    pub cb_authenticator_info: u32,
+    pub pb_authenticator_info: *const u8,
+    pub f_support_silent_operation: BOOL,
+}
+
+/// `WEBAUTHN_PLUGIN_ADD_AUTHENTICATOR_RESPONSE` (`webauthnplugin.h`).
+#[repr(C)]
+pub struct WebAuthnPluginAddAuthenticatorResponse {
+    pub cb_op_signing_pub_key: u32,
+    pub pb_op_signing_pub_key: *const u8,
+}
+
+/// `WEBAUTHN_PLUGIN_CREDENTIAL_DETAILS` (`webauthnplugin.h`).
+#[repr(C)]
+pub struct WebAuthnPluginCredentialDetails {
+    pub cb_credential_id: u32,
+    pub pb_credential_id: *const u8,
+    pub pwsz_rp_id: PCWSTR,
+    pub pwsz_rp_name: PCWSTR,
+    pub cb_user_id: u32,
+    pub pb_user_id: *const u8,
+    pub pwsz_user_name: PCWSTR,
+    pub pwsz_user_display_name: PCWSTR,
+}
+
+/// `WEBAUTHN_PLUGIN_OPERATION_REQUEST` (`pluginauthenticator.h`).
+#[repr(C)]
+pub struct WebAuthnPluginOperationRequest {
+    pub h_wnd: HWND,
+    pub transaction_id: GUID,
+    pub cb_request_signature: u32,
+    pub pb_request_signature: *const u8,
+    pub cb_encoded_request: u32,
+    pub pb_encoded_request: *const u8,
+}
+
+/// `WEBAUTHN_PLUGIN_OPERATION_RESPONSE` (`pluginauthenticator.h`).
+#[repr(C)]
+pub struct WebAuthnPluginOperationResponse {
+    pub cb_encoded_response: u32,
+    pub pb_encoded_response: *mut u8,
+}
+
+/// `WEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST` (`pluginauthenticator.h`).
+#[repr(C)]
+pub struct WebAuthnPluginCancelOperationRequest {
+    pub transaction_id: GUID,
+    pub cb_request_signature: u32,
+    pub pb_request_signature: *const u8,
+}
+
+/// `WEBAUTHN_PLUGIN_USER_VERIFICATION_REQUEST` (`webauthnplugin.h`).
+#[repr(C)]
+pub struct WebAuthnPluginUserVerificationRequest {
+    pub h_wnd: HWND,
+    pub transaction_id: GUID,
+    pub pwsz_rp_id: PCWSTR,
+    pub pwsz_user_name: PCWSTR,
+}
+
+type WebAuthNPluginAddAuthenticatorFn = unsafe extern "system" fn(
+    options: *const WebAuthnPluginAddAuthenticatorOptions,
+    response: *mut *mut WebAuthnPluginAddAuthenticatorResponse,
+) -> HRESULT;
+
+type WebAuthNPluginRemoveAuthenticatorFn = unsafe extern "system" fn(clsid: *const GUID) -> HRESULT;
+
+type WebAuthNPluginGetAuthenticatorStateFn =
+    unsafe extern "system" fn(clsid: *const GUID, state: *mut u32) -> HRESULT;
+
+type WebAuthNPluginAuthenticatorAddCredentialsFn = unsafe extern "system" fn(
+    clsid: *const GUID,
+    credential_count: u32,
+    credentials: *const WebAuthnPluginCredentialDetails,
+) -> HRESULT;
+
+type WebAuthNPluginAuthenticatorRemoveCredentialsFn = unsafe extern "system" fn(
+    clsid: *const GUID,
+    credential_count: u32,
+    credentials: *const WebAuthnPluginCredentialDetails,
+) -> HRESULT;
+
+type WebAuthNPluginAuthenticatorRemoveAllCredentialsFn =
+    unsafe extern "system" fn(clsid: *const GUID) -> HRESULT;
+
+type WebAuthNPluginPerformUserVerificationFn = unsafe extern "system" fn(
+    request: *const WebAuthnPluginUserVerificationRequest,
+    cb_response: *mut u32,
+    pb_response: *mut *mut u8,
+) -> HRESULT;
+
+type WebAuthNPluginFreeAddAuthenticatorResponseFn =
+    unsafe extern "system" fn(response: *mut WebAuthnPluginAddAuthenticatorResponse);
+
+/// Dynamically loaded handle to `System32\webauthn.dll` with all Windows 11 24H2+
+/// third-party passkey plugin exports resolved.
+pub struct WebAuthnPluginLibrary {
+    module: HMODULE,
+    add_authenticator: WebAuthNPluginAddAuthenticatorFn,
+    remove_authenticator: WebAuthNPluginRemoveAuthenticatorFn,
+    get_authenticator_state: WebAuthNPluginGetAuthenticatorStateFn,
+    add_credentials: WebAuthNPluginAuthenticatorAddCredentialsFn,
+    remove_credentials: WebAuthNPluginAuthenticatorRemoveCredentialsFn,
+    remove_all_credentials: WebAuthNPluginAuthenticatorRemoveAllCredentialsFn,
+    perform_user_verification: WebAuthNPluginPerformUserVerificationFn,
+    free_add_authenticator_response: WebAuthNPluginFreeAddAuthenticatorResponseFn,
+}
+
+// SAFETY: `module` is a process-wide DLL handle whose exported function addresses remain
+// immutable until `FreeLibrary` executes exclusively in `Drop` (when no `&self` exists).
+#[allow(unsafe_code)]
+unsafe impl Send for WebAuthnPluginLibrary {}
+
+// SAFETY: All `WebAuthNPlugin*` exports in `webauthn.dll` are thread-safe RPC wrappers
+// callable concurrently while the DLL remains loaded.
+#[allow(unsafe_code)]
+unsafe impl Sync for WebAuthnPluginLibrary {}
+
+impl Drop for WebAuthnPluginLibrary {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        if !self.module.is_invalid() {
+            // SAFETY: `self.module` was returned by `LoadLibraryExW` and is freed exactly once.
+            unsafe {
+                let _ = FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+/// RAII guard ensuring `WebAuthNPluginFreeAddAuthenticatorResponse` is always called.
+struct AddAuthenticatorResponseGuard {
+    ptr: *mut WebAuthnPluginAddAuthenticatorResponse,
+    free_fn: WebAuthNPluginFreeAddAuthenticatorResponseFn,
+}
+
+impl Drop for AddAuthenticatorResponseGuard {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            // SAFETY: `self.ptr` was allocated by `WebAuthNPluginAddAuthenticator` and is
+            // paired with its matching `WebAuthNPluginFreeAddAuthenticatorResponse` export.
+            unsafe {
+                (self.free_fn)(self.ptr);
+            }
+        }
+    }
+}
+
+/// RAII guard ensuring a `CoTaskMemAlloc`-backed output buffer is always released.
+struct CoTaskMemGuard(*mut u8);
+
+impl Drop for CoTaskMemGuard {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was allocated by Windows COM / `webauthn.dll` with `CoTaskMemAlloc`.
+            unsafe {
+                CoTaskMemFree(Some(self.0.cast()));
+            }
+        }
+    }
+}
+
+/// Resolve a named procedure from `module` or return [`WinPluginError::UnsupportedWindowsBuild`].
+#[allow(unsafe_code)]
+fn get_proc_raw(
+    module: HMODULE,
+    name: windows_core::PCSTR,
+) -> Result<unsafe extern "system" fn() -> isize, WinPluginError> {
+    // SAFETY: `module` is a live `HMODULE` returned by `LoadLibraryExW`, and `name` is a
+    // null-terminated ASCII procedure name from `windows_core::s!`.
+    let raw = unsafe { GetProcAddress(module, name) };
+    raw.ok_or(WinPluginError::UnsupportedWindowsBuild)
+}
+
+impl WebAuthnPluginLibrary {
+    /// Load `webauthn.dll` strictly from `System32` and resolve all 8 plugin API exports.
+    ///
+    /// Returns [`WinPluginError::UnsupportedWindowsBuild`] when `webauthn.dll` is absent or
+    /// predates Windows 11 24H2 (missing any `WebAuthNPlugin*` export).
+    #[allow(unsafe_code)]
+    pub fn load() -> Result<Self, WinPluginError> {
+        // SAFETY: Loading `webauthn.dll` with `LOAD_LIBRARY_SEARCH_SYSTEM32` restricts resolution
+        // to the OS system directory, preventing DLL planting/hijacking.
+        let module =
+            unsafe { LoadLibraryExW(w!("webauthn.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+                .map_err(|_| WinPluginError::UnsupportedWindowsBuild)?;
+
+        let result = (|| -> Result<Self, WinPluginError> {
+            let p_add = get_proc_raw(module, s!("WebAuthNPluginAddAuthenticator"))?;
+            let p_remove = get_proc_raw(module, s!("WebAuthNPluginRemoveAuthenticator"))?;
+            let p_state = get_proc_raw(module, s!("WebAuthNPluginGetAuthenticatorState"))?;
+            let p_add_creds =
+                get_proc_raw(module, s!("WebAuthNPluginAuthenticatorAddCredentials"))?;
+            let p_rem_creds =
+                get_proc_raw(module, s!("WebAuthNPluginAuthenticatorRemoveCredentials"))?;
+            let p_rem_all = get_proc_raw(
+                module,
+                s!("WebAuthNPluginAuthenticatorRemoveAllCredentials"),
+            )?;
+            let p_uv = get_proc_raw(module, s!("WebAuthNPluginPerformUserVerification"))?;
+            let p_free = get_proc_raw(module, s!("WebAuthNPluginFreeAddAuthenticatorResponse"))?;
+
+            // SAFETY: Each procedure address was resolved by exact export name from
+            // `System32\webauthn.dll` and matches the documented `extern "system"` ABI.
+            let (
+                add_authenticator,
+                remove_authenticator,
+                get_authenticator_state,
+                add_credentials,
+                remove_credentials,
+                remove_all_credentials,
+                perform_user_verification,
+                free_add_authenticator_response,
+            ) = unsafe {
+                (
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginAddAuthenticatorFn,
+                    >(p_add),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginRemoveAuthenticatorFn,
+                    >(p_remove),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginGetAuthenticatorStateFn,
+                    >(p_state),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginAuthenticatorAddCredentialsFn,
+                    >(p_add_creds),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginAuthenticatorRemoveCredentialsFn,
+                    >(p_rem_creds),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginAuthenticatorRemoveAllCredentialsFn,
+                    >(p_rem_all),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginPerformUserVerificationFn,
+                    >(p_uv),
+                    core::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        WebAuthNPluginFreeAddAuthenticatorResponseFn,
+                    >(p_free),
+                )
+            };
+
+            Ok(Self {
+                module,
+                add_authenticator,
+                remove_authenticator,
+                get_authenticator_state,
+                add_credentials,
+                remove_credentials,
+                remove_all_credentials,
+                perform_user_verification,
+                free_add_authenticator_response,
+            })
+        })();
+
+        if result.is_err() {
+            // SAFETY: `module` was just loaded above and will not be stored on error.
+            unsafe {
+                let _ = FreeLibrary(module);
+            }
+        }
+        result
+    }
+
+    /// Register BasePass as a Windows 11 passkey authenticator plugin via
+    /// `WebAuthNPluginAddAuthenticator`.
+    ///
+    /// Returns the DER SPKI operation-signing public key (`pbOpSigningPubKey`) supplied by
+    /// Windows for verifying incoming `WEBAUTHN_PLUGIN_OPERATION_REQUEST` signatures.
+    #[allow(unsafe_code)]
+    pub fn add_authenticator(
+        &self,
+        config: &AddAuthenticatorConfig,
+    ) -> Result<Vec<u8>, WinPluginError> {
+        let clsid = crate::com_server::CLSID_BASEPASS_PLUGIN;
+        let get_info_cbor = encode_authenticator_get_info_cbor()?;
+        let cb_info = u32::try_from(get_info_cbor.len()).map_err(|_| {
+            WinPluginError::InvalidCbor("authenticatorGetInfo CBOR exceeds u32 length".to_owned())
+        })?;
+
+        let plugin_name = to_wide_null(&config.plugin_name)?;
+        let plugin_rp_id = to_wide_null(&config.plugin_rp_id)?;
+        let light_logo = to_wide_null(&config.light_theme_logo)?;
+        let dark_logo = to_wide_null(&config.dark_theme_logo)?;
+
+        let options = WebAuthnPluginAddAuthenticatorOptions {
+            pclsid: &clsid,
+            pwsz_plugin_name: PCWSTR::from_raw(plugin_name.as_ptr()),
+            pwsz_plugin_rp_id: PCWSTR::from_raw(plugin_rp_id.as_ptr()),
+            pwsz_light_theme_logo: PCWSTR::from_raw(light_logo.as_ptr()),
+            pwsz_dark_theme_logo: PCWSTR::from_raw(dark_logo.as_ptr()),
+            cb_authenticator_info: cb_info,
+            pb_authenticator_info: get_info_cbor.as_ptr(),
+            f_support_silent_operation: BOOL::from(config.support_silent_operation),
+        };
+
+        let mut response_ptr: *mut WebAuthnPluginAddAuthenticatorResponse = ptr::null_mut();
+        // SAFETY: All pointers in `options` borrow live local buffers for the duration of this
+        // synchronous call, and `response_ptr` is a valid aligned out-pointer.
+        let hr = unsafe { (self.add_authenticator)(&options, &mut response_ptr) };
+        check_hresult("WebAuthNPluginAddAuthenticator", hr)?;
+
+        let guard = AddAuthenticatorResponseGuard {
+            ptr: response_ptr,
+            free_fn: self.free_add_authenticator_response,
+        };
+        if guard.ptr.is_null() {
+            return Ok(Vec::new());
+        }
+
+        // SAFETY: `guard.ptr` is non-null and initialized by `WebAuthNPluginAddAuthenticator`
+        // (succeeded with `S_OK`), and remains valid until `guard` drops.
+        let resp = unsafe { &*guard.ptr };
+        let key_len =
+            usize::try_from(resp.cb_op_signing_pub_key).map_err(|_| WinPluginError::Win32 {
+                hresult: 0x8007_0057,
+                detail: "pbOpSigningPubKey length overflow".to_owned(),
+            })?;
+        if key_len == 0 || resp.pb_op_signing_pub_key.is_null() {
+            return Ok(Vec::new());
+        }
+        if key_len > MAX_OP_SIGNING_PUBKEY_BYTES {
+            return Err(WinPluginError::Win32 {
+                hresult: 0x8007_0057,
+                detail: format!(
+                    "pbOpSigningPubKey length {key_len} exceeds safety bound {MAX_OP_SIGNING_PUBKEY_BYTES}"
+                ),
+            });
+        }
+
+        // SAFETY: `resp.pb_op_signing_pub_key` is non-null and valid for `key_len` bytes while
+        // `guard` holds the response allocation.
+        let key_bytes = unsafe { core::slice::from_raw_parts(resp.pb_op_signing_pub_key, key_len) };
+        Ok(key_bytes.to_vec())
+    }
+
+    /// Unregister the plugin authenticator (`WebAuthNPluginRemoveAuthenticator`).
+    #[allow(unsafe_code)]
+    pub fn remove_authenticator(&self, clsid: GUID) -> Result<(), WinPluginError> {
+        // SAFETY: `&clsid` points to a valid initialized `GUID` for the synchronous call.
+        let hr = unsafe { (self.remove_authenticator)(&clsid) };
+        check_hresult("WebAuthNPluginRemoveAuthenticator", hr)
+    }
+
+    /// Query whether Windows Settings currently enables the plugin (`WebAuthNPluginGetAuthenticatorState`).
+    #[allow(unsafe_code)]
+    pub fn get_authenticator_state(
+        &self,
+        clsid: GUID,
+    ) -> Result<PluginAuthenticatorState, WinPluginError> {
+        let mut raw_state: u32 = 0;
+        // SAFETY: `&clsid` and `&mut raw_state` are valid aligned pointers for the call.
+        let hr = unsafe { (self.get_authenticator_state)(&clsid, &mut raw_state) };
+        check_hresult("WebAuthNPluginGetAuthenticatorState", hr)?;
+        match raw_state {
+            1 => Ok(PluginAuthenticatorState::Enabled),
+            _ => Ok(PluginAuthenticatorState::Disabled),
+        }
+    }
+
+    /// Publish non-secret passkey metadata entries to Windows CredUI
+    /// (`WebAuthNPluginAuthenticatorAddCredentials`).
+    #[allow(unsafe_code)]
+    pub fn add_credentials(
+        &self,
+        clsid: GUID,
+        credentials: &[CredentialMetadataEntry],
+    ) -> Result<(), WinPluginError> {
+        if credentials.is_empty() {
+            return Ok(());
+        }
+        let owned = OwnedCredentialBatch::from_entries(credentials)?;
+        let count = u32::try_from(owned.ffi_items.len()).map_err(|_| {
+            WinPluginError::InvalidCbor("credential metadata batch exceeds u32::MAX".to_owned())
+        })?;
+        // SAFETY: `owned` keeps all backing wide strings and byte buffers alive for the call,
+        // and `owned.ffi_items` contains `count` valid initialized structs.
+        let hr = unsafe { (self.add_credentials)(&clsid, count, owned.ffi_items.as_ptr()) };
+        check_hresult("WebAuthNPluginAuthenticatorAddCredentials", hr)
+    }
+
+    /// Remove specific passkey metadata entries from Windows CredUI
+    /// (`WebAuthNPluginAuthenticatorRemoveCredentials`).
+    #[allow(unsafe_code)]
+    pub fn remove_credentials(
+        &self,
+        clsid: GUID,
+        credentials: &[CredentialMetadataEntry],
+    ) -> Result<(), WinPluginError> {
+        if credentials.is_empty() {
+            return Ok(());
+        }
+        let owned = OwnedCredentialBatch::from_entries(credentials)?;
+        let count = u32::try_from(owned.ffi_items.len()).map_err(|_| {
+            WinPluginError::InvalidCbor("credential metadata batch exceeds u32::MAX".to_owned())
+        })?;
+        // SAFETY: `owned` keeps all backing buffers alive and `ffi_items` has `count` elements.
+        let hr = unsafe { (self.remove_credentials)(&clsid, count, owned.ffi_items.as_ptr()) };
+        check_hresult("WebAuthNPluginAuthenticatorRemoveCredentials", hr)
+    }
+
+    /// Clear all cached BasePass passkey metadata from Windows CredUI
+    /// (`WebAuthNPluginAuthenticatorRemoveAllCredentials`).
+    #[allow(unsafe_code)]
+    pub fn remove_all_credentials(&self, clsid: GUID) -> Result<(), WinPluginError> {
+        // SAFETY: `&clsid` is a valid aligned pointer for the synchronous call.
+        let hr = unsafe { (self.remove_all_credentials)(&clsid) };
+        check_hresult("WebAuthNPluginAuthenticatorRemoveAllCredentials", hr)
+    }
+
+    /// Invoke Windows Hello user verification scoped to a passkey ceremony
+    /// (`WebAuthNPluginPerformUserVerification`).
+    #[allow(unsafe_code)]
+    pub fn perform_user_verification(
+        &self,
+        hwnd: HWND,
+        transaction_id: Uuid,
+        rp_id: &str,
+        user_name: &str,
+    ) -> Result<Vec<u8>, WinPluginError> {
+        let rp_wide = to_wide_null(rp_id)?;
+        let user_wide = to_wide_null(user_name)?;
+        let req = WebAuthnPluginUserVerificationRequest {
+            h_wnd: hwnd,
+            transaction_id: uuid_to_guid(transaction_id),
+            pwsz_rp_id: PCWSTR::from_raw(rp_wide.as_ptr()),
+            pwsz_user_name: PCWSTR::from_raw(user_wide.as_ptr()),
+        };
+
+        let mut cb_response: u32 = 0;
+        let mut pb_response: *mut u8 = ptr::null_mut();
+        // SAFETY: `req` borrows live UTF-16 buffers and out-pointers are valid and aligned.
+        let hr =
+            unsafe { (self.perform_user_verification)(&req, &mut cb_response, &mut pb_response) };
+        let _guard = CoTaskMemGuard(pb_response);
+        check_hresult("WebAuthNPluginPerformUserVerification", hr)?;
+
+        let len = usize::try_from(cb_response).map_err(|_| WinPluginError::Win32 {
+            hresult: 0x8007_0057,
+            detail: "user verification response length overflow".to_owned(),
+        })?;
+        if len == 0 || pb_response.is_null() {
+            return Ok(Vec::new());
+        }
+        if len > MAX_UV_RESPONSE_BYTES {
+            return Err(WinPluginError::Win32 {
+                hresult: 0x8007_0057,
+                detail: format!(
+                    "user verification response length {len} exceeds safety bound {MAX_UV_RESPONSE_BYTES}"
+                ),
+            });
+        }
+
+        // SAFETY: `pb_response` is non-null and valid for `len` bytes while `_guard` is alive.
+        let bytes = unsafe { core::slice::from_raw_parts(pb_response, len) };
+        Ok(bytes.to_vec())
+    }
+}
+
+/// Owns all UTF-16 strings backing a slice of [`WebAuthnPluginCredentialDetails`] structs
+/// so raw `PCWSTR` pointers never dangle during FFI calls.
+struct OwnedCredentialBatch {
+    _wide_buffers: Vec<Vec<u16>>,
+    ffi_items: Vec<WebAuthnPluginCredentialDetails>,
+}
+
+impl OwnedCredentialBatch {
+    fn from_entries(entries: &[CredentialMetadataEntry]) -> Result<Self, WinPluginError> {
+        // Pre-allocate exact capacity so `Vec<Vec<u16>>` never reallocates while pushing,
+        // and each inner `Vec<u16>` heap allocation stays at a stable address.
+        let mut wide_buffers: Vec<Vec<u16>> = Vec::with_capacity(entries.len() * 4);
+        let mut ffi_items = Vec::with_capacity(entries.len());
+
+        for entry in entries {
+            let cb_cred_id = u32::try_from(entry.credential_id.len()).map_err(|_| {
+                WinPluginError::InvalidCbor("credential_id exceeds u32::MAX".to_owned())
+            })?;
+            let cb_user_id = u32::try_from(entry.user_id.len())
+                .map_err(|_| WinPluginError::InvalidCbor("user_id exceeds u32::MAX".to_owned()))?;
+
+            wide_buffers.push(to_wide_null(&entry.rp_id)?);
+            let rp_id_ptr = PCWSTR::from_raw(wide_buffers[wide_buffers.len() - 1].as_ptr());
+
+            wide_buffers.push(to_wide_null(&entry.rp_name)?);
+            let rp_name_ptr = PCWSTR::from_raw(wide_buffers[wide_buffers.len() - 1].as_ptr());
+
+            wide_buffers.push(to_wide_null(&entry.user_name)?);
+            let user_name_ptr = PCWSTR::from_raw(wide_buffers[wide_buffers.len() - 1].as_ptr());
+
+            wide_buffers.push(to_wide_null(&entry.user_display_name)?);
+            let user_display_ptr = PCWSTR::from_raw(wide_buffers[wide_buffers.len() - 1].as_ptr());
+
+            ffi_items.push(WebAuthnPluginCredentialDetails {
+                cb_credential_id: cb_cred_id,
+                pb_credential_id: entry.credential_id.as_ptr(),
+                pwsz_rp_id: rp_id_ptr,
+                pwsz_rp_name: rp_name_ptr,
+                cb_user_id,
+                pb_user_id: entry.user_id.as_ptr(),
+                pwsz_user_name: user_name_ptr,
+                pwsz_user_display_name: user_display_ptr,
+            });
+        }
+
+        Ok(Self {
+            _wide_buffers: wide_buffers,
+            ffi_items,
+        })
+    }
+}
+
+fn to_wide_null(input: &str) -> Result<Vec<u16>, WinPluginError> {
+    if input.contains('\0') {
+        return Err(WinPluginError::InvalidCbor(
+            "Windows UTF-16 string contains interior NUL".to_owned(),
+        ));
+    }
+    Ok(input.encode_utf16().chain(core::iter::once(0)).collect())
+}
+
+fn check_hresult(op: &str, hr: HRESULT) -> Result<(), WinPluginError> {
+    if hr.is_ok() {
+        return Ok(());
+    }
+    if hr == HRESULT::from_win32(ERROR_CANCELLED.0) {
+        return Err(WinPluginError::UserCancelled);
+    }
+    Err(WinPluginError::Win32 {
+        hresult: hr.0 as u32,
+        detail: format!("{op}: {}", hr.message()),
+    })
+}

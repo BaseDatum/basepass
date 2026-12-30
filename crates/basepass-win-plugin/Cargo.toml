@@ -15,4 +15,32 @@ description = "Windows 11 WebAuthn passkey plugin COM host boundary for BasePass
 workspace = true
 
 [dependencies]
+async-trait = "0.1.92"
+base64.workspace = true
+basepass-core.workspace = true
+basepass-crypto.workspace = true
+basepass-ipc.workspace = true
+basepass-platform = { workspace = true, features = ["ipc"] }
+ciborium = "0.2.2"
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Security_Credentials_UI",
+] }
+windows-core = "0.62.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
