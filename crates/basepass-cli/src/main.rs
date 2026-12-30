@@ -9,5 +9,5 @@ use std::process::ExitCode;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    basepass_cli::run_from_env().await.into()
+    basepass_cli::run_from_env_exit_code().await
 }

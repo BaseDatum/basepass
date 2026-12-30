@@ -19,12 +19,19 @@ pub mod commands;
 pub mod exit;
 pub mod session;
 
+use std::io::{self, Write as _};
+use std::process::ExitCode;
+
 use clap::{CommandFactory as _, Parser, Subcommand};
 
 pub use clipboard::{
     CLIPBOARD_HASH_DOMAIN, ClipboardBackend, ClipboardCopyReport, ClipboardError,
     DEFAULT_CLIPBOARD_CLEAR_SECS, clear_if_digest_matches, clipboard_digest,
     copy_secret_with_auto_clear,
+};
+pub use commands::secret_ref::{
+    SECRET_REF_SCHEME, SecretReference, parse_secret_reference, resolve_field_on_item,
+    resolve_secret_reference,
 };
 pub use exit::{CliError, CliExitCode, CommandOutput};
 
@@ -57,6 +64,18 @@ pub enum Command {
     Add(commands::items::AddArgs),
     /// Edit an existing vault item while preserving password history.
     Edit(commands::items::EditArgs),
+    /// Read a secret value directly by `bp://<vault>/<item>/<field>` reference URI.
+    Read(commands::secret_ref::ReadArgs),
+    /// Inject `{{ bp://... }}` placeholders in a template file or stdin.
+    Inject(commands::inject::InjectArgs),
+    /// Run a child command with `bp://` secrets injected via environment variables and masked output.
+    Run(commands::run_cmd::RunArgs),
+    /// Audit vault security health offline (with optional `--hibp` k-anonymity breach scan).
+    Health(commands::health::HealthArgs),
+    /// Import items from Bitwarden, KeePass KDBX, 1Password 1PUX, Proton, Dashlane, browser CSV, CXF, or Private Base backup.
+    Import(commands::portability::ImportArgs),
+    /// Export vault items to encrypted KDBX4, FIDO CXF JSON, or Private Base backup.
+    Export(commands::portability::ExportArgs),
     /// Create, list, revoke, and clean up ephemeral BasePass Sends.
     Sends(commands::sends::SendsArgs),
     /// Create, list, poll, inspect, import, and revoke post-quantum Data Requests.
@@ -95,31 +114,107 @@ pub async fn run_from_env() -> CliExitCode {
     run_cli(cli).await
 }
 
+/// Parse arguments from `std::env::args_os()`, execute the selected command, print output, and
+/// return the process [`ExitCode`] (preserving exact child exit codes for `bp run`).
+pub async fn run_from_env_exit_code() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            let is_help_or_version = matches!(
+                err.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            );
+            let _ = err.print();
+            return if is_help_or_version {
+                CliExitCode::Success.into()
+            } else {
+                CliExitCode::UsageOrValidation.into()
+            };
+        }
+    };
+
+    run_cli_exit_code(cli).await
+}
+
+/// Dispatch a parsed [`Cli`] command, printing stdout/stderr and returning its [`ExitCode`]
+/// (preserving exact child exit codes for `bp run` and exact newline semantics for `bp read` / `bp inject`).
+pub async fn run_cli_exit_code(cli: Cli) -> ExitCode {
+    if let Some(Command::Run(args)) = cli.command {
+        return match commands::run_cmd::run_command_process(&args).await {
+            Ok(outcome) => {
+                let byte = u8::try_from(outcome.exit_code).unwrap_or(1);
+                ExitCode::from(byte)
+            }
+            Err(err) => {
+                emit_cli_error(&err);
+                err.exit_code.into()
+            }
+        };
+    }
+
+    let raw_stdout_mode = match &cli.command {
+        Some(Command::Read(args)) => args.no_newline && args.out_file.is_none(),
+        Some(Command::Inject(args)) => args.out_file.is_none(),
+        _ => false,
+    };
+
+    match dispatch_cli(cli).await {
+        Ok(output) => {
+            emit_command_output(&output, raw_stdout_mode);
+            CliExitCode::Success.into()
+        }
+        Err(err) => {
+            emit_cli_error(&err);
+            err.exit_code.into()
+        }
+    }
+}
+
 /// Dispatch a parsed [`Cli`] command, printing stdout/stderr and returning its [`CliExitCode`].
 pub async fn run_cli(cli: Cli) -> CliExitCode {
+    let raw_stdout_mode = match &cli.command {
+        Some(Command::Read(args)) => args.no_newline && args.out_file.is_none(),
+        Some(Command::Inject(args)) => args.out_file.is_none(),
+        _ => false,
+    };
+
     let result = dispatch_cli(cli).await;
     match result {
         Ok(output) => {
-            if let Some(notice) = output.stderr_notice
-                && !notice.is_empty()
-            {
-                eprintln!("{notice}");
-            }
-            if !output.stdout.is_empty() {
-                println!("{}", output.stdout);
-            }
+            emit_command_output(&output, raw_stdout_mode);
             CliExitCode::Success
         }
         Err(err) => {
-            if let Some(warning) = err.stderr_warning
-                && !warning.is_empty()
-            {
-                eprintln!("{warning}");
-            }
-            eprintln!("bp: {}", err.message);
+            emit_cli_error(&err);
             err.exit_code
         }
     }
+}
+
+fn emit_command_output(output: &CommandOutput, raw_stdout: bool) {
+    if let Some(ref notice) = output.stderr_notice
+        && !notice.is_empty()
+    {
+        eprintln!("{notice}");
+    }
+    if !output.stdout.is_empty() {
+        if raw_stdout {
+            let mut stdout = io::stdout().lock();
+            let _ = stdout.write_all(output.stdout.as_bytes());
+            let _ = stdout.flush();
+        } else {
+            println!("{}", output.stdout);
+        }
+    }
+}
+
+fn emit_cli_error(err: &CliError) {
+    if let Some(ref warning) = err.stderr_warning
+        && !warning.is_empty()
+    {
+        eprintln!("{warning}");
+    }
+    eprintln!("bp: {}", err.message);
 }
 
 /// Dispatch a parsed [`Cli`] command and return its structured [`CommandOutput`] or [`CliError`].
@@ -139,6 +234,12 @@ pub async fn dispatch_cli(cli: Cli) -> Result<CommandOutput, CliError> {
         Some(Command::Get(args)) => commands::items::run_get(args).await,
         Some(Command::Add(args)) => commands::items::run_add(args).await,
         Some(Command::Edit(args)) => commands::items::run_edit(args).await,
+        Some(Command::Read(args)) => commands::secret_ref::run_read(args).await,
+        Some(Command::Inject(args)) => commands::inject::run_inject(args).await,
+        Some(Command::Run(args)) => commands::run_cmd::run_cmd(args).await,
+        Some(Command::Health(args)) => commands::health::run_health(args).await,
+        Some(Command::Import(args)) => commands::portability::run_import(args).await,
+        Some(Command::Export(args)) => commands::portability::run_export(args).await,
         Some(Command::Sends(args)) => commands::sends::run_sends(args).await,
         Some(Command::Requests(args)) => commands::requests::run_requests(args).await,
         Some(Command::Seats(args)) => agent::run_agent_command(args).await,

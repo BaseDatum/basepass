@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! CLI command handlers for `bp` (`unlock`, `lock`, `status`, `list`, `get`, `add`, `edit`,
-//! `sends`, `requests`, and `completions`).
+//! `read`, `inject`, `run`, `health`, `import`, `export`, `sends`, `requests`, and `completions`).
 
 pub mod completions;
+pub mod health;
+pub mod inject;
 pub mod items;
+pub mod portability;
 pub mod requests;
+pub mod run_cmd;
+pub mod secret_ref;
 pub mod sends;
 pub mod vault;
 

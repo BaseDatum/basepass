@@ -14,17 +14,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use basepass_crypto::secret::{
     ExposeSecret, SecretString, secret_string, serde_helpers as secret_serde,
 };
-use basepass_ipc::{ClientCredentials, IpcRequest, IpcResponse, PairingKey, UnlockMethod};
+use basepass_ipc::{ClientCredentials, IpcRequest, IpcResponse, UnlockMethod};
 use basepass_platform::ipc::{
-    AuthenticatedClientChannel, IpcConnection, IpcEndpoint, IpcTransportError,
-    default_ipc_endpoint, pair_client_over_connection,
+    AuthenticatedClientChannel, CLI_PAIRING_FILENAME, IpcConnection, IpcEndpoint,
+    IpcTransportError, PairedCredentialFile, default_ipc_endpoint, pair_client_over_connection,
 };
 use basepass_store::{BasePassVault, VaultOpenOptions, VaultProfile, VaultStore as _};
-use inquire::{Password, PasswordDisplayMode, Text};
+use inquire::{Confirm, Password, PasswordDisplayMode, Text};
 use owo_colors::OwoColorize as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -47,8 +47,8 @@ pub const BP_SESSION_PREFIX: &str = "bp_sess_v1.";
 /// Default lifetime of an ephemeral `BP_SESSION` token (30 minutes).
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 1_800;
 
-/// Filename storing X-Wing local IPC client pairing credentials (NOT a vault session file).
-const CLI_IPC_PAIRING_FILENAME: &str = "cli-ipc-pairing.json";
+/// Default owner-only Unix file permission mode (`0600`) for secret output files.
+pub const DEFAULT_SECRET_FILE_MODE: u32 = 0o600;
 
 /// Timeout applied when probing desktop IPC socket reachability so `bp` never hangs.
 const IPC_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -304,6 +304,141 @@ pub fn prompt_text(message: &str, default: Option<&str>) -> Result<String, CliEr
     prompt
         .prompt()
         .map_err(|err| CliError::usage(format!("interactive prompt canceled or failed: {err}")))
+}
+
+/// Prompt interactively for a yes/no confirmation via `inquire::Confirm`.
+pub fn prompt_confirm(message: &str, default: bool) -> Result<bool, CliError> {
+    if !io::stdin().is_terminal() {
+        return Err(CliError::usage(format!(
+            "interactive confirmation ({message}) requires a terminal (TTY); pass --yes to confirm"
+        )));
+    }
+    Confirm::new(message)
+        .with_default(default)
+        .prompt()
+        .map_err(|err| CliError::usage(format!("confirmation prompt canceled or failed: {err}")))
+}
+
+/// Parse an octal Unix file permission mode string (e.g. `"0600"` or `"600"`).
+pub fn parse_octal_file_mode(raw: &str) -> Result<u32, CliError> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("0o")
+        .or_else(|| trimmed.strip_prefix("0O"))
+        .unwrap_or(trimmed);
+    if stripped.is_empty() || stripped.len() > 4 {
+        return Err(CliError::usage(format!(
+            "invalid octal file mode '{raw}'; expected 3 or 4 octal digits such as 0600"
+        )));
+    }
+    let mode = u32::from_str_radix(stripped, 8).map_err(|_| {
+        CliError::usage(format!(
+            "invalid octal file mode '{raw}'; expected octal digits 0-7 (e.g. 0600)"
+        ))
+    })?;
+    if mode > 0o777 {
+        return Err(CliError::usage(format!(
+            "file mode '{raw}' exceeds maximum permission bits 0777"
+        )));
+    }
+    Ok(mode)
+}
+
+/// Atomically write `bytes` to `path` using a sibling temporary file and owner-only permissions
+/// (`0o600` by default on Unix). Refuses symlinks and directories and cleans up temporary files
+/// on any write or rename error so zero partial secret files remain on disk.
+pub fn write_secret_file_atomic(
+    path: &Path,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> Result<(), CliError> {
+    if path.as_os_str().is_empty() {
+        return Err(CliError::usage("output file path must not be empty"));
+    }
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(CliError::usage(format!(
+                "refusing to write secrets through symlink '{}'",
+                path.display()
+            )));
+        }
+        if meta.is_dir() {
+            return Err(CliError::usage(format!(
+                "output path '{}' is a directory",
+                path.display()
+            )));
+        }
+    }
+
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    if parent != Path::new(".") {
+        fs::create_dir_all(parent).map_err(|err| {
+            CliError::general(format!(
+                "failed creating parent directory '{}': {err}",
+                parent.display()
+            ))
+        })?;
+    }
+
+    let mut suffix_bytes = [0u8; 8];
+    getrandom::fill(&mut suffix_bytes)
+        .map_err(|err| CliError::general(format!("OS CSPRNG unavailable: {err}")))?;
+    let tmp_name = format!(".bp-tmp-{}", hex::encode(suffix_bytes));
+    let tmp_path = parent.join(tmp_name);
+
+    let mode = unix_mode.unwrap_or(DEFAULT_SECRET_FILE_MODE);
+    #[cfg(not(unix))]
+    let _ = mode;
+
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(mode);
+    }
+
+    let mut file = open_opts.open(&tmp_path).map_err(|err| {
+        CliError::general(format!(
+            "failed creating temporary output file '{}': {err}",
+            tmp_path.display()
+        ))
+    })?;
+
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliError::general(format!(
+            "failed writing output file '{}': {err}",
+            path.display()
+        )));
+    }
+    drop(file);
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(CliError::general(format!(
+            "failed finalizing output file '{}': {err}",
+            path.display()
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|err| {
+            CliError::general(format!(
+                "failed setting permissions {:04o} on '{}': {err}",
+                mode,
+                path.display()
+            ))
+        })?;
+    }
+
+    Ok(())
 }
 
 /// Read a single secret value from stdin into a [`SecretString`], trimming trailing line endings.
@@ -607,126 +742,23 @@ pub async fn ipc_lock_desktop(channel: &mut AuthenticatedClientChannel) -> Resul
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct PersistedIpcCreds {
-    version: u8,
-    client_id: Uuid,
-    label: String,
-    pairing_key_b64: String,
-    server_ek_fingerprint_b64: String,
-}
-
-impl Drop for PersistedIpcCreds {
-    fn drop(&mut self) {
-        self.pairing_key_b64.zeroize();
-    }
-}
-
-fn cli_ipc_credentials_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("basepass").join(CLI_IPC_PAIRING_FILENAME))
-}
-
 fn load_cli_ipc_credentials() -> Result<Option<ClientCredentials>, CliError> {
-    let Some(path) = cli_ipc_credentials_path() else {
-        return Ok(None);
-    };
-    if !path.is_file() {
-        return Ok(None);
-    }
-
-    let raw = Zeroizing::new(fs::read_to_string(&path).map_err(|err| {
-        CliError::unavailable(format!(
-            "failed reading CLI IPC pairing file '{}': {err}",
-            path.display()
-        ))
-    })?);
-    let persisted: PersistedIpcCreds = serde_json::from_str(&raw).map_err(|err| {
-        CliError::unavailable(format!("invalid CLI IPC pairing credentials: {err}"))
-    })?;
-    if persisted.version != 1 {
-        return Ok(None);
-    }
-
-    let key_bytes = Zeroizing::new(
-        STANDARD_NO_PAD
-            .decode(persisted.pairing_key_b64.trim())
-            .map_err(|_| CliError::unavailable("invalid pairing_key encoding"))?,
-    );
-    let key_arr: [u8; 32] = key_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| CliError::unavailable("pairing_key must be 32 bytes"))?;
-
-    let fp_bytes = STANDARD_NO_PAD
-        .decode(persisted.server_ek_fingerprint_b64.trim())
-        .map_err(|_| CliError::unavailable("invalid server_ek_fingerprint encoding"))?;
-    let fp_arr: [u8; 32] = fp_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| CliError::unavailable("server_ek_fingerprint must be 32 bytes"))?;
-
-    Ok(Some(ClientCredentials {
-        client_id: persisted.client_id,
-        label: persisted.label.clone(),
-        pairing_key: PairingKey::from_bytes(key_arr),
-        server_ek_fingerprint: fp_arr,
-    }))
+    let store =
+        PairedCredentialFile::default_for(CLI_PAIRING_FILENAME).map_err(CliError::from_ipc)?;
+    store.load().map_err(CliError::from_ipc)
 }
 
 fn save_cli_ipc_credentials(creds: &ClientCredentials) -> Result<(), CliError> {
-    let Some(path) = cli_ipc_credentials_path() else {
-        return Err(CliError::unavailable(
-            "could not determine config directory for CLI IPC pairing credentials",
-        ));
-    };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| {
-            CliError::unavailable(format!(
-                "failed creating config dir '{}': {err}",
-                parent.display()
-            ))
-        })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
-    }
+    let store =
+        PairedCredentialFile::default_for(CLI_PAIRING_FILENAME).map_err(CliError::from_ipc)?;
+    store.save(creds).map_err(CliError::from_ipc)
+}
 
-    let persisted = PersistedIpcCreds {
-        version: 1,
-        client_id: creds.client_id,
-        label: creds.label.clone(),
-        pairing_key_b64: STANDARD_NO_PAD.encode(creds.pairing_key.expose_bytes()),
-        server_ek_fingerprint_b64: STANDARD_NO_PAD.encode(creds.server_ek_fingerprint),
-    };
-    let json = Zeroizing::new(serde_json::to_string_pretty(&persisted).map_err(|err| {
-        CliError::unavailable(format!("failed serializing CLI IPC pairing creds: {err}"))
-    })?);
-
-    let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&path)
-        .map_err(|err| {
-            CliError::unavailable(format!(
-                "failed writing CLI IPC pairing file '{}': {err}",
-                path.display()
-            ))
-        })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
-    }
-    file.write_all(json.as_bytes()).map_err(|err| {
-        CliError::unavailable(format!(
-            "failed flushing CLI IPC pairing file '{}': {err}",
-            path.display()
-        ))
-    })?;
-    Ok(())
+/// Delete any persisted CLI IPC pairing credentials file (never touches vault data).
+pub fn delete_cli_ipc_credentials() -> Result<(), CliError> {
+    let store =
+        PairedCredentialFile::default_for(CLI_PAIRING_FILENAME).map_err(CliError::from_ipc)?;
+    store.delete().map_err(CliError::from_ipc)
 }
 
 #[cfg(test)]
