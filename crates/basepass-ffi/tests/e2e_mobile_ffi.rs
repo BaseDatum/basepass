@@ -28,10 +28,11 @@ use basepass_ffi::{
     DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
     DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, FfiAppleKeychainSharing,
     FfiBiometricProvider, FfiClientConfig, FfiError, FfiKeychainSharingRole,
-    FfiPasskeyAssertionRequest, FfiPasskeyAuthenticator, FfiPasskeyCreateRequest,
-    FfiPlatformKeyStore, FfiVaultHandle, ForeignPlatformKeyStore, basepass_ffi_version,
-    configure_apple_keychain_sharing, current_apple_keychain_sharing, default_client_config,
-    register_platform_key_store, resolve_client_config,
+    FfiPasskeyAssertionRequest, FfiPasskeyAssertionWithHashRequest, FfiPasskeyAuthenticator,
+    FfiPasskeyCreateRequest, FfiPasskeyCreateWithHashRequest, FfiPlatformKeyStore, FfiVaultHandle,
+    ForeignPlatformKeyStore, basepass_ffi_version, configure_apple_keychain_sharing,
+    current_apple_keychain_sharing, default_client_config, register_platform_key_store,
+    resolve_client_config,
 };
 use basepass_store::{BasePassVault, VaultOpenOptions, VaultProfile, VaultStore};
 use passkey_crypto::hash::Sha256Backend;
@@ -1305,4 +1306,268 @@ fn mobile_keychain_platform_store_and_client_config_invariants() {
         items: backing,
     })));
     register_platform_key_store(None);
+}
+
+#[tokio::test]
+async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_multicycle_lock() {
+    let (_dir, vault, handle) = open_hermetic_mobile_vault().await;
+    let master_pw = "w7-mobile-ffi-master-pass-2026!";
+    let login_secret = "w7-mobile-login-secret-8841!";
+    let now_ms = 1_798_588_900_000_i64;
+
+    handle
+        .configure_master_password_mobile(master_pw.to_owned())
+        .expect("configure mobile 19 MiB master password");
+
+    // Seed a login item for multi-cycle unlock -> lookup -> reveal -> lock verification.
+    let item_id = ItemId::new_v7(now_ms as u64, [0x7Au8; 10]);
+    let mut metadata = ItemMetadata::new(
+        item_id,
+        vault.vault_id(),
+        ItemType::Login,
+        "Mobile PQ Bank",
+        now_ms as u64,
+    );
+    metadata.subtitle = Some("alice@pqbank.example".to_owned());
+    metadata.uris = vec![LoginUri::new(
+        "https://app.pqbank.example/login",
+        Some(MatchMode::Domain),
+    )];
+    let login = LoginItem {
+        username: Some("alice@pqbank.example".to_owned()),
+        password: Some(SecretString::from(login_secret)),
+        uris: metadata.uris.clone(),
+        totp: None,
+        ..LoginItem::default()
+    };
+    let item = VaultItem::new(
+        metadata,
+        ItemPayload::new(ItemContent::Login(Box::new(login))),
+    )
+    .expect("valid login item");
+    vault
+        .put_item(&item, now_ms as u64)
+        .await
+        .expect("put login item");
+
+    // 1. Pre-hashed 32-byte clientDataHash creation prefers PQ ML-DSA-65 (-49) even when RP lists
+    //    ES256 (-7) first, returns empty client_data_json, and signs directly over the 32 bytes.
+    let create_hash_pq = vec![0xA5u8; 32];
+    let pq_created = handle
+        .passkey_make_credential_with_client_data_hash(
+            FfiPasskeyCreateWithHashRequest {
+                origin: "https://app.pqbank.example".to_owned(),
+                rp_id: "pqbank.example".to_owned(),
+                rp_name: Some("PQ Bank".to_owned()),
+                user_id: b"pq-hash-user-01".to_vec(),
+                user_name: "alice@pqbank.example".to_owned(),
+                user_display_name: "Alice".to_owned(),
+                client_data_hash: create_hash_pq,
+                pub_key_cred_params: vec![-7, -49],
+                user_verification_required: true,
+            },
+            now_ms,
+        )
+        .await
+        .expect("pre-hashed ML-DSA-65 passkey creation succeeds");
+    assert_eq!(
+        pq_created.algorithm, -49,
+        "must prefer PQ ML-DSA-65 (-49) over ES256 (-7)"
+    );
+    assert!(
+        pq_created.client_data_json.is_empty(),
+        "pre-hashed creation must not synthesize clientDataJSON"
+    );
+
+    for expected_count in 1u32..=2u32 {
+        let assert_hash = vec![0x30u8 + expected_count as u8; 32];
+        let asserted = handle
+            .passkey_get_assertion_with_client_data_hash(FfiPasskeyAssertionWithHashRequest {
+                origin: "https://app.pqbank.example".to_owned(),
+                rp_id: "pqbank.example".to_owned(),
+                client_data_hash: assert_hash.clone(),
+                allow_credential_ids: vec![pq_created.credential_id.clone()],
+                user_verification_required: true,
+            })
+            .await
+            .expect("pre-hashed ML-DSA-65 assertion succeeds");
+        assert!(asserted.client_data_json.is_empty());
+        assert_eq!(asserted.credential_id, pq_created.credential_id);
+
+        let stored = vault
+            .list_passkeys_for_rp("pqbank.example")
+            .await
+            .expect("list pqbank passkeys");
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].sign_count, expected_count);
+
+        let auth_data = AuthenticatorData::from_slice(&asserted.authenticator_data)
+            .expect("parse PQ authenticatorData");
+        let exact_hash: [u8; 32] = assert_hash.as_slice().try_into().expect("32 bytes");
+        stored[0]
+            .verify_assertion(&auth_data, &exact_hash, &asserted.signature)
+            .expect("ML-DSA-65 signature must verify over exact 32-byte clientDataHash");
+
+        // Negative check: double-hashed digest MUST NOT verify.
+        let double_hashed = RustCryptoSha2::sha256(&exact_hash);
+        assert!(
+            stored[0]
+                .verify_assertion(&auth_data, &double_hashed, &asserted.signature)
+                .is_err(),
+            "pre-hashed assertion must not double-hash clientDataHash"
+        );
+    }
+
+    // 2. Classical ES256 (-7) pre-hashed clientDataHash fallback round-trip.
+    let es256_created = handle
+        .passkey_make_credential_with_client_data_hash(
+            FfiPasskeyCreateWithHashRequest {
+                origin: "https://legacy.example".to_owned(),
+                rp_id: "legacy.example".to_owned(),
+                rp_name: Some("Legacy".to_owned()),
+                user_id: b"es256-hash-user-01".to_vec(),
+                user_name: "bob@legacy.example".to_owned(),
+                user_display_name: "Bob".to_owned(),
+                client_data_hash: vec![0x5Au8; 32],
+                pub_key_cred_params: vec![-7],
+                user_verification_required: true,
+            },
+            now_ms + 1_000,
+        )
+        .await
+        .expect("pre-hashed ES256 creation succeeds");
+    assert_eq!(es256_created.algorithm, -7);
+    assert!(es256_created.client_data_json.is_empty());
+
+    let es256_hash = [0x6Cu8; 32];
+    let es256_asserted = handle
+        .passkey_get_assertion_with_client_data_hash(FfiPasskeyAssertionWithHashRequest {
+            origin: "https://legacy.example".to_owned(),
+            rp_id: "legacy.example".to_owned(),
+            client_data_hash: es256_hash.to_vec(),
+            allow_credential_ids: vec![es256_created.credential_id.clone()],
+            user_verification_required: true,
+        })
+        .await
+        .expect("pre-hashed ES256 assertion succeeds");
+    let stored_legacy = vault
+        .list_passkeys_for_rp("legacy.example")
+        .await
+        .expect("list legacy passkeys");
+    let legacy_auth_data = AuthenticatorData::from_slice(&es256_asserted.authenticator_data)
+        .expect("parse ES256 authenticatorData");
+    stored_legacy[0]
+        .verify_assertion(&legacy_auth_data, &es256_hash, &es256_asserted.signature)
+        .expect("ES256 pre-hashed signature must verify");
+
+    // 3. Invalid clientDataHash lengths (0, 31, 33 bytes) are strictly rejected.
+    for bad_len in [0usize, 31usize, 33usize] {
+        let create_err = handle
+            .passkey_make_credential_with_client_data_hash(
+                FfiPasskeyCreateWithHashRequest {
+                    origin: "https://app.pqbank.example".to_owned(),
+                    rp_id: "pqbank.example".to_owned(),
+                    rp_name: None,
+                    user_id: b"u-bad".to_vec(),
+                    user_name: "bad@pqbank.example".to_owned(),
+                    user_display_name: "Bad".to_owned(),
+                    client_data_hash: vec![0x11u8; bad_len],
+                    pub_key_cred_params: vec![-49],
+                    user_verification_required: true,
+                },
+                now_ms + 2_000,
+            )
+            .await
+            .expect_err("non-32-byte clientDataHash create must fail");
+        assert!(matches!(create_err, FfiError::Passkey { .. }));
+
+        let assert_err = handle
+            .passkey_get_assertion_with_client_data_hash(FfiPasskeyAssertionWithHashRequest {
+                origin: "https://app.pqbank.example".to_owned(),
+                rp_id: "pqbank.example".to_owned(),
+                client_data_hash: vec![0x22u8; bad_len],
+                allow_credential_ids: vec![pq_created.credential_id.clone()],
+                user_verification_required: true,
+            })
+            .await
+            .expect_err("non-32-byte clientDataHash assertion must fail");
+        assert!(matches!(assert_err, FfiError::Passkey { .. }));
+    }
+
+    // 4. Enrolled passkey PRF gate rejects all-zero 32-byte PRF output on UNLOCK (E2006)
+    //    and leaves the vault strictly locked.
+    let cred_id = [0x44u8; 32];
+    let prf_key = [0x77u8; 32];
+    let (enroll_auth, _) = MockPasskeyPrfAuthenticator::new(
+        true,
+        &cred_id,
+        prf_key,
+        [PrfStep::Reproducible, PrfStep::Reproducible],
+    );
+    handle
+        .enroll_passkey_prf(
+            "pk-w7-unlock-check".to_owned(),
+            "Mobile Passkey".to_owned(),
+            "basepass.app".to_owned(),
+            Box::new(enroll_auth),
+            Some(master_pw.to_owned()),
+        )
+        .expect("enroll valid PRF gate");
+
+    handle.lock().expect("lock vault");
+    assert!(handle.is_locked());
+
+    let (zero_unlock_auth, _) =
+        MockPasskeyPrfAuthenticator::new(true, &cred_id, prf_key, [PrfStep::ZeroPrfOutput]);
+    let zero_unlock_err = handle
+        .unlock_with_passkey_prf(
+            "pk-w7-unlock-check".to_owned(),
+            "Mobile Passkey".to_owned(),
+            "basepass.app".to_owned(),
+            Box::new(zero_unlock_auth),
+        )
+        .expect_err("all-zero PRF output during unlock must fail closed with E2006");
+    assert!(
+        matches!(zero_unlock_err, FfiError::Passkey { .. }),
+        "expected FfiError::Passkey (E2006), got {zero_unlock_err:?}"
+    );
+    assert!(
+        handle.is_locked(),
+        "vault must remain locked after zero PRF unlock error"
+    );
+
+    // 5. Repeated unlock -> lookup -> reveal -> lock cycles leave zero leaked state when locked.
+    for _cycle in 0..3 {
+        handle
+            .unlock_with_password(master_pw.to_owned())
+            .expect("unlock cycle");
+        assert!(!handle.is_locked());
+
+        let matches = handle
+            .lookup_for_uri("https://app.pqbank.example".to_owned())
+            .await
+            .expect("lookup unlocked");
+        assert_eq!(
+            matches.len(),
+            2,
+            "lookup must return both the seeded Login and standalone Passkey for app.pqbank.example"
+        );
+        assert!(matches.iter().any(|m| m.item_id == item_id.to_string()));
+        assert!(matches.iter().any(|m| m.has_passkey));
+        let revealed = handle
+            .reveal_credential(item_id.to_string(), (now_ms / 1_000) as u64)
+            .await
+            .expect("reveal unlocked");
+        assert_eq!(revealed.password.as_deref(), Some(login_secret));
+
+        handle.lock().expect("lock cycle");
+        assert!(handle.is_locked());
+        let locked_lookup = handle
+            .lookup_for_uri("https://app.pqbank.example".to_owned())
+            .await
+            .expect_err("locked lookup must fail closed");
+        assert!(matches!(locked_lookup, FfiError::Locked));
+    }
+
+    handle.close().await;
 }

@@ -40,6 +40,31 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
     assert!(pred(), "timed out waiting for {label}");
 }
 
+fn item_and_secrets_synced(vault: &BasePassVault, item_id: ItemId) -> bool {
+    let pb = vault.privatebase();
+    let id_str = item_id.to_string();
+    let has_meta = pb
+        .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
+        .is_ok_and(|r| !r.rows.is_empty());
+    let has_item = pb
+        .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
+        .is_ok_and(|r| !r.rows.is_empty());
+    if !(has_meta && has_item) {
+        return false;
+    }
+    let has_key = pb
+        .get_secret("vault_items", (&id_str,), "wrapped_item_key")
+        .ok()
+        .flatten()
+        .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+    let has_payload = pb
+        .get_secret("vault_items", (&id_str,), "payload_secret")
+        .ok()
+        .flatten()
+        .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+    has_key && has_payload
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history() {
     let dir_a = TempDir::new().expect("tempdir A");
@@ -94,24 +119,11 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
         .await
         .expect("put initial item on A");
 
-    // Wait for both vault_meta and vault_items row to arrive on Device B.
+    // Wait for vault_meta, vault_items row, and both secret columns to arrive on Device B.
     wait_until(
-        "initial item & vault_meta synced to B",
+        "initial item, secret columns & vault_meta synced to B",
         Duration::from_secs(20),
-        || {
-            let has_meta = vault_b
-                .privatebase()
-                .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                .is_ok_and(|r| !r.rows.is_empty());
-            let has_item = vault_b
-                .privatebase()
-                .query(
-                    "SELECT id FROM vault_items WHERE id = ?1",
-                    (item_id.to_string(),),
-                )
-                .is_ok_and(|r| !r.rows.is_empty());
-            has_meta && has_item
-        },
+        || item_and_secrets_synced(&vault_b, item_id),
     )
     .await;
 

@@ -1295,3 +1295,127 @@ fn cli_platform_cfg_permissions_windows_acl_and_endpoint_format() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cli_e2e_import_rejects_adversarial_kdf_and_kdbx_resource_exhaustion() {
+    const SENTINEL_IMPORT_PASSWORD: &str = "sentinel-adversarial-export-pass-w7-99!";
+
+    let (dir, vault) = open_ephemeral_vault("personal-import-hardening").await;
+
+    // 1. Bitwarden encrypted JSON with excessive PBKDF2 iterations (> 2_000_000 cap).
+    let bw_pbkdf2_bomb = dir.path().join("bw-pbkdf2-bomb.json");
+    std::fs::write(
+        &bw_pbkdf2_bomb,
+        r#"{
+          "encrypted": true,
+          "passwordProtected": true,
+          "salt": "c2FsdC1hZHZlcnNhcmlhbA==",
+          "kdfType": 0,
+          "kdfIterations": 5000000,
+          "encKeyValidation_DO_NOT_EDIT": "2.EREREREREREREREREREREQ==|AAAA|BBBB",
+          "data": "2.IiIiIiIiIiIiIiIiIiIiIg==|AAAA|BBBB"
+        }"#,
+    )
+    .expect("write bw pbkdf2 bomb");
+
+    // 2. Bitwarden encrypted JSON with excessive Argon2id memory (512 MiB > 256 MiB cap).
+    let bw_argon2_bomb = dir.path().join("bw-argon2-bomb.json");
+    std::fs::write(
+        &bw_argon2_bomb,
+        r#"{
+          "encrypted": true,
+          "passwordProtected": true,
+          "salt": "c2FsdC1hZHZlcnNhcmlhbA==",
+          "kdfType": 1,
+          "kdfIterations": 3,
+          "kdfMemory": 512,
+          "kdfParallelism": 4,
+          "encKeyValidation_DO_NOT_EDIT": "2.EREREREREREREREREREREQ==|AAAA|BBBB",
+          "data": "2.IiIiIiIiIiIiIiIiIiIiIg==|AAAA|BBBB"
+        }"#,
+    )
+    .expect("write bw argon2 bomb");
+
+    // 3. Synthetic KDBX3 header with excessive AES TransformRounds (10_000_000 > 2_000_000 cap).
+    let mut kdbx3_rounds_bomb = Vec::new();
+    kdbx3_rounds_bomb.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5]);
+    kdbx3_rounds_bomb.extend_from_slice(&1u16.to_le_bytes()); // minor = 1
+    kdbx3_rounds_bomb.extend_from_slice(&3u16.to_le_bytes()); // major = 3
+    kdbx3_rounds_bomb.push(6u8); // field id 6 = TransformRounds
+    kdbx3_rounds_bomb.extend_from_slice(&8u16.to_le_bytes());
+    kdbx3_rounds_bomb.extend_from_slice(&10_000_000u64.to_le_bytes());
+    kdbx3_rounds_bomb.push(0u8); // EndOfHeader
+    kdbx3_rounds_bomb.extend_from_slice(&0u16.to_le_bytes());
+    let kdbx3_path = dir.path().join("kdbx3-rounds-bomb.kdbx");
+    std::fs::write(&kdbx3_path, &kdbx3_rounds_bomb).expect("write kdbx3 bomb");
+
+    // 4. Synthetic KDBX4 header with oversized header field length (2 MiB > 1 MiB cap).
+    let mut kdbx4_field_bomb = Vec::new();
+    kdbx4_field_bomb.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5]);
+    kdbx4_field_bomb.extend_from_slice(&0u16.to_le_bytes()); // minor = 0
+    kdbx4_field_bomb.extend_from_slice(&4u16.to_le_bytes()); // major = 4
+    kdbx4_field_bomb.push(2u8); // field id 2 = CipherID
+    kdbx4_field_bomb.extend_from_slice(&(2u32 * 1024 * 1024).to_le_bytes()); // 2 MiB
+    let kdbx4_path = dir.path().join("kdbx4-header-bomb.kdbx");
+    std::fs::write(&kdbx4_path, &kdbx4_field_bomb).expect("write kdbx4 bomb");
+
+    let adversarial_cases = [
+        (
+            "bitwarden-pbkdf2-bomb",
+            bw_pbkdf2_bomb,
+            CliImportFormat::BitwardenEncryptedJson,
+        ),
+        (
+            "bitwarden-argon2-bomb",
+            bw_argon2_bomb,
+            CliImportFormat::BitwardenEncryptedJson,
+        ),
+        ("kdbx3-rounds-bomb", kdbx3_path, CliImportFormat::Kdbx),
+        ("kdbx4-field-bomb", kdbx4_path, CliImportFormat::Kdbx),
+    ];
+
+    for (label, file_path, format) in adversarial_cases {
+        let err = execute_import(
+            &vault,
+            &ImportArgs {
+                file: file_path,
+                format,
+                vault: None,
+                password_stdin: true,
+                keyfile: None,
+                folders_as_tags: false,
+                dry_run: false,
+                yes: true,
+                json: true,
+            },
+            Some(secret_string(SENTINEL_IMPORT_PASSWORD.to_owned())),
+            TEST_NOW_MS,
+        )
+        .await
+        .expect_err(&format!(
+            "{label} must be rejected before unbounded KDF/alloc"
+        ));
+
+        assert_ne!(
+            err.exit_code,
+            CliExitCode::Success,
+            "[{label}] must fail with non-zero CLI exit code"
+        );
+        let err_rendered = format!("{err:?} {err}");
+        assert!(
+            !err_rendered.contains(SENTINEL_IMPORT_PASSWORD),
+            "[{label}] error output must never leak the import password"
+        );
+    }
+
+    assert!(
+        vault
+            .list_items(&ItemFilter::default())
+            .await
+            .expect("list items")
+            .is_empty(),
+        "rejected adversarial imports must leave the vault completely unmodified"
+    );
+
+    vault.close().await;
+}

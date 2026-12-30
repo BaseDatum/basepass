@@ -1996,3 +1996,260 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
 
     vault.close().await;
 }
+
+// ---------------------------------------------------------------------------
+// 7. Wave 7 Gap Closure: Travel-Safe Filtering, Guardian Revocation & Send Expiry Hard-Delete
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn e2e_w7_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete() {
+    let dir = TempDir::new().expect("tempdir");
+
+    // 7a. Travel Mode: `safe_for_travel = true` personal vault stays intact & readable while
+    //     `safe_for_travel = false` work vault is locally purged with zero CRDT tombstones.
+    let personal_path = dir.path().join("personal.db");
+    let work_path = dir.path().join("work.db");
+    let personal = BasePassVault::open(
+        &personal_path,
+        offline_options("Personal", "w7-e2e-travel-personal"),
+    )
+    .await
+    .expect("open personal vault");
+    let work = BasePassVault::open(&work_path, offline_options("Work", "w7-e2e-travel-work"))
+        .await
+        .expect("open work vault");
+
+    let travel_item = sample_login(
+        &personal,
+        0x71,
+        "Boarding Pass Portal",
+        "travel-pw-71",
+        TEST_NOW_MS,
+    );
+    let work_item = sample_login(
+        &work,
+        0x72,
+        "Prod Root Console",
+        "work-root-pw-72",
+        TEST_NOW_MS + 1,
+    );
+    personal
+        .put_item(&travel_item, TEST_NOW_MS)
+        .await
+        .expect("put travel item");
+    work.put_item(&work_item, TEST_NOW_MS + 1)
+        .await
+        .expect("put work item");
+
+    let travel_mgr = TravelModeManager::new(&personal, dir.path().join("travel-mode-state.json"));
+    travel_mgr.ensure_schema().expect("travel schema");
+    travel_mgr
+        .set_vault_safe_for_travel(personal.vault_id(), "Personal", None, true, TEST_NOW_MS)
+        .expect("mark personal travel-safe");
+    travel_mgr
+        .set_vault_safe_for_travel(work.vault_id(), "Work", None, false, TEST_NOW_MS + 1)
+        .expect("mark work non-travel-safe");
+
+    let work_id = work.vault_id();
+    let purge_report = travel_mgr
+        .enable_travel_mode(
+            vec![
+                ManagedLocalVault {
+                    vault_id: personal.vault_id(),
+                    vault_name: "Personal".to_owned(),
+                    db_path: personal_path.clone(),
+                    share_id: None,
+                    resync_peers: Vec::new(),
+                    virtual_device_endpoint: None,
+                    handle: None,
+                },
+                ManagedLocalVault {
+                    vault_id: work_id,
+                    vault_name: "Work".to_owned(),
+                    db_path: work_path.clone(),
+                    share_id: None,
+                    resync_peers: Vec::new(),
+                    virtual_device_endpoint: None,
+                    handle: Some(work),
+                },
+            ],
+            TEST_NOW_MS + 2,
+        )
+        .await
+        .expect("enable travel mode");
+
+    assert_eq!(purge_report.kept_vault_ids, vec![personal.vault_id()]);
+    assert_eq!(purge_report.purged_vaults.len(), 1);
+    assert_eq!(purge_report.purged_vaults[0].vault_id, work_id);
+    assert!(
+        personal_path.exists(),
+        "travel-safe personal.db must remain on disk"
+    );
+    assert!(
+        !work_path.exists(),
+        "non-travel-safe work.db must be purged locally"
+    );
+    let loaded_travel = personal
+        .get_item(travel_item.metadata.id)
+        .await
+        .expect("travel-safe item remains readable while Travel Mode is active");
+    assert_eq!(loaded_travel.metadata.title, "Boarding Pass Portal");
+
+    // 7b. Emergency Access: explicit `revoke_grant` wipes the PQ sealed envelope and permanently
+    //     blocks wait-period auto-approval and envelope release.
+    let em_mgr = EmergencyAccessManager::new(&personal);
+    em_mgr.ensure_schema().expect("emergency schema");
+    let grantor_sk =
+        signing_key_from_seeds_deterministic([0x61; 32], [0x62; 32]).expect("grantor signing key");
+    let guardian_kem_sk = RecipientSecretKey::generate().expect("guardian x-wing key");
+    let guardian_sig_sk =
+        signing_key_from_seeds_deterministic([0x63; 32], [0x64; 32]).expect("guardian signing key");
+
+    let grant = em_mgr
+        .invite_guardian(
+            "revoked-guardian@example.com",
+            "Carol (Former Trustee)",
+            EmergencyAccessLevel::Takeover,
+            MIN_EMERGENCY_WAIT_SECS,
+            TEST_NOW_MS + 100,
+        )
+        .expect("invite guardian");
+    let vik = read_vault_item_key_raw(&personal);
+    let recovery_secret = EmergencyRecoverySecret {
+        vault_id: personal.vault_id(),
+        access_level: EmergencyAccessLevel::Takeover,
+        vault_item_key: vik,
+        recovery_kit_words: None,
+        vault_share_hint: None,
+    };
+    em_mgr
+        .confirm_guardian_and_seal(
+            grant.grant_id,
+            &guardian_kem_sk.public_key(),
+            &recovery_secret,
+            &grantor_sk,
+            TEST_NOW_MS + 200,
+        )
+        .expect("confirm guardian");
+    let req_sig = sign_emergency_transition(
+        grant.grant_id,
+        "request",
+        "revoked-guardian@example.com",
+        TEST_NOW_MS + 300,
+        &guardian_sig_sk,
+    )
+    .expect("sign request");
+    em_mgr
+        .submit_recovery_request(&req_sig)
+        .expect("submit recovery request");
+
+    let revoked = em_mgr
+        .revoke_grant(grant.grant_id, TEST_NOW_MS + 400)
+        .expect("owner revokes guardian grant");
+    assert_eq!(revoked.status, EmergencyGrantStatus::Revoked);
+    assert!(
+        !revoked.has_sealed_envelope,
+        "revoked grant must report no sealed envelope"
+    );
+
+    let far_future = TEST_NOW_MS + MIN_EMERGENCY_WAIT_SECS * 1_000 * 20;
+    assert!(
+        em_mgr
+            .evaluate_wait_periods(far_future)
+            .expect("eval wait periods")
+            .is_empty(),
+        "revoked grant must never auto-approve after wait period elapses"
+    );
+    assert!(
+        em_mgr.release_envelope(grant.grant_id, far_future).is_err(),
+        "revoked grant must permanently refuse envelope release"
+    );
+
+    let grant_id_str = grant.grant_id.to_string();
+    if let Some(handle) = personal
+        .privatebase()
+        .get_secret(
+            EMERGENCY_ACCESS_TABLE,
+            (grant_id_str.as_str(),),
+            EMERGENCY_SEALED_ENVELOPE_COLUMN,
+        )
+        .expect("read secret column")
+    {
+        let raw = handle.reveal_bytes().expect("reveal");
+        assert!(
+            raw.is_empty(),
+            "revoked envelope secret column must be wiped"
+        );
+        drop(raw);
+        handle.close();
+    }
+
+    // 7c. Send expiry cleanup hard-deletes the ephemeral `send_payloads` row once expired.
+    let backend = Arc::new(MockVdBackend {
+        pb: Arc::clone(personal.privatebase()),
+        now_ms: TEST_NOW_MS,
+        state: Arc::new(Mutex::new(MockVdState::default())),
+    });
+    let send_svc = SendService::with_backend(
+        &personal,
+        Arc::clone(&backend) as Arc<dyn VdShareLinkBackend>,
+    );
+    let created = send_svc
+        .create(
+            CreateSendRequest {
+                name: "Expiring Onboarding Note".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("ephemeral-send-secret-w7!".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(1),
+                password_mode: LinkPassword::None,
+                max_opens: None,
+                link_base: None,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect("create expiring send");
+    assert!(
+        send_svc
+            .read_ephemeral_payload(created.record.payload_id)
+            .expect("read active payload")
+            .is_some(),
+        "active Send must have an ephemeral send_payloads row"
+    );
+
+    let after_expiry_ms = created
+        .record
+        .expires_at_ms
+        .expect("Send must record expires_at_ms")
+        + 1_000;
+    let cleanup = send_svc
+        .cleanup_expired(after_expiry_ms)
+        .await
+        .expect("cleanup expired sends");
+    assert_eq!(cleanup.expired_marked, 1);
+    assert_eq!(cleanup.payloads_deleted, 1);
+    assert_eq!(
+        send_svc
+            .get(created.record.id)
+            .expect("get expired send")
+            .status,
+        SendStatus::Expired
+    );
+    assert!(
+        send_svc
+            .read_ephemeral_payload(created.record.payload_id)
+            .expect("read expired payload")
+            .is_none(),
+        "expired Send must hard-delete its ephemeral send_payloads row"
+    );
+
+    personal.close().await;
+}

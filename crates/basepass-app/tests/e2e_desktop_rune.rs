@@ -42,13 +42,14 @@ use basepass_app::w4_views_state::{
     scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
     scene_views_watchtower, submit_import_commit, submit_import_preview, submit_shared_invite,
 };
+use basepass_app::worker::WorkerEvent;
 use basepass_app::{AppState, DEFAULT_WINDOW_SIZE, NavSection, build_app, handle_power_event};
 use basepass_crypto::secret::{REDACTED, secret_bytes};
 use basepass_import::{BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE, ImportFormat};
 use basepass_platform::{PlatformKind, current_platform};
 use basepass_store::VaultRole;
 use rune::{
-    Env, Key, KeyEvent, Mods, PaintCommand, PowerEvent, Runtime, Shortcut, ShortcutError,
+    Color, Env, Key, KeyEvent, Mods, PaintCommand, PowerEvent, Runtime, Shortcut, ShortcutError,
     SnapshotFrame,
 };
 
@@ -107,8 +108,58 @@ fn settle_runtime(rt: &mut Runtime<AppState>) {
     }
 }
 
+/// Convert one linear sRGB channel `[0.0, 1.0]` to an 8-bit IEC 61966-2-1 sRGB byte.
+fn linear_channel_to_srgb_u8(linear: f32) -> u8 {
+    let clamped = linear.clamp(0.0, 1.0);
+    let encoded = if clamped <= 0.003_130_8 {
+        12.92 * clamped
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Returns `true` when `color` matches the retired Carnelian `#c84b31` (`rgb(200, 75, 49)`)
+/// accent within a ±2 sRGB quantization tolerance.
+fn is_banned_carnelian(color: Color) -> bool {
+    if color.a <= 0.01 {
+        return false;
+    }
+    let r = linear_channel_to_srgb_u8(color.r);
+    let g = linear_channel_to_srgb_u8(color.g);
+    let b = linear_channel_to_srgb_u8(color.b);
+    r.abs_diff(200) <= 2 && g.abs_diff(75) <= 2 && b.abs_diff(49) <= 2
+}
+
+/// Assert zero Carnelian (`#c84b31`) pixels/tokens appear anywhere in the painted frame snapshot.
+fn assert_no_carnelian_colors(frame: &SnapshotFrame, label: &str) {
+    assert!(
+        !is_banned_carnelian(frame.snapshot.clear_color),
+        "[{label}] clear_color used retired Carnelian #c84b31: {:?}",
+        frame.snapshot.clear_color
+    );
+    for cmd in &frame.snapshot.commands {
+        let color = match cmd {
+            PaintCommand::Fill { color, .. }
+            | PaintCommand::Border { color, .. }
+            | PaintCommand::Outline { color, .. }
+            | PaintCommand::Caret { color, .. } => Some(*color),
+            PaintCommand::Text(run) => Some(run.color),
+            PaintCommand::Icon { tint, .. } | PaintCommand::Image { tint, .. } => *tint,
+            _ => None,
+        };
+        if let Some(c) = color {
+            assert!(
+                !is_banned_carnelian(c),
+                "[{label}] painted command used retired Carnelian #c84b31: {cmd:?}"
+            );
+        }
+    }
+}
+
 /// Assert zero Rune duplicate-key warnings, non-empty mounted elements, zero window-edge
-/// overflows, zero continuous animations at rest, and `poll() == false` at rest.
+/// overflows, zero retired Carnelian colors, zero continuous animations at rest, and
+/// `poll() == false` at rest.
 fn assert_clean_frame_at_rest(rt: &mut Runtime<AppState>, window_size: (f32, f32), label: &str) {
     let warnings = rt.key_warnings().unwrap_or(&[]);
     assert!(
@@ -145,6 +196,9 @@ fn assert_clean_frame_at_rest(rt: &mut Runtime<AppState>, window_size: (f32, f32
         "[{label}] runtime must not animate at rest; reasons={:?}",
         rt.animating_reasons()
     );
+
+    let snap = rt.frame_snapshot(0.0);
+    assert_no_carnelian_colors(&snap, label);
 
     let mut poll_changed = true;
     rt.update(|s, tx| {
@@ -1222,5 +1276,299 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
 
         client.close();
         server.stop(&inbox);
+    }
+}
+
+#[test]
+fn all_30_named_scenes_clean_at_2x_text_scale() {
+    for &(scene_name, apply_scene) in SCENES {
+        let viewport = if scene_name.starts_with("responsive-phone-") {
+            PHONE_VIEWPORT_SIZE
+        } else if scene_name == "responsive-tablet-split" {
+            TABLET_VIEWPORT_SIZE
+        } else {
+            DEFAULT_WINDOW_SIZE
+        };
+
+        let mut state = AppState::default();
+        apply_scene(&mut state);
+        state.set_theme_override(Some(ThemeOverride {
+            dark: true,
+            increased_contrast: false,
+        }));
+
+        let mut rt = build_app(state).headless_runtime(viewport, Env::new(true, 2.0));
+        rt.set_system_dark(true);
+        rt.set_system_increased_contrast(false);
+        rt.set_system_text_scale(2.0);
+        rt.frame(0.0);
+        settle_runtime(&mut rt);
+
+        let label = format!("{scene_name}-text-scale-2x");
+        assert_clean_frame_at_rest(&mut rt, viewport, &label);
+    }
+}
+
+#[test]
+fn desktop_e2e_passkey_prf_e2006_error_banner_and_master_password_fallback() {
+    let size = DEFAULT_WINDOW_SIZE;
+    let mut rt =
+        build_app(AppState::new_locked("Personal")).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    settle_runtime(&mut rt);
+    assert!(rt.state.session.is_locked());
+
+    // Simulate a passkey PRF unlock failure returning Private Base E2006 (all-zero or mismatched
+    // PRF output). The lock screen must remain locked, surface the non-secret E2006 banner with
+    // master-password fallback guidance, and settle cleanly back to rest.
+    let e2006_message = "Passkey unlock failed: authenticator returned an invalid, all-zero, or \
+        mismatched PRF output (E2006). Try another passkey or unlock with your master password."
+        .to_owned();
+    rt.update(|s, tx| {
+        s.inbox.push(WorkerEvent::UnlockRejected {
+            message: e2006_message.clone(),
+            rate_limited: false,
+        });
+        let now = s.clock;
+        assert!(s.poll(now, tx), "poll() must consume UnlockRejected event");
+    });
+
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.session.is_locked(),
+        "vault must remain locked on E2006"
+    );
+    assert!(
+        rt.state
+            .locked()
+            .and_then(|l| l.reject_shake_until)
+            .is_some(),
+        "E2006 rejection must trigger the lock-screen reject shake"
+    );
+
+    rt.frame(0.6);
+    settle_runtime(&mut rt);
+    assert_clean_frame_at_rest(&mut rt, size, "passkey-prf-e2006-banner");
+
+    let snap = rt.frame_snapshot(0.0);
+    let rendered = join_painted_texts(&snap);
+    assert!(
+        rendered.contains("E2006"),
+        "lock screen must display E2006 error code, got: {rendered}"
+    );
+    assert!(
+        rendered.to_ascii_lowercase().contains("master password"),
+        "E2006 banner must guide the user to master password fallback, got: {rendered}"
+    );
+
+    // Master-password fallback unlocks cleanly and removes the lock-screen error state.
+    rt.update(|s, tx| {
+        if let Some(locked) = s.locked_mut() {
+            locked
+                .password_edit
+                .replace_text("correct-master-passphrase-fallback!".to_owned());
+        }
+        s.submit_password_unlock(tx);
+    });
+    settle_runtime(&mut rt);
+    assert!(
+        rt.state.session.is_unlocked(),
+        "master password fallback must unlock cleanly after passkey E2006"
+    );
+    assert_clean_frame_at_rest(&mut rt, size, "passkey-prf-e2006-recovered");
+}
+
+#[cfg(all(
+    feature = "tooling",
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
+fn collect_paths_recursive(root: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        out.push(path.clone());
+        if path.is_dir() {
+            collect_paths_recursive(&path, out);
+        }
+    }
+}
+
+/// Verifies that a headless CLI audit invocation (`basepass-app --scene <name> --tree <path>
+/// --snap <path>`) writes both valid JSON tree and PNG snapshot files and exits cleanly WITHOUT
+/// spawning the vault worker, desktop tray, X-Wing IPC server, SSH agent, or global shortcuts.
+///
+/// NOTE: On unpatched `main.rs` (which checked `rune::is_headless()` before Rune parsed CLI args),
+/// this test intentionally fails because background services create `personal.db`, `ipc.sock`,
+/// `ipc-server-identity.json`, and/or `ssh-agent.sock` in the isolated sandbox or hold the process
+/// alive via `keep_running()`.
+#[cfg(all(
+    feature = "tooling",
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
+#[test]
+fn desktop_e2e_headless_binary_writes_tree_and_snap_without_starting_background_services() {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+    let output_dir = tempfile::TempDir::new().expect("create output tempdir");
+    let sandbox_dir = tempfile::TempDir::new().expect("create sandbox tempdir");
+
+    let home_dir = sandbox_dir.path().join("home");
+    let xdg_data_dir = sandbox_dir.path().join("xdg_data");
+    let xdg_config_dir = sandbox_dir.path().join("xdg_config");
+    let xdg_state_dir = sandbox_dir.path().join("xdg_state");
+    let xdg_runtime_dir = sandbox_dir.path().join("xdg_runtime");
+    let local_appdata_dir = sandbox_dir.path().join("local_appdata");
+    let appdata_dir = sandbox_dir.path().join("appdata");
+    let tmp_sandbox_dir = sandbox_dir.path().join("tmp");
+    for dir in [
+        &home_dir,
+        &xdg_data_dir,
+        &xdg_config_dir,
+        &xdg_state_dir,
+        &xdg_runtime_dir,
+        &local_appdata_dir,
+        &appdata_dir,
+        &tmp_sandbox_dir,
+    ] {
+        std::fs::create_dir_all(dir).expect("create sandbox subdir");
+    }
+
+    let tree_path = output_dir.path().join("workspace-dark.tree.json");
+    let snap_path = output_dir.path().join("workspace-dark.snap.png");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_basepass-app"))
+        .args(["--scene", "workspace-dark", "--tree"])
+        .arg(&tree_path)
+        .arg("--snap")
+        .arg(&snap_path)
+        .current_dir(sandbox_dir.path())
+        .env("HOME", &home_dir)
+        .env("USERPROFILE", &home_dir)
+        .env("XDG_DATA_HOME", &xdg_data_dir)
+        .env("XDG_CONFIG_HOME", &xdg_config_dir)
+        .env("XDG_STATE_HOME", &xdg_state_dir)
+        .env("XDG_RUNTIME_DIR", &xdg_runtime_dir)
+        .env("LOCALAPPDATA", &local_appdata_dir)
+        .env("APPDATA", &appdata_dir)
+        .env("TMPDIR", &tmp_sandbox_dir)
+        .env("TEMP", &tmp_sandbox_dir)
+        .env("TMP", &tmp_sandbox_dir)
+        .env("DBUS_SESSION_BUS_ADDRESS", "")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn basepass-app headless audit");
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(exit_status) = child.try_wait().expect("poll headless child") {
+            break exit_status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "basepass-app --scene workspace-dark --tree ... --snap ... timed out after 30s \
+                 (likely entered interactive keep_running() / tray / worker branch instead of headless)"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let mut stdout_buf = String::new();
+    let mut stderr_buf = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut stdout_buf);
+    }
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut stderr_buf);
+    }
+
+    assert!(
+        status.success(),
+        "headless basepass-app exited with {status}\nstdout:\n{stdout_buf}\nstderr:\n{stderr_buf}"
+    );
+
+    // 1. Both `--tree` (JSON) and `--snap` (PNG) outputs must be written and valid.
+    let tree_bytes = std::fs::read(&tree_path).expect("headless run must write --tree file");
+    assert!(!tree_bytes.is_empty(), "--tree output must be non-empty");
+    let tree_json: serde_json::Value =
+        serde_json::from_slice(&tree_bytes).expect("--tree output must be valid JSON");
+    assert!(
+        tree_json.is_object() || tree_json.is_array(),
+        "--tree JSON root must be an object or array, got: {tree_json:?}"
+    );
+
+    let snap_bytes = std::fs::read(&snap_path).expect("headless run must write --snap file");
+    assert!(
+        snap_bytes.len() > 64 && snap_bytes.starts_with(PNG_MAGIC),
+        "--snap output must be a valid PNG image (len={})",
+        snap_bytes.len()
+    );
+
+    // 2. Zero vault worker / IPC server / SSH agent files may be created in the sandbox.
+    let mut created_artifacts = Vec::new();
+    for dir in [
+        &home_dir,
+        &xdg_data_dir,
+        &xdg_config_dir,
+        &xdg_state_dir,
+        &xdg_runtime_dir,
+        &local_appdata_dir,
+        &appdata_dir,
+        &tmp_sandbox_dir,
+    ] {
+        collect_paths_recursive(dir, &mut created_artifacts);
+    }
+    let unexpected_artifacts: Vec<_> = created_artifacts
+        .into_iter()
+        .filter(|path| {
+            // Rune's GPU backend may populate its shader pipeline cache under
+            // `$HOME/Library/Caches/rune/pipeline-cache` (macOS) or `$HOME/.cache/rune/pipeline-cache`
+            // (Linux) during `--snap`. Reject every other file/directory (including any BasePass
+            // vault, IPC, SSH, config, or Application Support artifacts).
+            let norm = path.to_string_lossy().replace('\\', "/");
+            let is_rune_pipeline_cache = norm.contains("/Library/Caches/rune/pipeline-cache")
+                || norm.ends_with("/Library")
+                || norm.ends_with("/Library/Caches")
+                || norm.ends_with("/Library/Caches/rune")
+                || norm.contains("/.cache/rune/pipeline-cache")
+                || norm.ends_with("/.cache")
+                || norm.ends_with("/.cache/rune");
+            !is_rune_pipeline_cache
+        })
+        .collect();
+    assert!(
+        unexpected_artifacts.is_empty(),
+        "headless run must NOT create vault/IPC/SSH files in sandbox, found: {unexpected_artifacts:?}"
+    );
+
+    // 3. Zero tray, global shortcut, IPC, SSH, or vault worker startup/error diagnostics.
+    let combined_logs = format!("{stdout_buf}\n{stderr_buf}");
+    let combined_lower = combined_logs.to_ascii_lowercase();
+    for forbidden in [
+        "personal.db",
+        "ipc.sock",
+        "ipc-server-identity",
+        "ssh-agent.sock",
+        "desktoptray",
+        "global shortcut",
+        "register_global_shortcuts",
+        "vaultworker",
+        "startipcserver",
+        "startsshagent",
+    ] {
+        assert!(
+            !combined_lower.contains(forbidden),
+            "headless run emitted forbidden background-service diagnostic ({forbidden}):\n{combined_logs}"
+        );
     }
 }

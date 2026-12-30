@@ -576,4 +576,72 @@ final class BasePassSharedTests: XCTestCase {
         let recordedAssertHash = await mock.recordedPreHashedAssertionHash()
         XCTAssertEqual(recordedAssertHash, assertHash)
     }
+
+    func testCredentialProviderEnginePrefersPostQuantumRegardlessOfRPOrderAndRejectsBadHashes() async throws {
+        let mock = MockBasePassVaultClient(locked: false)
+        let engine = CredentialProviderEngine(client: mock)
+        let validHash = Data(repeating: 0xC3, count: 32)
+
+        // RP lists ES256 (-7) before ML-DSA-65 (-49): BasePass must still select PQ -49.
+        let pq65 = try await engine.fulfillPasskeyRegistration(
+            relyingParty: "pq-first.example",
+            userName: "alice@pq-first.example",
+            userHandle: Data("user-pq65".utf8),
+            clientDataHash: validHash,
+            supportedAlgorithms: [-7, -49],
+            nowMs: 1_767_052_910_000
+        )
+        XCTAssertEqual(pq65.algorithm, -49)
+
+        // RP lists ES256 (-7) before ML-DSA-44 (-48): BasePass must select PQ -48.
+        let pq44 = try await engine.fulfillPasskeyRegistration(
+            relyingParty: "pq44.example",
+            userName: "bob@pq44.example",
+            userHandle: Data("user-pq44".utf8),
+            clientDataHash: validHash,
+            supportedAlgorithms: [-7, -48],
+            nowMs: 1_767_052_911_000
+        )
+        XCTAssertEqual(pq44.algorithm, -48)
+
+        // Invalid clientDataHash lengths (31 and 33 bytes) must be rejected before FFI.
+        for badLength in [0, 31, 33] {
+            do {
+                _ = try await engine.fulfillPasskeyRegistration(
+                    relyingParty: "pq-first.example",
+                    userName: "bad@pq-first.example",
+                    userHandle: Data("u".utf8),
+                    clientDataHash: Data(repeating: 0x01, count: badLength),
+                    supportedAlgorithms: [-49]
+                )
+                XCTFail("Expected invalid clientDataHash length \(badLength) to fail")
+            } catch BasePassError.passkey {
+                // Expected.
+            }
+
+            do {
+                _ = try await engine.fulfillPasskeyAssertion(
+                    relyingParty: "pq-first.example",
+                    clientDataHash: Data(repeating: 0x02, count: badLength)
+                )
+                XCTFail("Expected invalid assertion clientDataHash length \(badLength) to fail")
+            } catch BasePassError.passkey {
+                // Expected.
+            }
+        }
+    }
+
+    func testPasswordFillPayloadRedactsSecretsInDescriptions() {
+        let payload = PasswordFillPayload(
+            username: "alice@example.com",
+            password: "ultra-secret-password-sentinel-99!",
+            totpCode: "849201",
+            totpRemainingSecs: 14
+        )
+        XCTAssertFalse(payload.description.contains("ultra-secret-password-sentinel-99!"))
+        XCTAssertFalse(payload.description.contains("849201"))
+        XCTAssertFalse(payload.debugDescription.contains("ultra-secret-password-sentinel-99!"))
+        XCTAssertFalse(payload.debugDescription.contains("849201"))
+        XCTAssertTrue(payload.debugDescription.contains(basePassRedactedPlaceholder))
+    }
 }

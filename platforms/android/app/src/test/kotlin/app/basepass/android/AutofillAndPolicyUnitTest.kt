@@ -525,4 +525,122 @@ class AutofillAndPolicyUnitTest {
             }
         }
     }
+
+    @Test
+    fun webAuthnOriginValidationAndPreHashedGatewayPreferPqAlgorithmsAndRejectInvalidInputs() = runBlocking {
+        // Pure-JVM WebAuthnJsonCodec validation (no org.json / Android framework dependency).
+        for (validRpId in listOf("bank.example", "auth.sub.bank.example", "localhost")) {
+            assertTrue(
+                "Expected valid rpId '$validRpId'",
+                app.basepass.android.credman.WebAuthnJsonCodec.isValidRpId(validRpId),
+            )
+        }
+        for (badRpId in listOf("", " ", "https://bank.example", "a..b.example", "127.0.0.1", "com")) {
+            assertFalse(
+                "Expected invalid rpId '$badRpId'",
+                app.basepass.android.credman.WebAuthnJsonCodec.isValidRpId(badRpId),
+            )
+        }
+
+        val certDigest = ByteArray(32) { 0x7E }
+        val androidOrigin = app.basepass.android.credman.WebAuthnJsonCodec.resolveNativeAndroidOrigin(
+            certDigest,
+        )
+        assertTrue(androidOrigin.startsWith("android:apk-key-hash:"))
+        assertEquals(
+            "https://signin.bank.example",
+            app.basepass.android.credman.WebAuthnJsonCodec.resolveCanonicalOrigin(
+                rpId = "bank.example",
+                verifiedBrowserOrigin = "https://signin.bank.example",
+            ),
+        )
+
+        // Non-32-byte Android signing cert digest must fail closed.
+        for (badSize in listOf(0, 31, 33)) {
+            var nativeOriginFailed = false
+            try {
+                app.basepass.android.credman.WebAuthnJsonCodec.resolveNativeAndroidOrigin(
+                    ByteArray(badSize),
+                )
+            } catch (_: IllegalArgumentException) {
+                nativeOriginFailed = true
+            }
+            assertTrue("Expected resolveNativeAndroidOrigin to reject size $badSize", nativeOriginFailed)
+        }
+
+        // Cross-origin spoofing between browser origin and rpId must fail closed.
+        var originMismatchFailed = false
+        try {
+            app.basepass.android.credman.WebAuthnJsonCodec.resolveCanonicalOrigin(
+                rpId = "bank.example",
+                verifiedBrowserOrigin = "https://evil-bank.example",
+            )
+        } catch (_: IllegalArgumentException) {
+            originMismatchFailed = true
+        }
+        assertTrue("Expected origin mismatch to throw IllegalArgumentException", originMismatchFailed)
+
+        // Gateway pre-hashed clientDataHash path prefers PQ ML-DSA-65 (-49) even when ES256 (-7)
+        // appears first, prefers ML-DSA-44 (-48) over -7, and rejects non-32-byte hashes.
+        val gateway = FakeVaultGateway(
+            locked = false,
+            candidatesByDomain = emptyMap(),
+            revealed = emptyMap(),
+            totps = emptyMap(),
+        )
+        val validHash = ByteArray(32) { 0x5C }
+        val pq65 = gateway.passkeyMakeCredentialWithClientDataHash(
+            PasskeyCreateWithHashInput(
+                origin = "https://signin.bank.example",
+                rpId = "bank.example",
+                userId = "alice".toByteArray(),
+                userName = "alice@bank.example",
+                userDisplayName = "Alice",
+                clientDataHash = validHash,
+                pubKeyCredParams = listOf(-7, -49),
+            ),
+            nowMs = 1_798_588_900_000L,
+        )
+        assertEquals(-49, pq65.algorithm)
+        assertTrue(pq65.clientDataJson.isEmpty())
+
+        val pq44 = gateway.passkeyMakeCredentialWithClientDataHash(
+            PasskeyCreateWithHashInput(
+                origin = "https://signin.pq44.example",
+                rpId = "pq44.example",
+                userId = "bob".toByteArray(),
+                userName = "bob@pq44.example",
+                userDisplayName = "Bob",
+                clientDataHash = validHash,
+                pubKeyCredParams = listOf(-7, -48),
+            ),
+            nowMs = 1_798_588_901_000L,
+        )
+        assertEquals(-48, pq44.algorithm)
+
+        val asserted = gateway.passkeyGetAssertionWithClientDataHash(
+            PasskeyAssertionWithHashInput(
+                origin = "https://signin.bank.example",
+                rpId = "bank.example",
+                clientDataHash = validHash,
+                allowCredentialIds = listOf(pq65.credentialId),
+            ),
+        )
+        assertArrayEquals(pq65.credentialId, asserted.credentialId)
+        assertTrue(asserted.clientDataJson.isEmpty())
+
+        var badHashRejected = false
+        try {
+            gateway.passkeyGetAssertionWithClientDataHash(
+                PasskeyAssertionWithHashInput(
+                    origin = "https://signin.bank.example",
+                    rpId = "bank.example",
+                    clientDataHash = ByteArray(31),
+                ),
+            )
+        } catch (_: IllegalArgumentException) {
+            badHashRejected = true
+        }
+        assertTrue("Expected 31-byte clientDataHash to fail", badHashRejected)
+    }
 }

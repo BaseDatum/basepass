@@ -18,8 +18,11 @@
 import { expect, test } from "@playwright/test";
 
 import {
+  MAX_REQUEST_SUBMISSION_BYTES,
+  PRIVATEBASE_RAW_OBJECT_CSP,
   createSealedRequestFixture,
   createSealedSendFixture,
+  decryptSealedSendFixture,
   openRequestSubmissionFixture,
   sealRequestSubmissionFixture,
   startPortalFixtureServer,
@@ -209,6 +212,156 @@ test.describe("BasePass Send & Request Portals — Real Browser E2E", () => {
         sessionLen: window.sessionStorage.length,
       }));
       expect(storageCounts).toEqual({ localLen: 0, sessionLen: 0 });
+      expect(pageErrors).toEqual([]);
+      expect(cspViolations).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("Send burn-after-read returns 410 Gone, wrong password fails closed, and oversized Request returns 413 with strict CSP", async ({
+    browser,
+  }) => {
+    const sendPassword = "correct-horse-burn-send-2026";
+    const secretPayload = "OneTime-Burn-Secret-9981!";
+    const sendFixture = createSealedSendFixture({
+      password: sendPassword,
+      payload: {
+        schema_version: 1,
+        kind: "credential",
+        hide_sender: true,
+        username: "burn@acme.example",
+        password: secretPayload,
+      },
+    });
+    server.registerSend({
+      locator: sendFixture.locator,
+      manifestBytes: sendFixture.manifestBytes,
+      rowsBytes: sendFixture.rowsBytes,
+      maxViews: 1,
+    });
+
+    const reqFixture = createSealedRequestFixture({
+      title: "Oversized Request Guard",
+      fields: [{ name: "note", label: "Note", kind: "multiline", required: true }],
+    });
+    server.registerRequest({
+      locator: reqFixture.locator,
+      manifestBytes: reqFixture.manifestBytes,
+      maxSubmissions: 1,
+    });
+
+    const context = await browser.newContext({ colorScheme: "dark" });
+    try {
+      const page = await context.newPage();
+      const pageErrors: string[] = [];
+      const cspViolations: string[] = [];
+
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error" && /Content Security Policy/i.test(msg.text())) {
+          cspViolations.push(msg.text());
+        }
+      });
+
+      const sendPageRes = await page.goto(`${server.baseUrl}/s/send/${sendFixture.fragment}`, {
+        waitUntil: "networkidle",
+      });
+      expect(sendPageRes?.status()).toBe(200);
+      const sendCsp = sendPageRes?.headers()["content-security-policy"] ?? "";
+      expect(sendCsp).toContain("default-src 'none'");
+      expect(sendCsp).not.toContain("'unsafe-eval'");
+      await expect.poll(async () => page.evaluate(() => window.location.hash)).toBe("");
+
+      // 1. Raw manifest and first view succeed with strict raw-object CSP & security headers.
+      const firstResult = await page.evaluate(
+        async ({ manifestUrl, rowsUrl }) => {
+          const mRes = await fetch(manifestUrl);
+          const rRes = await fetch(rowsUrl);
+          const rBytes = Array.from(new Uint8Array(await rRes.arrayBuffer()));
+          return {
+            manifestStatus: mRes.status,
+            manifestCsp: mRes.headers.get("content-security-policy") ?? "",
+            manifestCorp: mRes.headers.get("cross-origin-resource-policy") ?? "",
+            rowsStatus: rRes.status,
+            rowsCache: rRes.headers.get("cache-control") ?? "",
+            rowsReferrer: rRes.headers.get("referrer-policy") ?? "",
+            rowsBytes: rBytes,
+          };
+        },
+        {
+          manifestUrl: `${server.baseUrl}/s/r/send/${sendFixture.locator}/manifest`,
+          rowsUrl: `${server.baseUrl}/s/r/send/${sendFixture.locator}/rows`,
+        },
+      );
+      expect(firstResult.manifestStatus).toBe(200);
+      expect(firstResult.manifestCsp).toBe(PRIVATEBASE_RAW_OBJECT_CSP);
+      expect(firstResult.manifestCorp).toBe("same-origin");
+      expect(firstResult.rowsStatus).toBe(200);
+      expect(firstResult.rowsCache).toBe("no-store");
+      expect(firstResult.rowsReferrer).toBe("no-referrer");
+
+      const fetchedRows = new Uint8Array(firstResult.rowsBytes);
+      expect(new TextDecoder().decode(fetchedRows)).not.toContain(secretPayload);
+
+      // 2. Wrong password MUST fail closed (E7803) without leaking plaintext.
+      expect(() =>
+        decryptSealedSendFixture({
+          fragment: sendFixture.fragment,
+          locator: sendFixture.locator,
+          rowsBytes: fetchedRows,
+          password: "wrong-browser-password",
+        }),
+      ).toThrow(/E7803/);
+
+      // Correct password decrypts the exact credential payload.
+      const decrypted = decryptSealedSendFixture({
+        fragment: sendFixture.fragment,
+        locator: sendFixture.locator,
+        rowsBytes: fetchedRows,
+        password: sendPassword,
+      });
+      expect(decrypted["password"]).toBe(secretPayload);
+
+      // 3. Burn-after-read: second fetch of maxViews=1 Send MUST return 410 Gone (E7800).
+      const secondFetch = await page.evaluate(
+        async (rowsUrl) => {
+          const res = await fetch(rowsUrl);
+          return { status: res.status, body: await res.text() };
+        },
+        `${server.baseUrl}/s/r/send/${sendFixture.locator}/rows`,
+      );
+      expect(secondFetch.status).toBe(410);
+      expect(secondFetch.body).toContain("E7800");
+      expect(secondFetch.body).not.toContain(secretPayload);
+
+      // 4. Oversized Request submission (> 32_764 bytes) MUST be rejected with 413 (E7814).
+      const reqPageRes = await page.goto(`${server.baseUrl}/s/request/${reqFixture.fragment}`, {
+        waitUntil: "networkidle",
+      });
+      expect(reqPageRes?.status()).toBe(200);
+      await expect.poll(async () => page.evaluate(() => window.location.hash)).toBe("");
+
+      const oversizedResult = await page.evaluate(
+        async ({ submitUrl, byteLength }) => {
+          const payload = new Uint8Array(byteLength);
+          payload.fill(0x5a);
+          const res = await fetch(submitUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: payload,
+          });
+          return { status: res.status, body: await res.text() };
+        },
+        {
+          submitUrl: `${server.baseUrl}/s/r/request/${reqFixture.locator}/submit`,
+          byteLength: MAX_REQUEST_SUBMISSION_BYTES + 1,
+        },
+      );
+      expect(oversizedResult.status).toBe(413);
+      expect(oversizedResult.body).toContain("E7814");
+      expect(server.getSubmissions(reqFixture.locator).length).toBe(0);
+
       expect(pageErrors).toEqual([]);
       expect(cspViolations).toEqual([]);
     } finally {

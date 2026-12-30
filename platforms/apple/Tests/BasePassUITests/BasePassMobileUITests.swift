@@ -28,10 +28,19 @@ final class BasePassMobileUITests: XCTestCase {
         XCTAssertGreaterThan(rootWindow.frame.width, 0)
         XCTAssertGreaterThan(rootWindow.frame.height, 0)
 
-        // Root shell must expose at least one accessible text or button element.
-        let hasAccessibleContent = app.staticTexts.firstMatch.waitForExistence(timeout: 5)
+        // Root shell must expose one of the frozen W7-S2 accessibility landmarks (lock screen or
+        // unlocked vault workspace) plus accessible controls.
+        let lockScreen = app.otherElements["basepass.lockScreen"]
+        let vaultWorkspace = app.otherElements["basepass.vaultWorkspace"]
+        let hasFrozenLandmark = lockScreen.waitForExistence(timeout: 5)
+            || vaultWorkspace.waitForExistence(timeout: 5)
+        let hasAccessibleContent = hasFrozenLandmark
+            || app.staticTexts.firstMatch.waitForExistence(timeout: 5)
             || app.buttons.firstMatch.waitForExistence(timeout: 5)
-        XCTAssertTrue(hasAccessibleContent, "Launched UI must render accessible controls")
+        XCTAssertTrue(
+            hasAccessibleContent,
+            "Launched UI must expose frozen basepass.lockScreen/basepass.vaultWorkspace or accessible controls"
+        )
     }
 
     func testBackgroundTransitionActivatesPrivacyShieldAndResumesCleanly() {
@@ -51,10 +60,22 @@ final class BasePassMobileUITests: XCTestCase {
             "BasePassApp should transition to background on Home press"
         )
 
-        // Re-activate and verify the app returns cleanly without crashing.
+        // Re-activate and verify the app returns cleanly with the lock screen or root window
+        // active and the transient privacy shield dismissed once foregrounded.
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let shield = app.otherElements["basepass.privacyShield"]
+        if shield.exists {
+            let deadline = Date().addingTimeInterval(5)
+            while shield.exists && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            }
+            XCTAssertFalse(
+                shield.exists,
+                "Privacy shield overlay should clear once app returns to foreground"
+            )
+        }
         #else
         // On macOS, verify app remains responsive across activation cycles.
         app.activate()
@@ -71,9 +92,11 @@ final class BasePassMobileUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
 
-        // If a master-password secure field is visible, verify it accepts focus without leaking
-        // typed text into accessibility values.
-        let passwordField = app.secureTextFields.firstMatch
+        // Prefer the frozen W7-S2 master-password field identifier, falling back to firstMatch.
+        let identifiedPasswordField = app.secureTextFields["basepass.masterPasswordField"]
+        let passwordField = identifiedPasswordField.waitForExistence(timeout: 3)
+            ? identifiedPasswordField
+            : app.secureTextFields.firstMatch
         if passwordField.waitForExistence(timeout: 3), passwordField.isHittable {
             passwordField.tap()
             passwordField.typeText("ui-test-passphrase")
@@ -82,10 +105,20 @@ final class BasePassMobileUITests: XCTestCase {
                 reportedValue.contains("ui-test-passphrase"),
                 "Secure password input must never expose plaintext in accessibility value"
             )
+            let unlockButton = app.buttons["basepass.unlockButton"]
+            if unlockButton.exists {
+                XCTAssertFalse(
+                    unlockButton.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "basepass.unlockButton must carry a non-empty accessibility label"
+                )
+            }
         }
 
-        // If the vault search field is visible, verify search query entry remains responsive.
-        let searchField = app.searchFields.firstMatch
+        // Prefer the frozen W7-S2 search field identifier when unlocked.
+        let identifiedSearchField = app.textFields["basepass.searchField"]
+        let searchField = identifiedSearchField.waitForExistence(timeout: 3)
+            ? identifiedSearchField
+            : app.searchFields.firstMatch
         if searchField.waitForExistence(timeout: 3), searchField.isHittable {
             searchField.tap()
             searchField.typeText("example")

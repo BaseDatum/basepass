@@ -14,9 +14,18 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
+import app.basepass.android.autofill.AssistStructureParser
+import app.basepass.android.autofill.AutofillAuthActivity
+import app.basepass.android.autofill.AutofillFieldKind
+import app.basepass.android.autofill.AutofillNodeDescriptor
 import app.basepass.android.autofill.BasePassAutofillService
+import app.basepass.android.credman.CredentialProviderActivity
+import app.basepass.android.credman.WebAuthnJsonCodec
 import app.basepass.android.vault.AutofillDomainResolver
 import app.basepass.android.vault.BackupExclusionPolicy
+import app.basepass.android.vault.PasskeyAssertionOutput
+import app.basepass.android.vault.PasskeyCreateOutput
+import app.basepass.android.vault.VaultSessionManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -194,6 +203,166 @@ class RobolectricServicesUnitTest {
                 "Expected '$benignPath' not to be classified as a sensitive vault file",
                 BackupExclusionPolicy.isSensitiveVaultFile(benignPath),
             )
+        }
+    }
+
+    @Test
+    fun autofillAuthActivityAndCredentialProviderActivityEnforceFlagSecure() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+
+        // 1. AutofillAuthActivity sets FLAG_SECURE on both API 26 and API 34.
+        val autofillIntent = AutofillAuthActivity.createUnlockIntent(
+            context = context,
+            targetUri = "https://login.example.com",
+            usernameIds = arrayListOf(),
+            passwordIds = arrayListOf(),
+            otpIds = arrayListOf(),
+        )
+        val autofillController = Robolectric.buildActivity(
+            AutofillAuthActivity::class.java,
+            autofillIntent,
+        ).create()
+        try {
+            val flags = autofillController.get().window.attributes.flags
+            assertTrue(
+                "AutofillAuthActivity MUST set FLAG_SECURE (API ${Build.VERSION.SDK_INT})",
+                (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+            )
+        } finally {
+            autofillController.destroy()
+        }
+
+        // 2. CredentialProviderActivity sets FLAG_SECURE on both API 26 and API 34, and fails
+        //    closed cleanly on API < 34 without crashing on API 34-only classes.
+        val credController = Robolectric.buildActivity(CredentialProviderActivity::class.java)
+            .create()
+        try {
+            val activity = credController.get()
+            val flags = activity.window.attributes.flags
+            assertTrue(
+                "CredentialProviderActivity MUST set FLAG_SECURE (API ${Build.VERSION.SDK_INT})",
+                (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+            )
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                assertTrue(
+                    "CredentialProviderActivity must finish cleanly on API < 34",
+                    activity.isFinishing,
+                )
+            }
+        } finally {
+            credController.destroy()
+        }
+    }
+
+    @Test
+    fun assistStructureParserWebAuthnCodecAndLockedSessionBehaveConsistentlyAcrossApis() {
+        // Vault session starts strictly locked / unopened (fail-closed for Autofill & CredMan).
+        assertNull(VaultSessionManager.currentOrNull())
+        assertTrue(VaultSessionManager.isLocked())
+
+        // AssistStructureParser classifies username, password, OTP, and ignores unrelated fields.
+        assertEquals(
+            AutofillFieldKind.USERNAME,
+            AssistStructureParser.classifyField(
+                AutofillNodeDescriptor(htmlAutocomplete = "username", htmlType = "email"),
+            ),
+        )
+        assertEquals(
+            AutofillFieldKind.PASSWORD,
+            AssistStructureParser.classifyField(
+                AutofillNodeDescriptor(htmlAutocomplete = "current-password", htmlType = "password"),
+            ),
+        )
+        assertEquals(
+            AutofillFieldKind.OTP,
+            AssistStructureParser.classifyField(
+                AutofillNodeDescriptor(htmlAutocomplete = "one-time-code"),
+            ),
+        )
+        assertNull(
+            AssistStructureParser.classifyField(
+                AutofillNodeDescriptor(idEntry = "search_query_box", hint = "Search products"),
+            ),
+        )
+
+        // WebAuthnJsonCodec preserves PQ ML-DSA-65 (-49) and pre-hashed 32-byte clientDataHash.
+        val preHash = ByteArray(32) { 0x42 }
+        val createJson = """
+            {
+              "rp": { "id": "pq.example.com", "name": "PQ Example" },
+              "user": { "id": "dXNlci0x", "name": "alice@pq.example.com", "displayName": "Alice" },
+              "pubKeyCredParams": [
+                { "type": "public-key", "alg": -7 },
+                { "type": "public-key", "alg": -49 }
+              ],
+              "authenticatorSelection": { "userVerification": "required" }
+            }
+        """.trimIndent()
+        val parsedCreate = WebAuthnJsonCodec.parseCreateWithHashRequest(
+            requestJson = createJson,
+            resolvedOrigin = "https://auth.pq.example.com",
+            clientDataHash = preHash,
+        )
+        assertEquals("pq.example.com", parsedCreate.rpId)
+        assertEquals(listOf(-7, -49), parsedCreate.pubKeyCredParams)
+        assertEquals(32, parsedCreate.clientDataHash.size)
+
+        val assertJson = """
+            {
+              "rpId": "pq.example.com",
+              "userVerification": "required",
+              "allowCredentials": [{ "type": "public-key", "id": "AQIDBA" }]
+            }
+        """.trimIndent()
+        val parsedAssert = WebAuthnJsonCodec.parseAssertionWithHashRequest(
+            requestJson = assertJson,
+            resolvedOrigin = "https://auth.pq.example.com",
+            clientDataHash = preHash,
+        )
+        assertEquals("pq.example.com", parsedAssert.rpId)
+        assertEquals(1, parsedAssert.allowCredentialIds.size)
+        assertEquals(32, parsedAssert.clientDataHash.size)
+
+        for (badLen in listOf(0, 31, 33)) {
+            var badCreateRejected = false
+            try {
+                WebAuthnJsonCodec.parseCreateWithHashRequest(
+                    requestJson = createJson,
+                    resolvedOrigin = "https://auth.pq.example.com",
+                    clientDataHash = ByteArray(badLen),
+                )
+            } catch (_: IllegalArgumentException) {
+                badCreateRejected = true
+            }
+            assertTrue("Expected parseCreateWithHashRequest to reject len=$badLen", badCreateRejected)
+        }
+
+        val encodedCreate = WebAuthnJsonCodec.encodeCreateResponse(
+            PasskeyCreateOutput(
+                credentialId = byteArrayOf(1, 2, 3, 4),
+                attestationObject = byteArrayOf(5, 6, 7),
+                clientDataJson = ByteArray(0),
+                algorithm = -49,
+            ),
+        )
+        assertTrue(encodedCreate.contains("\"publicKeyAlgorithm\":-49"))
+        assertTrue(encodedCreate.contains("\"clientDataJSON\""))
+
+        val encodedAssert = WebAuthnJsonCodec.encodeAssertionResponse(
+            PasskeyAssertionOutput(
+                credentialId = byteArrayOf(1, 2, 3, 4),
+                authenticatorData = ByteArray(37) { 0x1D },
+                clientDataJson = ByteArray(0),
+                signature = byteArrayOf(9, 8, 7),
+                userHandle = "u1".toByteArray(),
+            ),
+        )
+        assertTrue(encodedAssert.contains("\"clientDataJSON\""))
+        assertTrue(encodedAssert.contains("\"signature\""))
+
+        // Malicious or syntactically invalid RP IDs are rejected.
+        for (badRpId in listOf("", " ", "https://example.com", "a..b.com", "127.0.0.1", "com")) {
+            assertFalse("Expected invalid rpId '$badRpId'", WebAuthnJsonCodec.isValidRpId(badRpId))
         }
     }
 

@@ -235,4 +235,63 @@ final class BasePassCredentialProviderTests: XCTestCase {
             "AutoFill lookup must not match lookalike domain 'notgithub.com' to 'github.com'"
         )
     }
+
+    func testCredentialProviderEngineFailsClosedWhenLockedAcrossAllOperations() async {
+        let engine = CredentialProviderEngine(client: makeFixtureClient(locked: true))
+        let hash = Data(repeating: 0xAA, count: 32)
+
+        do {
+            _ = try await engine.lookupCandidates(serviceIdentifiers: [("github.com", true)])
+            XCTFail("Locked engine must throw BasePassError.locked on lookup")
+        } catch BasePassError.locked {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await engine.fulfillPasswordFill(itemId: loginItemId, nowUnixSecs: 59)
+            XCTFail("Locked engine must throw BasePassError.locked on password fill")
+        } catch BasePassError.locked {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await engine.fulfillOneTimeCode(itemId: loginItemId, nowUnixSecs: 59)
+            XCTFail("Locked engine must throw BasePassError.locked on TOTP fill")
+        } catch BasePassError.locked {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await engine.fulfillPasskeyRegistration(
+                relyingParty: "github.com",
+                userName: "octocat@example.com",
+                userHandle: Data("octo".utf8),
+                clientDataHash: hash,
+                supportedAlgorithms: [-7, -49]
+            )
+            XCTFail("Locked engine must throw BasePassError.locked on passkey registration")
+        } catch BasePassError.locked {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try await engine.fulfillPasskeyAssertion(
+                relyingParty: "github.com",
+                clientDataHash: hash
+            )
+            XCTFail("Locked engine must throw BasePassError.locked on passkey assertion")
+        } catch BasePassError.locked {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

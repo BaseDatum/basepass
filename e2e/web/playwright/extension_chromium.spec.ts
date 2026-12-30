@@ -31,6 +31,23 @@ import type { PortalFixtureServerHandle } from "../fixtures/portal_server.ts";
 
 const CHROME_EXTENSION_DIR = path.join(EXTENSION_ROOT, "dist", "chrome");
 
+interface ChromeBuiltManifest {
+  readonly manifest_version: number;
+  readonly name: string;
+  readonly permissions?: readonly string[];
+  readonly host_permissions?: readonly string[];
+  readonly content_scripts?: readonly {
+    readonly matches?: readonly string[];
+    readonly js?: readonly string[];
+    readonly run_at?: string;
+    readonly world?: string;
+    readonly all_frames?: boolean;
+  }[];
+  readonly content_security_policy?: {
+    readonly extension_pages?: string;
+  };
+}
+
 async function launchExtensionContext(): Promise<{
   readonly context: BrowserContext;
   readonly extensionId: string;
@@ -83,6 +100,32 @@ test.describe("BasePass MV3 Extension — Real Chromium E2E", () => {
   });
 
   test("loads built MV3 popup cleanly with Faience tokens, zero CSP errors, and zero secret storage", async () => {
+    // Verify built Chrome MV3 manifest & content script security invariants before launching.
+    const manifestRaw = fs.readFileSync(path.join(CHROME_EXTENSION_DIR, "manifest.json"), "utf8");
+    expect(manifestRaw).not.toMatch(/<all_urls>/);
+    const manifest = JSON.parse(manifestRaw) as ChromeBuiltManifest;
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.name).toBe("BasePass");
+    expect(manifest.host_permissions).toBeUndefined();
+    for (const perm of ["nativeMessaging", "activeTab", "scripting", "storage", "alarms"]) {
+      expect(manifest.permissions).toContain(perm);
+    }
+    const csp = manifest.content_security_policy?.extension_pages ?? "";
+    expect(csp).toMatch(/script-src[^;]*'self'/);
+    expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).not.toContain("'unsafe-eval'");
+    expect(csp).not.toContain("'unsafe-inline'");
+
+    const contentScripts = manifest.content_scripts ?? [];
+    const mainPasskeyScript = contentScripts.find((s) => s.js?.includes("passkey_hook.js"));
+    expect(mainPasskeyScript?.world).toBe("MAIN");
+    expect(mainPasskeyScript?.run_at).toBe("document_start");
+    expect(mainPasskeyScript?.all_frames).toBe(false);
+
+    const contentJs = fs.readFileSync(path.join(CHROME_EXTENSION_DIR, "content.js"), "utf8");
+    expect(contentJs).toMatch(/attachShadow\(\s*\{\s*mode:\s*["']closed["']\s*\}\s*\)/);
+    expect(contentJs).not.toMatch(/attachShadow\(\s*\{\s*mode:\s*["']open["']\s*\}\s*\)/);
+
     const ext = await launchExtensionContext();
     try {
       const page = await ext.context.newPage();
@@ -191,15 +234,20 @@ test.describe("BasePass MV3 Extension — Real Chromium E2E", () => {
         const container = navigator.credentials as unknown as { __basepassHooked?: boolean };
         return {
           hooked: Boolean(container?.__basepassHooked),
+          origin: window.location.origin,
           localLen: window.localStorage.length,
           sessionLen: window.sessionStorage.length,
         };
       });
-      expect(hookState).toEqual({
-        hooked: true,
-        localLen: 0,
-        sessionLen: 0,
-      });
+      expect(hookState.hooked).toBe(true);
+      expect(hookState.origin).toMatch(/^http:\/\/localhost:\d+$/);
+      expect(hookState.localLen).toBe(0);
+      expect(hookState.sessionLen).toBe(0);
+
+      // Verify the fixture advertises PQ ML-DSA-65 (-49) alongside classical ES256 (-7).
+      const pageHtml = await page.content();
+      expect(pageHtml).toContain("-49");
+      expect(pageHtml).toContain("-7");
     } finally {
       await ext.cleanup();
     }

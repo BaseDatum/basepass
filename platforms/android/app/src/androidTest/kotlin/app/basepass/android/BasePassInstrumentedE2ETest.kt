@@ -13,9 +13,12 @@ import android.view.WindowManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.basepass.android.credman.CredentialProviderActivity
 import app.basepass.android.vault.FfiVaultGateway
 import app.basepass.android.vault.PasskeyAssertionInput
+import app.basepass.android.vault.PasskeyAssertionWithHashInput
 import app.basepass.android.vault.PasskeyCreateInput
+import app.basepass.android.vault.PasskeyCreateWithHashInput
 import io.basepass.ffi.AndroidKeystoreInit
 import io.basepass.ffi.FfiException
 import java.io.File
@@ -292,10 +295,77 @@ class BasePassInstrumentedE2ETest {
             val matches = gateway.lookupForUri("https://portal.android-e2e.example/signin")
             assertEquals(1, matches.size)
             assertTrue(matches.first().hasPasskey)
+
+            // Pre-hashed 32-byte clientDataHash (Android Credential Manager privileged browser path)
+            // prefers PQ ML-DSA-65 (-49) even when ES256 (-7) is listed first and omits clientDataJson.
+            val preHashedCreate = gateway.passkeyMakeCredentialWithClientDataHash(
+                PasskeyCreateWithHashInput(
+                    origin = "https://browser.pq-hash.example",
+                    rpId = "pq-hash.example",
+                    rpName = "PQ Hash RP",
+                    userId = "android-hash-user-01".toByteArray(),
+                    userName = "alice@pq-hash.example",
+                    userDisplayName = "Alice Hash",
+                    clientDataHash = ByteArray(32) { 0x4A },
+                    pubKeyCredParams = listOf(-7, -49),
+                    userVerificationRequired = true,
+                ),
+                nowMs = nowMs + 2_000L,
+            )
+            assertEquals(-49, preHashedCreate.algorithm)
+            assertTrue(preHashedCreate.clientDataJson.isEmpty())
+
+            val preHashedAssert = gateway.passkeyGetAssertionWithClientDataHash(
+                PasskeyAssertionWithHashInput(
+                    origin = "https://browser.pq-hash.example",
+                    rpId = "pq-hash.example",
+                    clientDataHash = ByteArray(32) { 0x5B },
+                    allowCredentialIds = listOf(preHashedCreate.credentialId),
+                    userVerificationRequired = true,
+                ),
+            )
+            assertArrayEquals(preHashedCreate.credentialId, preHashedAssert.credentialId)
+            assertTrue(preHashedAssert.clientDataJson.isEmpty())
+            assertTrue(preHashedAssert.signature.isNotEmpty())
+
+            // Non-32-byte clientDataHash must be rejected via FfiException.Passkey.
+            var badHashRejected = false
+            try {
+                gateway.passkeyGetAssertionWithClientDataHash(
+                    PasskeyAssertionWithHashInput(
+                        origin = "https://browser.pq-hash.example",
+                        rpId = "pq-hash.example",
+                        clientDataHash = ByteArray(31) { 0x5B },
+                        allowCredentialIds = listOf(preHashedCreate.credentialId),
+                        userVerificationRequired = true,
+                    ),
+                )
+            } catch (_: FfiException.Passkey) {
+                badHashRejected = true
+            }
+            assertTrue("Expected 31-byte clientDataHash to throw FfiException.Passkey", badHashRejected)
         } finally {
             gateway.shutdown()
             assertTrue("Vault must report locked after shutdown()", gateway.isLocked())
             workDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun credentialProviderActivityEnforcesFlagSecureOnApi34Plus() {
+        // Android Credential Manager Provider ceremonies are strictly API 34+; skip cleanly on
+        // API 26–33 emulators so minSdk runs stay 100% green.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return
+        }
+        ActivityScenario.launch(CredentialProviderActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val flags = activity.window.attributes.flags
+                assertTrue(
+                    "CredentialProviderActivity MUST set WindowManager.LayoutParams.FLAG_SECURE",
+                    (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+                )
+            }
         }
     }
 

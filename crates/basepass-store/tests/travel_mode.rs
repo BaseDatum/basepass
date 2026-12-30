@@ -424,22 +424,35 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     .expect("valid prod login");
     work_a.put_item(&item, t0).await.expect("put item on A");
 
+    let item_synced = |vault: &BasePassVault| -> bool {
+        let pb = vault.privatebase();
+        let id_str = item_id.to_string();
+        let has_meta = pb
+            .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
+            .is_ok_and(|r| !r.rows.is_empty());
+        let has_item = pb
+            .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
+            .is_ok_and(|r| !r.rows.is_empty());
+        if !(has_meta && has_item) {
+            return false;
+        }
+        let has_key = pb
+            .get_secret("vault_items", (&id_str,), "wrapped_item_key")
+            .ok()
+            .flatten()
+            .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+        let has_payload = pb
+            .get_secret("vault_items", (&id_str,), "payload_secret")
+            .ok()
+            .flatten()
+            .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+        has_key && has_payload
+    };
+
     wait_until(
         "item synced to B before travel",
         Duration::from_secs(20),
-        || {
-            work_b
-                .privatebase()
-                .query(
-                    "SELECT id FROM vault_items WHERE id = ?1",
-                    (item_id.to_string(),),
-                )
-                .is_ok_and(|r| !r.rows.is_empty())
-                && work_b
-                    .privatebase()
-                    .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                    .is_ok_and(|r| !r.rows.is_empty())
-        },
+        || item_synced(&work_b),
     )
     .await;
 
@@ -516,19 +529,7 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     wait_until(
         "item re-synced back to B after travel mode disabled",
         Duration::from_secs(20),
-        || {
-            resynced_b
-                .privatebase()
-                .query(
-                    "SELECT id FROM vault_items WHERE id = ?1",
-                    (item_id.to_string(),),
-                )
-                .is_ok_and(|r| !r.rows.is_empty())
-                && resynced_b
-                    .privatebase()
-                    .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                    .is_ok_and(|r| !r.rows.is_empty())
-        },
+        || item_synced(&resynced_b),
     )
     .await;
 
