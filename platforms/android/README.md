@@ -32,15 +32,15 @@ Native Android host application, Android 8.0+ (`API 26+`) `AutofillService`, and
 
 ```bash
 # Build all three Android ABIs (arm64-v8a, armeabi-v7a, x86_64) + UniFFI Kotlin bindings:
-CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=./target \
   bash platforms/android/scripts/build-rust-android.sh --profile debug
 
 # Build size-optimized mobile release libraries (`[profile.release-small]`):
 CARGO_BUILD_JOBS=4 bash platforms/android/scripts/build-rust-android.sh \
-  --profile release-small --target-dir /Users/sky/Develop/skymoore/basepass/target
+  --profile release-small --target-dir ./target
 
 # On hosts without Android NDK, generate Kotlin bindings only from the host cdylib:
-CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=./target \
   bash platforms/android/scripts/build-rust-android.sh --bindings-only
 ```
 

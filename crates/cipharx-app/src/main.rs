@@ -19,10 +19,9 @@ use cipharx_app::worker::{VaultWorkerHandle, WorkerCommand};
 use cipharx_app::{AppState, PrivateBaseClientConfig, build_app};
 use cipharx_store::VaultProfile;
 
-/// Resolve the default per-user data directory for CiphArx, performing a one-time migration from
-/// any legacy BasePass vault directory if present.
+/// Resolve the default per-user personal vault path for CiphArx.
 fn default_personal_vault_path() -> PathBuf {
-    cipharx_platform::migration::default_personal_vault_path_with_migration()
+    cipharx_platform::default_personal_vault_path()
 }
 
 fn main() {

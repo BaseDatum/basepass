@@ -8,13 +8,13 @@
 //!   from `getrandom`, 128-bit Poly1305 tag). Symmetric 256-bit AEAD is already quantum-safe
 //!   (Grover leaves 128 bits of post-quantum security).
 //! - **KDF:** `BLAKE3::derive_key` with globally unique, hardcoded domain separation contexts:
-//!   - [`VAULT_ITEM_KEY_CONTEXT`]: `"BasePass 2026 vault item key v1"` over
+//!   - [`VAULT_ITEM_KEY_CONTEXT`]: `"CiphArx 2026 vault item key v1"` over
 //!     `vault_key (32 B) || vault_id (16 B)` -> 32-byte [`VaultItemKey`].
-//!   - [`ITEM_PAYLOAD_KEY_CONTEXT`]: `"BasePass 2026 item payload key v1"` over
+//!   - [`ITEM_PAYLOAD_KEY_CONTEXT`]: `"CiphArx 2026 item payload key v1"` over
 //!     `item_key (32 B)` -> 32-byte item payload AEAD subkey.
-//!   - [`ATTACHMENT_KEY_CONTEXT`]: `"BasePass 2026 attachment key v1"` over
+//!   - [`ATTACHMENT_KEY_CONTEXT`]: `"CiphArx 2026 attachment key v1"` over
 //!     `item_key (32 B) || attachment_id (16 B)` -> 32-byte attachment [`ItemKey`].
-//!   - [`ATTACHMENT_PAYLOAD_KEY_CONTEXT`]: `"BasePass 2026 attachment payload key v1"` over
+//!   - [`ATTACHMENT_PAYLOAD_KEY_CONTEXT`]: `"CiphArx 2026 attachment payload key v1"` over
 //!     `attachment_key (32 B)` -> 32-byte attachment payload AEAD subkey.
 //!
 //! ## Exact AAD Byte Layouts (Big-Endian Integers)
@@ -69,18 +69,18 @@ pub const ATTACHMENT_PAYLOAD_AAD_LEN: usize = 49;
 
 /// BLAKE3 `derive_key` context for deriving a vault's [`VaultItemKey`] from
 /// `(VaultKey, vault_id)`.
-pub const VAULT_ITEM_KEY_CONTEXT: &str = "BasePass 2026 vault item key v1";
+pub const VAULT_ITEM_KEY_CONTEXT: &str = "CiphArx 2026 vault item key v1";
 
 /// BLAKE3 `derive_key` context for deriving the item payload AEAD subkey from [`ItemKey`].
-pub const ITEM_PAYLOAD_KEY_CONTEXT: &str = "BasePass 2026 item payload key v1";
+pub const ITEM_PAYLOAD_KEY_CONTEXT: &str = "CiphArx 2026 item payload key v1";
 
 /// BLAKE3 `derive_key` context for deriving a per-attachment [`ItemKey`] from
 /// `(ItemKey, attachment_id)`.
-pub const ATTACHMENT_KEY_CONTEXT: &str = "BasePass 2026 attachment key v1";
+pub const ATTACHMENT_KEY_CONTEXT: &str = "CiphArx 2026 attachment key v1";
 
 /// BLAKE3 `derive_key` context for deriving the attachment payload AEAD subkey from a
 /// per-attachment [`ItemKey`].
-pub const ATTACHMENT_PAYLOAD_KEY_CONTEXT: &str = "BasePass 2026 attachment payload key v1";
+pub const ATTACHMENT_PAYLOAD_KEY_CONTEXT: &str = "CiphArx 2026 attachment payload key v1";
 
 /// 256-bit root key of one CiphArx vault, obtained from the Private Base unlock flow.
 ///
@@ -663,7 +663,7 @@ pub fn open_item(
 
 /// Derive a deterministic 256-bit per-attachment [`ItemKey`] from `(item, attachment_id)`
 /// using `BLAKE3::derive_key` with [`ATTACHMENT_KEY_CONTEXT`]
-/// (`"BasePass 2026 attachment key v1"`).
+/// (`"CiphArx 2026 attachment key v1"`).
 ///
 /// Input key material is `item.as_bytes() (32 B) || attachment_id.as_bytes() (16 B)`.
 #[must_use]
@@ -938,8 +938,25 @@ mod tests {
         let mut expected_ikm = [0u8; 48];
         expected_ikm[..32].copy_from_slice(item_key.as_bytes());
         expected_ikm[32..].copy_from_slice(att_a.as_bytes());
-        let expected_raw = blake3::derive_key("BasePass 2026 attachment key v1", &expected_ikm);
+        let expected_raw = blake3::derive_key("CiphArx 2026 attachment key v1", &expected_ikm);
         assert_eq!(k_a1.as_bytes(), &expected_raw);
+
+        // Verify all four canonical CiphArx 2026 KDF contexts are active and distinct.
+        assert_eq!(VAULT_ITEM_KEY_CONTEXT, "CiphArx 2026 vault item key v1");
+        assert_eq!(ITEM_PAYLOAD_KEY_CONTEXT, "CiphArx 2026 item payload key v1");
+        assert_eq!(ATTACHMENT_KEY_CONTEXT, "CiphArx 2026 attachment key v1");
+        assert_eq!(
+            ATTACHMENT_PAYLOAD_KEY_CONTEXT,
+            "CiphArx 2026 attachment payload key v1"
+        );
+        let vk = VaultKey::from_bytes([0x11u8; 32]);
+        let mut vk_ikm = [0u8; 48];
+        vk_ikm[..32].copy_from_slice(vk.as_bytes());
+        vk_ikm[32..].copy_from_slice(vault_id.as_bytes());
+        assert_eq!(
+            derive_vault_item_key(&vk, vault_id).as_bytes(),
+            &blake3::derive_key("CiphArx 2026 vault item key v1", &vk_ikm)
+        );
 
         // Attachment AEAD round-trip and cross-attachment transplant rejection.
         let sealed = seal_attachment(&item_key, vault_id, item_id, att_a, b"ssh-cert").unwrap();

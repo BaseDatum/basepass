@@ -88,10 +88,11 @@ Verified across `crates/cipharx-core/src/project.rs`, `crates/cipharx-store/src/
 
 - **Symmetric Cipher & Domain-Separated BLAKE3 KDF (`crates/cipharx-crypto/src/item.rs`):**
   - `XChaCha20-Poly1305` (256-bit key, random 192-bit CSPRNG nonce via `getrandom`, 128-bit Poly1305 tag — 128-bit post-quantum security under Grover's algorithm).
-  - `VaultItemKey = BLAKE3::derive_key("BasePass 2026 vault item key v1", vault_key || vault_id)` (`item.rs:72,430-436`; preserved v1 KDF domain string for migrated vaults).
-  - `ItemPayloadKey = BLAKE3::derive_key("BasePass 2026 item payload key v1", item_key)` (`item.rs:75,638`).
-  - `AttachmentKey = BLAKE3::derive_key("BasePass 2026 attachment key v1", item_key || attachment_id)` (`item.rs:79,670-676`).
-  - `AttachmentPayloadKey = BLAKE3::derive_key("BasePass 2026 attachment payload key v1", attachment_key)` (`item.rs:83,688`).
+  - `VaultItemKey = BLAKE3::derive_key("CiphArx 2026 vault item key v1", vault_key || vault_id)` (`item.rs:72,430-436`).
+  - `ItemPayloadKey = BLAKE3::derive_key("CiphArx 2026 item payload key v1", item_key)` (`item.rs:75,638`).
+  - `AttachmentKey = BLAKE3::derive_key("CiphArx 2026 attachment key v1", item_key || attachment_id)` (`item.rs:79,670-676`).
+  - `AttachmentPayloadKey = BLAKE3::derive_key("CiphArx 2026 attachment payload key v1", attachment_key)` (`item.rs:83,688`).
+  - Recipient HPKE X-Wing wrap AAD domain prefix: `b"CiphArx 2026 recipient wrap v1"` (`recipient.rs:40`).
 - **Fixed-Width Big-Endian AAD Layouts (Cross-Vault / Cross-Item / Rollback Transplant Prevention):**
   - **Item Key Wrap (37 B, `item.rs:441-452`):** `0x01 || vault_id (16 B) || item_id (16 B) || key_ver (u32 BE, 4 B)`.
   - **Item Payload (42 B, `item.rs:457-470`):** `0x02 || vault_id (16 B) || item_id (16 B) || item_type (u8, 1 B) || rev (u64 BE, 8 B)`.

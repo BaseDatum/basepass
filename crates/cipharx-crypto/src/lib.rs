@@ -17,13 +17,13 @@
 //! - [`error`]: Secret-free [`CryptoError`].
 //!
 //! ## BLAKE3 Key Derivation Context Strings
-//! - [`VAULT_ITEM_KEY_CONTEXT`]: `"BasePass 2026 vault item key v1"`
+//! - [`VAULT_ITEM_KEY_CONTEXT`]: `"CiphArx 2026 vault item key v1"`
 //!   — input: `vault_key (32 B) || vault_id (16 B)`
-//! - [`ITEM_PAYLOAD_KEY_CONTEXT`]: `"BasePass 2026 item payload key v1"`
+//! - [`ITEM_PAYLOAD_KEY_CONTEXT`]: `"CiphArx 2026 item payload key v1"`
 //!   — input: `item_key (32 B)`
-//! - [`ATTACHMENT_KEY_CONTEXT`]: `"BasePass 2026 attachment key v1"`
+//! - [`ATTACHMENT_KEY_CONTEXT`]: `"CiphArx 2026 attachment key v1"`
 //!   — input: `item_key (32 B) || attachment_id (16 B)`
-//! - [`ATTACHMENT_PAYLOAD_KEY_CONTEXT`]: `"BasePass 2026 attachment payload key v1"`
+//! - [`ATTACHMENT_PAYLOAD_KEY_CONTEXT`]: `"CiphArx 2026 attachment payload key v1"`
 //!   — input: `attachment_key (32 B)`
 //!
 //! ## AEAD Associated Data (AAD) Byte Layouts

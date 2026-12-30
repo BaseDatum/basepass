@@ -19,11 +19,62 @@ pub mod hardening;
 #[cfg(feature = "ipc")]
 pub mod ipc;
 pub mod keychain;
-pub mod migration;
 pub mod recovery;
 pub mod unlock;
 
+use std::path::PathBuf;
+
 use thiserror::Error;
+
+/// Default personal vault SQLite database filename.
+pub const PERSONAL_DB_FILENAME: &str = "personal.db";
+
+/// Canonical lowercase CiphArx data / config directory name across all desktop platforms.
+pub const CIPHARX_DATA_DIR: &str = "cipharx";
+
+/// Resolve the OS default personal CiphArx vault database path without performing I/O.
+#[must_use]
+pub fn default_personal_vault_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(CIPHARX_DATA_DIR)
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local)
+                .join(CIPHARX_DATA_DIR)
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg)
+                .join(CIPHARX_DATA_DIR)
+                .join(PERSONAL_DB_FILENAME);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(CIPHARX_DATA_DIR)
+                .join(PERSONAL_DB_FILENAME);
+        }
+    }
+
+    PathBuf::from(PERSONAL_DB_FILENAME)
+}
 
 /// Target operating system family detected at compile time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,3 +131,25 @@ pub const fn current_platform() -> PlatformKind {
 }
 
 pub use device_keys;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_personal_vault_path_uses_cipharx_directory() {
+        let path = default_personal_vault_path();
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some(PERSONAL_DB_FILENAME)
+        );
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            assert_eq!(
+                parent.file_name().and_then(|n| n.to_str()),
+                Some(CIPHARX_DATA_DIR)
+            );
+        }
+    }
+}

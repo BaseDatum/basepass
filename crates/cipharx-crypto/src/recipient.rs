@@ -37,7 +37,7 @@ pub const XWING_PUBLIC_KEY_LEN: usize = 1216;
 pub const XWING_ENCAPPED_KEY_LEN: usize = 1120;
 
 /// Domain separation prefix bound into HPKE AAD for CiphArx recipient key wrapping.
-const RECIPIENT_WRAP_AAD_DOMAIN: &[u8] = b"BasePass 2026 recipient wrap v1";
+const RECIPIENT_WRAP_AAD_DOMAIN: &[u8] = b"CiphArx 2026 recipient wrap v1";
 
 /// 1-byte domain tag for wrapping a [`VaultKey`] to a recipient public key.
 const AAD_DOMAIN_WRAP_VAULT_KEY: u8 = 0x04;
@@ -364,6 +364,7 @@ mod tests {
         let sk2 = RecipientSecretKey::from_seed_deterministic(&[0x22u8; 32]);
         let pk1 = sk1.public_key();
 
+        assert_eq!(RECIPIENT_WRAP_AAD_DOMAIN, b"CiphArx 2026 recipient wrap v1");
         assert_eq!(pk1.alg_id, 0x01);
         assert_eq!(pk1.public_key.len(), XWING_PUBLIC_KEY_LEN);
         assert_eq!(

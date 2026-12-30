@@ -49,10 +49,10 @@ node --experimental-strip-types --test web/tests/*.test.ts
 bun test web/tests
 
 # Validate theme.json + PNG assets + ML-DSA-65/Ed25519 release signing in Rust
-CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=./target \
   cargo test -p cipharx-wasm --test branded_viewer_theme
 
 # Validate BrandedViewerConfig + Private Base LinkConfig resolution in Rust
-CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=./target \
   cargo test -p cipharx-store --test branded_viewer
 ```

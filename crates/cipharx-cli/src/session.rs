@@ -138,28 +138,9 @@ pub fn resolve_vault_path(explicit: Option<&Path>) -> Result<PathBuf, CliError> 
         CliError::general("could not determine default CiphArx data directory; pass --vault <PATH>")
     })?;
 
-    let new_db = base_dir
-        .join(cipharx_platform::migration::CIPHARX_DATA_DIR)
-        .join(cipharx_platform::migration::PERSONAL_DB_FILENAME);
-    for legacy_subdir in [
-        cipharx_platform::migration::LEGACY_BASEPASS_DATA_DIR_TITLE,
-        cipharx_platform::migration::LEGACY_BASEPASS_DATA_DIR_LOWER,
-    ] {
-        let legacy_db = base_dir
-            .join(legacy_subdir)
-            .join(cipharx_platform::migration::PERSONAL_DB_FILENAME);
-        if matches!(
-            cipharx_platform::migration::migrate_legacy_vault_if_needed(&new_db, &legacy_db),
-            Ok(
-                cipharx_platform::migration::VaultMigrationOutcome::Migrated { .. }
-                    | cipharx_platform::migration::VaultMigrationOutcome::SkippedTargetExists { .. }
-            )
-        ) {
-            break;
-        }
-    }
-
-    Ok(new_db)
+    Ok(base_dir
+        .join(cipharx_platform::CIPHARX_DATA_DIR)
+        .join(cipharx_platform::PERSONAL_DB_FILENAME))
 }
 
 /// Decoded contents of an ephemeral `CX_SESSION` environment token (strictly in RAM).
