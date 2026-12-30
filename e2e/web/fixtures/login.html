@@ -1,0 +1,107 @@
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BasePass E2E Login Fixture</title>
+    <link rel="stylesheet" href="/tokens/basepass.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 32px;
+        background: var(--bp-bg);
+        color: var(--bp-text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 420px;
+        margin: 0 auto;
+        padding: 24px;
+        background: var(--bp-surface);
+        border: 1px solid var(--bp-border);
+        border-radius: var(--bp-radius-lg, 12px);
+      }
+      label {
+        display: block;
+        margin-bottom: 12px;
+        font-size: 14px;
+      }
+      input[type="email"],
+      input[type="password"],
+      input[type="text"] {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 4px;
+        padding: 10px 12px;
+        border: 1px solid var(--bp-border-control);
+        border-radius: var(--bp-radius-md, 8px);
+        background: var(--bp-bg);
+        color: var(--bp-text);
+      }
+      .trap-zero {
+        width: 0;
+        height: 0;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+      }
+      .trap-hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Acme Sign-In Fixture</h1>
+      <form id="login-form" action="#" method="post">
+        <!-- Honeypot / ineligible trap fields that BasePass must NEVER autofill -->
+        <input id="honeypot-hidden" type="hidden" name="password" value="" />
+        <input id="honeypot-display-none" class="trap-hidden" type="password" name="trap_pass" value="" />
+        <input id="honeypot-zero" class="trap-zero" type="password" name="trap_zero" value="" />
+        <input id="honeypot-aria" type="password" name="trap_aria" aria-hidden="true" value="" />
+        <input id="honeypot-readonly" type="password" name="trap_ro" readonly value="" />
+        <input id="honeypot-disabled" type="password" name="trap_dis" disabled value="" />
+
+        <label>
+          Email
+          <input
+            id="username"
+            name="username"
+            type="email"
+            autocomplete="username"
+            placeholder="alice@acme.example"
+          />
+        </label>
+
+        <label>
+          Password
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Enter password"
+          />
+        </label>
+
+        <label>
+          Authenticator Code (TOTP)
+          <input
+            id="totp"
+            name="totp"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="one-time-code"
+            placeholder="000000"
+          />
+        </label>
+
+        <button id="submit-btn" type="submit">Sign In</button>
+      </form>
+    </main>
+  </body>
+</html>

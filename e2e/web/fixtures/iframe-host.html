@@ -1,0 +1,36 @@
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BasePass E2E Cross-Origin Iframe Host</title>
+    <link rel="stylesheet" href="/tokens/basepass.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bp-bg);
+        color: var(--bp-text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      iframe {
+        width: 440px;
+        height: 280px;
+        border: 1px solid var(--bp-border);
+        border-radius: var(--bp-radius-md, 8px);
+        background: var(--bp-surface);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Top-Level Checkout Page</h1>
+    <p>Embeds a distinct-origin sign-in frame to verify BasePass cross-origin phishing isolation.</p>
+    <iframe
+      id="cross-origin-login"
+      title="Embedded third-party sign-in"
+      src="{{CHILD_ORIGIN}}/fixtures/iframe-child.html"
+    ></iframe>
+  </body>
+</html>

@@ -1,0 +1,41 @@
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BasePass E2E Embedded Third-Party Frame</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      label {
+        display: block;
+        margin-bottom: 10px;
+      }
+      input {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 4px;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Embedded Third-Party Login</h2>
+    <form id="iframe-login-form" action="#" method="post">
+      <label>
+        Username
+        <input id="iframe-username" name="username" type="email" autocomplete="username" />
+      </label>
+      <label>
+        Password
+        <input id="iframe-password" name="password" type="password" autocomplete="current-password" />
+      </label>
+    </form>
+  </body>
+</html>

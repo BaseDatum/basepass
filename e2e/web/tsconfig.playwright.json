@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": [
+    "playwright.config.ts",
+    "playwright/**/*.spec.ts",
+    "fixtures/**/*.ts",
+    "tests/node-builtins.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "playwright-report",
+    "test-results"
+  ]
+}

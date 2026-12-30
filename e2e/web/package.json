@@ -1,0 +1,19 @@
+{
+  "name": "basepass-e2e-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0 OR MIT",
+  "description": "BasePass Wave 5 web E2E suite: zero-install node:test/bun gate against built MV3 extension bundles and loopback Send/Request portals, plus CI Playwright specs.",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:bun": "bun test tests",
+    "test:playwright": "playwright test",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:playwright": "tsc --noEmit -p tsconfig.playwright.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "typescript": "^5.8.3"
+  }
+}

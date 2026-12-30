@@ -1,0 +1,121 @@
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BasePass E2E Passkey Fixture</title>
+    <link rel="stylesheet" href="/tokens/basepass.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 32px;
+        background: var(--bp-bg);
+        color: var(--bp-text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        max-width: 480px;
+        margin: 0 auto;
+        padding: 24px;
+        background: var(--bp-surface);
+        border: 1px solid var(--bp-border);
+        border-radius: var(--bp-radius-lg, 12px);
+      }
+      button {
+        padding: 10px 16px;
+        margin-right: 8px;
+        border-radius: var(--bp-radius-md, 8px);
+        border: 1px solid var(--bp-primary);
+        background: var(--bp-primary);
+        color: var(--bp-primary-fg);
+        cursor: pointer;
+      }
+      pre {
+        margin-top: 16px;
+        padding: 12px;
+        background: var(--bp-surface-well);
+        border-radius: var(--bp-radius-sm, 6px);
+        overflow-x: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>WebAuthn PQ Passkey Fixture</h1>
+      <p>Tests BasePass MAIN-world <code>passkey_hook.js</code> interception with ML-DSA-65 (-49), ES256 (-7), and PRF.</p>
+      <div>
+        <button id="btn-create-passkey" type="button">Register Passkey</button>
+        <button id="btn-get-passkey" type="button">Sign In With Passkey</button>
+      </div>
+      <pre id="passkey-status">idle</pre>
+    </main>
+    <script>
+      const statusEl = document.getElementById("passkey-status");
+      function setStatus(obj) {
+        if (statusEl) {
+          statusEl.textContent = JSON.stringify(obj, null, 2);
+        }
+      }
+
+      document.getElementById("btn-create-passkey")?.addEventListener("click", async () => {
+        try {
+          const challenge = new Uint8Array(32).fill(0xaa);
+          const userId = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+          const prfFirst = new Uint8Array(32).fill(0x11);
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              rp: { name: "BasePass E2E Fixture", id: window.location.hostname },
+              user: { id: userId, name: "alice@acme.example", displayName: "Alice" },
+              challenge,
+              pubKeyCredParams: [
+                { type: "public-key", alg: -49 },
+                { type: "public-key", alg: -7 },
+              ],
+              authenticatorSelection: {
+                residentKey: "required",
+                userVerification: "required",
+              },
+              extensions: {
+                prf: { eval: { first: prfFirst } },
+              },
+            },
+          });
+          setStatus({ ok: true, id: cred?.id ?? null, type: cred?.type ?? null });
+        } catch (err) {
+          setStatus({
+            ok: false,
+            name: err instanceof Error ? err.name : "Error",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+
+      document.getElementById("btn-get-passkey")?.addEventListener("click", async () => {
+        try {
+          const challenge = new Uint8Array(32).fill(0xbb);
+          const prfFirst = new Uint8Array(32).fill(0x22);
+          const prfSecond = new Uint8Array(32).fill(0x33);
+          const cred = await navigator.credentials.get({
+            publicKey: {
+              rpId: window.location.hostname,
+              challenge,
+              userVerification: "required",
+              extensions: {
+                prf: { eval: { first: prfFirst, second: prfSecond } },
+              },
+            },
+          });
+          setStatus({ ok: true, id: cred?.id ?? null, type: cred?.type ?? null });
+        } catch (err) {
+          setStatus({
+            ok: false,
+            name: err instanceof Error ? err.name : "Error",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+    </script>
+  </body>
+</html>
