@@ -19,22 +19,18 @@
 //! - Serialized request/response JSON buffers are held in [`Zeroizing`] and wiped on drop.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
-use basepass_crypto::secret::{
-    ExposeSecret, REDACTED, SecretString, serde_helpers as crypto_secret_serde,
-};
 use basepass_ipc::{
     AEAD_ALG_XCHACHA20_POLY1305_V1, ClientCredentials, ClientPairing, IpcError, IpcErrorCode,
-    IpcRequest, IpcResponse, KEM_ALG_XWING_V1, PROTOCOL_VERSION, PairingCode, PairingKey,
-    generate_client_id,
+    IpcRequest, IpcResponse, KEM_ALG_XWING_V1, PROTOCOL_VERSION, PairingCode,
 };
 use basepass_platform::ipc::{
     AuthenticatedClientChannel, IpcConnection, IpcEndpoint, IpcTransportError,
-    default_ipc_endpoint, pair_client_over_connection,
+    NATIVE_HOST_PAIRING_FILENAME, PAIRING_CREDENTIALS_DIR_NAME as PLATFORM_CREDENTIALS_DIR_NAME,
+    PairedCredentialFile, default_client_credentials_path, default_ipc_endpoint,
+    pair_client_over_connection,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -45,10 +41,10 @@ use crate::framing::{read_native_frame, write_native_frame};
 use crate::{MAX_NATIVE_FRAME_BYTES, NATIVE_HOST_NAME};
 
 /// Filename for persisted native-host pairing credentials (`native-host-pairing.json`).
-pub const PAIRING_CREDENTIALS_FILENAME: &str = "native-host-pairing.json";
+pub const PAIRING_CREDENTIALS_FILENAME: &str = NATIVE_HOST_PAIRING_FILENAME;
 
 /// Subdirectory under the user config directory storing `native-host-pairing.json`.
-pub const PAIRING_CREDENTIALS_DIR_NAME: &str = "basepass";
+pub const PAIRING_CREDENTIALS_DIR_NAME: &str = PLATFORM_CREDENTIALS_DIR_NAME;
 
 /// Default human-readable client label shown in the desktop pairing confirmation modal.
 pub const DEFAULT_CLIENT_LABEL: &str = "BasePass Browser Extension";
@@ -211,319 +207,64 @@ pub struct NativeResponseEnvelope {
 /// - macOS: `~/Library/Application Support/basepass/native-host-pairing.json`
 /// - Windows: `%APPDATA%\basepass\native-host-pairing.json`
 pub fn default_pairing_credentials_path() -> io::Result<PathBuf> {
-    #[cfg(any(windows, all(unix, not(target_os = "ios"), not(target_os = "android"))))]
-    {
-        let base = dirs::config_dir()
-            .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "unable to determine user config directory for native-host-pairing.json",
-                )
-            })?;
-        Ok(base
-            .join(PAIRING_CREDENTIALS_DIR_NAME)
-            .join(PAIRING_CREDENTIALS_FILENAME))
-    }
-
-    #[cfg(not(any(windows, all(unix, not(target_os = "ios"), not(target_os = "android")))))]
-    {
-        Err(io::Error::new(
+    default_client_credentials_path(PAIRING_CREDENTIALS_FILENAME).map_err(|err| match err {
+        IpcTransportError::Io(io_err) => io_err,
+        IpcTransportError::UnsupportedPlatform => io::Error::new(
             io::ErrorKind::Unsupported,
             "native host pairing credentials path is unsupported on this platform",
-        ))
-    }
-}
-
-/// On-disk JSON representation of `native-host-pairing.json`.
-///
-/// `pairing_key_b64` is held inside [`SecretString`] so its `Debug` output is redacted and
-/// its memory is zeroized on drop.
-#[derive(Serialize, Deserialize)]
-struct StoredPairingFile {
-    v: u16,
-    kem_alg_id: u8,
-    client_id: Uuid,
-    label: String,
-    #[serde(with = "crypto_secret_serde::secret_string")]
-    pairing_key_b64: SecretString,
-    server_ek_fingerprint_b64: String,
-}
-
-impl fmt::Debug for StoredPairingFile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StoredPairingFile")
-            .field("v", &self.v)
-            .field("kem_alg_id", &self.kem_alg_id)
-            .field("client_id", &self.client_id)
-            .field("label", &self.label)
-            .field("pairing_key_b64", &REDACTED)
-            .finish()
-    }
+        ),
+        other => io::Error::new(io::ErrorKind::NotFound, other.to_string()),
+    })
 }
 
 /// Persist [`ClientCredentials`] atomically to `path` with owner-only permissions.
 ///
-/// - On Unix: ensures parent directory is `0700` (not a symlink), writes to a sibling temp
-///   file created atomically with mode `0600` (`O_CREAT | O_EXCL`), syncs to disk, and
-///   atomically renames into place.
-/// - On Windows: writes via a sibling temp file, restricts file permissions to the current
-///   user ACL via `icacls.exe` (failing closed on ACL error, zero `unsafe`), and renames into
-///   place.
+/// Delegates to the shared [`PairedCredentialFile`] helper in `basepass-platform::ipc`.
 pub fn save_pairing_credentials(path: &Path, creds: &ClientCredentials) -> Result<(), BridgeError> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| {
-            BridgeError::Credentials("pairing credentials path must have a parent directory".into())
-        })?;
-
-    ensure_secure_credentials_dir(parent)?;
-
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        return Err(BridgeError::Credentials(
-            "pairing credentials path must not be a symlink".into(),
-        ));
-    }
-
-    let stored = StoredPairingFile {
-        v: PROTOCOL_VERSION,
-        kem_alg_id: KEM_ALG_XWING_V1,
-        client_id: creds.client_id,
-        label: creds.label.clone(),
-        pairing_key_b64: SecretString::from(
-            STANDARD_NO_PAD.encode(creds.pairing_key.expose_bytes()),
-        ),
-        server_ek_fingerprint_b64: STANDARD_NO_PAD.encode(creds.server_ek_fingerprint),
-    };
-
-    let mut serialized = Zeroizing::new(serde_json::to_vec_pretty(&stored)?);
-    serialized.push(b'\n');
-
-    let nonce_id = generate_client_id()?;
-    let tmp_name = format!(
-        ".{PAIRING_CREDENTIALS_FILENAME}.{}.{nonce_id}.tmp",
-        std::process::id()
-    );
-    let tmp_path = parent.join(tmp_name);
-
-    let write_res = write_owner_only_temp_file(&tmp_path, &serialized);
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(BridgeError::Io(err));
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-
-    #[cfg(windows)]
-    apply_windows_user_only_acl(path)?;
-
-    Ok(())
+    PairedCredentialFile::new(path)
+        .save(creds)
+        .map_err(map_credential_store_error)
 }
 
 /// Load persisted [`ClientCredentials`] from `path`, returning `Ok(None)` if not yet paired.
 ///
-/// Rejects symlinks, overly permissive Unix file modes (any group/world bit set), unsupported
-/// protocol/KEM algorithm versions, or malformed key encodings.
+/// Delegates to the shared [`PairedCredentialFile`] helper in `basepass-platform::ipc`,
+/// rejecting symlinks, overly permissive Unix file modes, unsupported protocol/KEM versions,
+/// or malformed key encodings.
 pub fn load_pairing_credentials(path: &Path) -> Result<Option<ClientCredentials>, BridgeError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(BridgeError::Io(err)),
-    };
-
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(BridgeError::Credentials(
-            "pairing credentials path must be a regular file, not a symlink".into(),
-        ));
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = meta.permissions().mode() & 0o777;
-        if (mode & 0o077) != 0 {
-            return Err(BridgeError::Credentials(format!(
-                "pairing credentials file mode {mode:04o} is too permissive; expected 0600"
-            )));
-        }
-    }
-
-    let raw = Zeroizing::new(fs::read(path)?);
-    let stored: StoredPairingFile = serde_json::from_slice(&raw)?;
-
-    if stored.v != PROTOCOL_VERSION {
-        return Err(BridgeError::Credentials(format!(
-            "unsupported pairing credentials protocol version: {}",
-            stored.v
-        )));
-    }
-    if stored.kem_alg_id != KEM_ALG_XWING_V1 {
-        return Err(BridgeError::Credentials(format!(
-            "unsupported pairing credentials KEM algorithm: 0x{:02x}",
-            stored.kem_alg_id
-        )));
-    }
-    if stored.label.trim().is_empty() {
-        return Err(BridgeError::Credentials(
-            "pairing credentials label must not be empty".into(),
-        ));
-    }
-
-    let decoded_key = Zeroizing::new(
-        STANDARD_NO_PAD
-            .decode(stored.pairing_key_b64.expose_secret().as_bytes())
-            .map_err(|_| BridgeError::Credentials("invalid base64 pairing key".into()))?,
-    );
-    if decoded_key.len() != 32 {
-        return Err(BridgeError::Credentials(
-            "pairing key must decode to exactly 32 bytes".into(),
-        ));
-    }
-    let mut key_arr = Zeroizing::new([0u8; 32]);
-    key_arr.copy_from_slice(&decoded_key);
-    let pairing_key = PairingKey::from_bytes(*key_arr);
-
-    let decoded_fp = STANDARD_NO_PAD
-        .decode(stored.server_ek_fingerprint_b64.as_bytes())
-        .map_err(|_| BridgeError::Credentials("invalid base64 server fingerprint".into()))?;
-    let server_ek_fingerprint: [u8; 32] = decoded_fp.try_into().map_err(|_| {
-        BridgeError::Credentials("server fingerprint must decode to exactly 32 bytes".into())
-    })?;
-
-    Ok(Some(ClientCredentials {
-        client_id: stored.client_id,
-        label: stored.label,
-        pairing_key,
-        server_ek_fingerprint,
-    }))
+    PairedCredentialFile::new(path)
+        .load()
+        .map_err(map_credential_store_error)
 }
 
 /// Remove persisted pairing credentials at `path`, ignoring `NotFound`.
 pub fn delete_pairing_credentials(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
-    }
+    PairedCredentialFile::new(path)
+        .delete()
+        .map_err(|err| match err {
+            IpcTransportError::Io(io_err) => io_err,
+            other => io::Error::other(other.to_string()),
+        })
 }
 
-fn ensure_secure_credentials_dir(dir: &Path) -> Result<(), BridgeError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-        if !dir.exists() {
-            let mut builder = fs::DirBuilder::new();
-            builder.recursive(true).mode(0o700);
-            builder.create(dir)?;
-        }
-
-        let meta = fs::symlink_metadata(dir)?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(BridgeError::Credentials(
-                "pairing credentials parent directory must be a real directory, not a symlink"
-                    .into(),
-            ));
-        }
-
-        let mode = meta.permissions().mode() & 0o777;
-        if (mode & 0o077) != 0 {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(())
+fn map_credential_store_error(err: IpcTransportError) -> BridgeError {
+    match err {
+        IpcTransportError::Io(io_err) => BridgeError::Io(io_err),
+        IpcTransportError::Credentials(msg) => BridgeError::Credentials(msg),
+        other => BridgeError::Transport(other),
     }
-
-    #[cfg(not(unix))]
-    {
-        if !dir.exists() {
-            fs::create_dir_all(dir)?;
-        }
-        let meta = fs::symlink_metadata(dir)?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(BridgeError::Credentials(
-                "pairing credentials parent directory must be a real directory, not a symlink"
-                    .into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-fn write_owner_only_temp_file(tmp_path: &Path, content: &[u8]) -> Result<(), BridgeError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-
-    let mut file = opts.open(tmp_path)?;
-    file.write_all(content)?;
-    file.sync_all()?;
-
-    #[cfg(windows)]
-    apply_windows_user_only_acl(tmp_path)?;
-
-    Ok(())
 }
 
 /// Format a Windows `icacls.exe` principal from `USERDOMAIN` and `USERNAME`.
 ///
-/// Produces `"{domain}\\{username}"` when `domain` is non-empty after trimming, `"{username}"`
-/// when `domain` is absent or blank, and `None` when `username` is absent or blank.
+/// Delegates to [`basepass_platform::ipc::format_windows_acl_principal`].
 #[must_use]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn format_windows_acl_principal(
     domain: Option<&str>,
     username: Option<&str>,
 ) -> Option<String> {
-    let user = username.map(str::trim).filter(|u| !u.is_empty())?;
-    match domain.map(str::trim).filter(|d| !d.is_empty()) {
-        Some(dom) => Some(format!("{dom}\\{user}")),
-        None => Some(user.to_owned()),
-    }
-}
-
-#[cfg(windows)]
-fn apply_windows_user_only_acl(path: &Path) -> io::Result<()> {
-    // Restrict ACL to the current user without requiring `unsafe` Win32 calls.
-    let domain = std::env::var("USERDOMAIN").ok();
-    let username = std::env::var("USERNAME").ok();
-    let principal = format_windows_acl_principal(domain.as_deref(), username.as_deref())
-        .ok_or_else(|| {
-            io::Error::other(
-                "unable to determine current Windows user (USERNAME) for pairing credentials ACL",
-            )
-        })?;
-    let grant = format!("{principal}:(F)");
-    let output = std::process::Command::new("icacls.exe")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r", &grant])
-        .output()?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(io::Error::other(format!(
-            "icacls.exe failed to restrict pairing credentials ACL on '{}' for '{principal}' (status: {}): {}",
-            path.display(),
-            output.status,
-            stderr.trim()
-        )));
-    }
-    Ok(())
+    basepass_platform::ipc::format_windows_acl_principal(domain, username)
 }
 
 /// Configuration for [`NativeHostBridge`].
@@ -958,6 +699,7 @@ fn transport_error_code(err: &IpcTransportError) -> IpcErrorCode {
     match err {
         IpcTransportError::Protocol(ipc_err) => ipc_err.error_code(),
         IpcTransportError::PeerCredentialMismatch { .. } => IpcErrorCode::PeerCredentialMismatch,
+        IpcTransportError::Credentials(_) => IpcErrorCode::PairingFailed,
         IpcTransportError::Io(_)
         | IpcTransportError::InvalidEndpoint(_)
         | IpcTransportError::InsecureEndpoint(_)
@@ -1019,6 +761,11 @@ fn encode_error_envelope(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
+    use basepass_ipc::{PairingKey, generate_client_id};
+
     use super::*;
 
     #[test]
@@ -1092,25 +839,15 @@ mod tests {
         let key_bytes = [0xABu8; 32];
         let key_b64 = STANDARD_NO_PAD.encode(key_bytes);
 
-        let stored = StoredPairingFile {
-            v: PROTOCOL_VERSION,
-            kem_alg_id: KEM_ALG_XWING_V1,
-            client_id: Uuid::nil(),
-            label: "Edge Extension".into(),
-            pairing_key_b64: SecretString::from(key_b64.clone()),
-            server_ek_fingerprint_b64: STANDARD_NO_PAD.encode([0xCDu8; 32]),
-        };
-
-        let stored_debug = format!("{stored:?}");
-        assert!(stored_debug.contains(REDACTED));
-        assert!(!stored_debug.contains(&key_b64));
-
         let creds = ClientCredentials {
             client_id: Uuid::nil(),
             label: "Edge Extension".into(),
             pairing_key: PairingKey::from_bytes(key_bytes),
             server_ek_fingerprint: [0xCDu8; 32],
         };
+        let creds_debug = format!("{creds:?}");
+        assert!(!creds_debug.contains(&key_b64));
+
         save_pairing_credentials(&path, &creds).unwrap();
 
         let bridge = NativeHostBridge::new(BridgeConfig::new(

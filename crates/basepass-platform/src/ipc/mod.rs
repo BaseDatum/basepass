@@ -12,8 +12,10 @@
 //! 3. Post-quantum X-Wing mutual authentication and XChaCha20-Poly1305 session encryption
 //!    from `basepass-ipc` with automatic key zeroization on disconnect.
 
+pub mod credentials;
 pub mod peer;
 mod security;
+pub mod server_store;
 
 use std::io;
 use std::path::PathBuf;
@@ -32,7 +34,16 @@ use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+pub use credentials::{
+    CLI_PAIRING_FILENAME, MCP_PAIRING_FILENAME, NATIVE_HOST_PAIRING_FILENAME,
+    PAIRING_CREDENTIALS_DIR_NAME, PairedCredentialFile, SSH_AGENT_PAIRING_FILENAME,
+    default_client_credentials_path, format_windows_acl_principal,
+};
 pub use peer::{PeerIdentity, PeerPolicy, verify_peer_credentials};
+pub use server_store::{
+    DEFAULT_IPC_SERVER_STORE_FILENAME, DESKTOP_IPC_STORE_AAD, DESKTOP_IPC_STORE_KEYSTORE_SERVICE,
+    DESKTOP_IPC_STORE_KEYSTORE_SLOT, PairedClientSummary, PersistentIpcServerStore,
+};
 
 /// macOS App Group container identifier shared with BasePass app extensions.
 pub use crate::keychain::MACOS_APP_GROUP_ID;
@@ -82,6 +93,10 @@ pub enum IpcTransportError {
     /// Current operating system does not support local IPC transport.
     #[error("local IPC transport is unsupported on this platform")]
     UnsupportedPlatform,
+
+    /// Persisted IPC credentials or encrypted server store is malformed, tampered, or insecure.
+    #[error("invalid IPC credentials store: {0}")]
+    Credentials(String),
 }
 
 /// Platform-appropriate local IPC endpoint address.
