@@ -8,24 +8,33 @@
 //! dialog, a pure GPU vector `fast_qr` QR modal (zero raw hex literals), concealed bearer URL
 //! copy (`Tx::copy_secret`), revocation, and the `E6012` offline-plan callout.
 
+use std::io::Read as _;
+
 use cipharx_core::qr::{ErrorCorrection, QrMatrix};
-use cipharx_crypto::secret::ExposeSecret;
+use cipharx_crypto::secret::{ExposeSecret, secret_bytes};
 use cipharx_store::sends::{SendKind, SendRecord, SendStatus};
 use cipharx_theme::{CipharxExt, Kit, icons, metrics};
 use privatebase::LinkAvailability;
-use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{
+    Color, El, FileDialogOptions, FileHandle, Icon, LiveRegion, ScrollSpec, Tx, col, row, text,
+};
 use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field, IconButton,
-    IconButtonVariant, TextArea, TextInput,
+    IconButtonVariant, SegmentedControl, Switch, TextArea, TextInput,
 };
+use zeroize::Zeroizing;
 
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_icon_button, compact_inspector_button};
 use crate::views::totp_well::qr_canvas;
-use crate::views_state::{ViewsCommand, dispatch_views_command, submit_create_send};
+use crate::views_state::{
+    MAX_ATTACHMENT_UPLOAD_BYTES, SendPasswordChoice, ViewsCommand, dispatch_views_command,
+    format_byte_size, submit_create_send,
+};
+use crate::w4_views_state::W4ViewsEvent;
+use crate::worker::{WorkerEvent, WorkerInbox};
 
 /// Render the Sends main pane and mount Create Send / QR modals into `layer` when open
 /// (Seam W3-S3 frozen signature).
@@ -178,7 +187,6 @@ pub fn main_view(
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("sends/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("sends/divider"))
         .child(
@@ -808,6 +816,16 @@ fn send_card(
 
 fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
     let sends = &unlocked.views.sends;
+    let kind_idx = match sends.create_kind {
+        SendKind::Text => 0,
+        SendKind::Credential => 1,
+        SendKind::File => 2,
+    };
+    let pw_idx = match sends.create_password_choice {
+        SendPasswordChoice::None => 0,
+        SendPasswordChoice::Generate => 1,
+        SendPasswordChoice::Custom => 2,
+    };
 
     let expiry_presets: [(&str, u64); 4] = [
         ("1 hour", 1),
@@ -865,10 +883,32 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
         );
     }
 
-    let form = col()
+    let mut form = col()
         .key("sends/create-form")
         .w_full()
         .gap(12.0)
+        .child(
+            Field::new()
+                .label("Send Type")
+                .control(
+                    SegmentedControl::new(&["Text", "Credential", "File"], Some(kind_idx))
+                        .key("sends/create-kind-seg")
+                        .width(None)
+                        .label("Send Type")
+                        .on_pick(|s: &mut AppState, idx: usize, _tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.sends.create_kind = match idx {
+                                    0 => SendKind::Text,
+                                    1 => SendKind::Credential,
+                                    _ => SendKind::File,
+                                };
+                            }
+                        })
+                        .build(k),
+                )
+                .build(k)
+                .key("sends/create-kind-field"),
+        )
         .child(
             Field::new()
                 .label("Send Name")
@@ -886,35 +926,167 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
                 )
                 .build(k)
                 .key("sends/create-name-field"),
-        )
-        .child(
-            Field::new()
-                .label("Secret Text")
-                .control(
-                    TextArea::new(&sends.create_text_edit)
-                        .rows(4)
-                        .width(None)
-                        .label("Secret Text")
-                        .placeholder("Enter the sensitive text to share...")
-                        .return_inserts_newline(true)
-                        .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut()
-                                .map(|u| &mut u.views.sends.create_text_edit)
+        );
+
+    match sends.create_kind {
+        SendKind::Text => {
+            form = form.child(
+                Field::new()
+                    .label("Secret Text")
+                    .control(
+                        TextArea::new(&sends.create_text_edit)
+                            .rows(4)
+                            .width(None)
+                            .label("Secret Text")
+                            .placeholder("Enter the sensitive text to share...")
+                            .return_inserts_newline(true)
+                            .on_edit_opt(|s: &mut AppState| {
+                                s.unlocked_mut()
+                                    .map(|u| &mut u.views.sends.create_text_edit)
+                            })
+                            .build(k)
+                            .key("sends/create-text-input"),
+                    )
+                    .build(k)
+                    .key("sends/create-text-field"),
+            );
+        }
+        SendKind::Credential => {
+            let mut item_list = col().key("sends/cred-item-list").w_full().gap(6.0);
+            for entry in unlocked.items.iter().filter(|e| !e.metadata.is_deleted()) {
+                let item_id = entry.metadata.id;
+                let title = entry.metadata.title.clone();
+                let active = sends.create_source_item_id == Some(item_id);
+                item_list = item_list.child(
+                    Button::new(title.clone())
+                        .variant(if active {
+                            ButtonVariant::Contrast
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .control_size(ControlSize::Small)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.sends.create_source_item_id = Some(item_id);
+                                if u.views.sends.create_name_edit.text.trim().is_empty() {
+                                    u.views.sends.create_name_edit.replace_text(title.clone());
+                                }
+                            }
+                            s.select_item(item_id, tx);
                         })
                         .build(k)
-                        .key("sends/create-text-input"),
-                )
-                .build(k)
-                .key("sends/create-text-field"),
-        )
-        .child(
+                        .key(format!("sends/cred-item/{item_id}"))
+                        .w_full(),
+                );
+            }
+            form = form.child(
+                col()
+                    .key("sends/cred-picker-group")
+                    .w_full()
+                    .gap(6.0)
+                    .child(
+                        text("Select Vault Credential to Snapshot")
+                            .key("sends/cred-picker-label")
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_muted),
+                    )
+                    .child(
+                        col()
+                            .key("sends/cred-picker-scroll")
+                            .w_full()
+                            .max_h(160.0)
+                            .min_h(0.0)
+                            .scroll(ScrollSpec::default())
+                            .child(item_list),
+                    ),
+            );
+        }
+        SendKind::File => {
+            let file_summary = match (&sends.create_file_name, &sends.create_file_bytes) {
+                (Some(name), Some(bytes)) => {
+                    format!(
+                        "{name} ({})",
+                        format_byte_size(bytes.expose_secret().len() as u64)
+                    )
+                }
+                _ => "No file chosen yet (read off-UI-thread into zeroizing memory).".to_owned(),
+            };
+            form = form.child(
+                col()
+                    .key("sends/file-picker-group")
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        text("Encrypted File Payload")
+                            .key("sends/file-picker-label")
+                            .font(k.ty.small_medium)
+                            .color(k.c.text_muted),
+                    )
+                    .child(
+                        row()
+                            .key("sends/file-picker-row")
+                            .w_full()
+                            .gap(8.0)
+                            .items_center()
+                            .child(
+                                Button::new("Choose File")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Regular)
+                                    .icon(&icons::raw::PAPERCLIP)
+                                    .press_on_return(true)
+                                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                                        trigger_pick_send_file(tx);
+                                    })
+                                    .build(k)
+                                    .key("sends/pick-file-btn"),
+                            )
+                            .child(
+                                text(file_summary)
+                                    .key("sends/picked-file-summary")
+                                    .font(k.ty.text_xsmall)
+                                    .color(k.c.text_muted)
+                                    .truncate()
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    form = form.child(
+        Field::new()
+            .label("Link Access Password")
+            .control(
+                SegmentedControl::new(&["None", "Auto-Generate", "Custom"], Some(pw_idx))
+                    .key("sends/create-pw-mode-seg")
+                    .width(None)
+                    .label("Link Access Password Mode")
+                    .on_pick(|s: &mut AppState, idx: usize, _tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.views.sends.create_password_choice = match idx {
+                                0 => SendPasswordChoice::None,
+                                1 => SendPasswordChoice::Generate,
+                                _ => SendPasswordChoice::Custom,
+                            };
+                        }
+                    })
+                    .build(k),
+            )
+            .build(k)
+            .key("sends/create-pw-mode-field"),
+    );
+
+    if sends.create_password_choice == SendPasswordChoice::Custom {
+        form = form.child(
             Field::new()
-                .label("Optional Access Password")
+                .label("Custom Access Password")
                 .control(
                     TextInput::new(&sends.create_password_edit)
                         .secure()
-                        .label("Optional Access Password")
-                        .placeholder("Leave empty for bearer link only")
+                        .label("Custom Access Password")
+                        .placeholder("Enter passphrase to deliver out-of-band")
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
                             s.unlocked_mut()
@@ -925,6 +1097,20 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
                 )
                 .build(k)
                 .key("sends/create-password-field"),
+        );
+    }
+
+    form = form
+        .child(
+            Switch::new(sends.create_hide_sender)
+                .label("Hide sender identity from recipient")
+                .on_toggle(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.sends.create_hide_sender = !u.views.sends.create_hide_sender;
+                    }
+                })
+                .build(k)
+                .key("sends/hide-sender-switch"),
         )
         .child(
             col()
@@ -953,8 +1139,12 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
                 .child(opens_row),
         );
 
-    let can_submit = !sends.create_name_edit.text.trim().is_empty()
-        && !sends.create_text_edit.text.trim().is_empty();
+    let has_payload = match sends.create_kind {
+        SendKind::Text => !sends.create_text_edit.text.trim().is_empty(),
+        SendKind::Credential => sends.create_source_item_id.is_some(),
+        SendKind::File => sends.create_file_bytes.is_some(),
+    };
+    let can_submit = !sends.create_name_edit.text.trim().is_empty() && has_payload;
 
     let footer = row()
         .key("sends/create-footer")
@@ -989,8 +1179,8 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
             "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
         )
         .open(true)
-        .width(520.0)
-        .height(540.0)
+        .width(540.0)
+        .height(600.0)
         .body_padded(true)
         .body_scrollable(true)
         .child(form)
@@ -1001,6 +1191,62 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
             }
         })
         .build(k, layer);
+}
+
+fn trigger_pick_send_file(tx: &mut Tx) {
+    let mut opts = FileDialogOptions::new().add_to_recent(false);
+    opts.title = "Select File for Encrypted Send".to_owned();
+    tx.pick_file(opts, move |s: &mut AppState, result, _tx: &mut Tx| {
+        let handle = match result {
+            Ok(Some(h)) => h,
+            Ok(None) => return,
+            Err(err) => {
+                s.inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    message: format!("File picker error: {err}"),
+                }));
+                return;
+            }
+        };
+        spawn_send_file_read(handle, s.inbox.clone());
+    });
+}
+
+fn spawn_send_file_read(handle: FileHandle, inbox: WorkerInbox) {
+    let file_name = handle.name().to_owned();
+    let file_mime = handle.mime().map(str::to_owned);
+    let _ = std::thread::Builder::new()
+        .name("cipharx-send-file-read".to_owned())
+        .spawn(move || {
+            let reader = match handle.reader() {
+                Ok(r) => r,
+                Err(err) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        message: format!("Unable to open selected file: {err}"),
+                    }));
+                    return;
+                }
+            };
+            let mut buf = Zeroizing::new(Vec::new());
+            let limit = (MAX_ATTACHMENT_UPLOAD_BYTES as u64).saturating_add(1);
+            if let Err(err) = reader.take(limit).read_to_end(&mut buf) {
+                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    message: format!("Unable to read selected file: {err}"),
+                }));
+                return;
+            }
+            if buf.len() > MAX_ATTACHMENT_UPLOAD_BYTES {
+                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                    message: "Selected Send file exceeds the 64 MiB maximum size.".to_owned(),
+                }));
+                return;
+            }
+            let raw = std::mem::take(&mut *buf);
+            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SendFilePicked {
+                file_name,
+                file_mime,
+                bytes: secret_bytes(raw),
+            }));
+        });
 }
 
 fn mount_send_qr_modal(

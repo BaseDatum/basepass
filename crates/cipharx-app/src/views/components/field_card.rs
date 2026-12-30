@@ -4,8 +4,10 @@
 //! Recessed `.field` card containers (`k.c.bg_base` / `ext.surface_well`), `92 pt` labeled
 //! inspector rows (`FieldRow`), and wrapping metadata tag chips (`tag_chips_row`).
 
+use cipharx_core::strength::StrengthScore;
 use cipharx_theme::{CipharxExt, Kit, metrics};
-use rune::{El, TextCase, TextStyle, col, el, row, text};
+use rune::{El, TextCase, TextStyle, Tx, col, el, row, text};
+use rune_kit_core::{Button, ButtonVariant, ControlSize};
 
 /// Default vertical gap between rows inside a [`FieldCard`].
 const FIELD_CARD_DEFAULT_GAP: f32 = 8.0;
@@ -273,4 +275,70 @@ fn tag_chips_row_inner(key: String, tags: &[String], k: &Kit) -> El {
     }
 
     row().key(key).w_full().flex_wrap().gap(6.0).children(chips)
+}
+
+/// Compact bordered micro-button matching the mockup `.ico` row actions (`show` / `hide` / `copy`).
+#[must_use]
+pub fn micro_action_btn<S: 'static>(
+    key: impl Into<String>,
+    label: &str,
+    a11y_label: impl Into<String>,
+    k: &Kit,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let key_str = key.into();
+    let help = a11y_label.into();
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .help(help)
+        .press_on_return(true)
+        .on_press(on_press)
+        .build(k)
+        .key(key_str)
+        .radius(6.0)
+}
+
+/// Four-segment `26x3 pt` password strength bar paired with a WCAG 1.4.1 text rating label.
+#[must_use]
+pub fn strength_bar(score: StrengthScore, k: &Kit) -> El {
+    let (lit_segments, fill_color, text_color) = match score {
+        StrengthScore::VeryWeak | StrengthScore::Weak => (1usize, k.c.danger.fg, k.c.danger.fg),
+        StrengthScore::Fair => (2usize, k.c.warning.fg, k.c.warning.fg),
+        StrengthScore::Strong => (3usize, k.c.success.fg, k.c.success.fg),
+        StrengthScore::VeryStrong => (4usize, k.c.success.fg, k.c.success.fg),
+    };
+    let unlit = if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    };
+
+    let mut segs = Vec::with_capacity(4);
+    for idx in 0..4 {
+        let color = if idx < lit_segments {
+            fill_color
+        } else {
+            unlit
+        };
+        segs.push(
+            el().w(26.0)
+                .h(3.0)
+                .min_w(26.0)
+                .radius(2.0)
+                .fill(color)
+                .a11y_hidden(),
+        );
+    }
+
+    row()
+        .items_center()
+        .gap(8.0)
+        .child(row().items_center().gap(3.0).children(segs))
+        .child(
+            text(score.label())
+                .font(k.ty.small_medium)
+                .color(text_color)
+                .nowrap(),
+        )
 }

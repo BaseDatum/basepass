@@ -232,11 +232,13 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "desktop-security",
         "desktop-ctap-prompt",
         "desktop-ipc-approval",
-        // Wave 4 views (4)
+        // Wave 4 & Wave 10 views (6)
         "views-watchtower",
         "views-shared-vaults",
         "views-import-export",
         "views-passkeys",
+        "views-travel-mode",
+        "views-emergency-access",
         // Wave 4 responsive (4)
         "responsive-phone-list",
         "responsive-phone-detail",
@@ -255,7 +257,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 34, "must preserve all 34 named scenes");
+    assert_eq!(actual_names.len(), 36, "must preserve all 36 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
@@ -892,7 +894,7 @@ fn desktop_platform_cfg_capabilities_chrome_and_shortcuts() {
     );
     let bare: Shortcut = "space".parse().expect("bare space parses");
     assert!(shortcuts::validate_shortcut_change(DEFAULT_LOCK_SHORTCUT, Some(&bare)).is_err());
-    assert_eq!(shortcuts::build_native_menu_items().len(), 5);
+    assert_eq!(shortcuts::build_native_menu_items().len(), 6);
     assert!(Mods::CMD.primary());
 
     let chrome = shortcuts::desktop_chrome();
@@ -1182,7 +1184,7 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
 
             let mut conn = IpcConnection::connect(&ep).await.expect("connect");
             let mut client_sas = String::new();
-            let creds = pair_client_over_connection(&mut conn, "bp CLI (W5 E2E)", |code| {
+            let creds = pair_client_over_connection(&mut conn, "cx CLI (W5 E2E)", |code| {
                 client_sas = code.formatted();
             })
             .await

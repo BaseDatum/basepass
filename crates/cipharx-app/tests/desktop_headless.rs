@@ -435,9 +435,9 @@ fn shortcuts_normalization_validation_chrome_and_native_menus() {
         Ok(None)
     );
 
-    // Native menu items include Quick Access, Lock Vault, separator, Settings, Clear Clipboard.
+    // Native menu items include Quick Access, Lock Vault, separator, Appearance, Settings, Clear Clipboard.
     let menu_items = shortcuts::build_native_menu_items();
-    assert_eq!(menu_items.len(), 5);
+    assert_eq!(menu_items.len(), 6);
 
     // Platform chrome check.
     let chrome = shortcuts::desktop_chrome();
@@ -651,7 +651,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         });
 
         let mut conn = IpcConnection::connect(&ep).await.expect("connect");
-        let deny_res = pair_client_over_connection(&mut conn, "bp CLI (denied)", |_| {}).await;
+        let deny_res = pair_client_over_connection(&mut conn, "cx CLI (denied)", |_| {}).await;
         resolver.await.expect("resolver");
         assert!(matches!(
             deny_res,
@@ -982,7 +982,7 @@ fn ipc_approval_modal_displays_sas_and_clears_on_deny() {
     let rendered = painted_texts(&snap).join(" ");
     assert!(rendered.contains("482-917"), "SAS code must be visible");
     assert!(
-        rendered.contains("bp CLI (macOS)"),
+        rendered.contains("cx CLI (macOS)"),
         "client label must be visible"
     );
     assert_clean_frame(&rt, size, "ipc-approval-modal");

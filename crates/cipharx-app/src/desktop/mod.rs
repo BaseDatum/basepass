@@ -32,12 +32,34 @@ use crate::state::{AppState, ZeroizingVaultState};
 /// and tray close-request interception are skipped so headless runs stay pure and side-effect-free.
 #[must_use]
 pub fn configure_app_desktop_shell(app: App<AppState>) -> App<AppState> {
+    configure_app_desktop_shell_with_shortcuts(
+        app,
+        crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT,
+        crate::desktop_state::DEFAULT_LOCK_SHORTCUT,
+    )
+}
+
+/// Configure desktop-shell hooks using persisted shortcut accelerators from `AppState`.
+#[must_use]
+pub fn configure_app_desktop_shell_with_shortcuts(
+    app: App<AppState>,
+    quick_accel: &str,
+    lock_accel: &str,
+) -> App<AppState> {
     let app = app.chrome(shortcuts::desktop_chrome());
     if rune::is_headless() || is_headless_cli_invocation() {
         return app;
     }
-    let quick_accel = crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT;
-    let lock_accel = crate::desktop_state::DEFAULT_LOCK_SHORTCUT;
+    let quick_accel = if quick_accel.trim().is_empty() {
+        crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT
+    } else {
+        quick_accel.trim()
+    };
+    let lock_accel = if lock_accel.trim().is_empty() {
+        crate::desktop_state::DEFAULT_LOCK_SHORTCUT
+    } else {
+        lock_accel.trim()
+    };
     let app = app.on_close_request(tray::handle_close_request);
     let app = shortcuts::register_global_shortcuts(app, quick_accel, lock_accel);
     shortcuts::register_native_menus(app)

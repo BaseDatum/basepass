@@ -6,12 +6,12 @@
 
 use rune::{App, Chrome, MenuItem, Shortcut, ShortcutError, Tx};
 
-use crate::desktop::{quick_access, security};
+use crate::desktop::{quick_access, security, tray};
 use crate::desktop_state::{
     DEFAULT_LOCK_SHORTCUT, DEFAULT_QUICK_ACCESS_SHORTCUT, LOCK_SHORTCUT_ID,
     QUICK_ACCESS_SHORTCUT_ID,
 };
-use crate::state::AppState;
+use crate::state::{AppState, NavSection, SettingsSection};
 
 /// Normalize a cross-platform accelerator string (accepting `"CmdOrCtrl"` / `"CommandOrControl"`
 /// from Electron/CiphArx defaults) into Rune's `Shortcut::from_str` syntax (`"mod+..."`).
@@ -67,6 +67,11 @@ pub fn handle_quick_access_shortcut(state: &mut AppState, tx: &mut Tx) {
 pub fn handle_lock_shortcut(state: &mut AppState, tx: &mut Tx) {
     if state.session.is_unlocked() {
         state.lock(tx);
+        tray::sync_active_tray_menu(
+            false,
+            &state.desktop.shortcuts.quick_access_accelerator,
+            &state.desktop.shortcuts.lock_accelerator,
+        );
     }
 }
 
@@ -146,6 +151,11 @@ pub fn build_native_menu_items() -> Vec<MenuItem<AppState>> {
     let mut lock_item = MenuItem::new("Lock Vault", |s: &mut AppState, tx: &mut Tx| {
         if s.session.is_unlocked() {
             s.lock(tx);
+            tray::sync_active_tray_menu(
+                false,
+                &s.desktop.shortcuts.quick_access_accelerator,
+                &s.desktop.shortcuts.lock_accelerator,
+            );
         }
     })
     .id("cipharx.menu.lock-vault")
@@ -154,10 +164,20 @@ pub fn build_native_menu_items() -> Vec<MenuItem<AppState>> {
         lock_item = lock_item.key_equivalent(sc);
     }
 
+    let appearance_item = MenuItem::new("Appearance...", |s: &mut AppState, _tx: &mut Tx| {
+        if s.session.is_unlocked() {
+            security::close_settings_modal(s);
+            s.settings_section = SettingsSection::Appearance;
+            s.select_nav(NavSection::Settings);
+        }
+    })
+    .id("cipharx.menu.appearance")
+    .menu("Vault");
+
     let mut settings_item = MenuItem::new("Settings...", |s: &mut AppState, _tx: &mut Tx| {
         if s.session.is_unlocked() {
             security::close_settings_modal(s);
-            s.select_nav(crate::state::NavSection::Settings);
+            s.select_nav(NavSection::Settings);
         }
     })
     .id("cipharx.menu.security-settings")
@@ -177,6 +197,7 @@ pub fn build_native_menu_items() -> Vec<MenuItem<AppState>> {
         quick_item,
         lock_item,
         MenuItem::separator().menu("Vault"),
+        appearance_item,
         settings_item,
         clear_clip_item,
     ]

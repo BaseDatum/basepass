@@ -65,19 +65,26 @@ pub enum MobilePane {
     Detail,
 }
 
-/// Primary bottom-bar tab buckets in [`LayoutClass::Compact`] (phone) mode (Wave 8 §5.8).
+/// Primary bottom-bar tab buckets in [`LayoutClass::Compact`] (phone) mode (Wave 10 §5.C).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MobileTab {
     #[default]
     Vault,
     Generator,
     Sends,
+    Watchtower,
     Settings,
 }
 
 impl MobileTab {
-    /// All primary phone bottom tabs in left-to-right display order.
-    pub const ALL: [Self; 4] = [Self::Vault, Self::Generator, Self::Sends, Self::Settings];
+    /// All 5 primary phone bottom tabs in left-to-right display order.
+    pub const ALL: [Self; 5] = [
+        Self::Vault,
+        Self::Generator,
+        Self::Sends,
+        Self::Watchtower,
+        Self::Settings,
+    ];
 
     /// Stable kebab-case slug used for `"responsive/tab/{slug}"` widget keys.
     #[must_use]
@@ -86,6 +93,7 @@ impl MobileTab {
             Self::Vault => "vault",
             Self::Generator => "generator",
             Self::Sends => "sends",
+            Self::Watchtower => "watchtower",
             Self::Settings => "settings",
         }
     }
@@ -97,6 +105,7 @@ impl MobileTab {
             Self::Vault => "Vault",
             Self::Generator => "Generator",
             Self::Sends => "Sends",
+            Self::Watchtower => "Watchtower",
             Self::Settings => "Settings",
         }
     }
@@ -108,6 +117,7 @@ impl MobileTab {
             Self::Vault => NavSection::All,
             Self::Generator => NavSection::Generator,
             Self::Sends => NavSection::Sends,
+            Self::Watchtower => NavSection::Watchtower,
             Self::Settings => NavSection::Settings,
         }
     }
@@ -129,11 +139,13 @@ impl MobileTab {
             | NavSection::Passkeys => Self::Vault,
             NavSection::Generator => Self::Generator,
             NavSection::Sends | NavSection::Requests | NavSection::SharedVaults => Self::Sends,
+            NavSection::Watchtower => Self::Watchtower,
             NavSection::Settings
             | NavSection::ImportExport
-            | NavSection::Watchtower
             | NavSection::AgentSeats
-            | NavSection::AuditTrail => Self::Settings,
+            | NavSection::AuditTrail
+            | NavSection::TravelMode
+            | NavSection::EmergencyAccess => Self::Settings,
         }
     }
 }
@@ -328,13 +340,11 @@ pub const RESPONSIVE_SCENES: &[SceneEntry] = &[
     ("responsive-phone-settings", scene_responsive_phone_settings),
 ];
 
-/// Scene `responsive-phone-list`: Unlocked dark workspace in phone `Compact` layout showing the
-/// mobile top bar, `SwipeRow`-enabled item list, and bottom navigation tab bar.
+/// Scene `responsive-phone-list`: Unlocked workspace in phone `Compact` layout showing the
+/// mobile top bar, `SwipeRow`-enabled item list, and bottom navigation tab bar. Honors host/CLI
+/// `--dark` / `--light` theme polarity.
 pub fn scene_responsive_phone_list(state: &mut AppState) {
-    state.set_theme_override(Some(ThemeOverride {
-        dark: true,
-        increased_contrast: false,
-    }));
+    state.set_theme_override(None);
     state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
@@ -394,7 +404,7 @@ pub fn scene_responsive_phone_watchtower(state: &mut AppState) {
     crate::w4_views_state::scene_views_watchtower(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
-    state.responsive.mobile_tab = MobileTab::Settings;
+    state.responsive.mobile_tab = MobileTab::Watchtower;
     state.responsive.forced_class = None;
 }
 
@@ -578,6 +588,18 @@ mod tests {
         assert_eq!(
             MobileTab::for_nav(&NavSection::SharedVault("family-vault".to_owned())),
             MobileTab::Vault
+        );
+        assert_eq!(
+            MobileTab::for_nav(&NavSection::Watchtower),
+            MobileTab::Watchtower
+        );
+        assert_eq!(
+            MobileTab::for_nav(&NavSection::TravelMode),
+            MobileTab::Settings
+        );
+        assert_eq!(
+            MobileTab::for_nav(&NavSection::EmergencyAccess),
+            MobileTab::Settings
         );
     }
 

@@ -15,18 +15,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cipharx_core::ItemType;
 use cipharx_core::ids::{ItemId, VaultId};
-use cipharx_core::item::{ItemContent, ItemMetadata, ItemPayload, SecureNoteItem, VaultItem};
+use cipharx_core::item::{
+    ApiCredentialItem, ItemContent, ItemMetadata, ItemPayload, PasskeyItem, SecureNoteItem,
+    SshKeyItem, VaultItem,
+};
+use cipharx_core::passkey::{BackupFlags, PasskeyAlgorithm, StoredPasskey};
+use cipharx_crypto::secret::secret_bytes;
 use cipharx_theme::{CipharxExt, Kit, brand, icons, metrics};
 use rune::{Align, Color, Cx, El, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit_core::{ControlSize, IconButton, IconButtonVariant, SplitView, TextInput};
+use rune_kit_core::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement, Popover,
+    SplitView, TextInput,
+};
 
 use crate::desktop::shortcuts;
 use crate::responsive_state::{LayoutClass, effective_layout_class};
 use crate::state::{AppState, NavSection, VaultListEntry, ZeroizingVaultState};
 use crate::views::components::{self, AvatarSize, PillTone};
 use crate::views::{
-    audit, detail, generator, import_export, passkeys, requests, responsive, seats, sends,
-    settings, shared_vaults, sidebar, watchtower,
+    audit, detail, emergency_access, generator, import_export, passkeys, requests, responsive,
+    seats, sends, settings, shared_vaults, sidebar, travel_mode, watchtower,
 };
 use crate::worker::WorkerCommand;
 
@@ -69,7 +77,7 @@ pub fn view(
     let is_compact = class == LayoutClass::Compact;
 
     let sidebar_el = if is_expanded {
-        sidebar::view(unlocked, cx.titlebar_inset(), k, ext)
+        sidebar::view(unlocked, 0.0, k, ext)
     } else {
         sidebar::compact_drawer_view(unlocked, k, ext)
     };
@@ -145,6 +153,20 @@ pub fn view(
                 settings::compact_main_view(state, unlocked, k, ext, layer)
             }
         }
+        NavSection::TravelMode => {
+            if is_expanded {
+                travel_mode::main_view(state, unlocked, k, ext, layer)
+            } else {
+                travel_mode::compact_main_view(state, unlocked, k, ext, layer)
+            }
+        }
+        NavSection::EmergencyAccess => {
+            if is_expanded {
+                emergency_access::main_view(state, unlocked, k, ext, layer)
+            } else {
+                emergency_access::compact_main_view(state, unlocked, k, ext, layer)
+            }
+        }
         NavSection::All
         | NavSection::Favorites
         | NavSection::Trash
@@ -155,7 +177,7 @@ pub fn view(
             if is_compact {
                 el().key("workspace/compact-list-placeholder")
             } else {
-                item_list_view(unlocked, is_expanded, k, ext)
+                item_list_view(unlocked, is_expanded, k, ext, layer)
             }
         }
     };
@@ -170,6 +192,8 @@ pub fn view(
         NavSection::ImportExport => import_export::inspector_view(unlocked, k, ext),
         NavSection::Passkeys => passkeys::inspector_view(unlocked, k, ext),
         NavSection::Generator => el().key("workspace/single-pane-sentinel"),
+        NavSection::TravelMode => travel_mode::inspector_view(unlocked, k, ext),
+        NavSection::EmergencyAccess => emergency_access::inspector_view(unlocked, k, ext),
         NavSection::Settings => {
             if state.settings_section() == crate::state::SettingsSection::ImportExport {
                 import_export::inspector_view(unlocked, k, ext)
@@ -282,7 +306,7 @@ pub fn view(
             .child(main_pane),
     };
 
-    SplitView::new(main_panes)
+    let split = SplitView::new(main_panes)
         .key("workspace/split")
         .pane_keys("workspace/sidebar", "workspace/main", "workspace/inspector")
         .sidebar(
@@ -291,12 +315,34 @@ pub fn view(
             sidebar_el,
         )
         .titlebar(false)
-        .titlebar_inset(cx.titlebar_inset())
+        .titlebar_inset(0.0)
         .hide_sidebar_toggle()
         .flat_main(true)
         .background(Some(k.c.bg_base))
         .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+        .build(k);
+
+    let titlebar_label = format!("CiphArx — {}", unlocked.vault_name);
+    col()
+        .key("workspace/shell")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(components::titlebar::titlebar_row(
+            "workspace/titlebar",
+            cx.titlebar_inset(),
+            Some(&titlebar_label),
+            None,
+            k,
+        ))
+        .child(
+            el().key("workspace/split-wrap")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(split),
+        )
 }
 
 const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
@@ -309,7 +355,9 @@ const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
         | NavSection::Watchtower
         | NavSection::SharedVaults
         | NavSection::ImportExport
-        | NavSection::Passkeys => DesktopMainMode::SecondarySplit,
+        | NavSection::Passkeys
+        | NavSection::TravelMode
+        | NavSection::EmergencyAccess => DesktopMainMode::SecondarySplit,
         NavSection::All
         | NavSection::Favorites
         | NavSection::Trash
@@ -356,6 +404,7 @@ fn item_list_view(
     show_header_chrome: bool,
     k: &Rc<Kit>,
     ext: &CipharxExt,
+    layer: &mut Vec<El>,
 ) -> El {
     let search_has_text = !unlocked.search_edit.text.is_empty();
     let kbd_border = if k.is_increased_contrast() {
@@ -407,6 +456,65 @@ fn item_list_view(
         search_builder = search_builder.trailing(kbd_chip);
     }
 
+    let new_item_trigger = IconButton::new(&icons::raw::PLUS)
+        .variant(IconButtonVariant::Outline)
+        .control_size(ControlSize::Regular)
+        .side(SEARCH_BAR_HEIGHT)
+        .pressed(unlocked.create_item_picker_open)
+        .label("New Item")
+        .help("Create a new vault item")
+        .press_on_return(true)
+        .on_press(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.create_item_picker_open = !u.create_item_picker_open;
+            }
+        })
+        .build(k)
+        .key("workspace/new-item-btn");
+
+    let picker_kinds: [(ItemType, &'static str); 7] = [
+        (ItemType::Login, "Login"),
+        (ItemType::SecureNote, "Secure Note"),
+        (ItemType::Card, "Payment Card"),
+        (ItemType::Identity, "Identity"),
+        (ItemType::SshKey, "SSH Key"),
+        (ItemType::ApiCredential, "API Credential"),
+        (ItemType::Passkey, "Passkey"),
+    ];
+    let mut new_item_popover = Popover::new("workspace/new-item-popover")
+        .content_key("workspace/new-item-popover-content")
+        .trigger(new_item_trigger)
+        .title("New Vault Item")
+        .open(unlocked.create_item_picker_open)
+        .placement(Placement::BottomEnd)
+        .width(220.0)
+        .backdrop_blur(12.0)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.create_item_picker_open = false;
+            }
+        });
+    if unlocked.create_item_picker_open {
+        let mut kind_list = col().key("workspace/new-item-kinds").w_full().gap(4.0);
+        for (kind, label) in picker_kinds {
+            let glyph = sidebar::icon_for_item_type(kind);
+            kind_list = kind_list.child(
+                Button::new(label)
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .icon(glyph)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        create_new_vault_item_of_type(s, kind, tx);
+                    })
+                    .build(k)
+                    .key(format!("workspace/new-kind/{kind:?}"))
+                    .w_full(),
+            );
+        }
+        new_item_popover = new_item_popover.child(kind_list);
+    }
+
     let search_bar = row()
         .key("list/search-row")
         .w_full()
@@ -420,18 +528,7 @@ fn item_list_view(
                 .min_w(0.0)
                 .child(search_builder.build(k).key("workspace/search")),
         )
-        .child(
-            IconButton::new(&icons::raw::PLUS)
-                .variant(IconButtonVariant::Outline)
-                .control_size(ControlSize::Regular)
-                .side(SEARCH_BAR_HEIGHT)
-                .label("New Item")
-                .help("New Item")
-                .press_on_return(true)
-                .on_press(create_new_vault_item)
-                .build(k)
-                .key("workspace/new-item-btn"),
-        );
+        .child(new_item_popover.build(k, layer));
 
     let count = unlocked.filtered_indices.len();
     let list_body = if count == 0 {
@@ -511,13 +608,52 @@ fn item_list_view(
         .fill(k.c.layer_01);
 
     if show_header_chrome {
-        root = root
-            .child(components::drag_strip("list/titlebar-drag", 0.0))
-            .child(search_bar);
+        root = root.pt(10.0).child(search_bar);
     } else {
         // Medium tablet topbar already owns window drag and the single `workspace/search` input;
         // add subtle top breathing room above the virtualized item rows.
         root = root.pt(8.0);
+    }
+
+    if matches!(unlocked.nav, NavSection::Trash) && unlocked.trash_count() > 0 {
+        root = root.child(
+            row()
+                .key("list/trash-banner")
+                .w_full()
+                .px(10.0)
+                .pb(8.0)
+                .items_center()
+                .justify_between()
+                .gap(8.0)
+                .child(
+                    text(format!("{} trashed item(s)", unlocked.trash_count()))
+                        .key("list/trash-count")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    Button::new("Empty Trash")
+                        .variant(ButtonVariant::Danger)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::TRASH)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            let now = s.clock;
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::EmptyTrash);
+                                tx.announce("Emptying trash", LiveRegion::Polite);
+                            } else if let Some(u) = s.unlocked_mut() {
+                                u.items.retain(|e| !e.metadata.is_deleted());
+                                u.selected_id = None;
+                                u.selected_item = None;
+                                u.recompute_filtered();
+                                u.set_toast("Trash emptied", now, tx);
+                            }
+                        })
+                        .build(k)
+                        .key("list/empty-trash-btn"),
+                ),
+        );
     }
 
     root.child(list_body)
@@ -628,8 +764,11 @@ fn build_row_trailing_indicator(
     k: &Kit,
     ext: &CipharxExt,
 ) -> Option<El> {
+    // G12: Read non-secret metadata flags directly so PK / TOTP pills render immediately without
+    // decrypting unselected rows, while still honoring any freshly edited in-memory cached item.
     let cached = unlocked.item_cache.get(&entry.metadata.id);
-    let has_passkey = entry.metadata.item_type == ItemType::Passkey
+    let has_passkey = entry.metadata.has_passkey
+        || entry.metadata.item_type == ItemType::Passkey
         || cached.is_some_and(|item| match &item.payload.content {
             ItemContent::Login(login) => !login.passkeys.is_empty(),
             ItemContent::Passkey(_) => true,
@@ -647,10 +786,11 @@ fn build_row_trailing_indicator(
         ));
     }
 
-    let has_totp = cached.is_some_and(|item| match &item.payload.content {
-        ItemContent::Login(login) => login.totp.is_some(),
-        _ => false,
-    });
+    let has_totp = entry.metadata.has_totp
+        || cached.is_some_and(|item| match &item.payload.content {
+            ItemContent::Login(login) => login.totp.is_some(),
+            _ => false,
+        });
     if has_totp {
         return Some(components::status_pill(
             "pill",
@@ -669,38 +809,54 @@ fn build_row_trailing_indicator(
     None
 }
 
-/// Create a fresh editable vault item matching the active section and open it in edit mode.
-fn create_new_vault_item(state: &mut AppState, tx: &mut Tx) {
+/// Create a fresh editable vault item of the explicitly requested [`ItemType`] (`G02`).
+pub fn create_new_vault_item_of_type(state: &mut AppState, kind: ItemType, tx: &mut Tx) {
     let now_clock = state.clock;
     let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
     let mut to_save: Option<VaultItem> = None;
 
     if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.create_item_picker_open = false;
         let now_ms = if unix_ms > 0 {
             unix_ms
         } else {
             unlocked.totp_now_unix_secs.saturating_mul(1_000)
         };
-        let (kind, default_title, content) = match &unlocked.nav {
-            NavSection::ItemType(ItemType::SecureNote) => (
-                ItemType::SecureNote,
+        let (default_title, content) = match kind {
+            ItemType::Login => ("Untitled Login", ItemContent::Login(Box::default())),
+            ItemType::SecureNote => (
                 "Untitled Note",
                 ItemContent::SecureNote(SecureNoteItem::default()),
             ),
-            NavSection::ItemType(ItemType::Card) => (
-                ItemType::Card,
-                "Untitled Card",
-                ItemContent::Card(Box::default()),
+            ItemType::Card => ("Untitled Card", ItemContent::Card(Box::default())),
+            ItemType::Identity => ("Untitled Identity", ItemContent::Identity(Box::default())),
+            ItemType::SshKey => (
+                "Untitled SSH Key",
+                ItemContent::SshKey(SshKeyItem::default()),
             ),
-            NavSection::ItemType(ItemType::Identity) => (
-                ItemType::Identity,
-                "Untitled Identity",
-                ItemContent::Identity(Box::default()),
+            ItemType::ApiCredential => (
+                "Untitled API Key",
+                ItemContent::ApiCredential(ApiCredentialItem::default()),
             ),
-            _ => (
-                ItemType::Login,
-                "Untitled Login",
-                ItemContent::Login(Box::default()),
+            ItemType::Passkey => (
+                "Untitled Passkey",
+                ItemContent::Passkey(Box::new(PasskeyItem {
+                    passkey: StoredPasskey {
+                        credential_id: Vec::new(),
+                        rp_id: String::new(),
+                        rp_name: None,
+                        user_handle: None,
+                        user_name: None,
+                        display_name: None,
+                        algorithm: PasskeyAlgorithm::Es256,
+                        private_key: secret_bytes(Vec::new()),
+                        sign_count: 0,
+                        backup_flags: BackupFlags::default(),
+                        created_at_ms: i64::try_from(now_ms).unwrap_or(0),
+                        prf_seeds: None,
+                    },
+                    uris: Vec::new(),
+                })),
             ),
         };
 
@@ -742,7 +898,7 @@ fn create_new_vault_item(state: &mut AppState, tx: &mut Tx) {
                 unlocked.nav = NavSection::All;
             }
             unlocked.recompute_filtered();
-            unlocked.set_toast("Created new item", now_clock, tx);
+            unlocked.set_toast(format!("Created {default_title}"), now_clock, tx);
             to_save = Some(item);
         }
     }

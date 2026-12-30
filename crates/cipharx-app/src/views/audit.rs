@@ -16,7 +16,6 @@ use rune_kit_core::{ButtonVariant, Cell, Divider, Table, TableColumn};
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::compact_inspector_button;
 
 /// Render the unified Audit Trail table in the workspace main pane.
@@ -135,7 +134,6 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, ext: &Cip
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("audit/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("audit/divider"))
         .child(table_el)

@@ -15,16 +15,16 @@ use std::collections::BTreeMap;
 
 use cipharx_core::passkey::PasskeyAlgorithm;
 use cipharx_theme::{CipharxExt, Kit, icons, metrics};
-use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, FileDialogOptions, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
-    ButtonVariant, Callout, Divider, IconButton, IconButtonVariant, Switch, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Divider, IconButton, IconButtonVariant, Switch,
+    TextInput,
 };
 
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
 use crate::views::components::avatar::{AvatarSize, monogram_avatar};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{
     compact_button, compact_icon_button, compact_inspector_button, compact_switch_row,
 };
@@ -99,15 +99,34 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                 ),
         )
         .child(
-            IconButton::new(&icons::raw::REFRESH_CW)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Refresh Passkeys")
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    dispatch_w4_views_command(s, W4ViewsCommand::RefreshPasskeys, tx);
-                })
-                .build(k)
-                .key("passkeys/refresh-btn"),
+            row()
+                .key("passkeys/header-actions")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Export Metadata")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::DOWNLOAD)
+                        .disabled(pk_state.entries.is_empty())
+                        .press_on_return(true)
+                        .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                            trigger_export_passkeys_metadata(tx);
+                        })
+                        .build(k)
+                        .key("passkeys/export-metadata-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::raw::REFRESH_CW)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .label("Refresh Passkeys")
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            dispatch_w4_views_command(s, W4ViewsCommand::RefreshPasskeys, tx);
+                        })
+                        .build(k)
+                        .key("passkeys/refresh-btn"),
+                ),
         );
 
     let filter_bar = col()
@@ -306,7 +325,6 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("passkeys/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("passkeys/divider-top"))
         .child(filter_bar)
@@ -969,6 +987,105 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                 .key("passkeys/open-item-btn")
                 .w_full(),
             );
+
+        let confirming_this = pk_state
+            .confirm_delete
+            .as_ref()
+            .is_some_and(|(id, hex, _)| *id == item_id && hex == &cred_hex);
+
+        if confirming_this {
+            let del_hex = cred_hex.clone();
+            body = body.child(
+                field_card("passkeys/confirm-delete-card")
+                    .title("CONFIRM PASSKEY DELETION")
+                    .gap(8.0)
+                    .child(
+                        text(format!(
+                            "Remove passkey for {} ({})? Make sure you still have another sign-in method configured on this service.",
+                            pk.rp_id, account
+                        ))
+                        .key("passkeys/confirm-delete-desc")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(
+                        row()
+                            .key("passkeys/confirm-delete-actions")
+                            .w_full()
+                            .gap(8.0)
+                            .flex_wrap()
+                            .child(
+                                Button::new("Cancel")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Regular)
+                                    .press_on_return(true)
+                                    .on_press(|s: &mut AppState| {
+                                        if let Some(u) = s.unlocked_mut() {
+                                            u.w4_views.passkeys.confirm_delete = None;
+                                        }
+                                    })
+                                    .build(k)
+                                    .key("passkeys/confirm-delete-cancel"),
+                            )
+                            .child(
+                                Button::new("Confirm Delete")
+                                    .variant(ButtonVariant::Danger)
+                                    .control_size(ControlSize::Regular)
+                                    .icon(&icons::raw::TRASH)
+                                    .press_on_return(true)
+                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                        dispatch_w4_views_command(
+                                            s,
+                                            W4ViewsCommand::DeletePasskey {
+                                                item_id,
+                                                credential_id_hex: del_hex.clone(),
+                                            },
+                                            tx,
+                                        );
+                                    })
+                                    .build(k)
+                                    .key("passkeys/confirm-delete-submit"),
+                            ),
+                    )
+                    .build(k, ext),
+            );
+        } else {
+            let del_hex = cred_hex.clone();
+            let del_label = format!("{} ({})", pk.rp_id, account);
+            body = body.child(
+                compact_button(
+                    "Delete Passkey",
+                    ButtonVariant::Danger,
+                    Some(&icons::raw::TRASH),
+                    false,
+                    k,
+                    move |s: &mut AppState, _tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.w4_views.passkeys.confirm_delete =
+                                Some((item_id, del_hex.clone(), del_label.clone()));
+                        }
+                    },
+                )
+                .key("passkeys/delete-btn")
+                .w_full(),
+            );
+        }
+
+        if let Some(exported_path) = &pk_state.last_exported_path {
+            body = body.child(
+                text(format!(
+                    "Last public metadata export: {}",
+                    exported_path.display()
+                ))
+                .key("passkeys/last-export-path")
+                .font(ext.secret_mono)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+            );
+        }
     } else {
         body = body.child(
             text("Select a passkey to inspect its COSE algorithm, monotone signature counter, WebAuthn Level 3 backup flags, and PRF capability.")
@@ -1141,6 +1258,20 @@ fn algorithm_pill(key: &str, alg: PasskeyAlgorithm, k: &Kit, ext: &CipharxExt) -
         )
     };
     status_pill(key, label, Some(icon), tone, k, ext)
+}
+
+fn trigger_export_passkeys_metadata(tx: &mut Tx) {
+    let mut opts = FileDialogOptions::new().add_to_recent(false);
+    opts.title = "Export Passkey Public Metadata (JSON)".to_owned();
+    opts.file_name = Some("cipharx-passkeys-metadata.json".to_owned());
+    tx.save_file(opts, move |s: &mut AppState, result, tx: &mut Tx| {
+        let dest_path = match result {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => return,
+        };
+        dispatch_w4_views_command(s, W4ViewsCommand::ExportPasskeysMetadata { dest_path }, tx);
+    });
 }
 
 fn algorithm_short_name(alg: PasskeyAlgorithm) -> String {

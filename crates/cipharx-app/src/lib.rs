@@ -20,6 +20,7 @@ pub mod config;
 pub mod desktop;
 pub mod desktop_state;
 pub mod responsive_state;
+pub mod settings_store;
 pub mod state;
 pub mod views;
 pub mod views_state;
@@ -29,11 +30,10 @@ pub mod w4_views_worker;
 pub mod worker;
 
 pub use config::{
-    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_AUTH_ISSUER,
-    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
+    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_ENVIRONMENT,
     DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_PRIVATEBASE_APP_ID,
-    ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_JWKS_URL,
-    ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION, PrivateBaseClientConfig,
+    ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION,
+    ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR, PrivateBaseClientConfig,
     PrivateBaseProjectConfig,
 };
 pub use state::{
@@ -125,6 +125,14 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(unlocked) = state.unlocked_mut() {
+            if unlocked.create_item_picker_open {
+                unlocked.create_item_picker_open = false;
+                return true;
+            }
+            if unlocked.security_prompt.is_open() {
+                unlocked.security_prompt.clear_and_close();
+                return true;
+            }
             if crate::w4_views_state::dismiss_open_overlay(unlocked) {
                 return true;
             }
@@ -209,6 +217,8 @@ pub fn build_app_spec(initial: AppState) -> AppSpec<AppState> {
 /// - `family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES)` for slashed-zero tabular mono.
 #[must_use]
 pub fn build_app(initial: AppState) -> App<AppState> {
+    let quick_accel = initial.desktop.shortcuts.quick_access_accelerator.clone();
+    let lock_accel = initial.desktop.shortcuts.lock_accelerator.clone();
     let spec = base_app_spec(AppState::default);
     let app = App::new(spec)
         .with_state(initial)
@@ -217,5 +227,5 @@ pub fn build_app(initial: AppState) -> App<AppState> {
         .on_power(handle_power_event)
         .on_key_capture(on_key_capture)
         .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES);
-    crate::desktop::configure_app_desktop_shell(app)
+    crate::desktop::configure_app_desktop_shell_with_shortcuts(app, &quick_accel, &lock_accel)
 }

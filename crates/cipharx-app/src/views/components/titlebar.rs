@@ -7,8 +7,8 @@
 //! - Leading macOS traffic-light clearance (`leading_inset`) never carries `.window_drag()`.
 //! - Any trailing interactive cluster is explicitly wrapped in `.no_window_drag()`.
 
-use cipharx_theme::{Kit, metrics};
-use rune::{El, el, row, text};
+use cipharx_theme::{CipharxExt, Kit, metrics};
+use rune::{Color, El, col, el, row, text};
 
 /// Empty `38 pt` (`metrics::TITLEBAR_H`) window-drag strip.
 /// Leading padding clears `leading_inset` (pass `cx.titlebar_inset()` for the leftmost pane
@@ -72,15 +72,25 @@ fn titlebar_row_inner(
     k: &Kit,
 ) -> El {
     let inset_key = (leading_inset > 0.0).then(|| format!("{key}/inset"));
+    let left_drag_key = format!("{key}/drag-left");
     let title_key = title.map(|_| format!("{key}/title"));
-    let drag_key = format!("{key}/drag");
+    let right_drag_key = format!("{key}/drag");
     let trailing_key = trailing.as_ref().map(|_| format!("{key}/trailing"));
+    let balance_key = (trailing.is_none() && leading_inset > 0.0).then(|| format!("{key}/balance"));
+    let bar_key = format!("{key}/bar");
+    let divider_key = format!("{key}/divider");
+
+    let border = if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    };
 
     let mut bar = row()
-        .key(key)
+        .key(bar_key)
         .w_full()
-        .h(metrics::TITLEBAR_H)
-        .min_h(metrics::TITLEBAR_H)
+        .h(metrics::TITLEBAR_H - 1.0)
+        .min_h(metrics::TITLEBAR_H - 1.0)
         .items_center();
 
     if let Some(ikey) = inset_key {
@@ -93,6 +103,15 @@ fn titlebar_row_inner(
         );
     }
 
+    bar = bar.child(
+        el().key(left_drag_key)
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .window_drag()
+            .a11y_hidden(),
+    );
+
     if let (Some(label), Some(tkey)) = (title, title_key) {
         bar = bar.child(
             text(label)
@@ -100,13 +119,15 @@ fn titlebar_row_inner(
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint)
                 .truncate()
-                .pl(12.0)
+                .min_w(0.0)
+                .shrink()
+                .px(8.0)
                 .window_drag(),
         );
     }
 
     bar = bar.child(
-        el().key(drag_key)
+        el().key(right_drag_key)
             .grow(1.0)
             .min_w(0.0)
             .h_full()
@@ -124,7 +145,47 @@ fn titlebar_row_inner(
                 .no_window_drag()
                 .child(actions),
         );
+    } else if let Some(bkey) = balance_key {
+        bar = bar.child(
+            el().key(bkey)
+                .w(leading_inset)
+                .min_w(leading_inset)
+                .h_full()
+                .window_drag()
+                .a11y_hidden(),
+        );
     }
 
-    bar
+    col()
+        .key(key)
+        .w_full()
+        .h(metrics::TITLEBAR_H)
+        .min_h(metrics::TITLEBAR_H)
+        .fill(k.c.layer_01)
+        .child(bar)
+        .child(
+            el().key(divider_key)
+                .w_full()
+                .h(1.0)
+                .fill(border)
+                .a11y_hidden(),
+        )
+}
+
+/// Non-interactive ambient Faience eclipse corona glow (`320x320` default on detail and lock
+/// surfaces, `a11y_hidden`).
+#[must_use]
+pub fn ambient_glow(size: f32, ext: &CipharxExt) -> El {
+    let radius = (size * 0.5).max(1.0);
+    el().w(size)
+        .h(size)
+        .min_w(size)
+        .min_h(size)
+        .radius(radius)
+        .radial_gradient(
+            [0.5, 0.5],
+            radius,
+            [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
+        )
+        .a11y_hidden()
 }

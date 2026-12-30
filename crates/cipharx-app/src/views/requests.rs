@@ -10,27 +10,28 @@
 //! decrypted answers safely (`Tx::copy_secret`), imports submissions into `vault_items`, and
 //! revokes Request Links.
 
-use cipharx_crypto::secret::ExposeSecret;
+use cipharx_crypto::secret::{ExposeSecret, secret_string};
 use cipharx_store::requests::{
     DataRequestRecord, MAX_REQUEST_SUBMISSION_BYTES, RequestFieldKindDto, RequestStatus,
     RequestSubmissionRecord, SubmittedAnswerValue,
 };
 use cipharx_theme::{CipharxExt, Kit, icons, metrics};
-use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, FileDialogOptions, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field, IconButton,
-    IconButtonVariant, TextArea, TextInput,
+    IconButtonVariant, Switch, TextArea, TextInput,
 };
 
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::field_card::field_card;
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::detail::CONCEALED_MASK;
 use crate::views::responsive::{compact_button, compact_inspector_button};
 use crate::views_state::{
-    ViewsCommand, dispatch_views_command, format_byte_size, submit_create_request,
+    RequestFieldDraft, ViewsCommand, dispatch_views_command, format_byte_size,
+    submit_create_request,
 };
+use crate::w4_views_state::{W4ViewsCommand, dispatch_w4_views_command};
 
 /// Render the Requests main pane and mount the Create Request dialog into `layer` when open
 /// (Seam W3-S3 frozen signature).
@@ -102,6 +103,21 @@ pub fn main_view(
                         })
                         .build(k)
                         .key("requests/poll-btn"),
+                )
+                .child(
+                    Button::new("Answer Link")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::LINK)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.requests.reset_respond_modal();
+                                u.views.requests.respond_modal_open = true;
+                            }
+                        })
+                        .build(k)
+                        .key("requests/answer-link-btn"),
                 )
                 .child(
                     Button::new("New Request")
@@ -178,6 +194,9 @@ pub fn main_view(
     if req_state.create_modal_open {
         mount_create_request_modal(unlocked, k, layer);
     }
+    if req_state.respond_modal_open {
+        mount_respond_request_modal(unlocked, k, layer);
+    }
 
     col()
         .key("requests/root")
@@ -185,7 +204,6 @@ pub fn main_view(
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("requests/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("requests/divider"))
         .child(
@@ -270,6 +288,23 @@ pub fn compact_main_view(
                         },
                     )
                     .key("requests/poll-btn"),
+                )
+                .child(
+                    compact_button(
+                        "Answer Link",
+                        ButtonVariant::Outline,
+                        Some(&icons::raw::LINK),
+                        false,
+                        k,
+                        |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.requests.reset_respond_modal();
+                                u.views.requests.respond_modal_open = true;
+                            }
+                            tx.announce("Opened answer request link dialog", LiveRegion::Polite);
+                        },
+                    )
+                    .key("requests/answer-link-btn"),
                 )
                 .child(
                     compact_button(
@@ -358,6 +393,9 @@ pub fn compact_main_view(
 
     if req_state.create_modal_open {
         mount_create_request_modal(unlocked, k, layer);
+    }
+    if req_state.respond_modal_open {
+        mount_respond_request_modal(unlocked, k, layer);
     }
 
     col()
@@ -840,6 +878,30 @@ fn submission_card(
         .key("import-btn")
     };
 
+    let delete_sub_id = sub.id.to_string();
+    let header_actions = row()
+        .key("sub-actions")
+        .gap(6.0)
+        .items_center()
+        .child(action_el)
+        .child(
+            IconButton::new(&icons::raw::TRASH)
+                .variant(IconButtonVariant::GhostDanger)
+                .label("Delete submission record")
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    dispatch_w4_views_command(
+                        s,
+                        W4ViewsCommand::DeleteRequestSubmission {
+                            submission_id: delete_sub_id.clone(),
+                        },
+                        tx,
+                    );
+                })
+                .build(k)
+                .key(format!("delete-sub-btn-{}", sub.id)),
+        );
+
     let mut card = field_card(format!("requests/submission/{}", sub.id))
         .gap(8.0)
         .child(
@@ -868,7 +930,7 @@ fn submission_card(
                                 .min_w(0.0),
                         ),
                 )
-                .child(action_el),
+                .child(header_actions),
         );
 
     for (idx, answer) in sub.answers.iter().enumerate() {
@@ -955,6 +1017,8 @@ fn submission_card(
             }
             SubmittedAnswerValue::File { name, mime, bytes } => {
                 let size_str = format_byte_size(bytes.expose_secret().len() as u64);
+                let field_name = answer.name.clone();
+                let suggested_name = name.clone();
                 card = card.child(
                     row()
                         .key(format!("answer-{idx}"))
@@ -985,7 +1049,24 @@ fn submission_card(
                             k,
                             ext,
                         ))
-                        .child(status_pill("size", size_str, None, PillTone::Muted, k, ext)),
+                        .child(status_pill("size", size_str, None, PillTone::Muted, k, ext))
+                        .child(
+                            Button::new("Download")
+                                .variant(ButtonVariant::Outline)
+                                .control_size(ControlSize::Small)
+                                .icon(&icons::raw::DOWNLOAD)
+                                .press_on_return(true)
+                                .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                                    trigger_save_request_file(
+                                        sub_id,
+                                        field_name.clone(),
+                                        suggested_name.clone(),
+                                        tx,
+                                    );
+                                })
+                                .build(k)
+                                .key(format!("download-file-{idx}")),
+                        ),
                 );
             }
         }
@@ -994,8 +1075,257 @@ fn submission_card(
     card.build(k, ext)
 }
 
+fn trigger_save_request_file(
+    submission_id: uuid::Uuid,
+    field_name: String,
+    suggested_name: String,
+    tx: &mut Tx,
+) {
+    let mut opts = FileDialogOptions::new().add_to_recent(false);
+    opts.title = format!("Save Submitted File ({suggested_name})");
+    opts.file_name = Some(suggested_name);
+    tx.save_file(opts, move |s: &mut AppState, result, tx: &mut Tx| {
+        let dest_path = match result {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(err) => {
+                if let Some(u) = s.unlocked_mut() {
+                    u.views.requests.error_message = Some(format!("Save dialog error: {err}"));
+                }
+                return;
+            }
+        };
+        dispatch_w4_views_command(
+            s,
+            W4ViewsCommand::DownloadRequestFile {
+                submission_id,
+                field_name: field_name.clone(),
+                dest_path,
+            },
+            tx,
+        );
+    });
+}
+
 fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
     let req_state = &unlocked.views.requests;
+
+    // Multi-field prompt builder
+    let mut fields_col = col().key("requests/fields-builder").w_full().gap(8.0);
+    let field_count = req_state.create_fields.len();
+    for (idx, draft) in req_state.create_fields.iter().enumerate() {
+        let next_kind = match draft.kind {
+            RequestFieldKindDto::Secret => RequestFieldKindDto::Text,
+            RequestFieldKindDto::Text => RequestFieldKindDto::Multiline,
+            RequestFieldKindDto::Multiline => RequestFieldKindDto::File,
+            RequestFieldKindDto::File => RequestFieldKindDto::Secret,
+        };
+        let kind_label = match draft.kind {
+            RequestFieldKindDto::Text => "Text",
+            RequestFieldKindDto::Secret => "Secret",
+            RequestFieldKindDto::Multiline => "Notes",
+            RequestFieldKindDto::File => "File",
+        };
+        let req_label = if draft.required {
+            "Required"
+        } else {
+            "Optional"
+        };
+
+        let mut field_row_el = row()
+            .key(format!("requests/field-draft/{idx}"))
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(
+                TextInput::new(&draft.label_edit)
+                    .label(format!("Field {} Label", idx + 1))
+                    .placeholder("e.g. API Key or PEM Certificate")
+                    .width(None)
+                    .on_edit_opt(move |s: &mut AppState| {
+                        s.unlocked_mut()
+                            .and_then(|u| u.views.requests.create_fields.get_mut(idx))
+                            .map(|f| &mut f.label_edit)
+                    })
+                    .build(k)
+                    .key(format!("requests/field-draft-input/{idx}"))
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                Button::new(kind_label)
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState| {
+                        if let Some(u) = s.unlocked_mut()
+                            && let Some(f) = u.views.requests.create_fields.get_mut(idx)
+                        {
+                            f.kind = next_kind;
+                        }
+                    })
+                    .build(k)
+                    .key(format!("requests/field-draft-kind/{idx}")),
+            )
+            .child(
+                Button::new(req_label)
+                    .variant(if draft.required {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState| {
+                        if let Some(u) = s.unlocked_mut()
+                            && let Some(f) = u.views.requests.create_fields.get_mut(idx)
+                        {
+                            f.required = !f.required;
+                        }
+                    })
+                    .build(k)
+                    .key(format!("requests/field-draft-req/{idx}")),
+            );
+
+        if field_count > 1 {
+            field_row_el = field_row_el.child(
+                IconButton::new(&icons::raw::X)
+                    .variant(IconButtonVariant::GhostDanger)
+                    .label(format!("Remove field {}", idx + 1))
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState| {
+                        if let Some(u) = s.unlocked_mut()
+                            && u.views.requests.create_fields.len() > 1
+                            && idx < u.views.requests.create_fields.len()
+                        {
+                            u.views.requests.create_fields.remove(idx);
+                        }
+                    })
+                    .build(k)
+                    .key(format!("requests/field-draft-remove/{idx}")),
+            );
+        }
+        fields_col = fields_col.child(field_row_el);
+    }
+
+    fields_col = fields_col.child(
+        Button::new("Add Prompt Field")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::PLUS)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState| {
+                if let Some(u) = s.unlocked_mut() {
+                    let n = u.views.requests.create_fields.len() + 1;
+                    u.views.requests.create_fields.push(RequestFieldDraft::new(
+                        format!("Field {n}"),
+                        RequestFieldKindDto::Secret,
+                        true,
+                    ));
+                }
+            })
+            .build(k)
+            .key("requests/add-field-btn"),
+    );
+
+    // Max submissions selector
+    let mut max_sub_row = row()
+        .key("requests/max-sub-row")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap();
+    for cap in [1u32, 3, 5, 10] {
+        let active = req_state.create_max_submissions == cap;
+        max_sub_row = max_sub_row.child(
+            Button::new(format!("{cap}"))
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.create_max_submissions = cap;
+                    }
+                })
+                .build(k)
+                .key(format!("requests/max-sub/{cap}")),
+        );
+    }
+
+    // Expiry presets
+    let mut expiry_row = row()
+        .key("requests/expiry-row")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap();
+    for (label, hours) in [("24h", 24u64), ("7d", 168), ("14d", 336), ("30d", 720)] {
+        let active = req_state.create_expiry_hours == hours;
+        expiry_row = expiry_row.child(
+            Button::new(label)
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.create_expiry_hours = hours;
+                    }
+                })
+                .build(k)
+                .key(format!("requests/expiry/{hours}")),
+        );
+    }
+
+    // Target folder selector
+    let mut folder_row = row()
+        .key("requests/folder-row")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap();
+    folder_row = folder_row.child(
+        Button::new("No Folder")
+            .variant(if req_state.create_target_folder_id.is_none() {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::Outline
+            })
+            .control_size(ControlSize::Small)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState| {
+                if let Some(u) = s.unlocked_mut() {
+                    u.views.requests.create_target_folder_id = None;
+                }
+            })
+            .build(k)
+            .key("requests/folder/none"),
+    );
+    for folder in &unlocked.folders {
+        let fid = folder.id;
+        let active = req_state.create_target_folder_id == Some(fid);
+        folder_row = folder_row.child(
+            Button::new(folder.name.clone())
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.create_target_folder_id = Some(fid);
+                    }
+                })
+                .build(k)
+                .key(format!("requests/folder/{fid}")),
+        );
+    }
 
     let form = col()
         .key("requests/create-form")
@@ -1020,22 +1350,17 @@ fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &m
                 .key("requests/create-title-field"),
         )
         .child(
-            Field::new()
-                .label("Primary Prompt Field Label")
-                .control(
-                    TextInput::new(&req_state.create_field_label_edit)
-                        .label("Primary Prompt Field Label")
-                        .placeholder("e.g. API Key or Secret Value")
-                        .width(None)
-                        .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut()
-                                .map(|u| &mut u.views.requests.create_field_label_edit)
-                        })
-                        .build(k)
-                        .key("requests/create-field-label-input"),
+            col()
+                .key("requests/fields-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Prompt Fields")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
                 )
-                .build(k)
-                .key("requests/create-field-label-field"),
+                .child(fields_col),
         )
         .child(
             Field::new()
@@ -1056,6 +1381,75 @@ fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &m
                 )
                 .build(k)
                 .key("requests/create-message-field"),
+        )
+        .child(
+            Field::new()
+                .label("Optional Access Password")
+                .control(
+                    TextInput::new(&req_state.create_password_edit)
+                        .secure()
+                        .label("Optional Access Password")
+                        .placeholder("Leave empty for link-only access")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.create_password_edit)
+                        })
+                        .build(k)
+                        .key("requests/create-password-input"),
+                )
+                .build(k)
+                .key("requests/create-password-field"),
+        )
+        .child(
+            col()
+                .key("requests/max-sub-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Max Submissions")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(max_sub_row),
+        )
+        .child(
+            col()
+                .key("requests/expiry-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Expiration")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(expiry_row),
+        )
+        .child(
+            col()
+                .key("requests/folder-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Target Vault Folder")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(folder_row),
+        )
+        .child(
+            Switch::new(req_state.create_auto_revoke)
+                .label("Auto-revoke link once submission cap is fulfilled")
+                .on_toggle(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.create_auto_revoke = !u.views.requests.create_auto_revoke;
+                    }
+                })
+                .build(k)
+                .key("requests/auto-revoke-switch"),
         )
         .child(
             Callout::info()
@@ -1104,8 +1498,8 @@ fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &m
         .content_key("requests/create-modal")
         .description("Generate a one-way collection link encrypted directly to your vault.")
         .open(true)
-        .width(520.0)
-        .height(500.0)
+        .width(560.0)
+        .height(620.0)
         .body_padded(true)
         .body_scrollable(true)
         .child(form)
@@ -1113,6 +1507,217 @@ fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &m
         .on_close(|s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.views.requests.reset_create_modal();
+            }
+        })
+        .build(k, layer);
+}
+
+fn mount_respond_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
+    let req_state = &unlocked.views.requests;
+    let mut form = col().key("requests/respond-form").w_full().gap(12.0);
+
+    if let Some(err) = &req_state.respond_error {
+        form = form.child(
+            Callout::danger()
+                .title("Request Link Error")
+                .description(err.clone())
+                .role("alert")
+                .build(k)
+                .key("requests/respond-error"),
+        );
+    }
+    if let Some(receipt) = &req_state.respond_receipt_summary {
+        form = form.child(
+            Callout::info()
+                .title("Submission Sealed & Delivered")
+                .description(receipt.clone())
+                .icon(&icons::raw::CIRCLE_CHECK)
+                .build(k)
+                .key("requests/respond-receipt"),
+        );
+    }
+
+    form = form
+        .child(
+            Field::new()
+                .label("Request Link URL")
+                .control(
+                    TextInput::new(&req_state.respond_url_edit)
+                        .label("Request Link URL")
+                        .placeholder("https://.../r/...#1...")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.respond_url_edit)
+                        })
+                        .build(k)
+                        .key("requests/respond-url-input"),
+                )
+                .build(k)
+                .key("requests/respond-url-field"),
+        )
+        .child(
+            Field::new()
+                .label("Access Password (if required)")
+                .control(
+                    TextInput::new(&req_state.respond_password_edit)
+                        .secure()
+                        .label("Access Password")
+                        .placeholder("Optional out-of-band passphrase")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.respond_password_edit)
+                        })
+                        .build(k)
+                        .key("requests/respond-password-input"),
+                )
+                .build(k)
+                .key("requests/respond-password-field"),
+        )
+        .child(
+            Button::new(if req_state.respond_busy {
+                "Inspecting..."
+            } else {
+                "Inspect Request Link"
+            })
+            .variant(ButtonVariant::Outline)
+            .icon(&icons::raw::SEARCH)
+            .disabled(req_state.respond_busy || req_state.respond_url_edit.text.trim().is_empty())
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                let cmd = {
+                    let Some(u) = s.unlocked_mut() else {
+                        return;
+                    };
+                    let url = u.views.requests.respond_url_edit.text.trim().to_owned();
+                    let pw = u.views.requests.respond_password_edit.text.clone();
+                    let password = (!pw.is_empty()).then(|| secret_string(pw));
+                    u.views.requests.respond_busy = true;
+                    u.views.requests.respond_error = None;
+                    W4ViewsCommand::InspectRequestLink { url, password }
+                };
+                dispatch_w4_views_command(s, cmd, tx);
+            })
+            .build(k)
+            .key("requests/respond-inspect-btn"),
+        );
+
+    if let Some(prompt) = &req_state.respond_prompt {
+        let requester = prompt
+            .requester_label
+            .as_deref()
+            .unwrap_or("Verified Private Base Requester");
+        form = form.child(
+            Callout::info()
+                .title(prompt.title.clone())
+                .description(format!(
+                    "Requested by {requester}. {}",
+                    prompt.message.as_deref().unwrap_or("")
+                ))
+                .icon(&icons::raw::SHIELD_CHECK)
+                .build(k)
+                .key("requests/respond-prompt-info"),
+        );
+
+        for (idx, field) in prompt.fields.iter().enumerate() {
+            if let Some((_, edit)) = req_state.respond_answer_edits.get(idx) {
+                let mut input = TextInput::new(edit)
+                    .label(field.label.clone())
+                    .placeholder(format!("Enter {}", field.label))
+                    .width(None)
+                    .on_edit_opt(move |s: &mut AppState| {
+                        s.unlocked_mut()
+                            .and_then(|u| u.views.requests.respond_answer_edits.get_mut(idx))
+                            .map(|(_, e)| e)
+                    });
+                if field.kind == RequestFieldKindDto::Secret {
+                    input = input.secure();
+                }
+                form = form.child(
+                    Field::new()
+                        .label(if field.required {
+                            format!("{} *", field.label)
+                        } else {
+                            field.label.clone()
+                        })
+                        .control(
+                            input
+                                .build(k)
+                                .key(format!("requests/respond-answer-input/{idx}")),
+                        )
+                        .build(k)
+                        .key(format!("requests/respond-answer-field/{idx}")),
+                );
+            }
+        }
+    }
+
+    let can_submit = req_state.respond_prompt.is_some() && !req_state.respond_busy;
+    let footer = row()
+        .key("requests/respond-footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.reset_respond_modal();
+                    }
+                })
+                .build(k)
+                .key("requests/respond-close-btn"),
+        )
+        .child(
+            Button::new("Encrypt & Submit")
+                .variant(ButtonVariant::Contrast)
+                .icon(&icons::raw::SEND)
+                .disabled(!can_submit)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    let cmd = {
+                        let Some(u) = s.unlocked_mut() else {
+                            return;
+                        };
+                        let url = u.views.requests.respond_url_edit.text.trim().to_owned();
+                        let pw = u.views.requests.respond_password_edit.text.clone();
+                        let password = (!pw.is_empty()).then(|| secret_string(pw));
+                        let answers: Vec<(String, String)> = u
+                            .views
+                            .requests
+                            .respond_answer_edits
+                            .iter()
+                            .map(|(name, edit)| (name.clone(), edit.text.clone()))
+                            .collect();
+                        u.views.requests.respond_busy = true;
+                        u.views.requests.respond_error = None;
+                        W4ViewsCommand::RespondRequestLink {
+                            url,
+                            password,
+                            answers,
+                        }
+                    };
+                    dispatch_w4_views_command(s, cmd, tx);
+                })
+                .build(k)
+                .key("requests/respond-submit-btn"),
+        );
+
+    Dialog::new("requests/respond-modal", "Answer a Request Link")
+        .content_key("requests/respond-modal")
+        .description("Inspect and answer a Private Base Request link natively inside CiphArx using X-Wing PQ sealing.")
+        .open(true)
+        .width(540.0)
+        .height(560.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(form)
+        .footer(footer)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.requests.reset_respond_modal();
             }
         })
         .build(k, layer);

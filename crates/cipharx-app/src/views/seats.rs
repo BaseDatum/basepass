@@ -20,7 +20,6 @@ use rune_kit_core::{
 use crate::state::{AppState, SeatExecutionPreset, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_inspector_button};
 
 /// Render the Agent Seats main pane and mount the Grant Seat modal into `layer` when open.
@@ -62,14 +61,32 @@ pub fn main_view(
                 ),
         )
         .child(
-            Button::new("Grant Seat")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Regular)
-                .icon(&icons::raw::PLUS)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState| s.open_grant_seat_modal())
-                .build(k)
-                .key("seats/new-btn"),
+            row()
+                .key("seats/header-actions")
+                .gap(8.0)
+                .items_center()
+                .child(if unlocked.proposals.is_empty() {
+                    row().key("seats/no-proposals-badge")
+                } else {
+                    row().key("seats/proposals-badge-wrap").child(status_pill(
+                        "seats/live-proposals-badge",
+                        format!("{} pending proposal(s)", unlocked.proposals.len()),
+                        Some(&icons::raw::TRIANGLE_ALERT),
+                        PillTone::Warning,
+                        k,
+                        ext,
+                    ))
+                })
+                .child(
+                    Button::new("Grant Seat")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::PLUS)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| s.open_grant_seat_modal())
+                        .build(k)
+                        .key("seats/new-btn"),
+                ),
         );
 
     let mut list_col = col()
@@ -207,7 +224,6 @@ pub fn main_view(
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("seats/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("seats/divider"))
         .child(
@@ -983,8 +999,50 @@ fn build_grant_seat_modal(
             );
     }
 
-    // Permissions & TTL
+    // Permissions & TTL presets (15m / 1h / 8h / 24h / 7d)
+    let ttl_presets: [(&str, u64); 5] = [
+        ("15m", 900),
+        ("1h", 3_600),
+        ("8h", 28_800),
+        ("24h", 86_400),
+        ("7d", 604_800),
+    ];
+    let mut ttl_row = row().key("seats/ttl-row").w_full().gap(6.0).flex_wrap();
+    for (label, secs) in ttl_presets {
+        let active = modal.ttl_secs == secs;
+        ttl_row = ttl_row.child(
+            Button::new(label)
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.seat_modal.ttl_secs = secs;
+                    }
+                })
+                .build(k)
+                .key(format!("seats/ttl/{label}")),
+        );
+    }
+
     form = form
+        .child(
+            col()
+                .key("seats/ttl-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Seat Expiration (TTL)")
+                        .key("seats/ttl-label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(ttl_row),
+        )
         .child(
             row()
                 .key("seats/perms-row")
@@ -1060,21 +1118,16 @@ fn build_grant_seat_modal(
 }
 
 fn scope_item_picker(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
-    let mut picker = col().key("seats/scope-picker").w_full().gap(6.0).child(
-        text("Scoped Vault Items (never grants AllTables)")
-            .key("seats/scope-heading")
-            .font(k.ty.small_medium)
-            .color(k.c.text_muted),
-    );
-    for entry in unlocked
+    let active_items: Vec<_> = unlocked
         .items
         .iter()
         .filter(|e| !e.metadata.is_deleted())
-        .take(6)
-    {
+        .collect();
+    let mut list = col().key("seats/scope-list").w_full().gap(6.0);
+    for entry in active_items {
         let item_id = entry.metadata.id;
         let checked = unlocked.seat_modal.selected_item_ids.contains(&item_id);
-        picker = picker.child(
+        list = list.child(
             Checkbox::new(checked)
                 .label(entry.metadata.title.clone())
                 .on_toggle(move |s: &mut AppState| {
@@ -1095,7 +1148,26 @@ fn scope_item_picker(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
                 .key(format!("seats/scope-item/{item_id}")),
         );
     }
-    picker
+
+    col()
+        .key("seats/scope-picker")
+        .w_full()
+        .gap(6.0)
+        .child(
+            text("Scoped Vault Items (all active items; never grants AllTables)")
+                .key("seats/scope-heading")
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted),
+        )
+        .child(
+            col()
+                .key("seats/scope-scroll")
+                .w_full()
+                .max_h(180.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list),
+        )
 }
 
 fn format_proposal_id(id: &[u8; 16]) -> String {

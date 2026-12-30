@@ -10,13 +10,14 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cipharx_core::ids::ItemId;
-use cipharx_core::item::VaultItem;
+use cipharx_core::item::{ItemContent, VaultItem};
 use cipharx_crypto::secret::{ExposeSecret, SecretBytes, secret_string};
+use cipharx_crypto::signature::generate_signing_key;
 
 /// Off-UI-thread zeroizing staging slot for the most recently previewed import file bytes so
 /// file picker reads never bounce raw export payloads back to the UI thread. Cleared immediately
@@ -47,15 +48,25 @@ fn take_pending_import_bytes() -> Option<SecretBytes> {
 use cipharx_import::{
     ExportFormat, ImportCommitOptions, ImportWarning, ImportedAttachment, commit_import,
 };
-use cipharx_store::{CipharxVault, ItemFilter, SharedVaultManager, StoreError, VaultStore as _};
+use cipharx_store::requests::{RequestService, SubmittedAnswerValue, responder};
+use cipharx_store::shared::rbac;
+use cipharx_store::{
+    CipharxVault, EmergencyAccessManager, ItemFilter, ManagedLocalVault, SharedVaultManager,
+    StoreError, TravelModeManager, VaultOpenOptions, VaultStore as _,
+};
 use cipharx_watchtower::{HibpClient, HibpConfig, WatchtowerConfig, WatchtowerEngine};
 use privatebase::evidence::Period;
-use privatebase::shares::ShareKind;
+use privatebase::shares::{AcceptShareDestination, ShareKind, ShareOptions};
 
 use crate::w4_views_state::{
-    W4ViewsCommand, W4ViewsEvent, collect_passkey_inventory, parse_import_bundle,
+    W4ViewsCommand, W4ViewsEvent, collect_passkey_inventory, encode_hex_lower, parse_import_bundle,
 };
 use crate::worker::{WorkerEvent, WorkerInbox};
+
+/// Resolve the device-local secret-free Travel Mode state manifest path beside the personal vault.
+fn travel_mode_state_path() -> PathBuf {
+    cipharx_platform::default_personal_vault_path().with_file_name("travel-mode.json")
+}
 
 /// Wall-clock Unix milliseconds (used strictly inside the off-UI-thread worker).
 fn now_unix_ms() -> u64 {
@@ -298,19 +309,115 @@ pub async fn handle_w4_views_command(
             }
             false
         }
-        W4ViewsCommand::RefreshSharedVaults => match load_shared_vaults_snapshot(vault) {
-            Ok((vaults, members)) => {
-                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
-                    vaults,
-                    members,
+        W4ViewsCommand::RefreshSharedVaults => {
+            match load_shared_vaults_snapshot(vault) {
+                Ok((vaults, members)) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
+                        vaults,
+                        members,
+                    }));
+                }
+                Err(err) => {
+                    push_store_error(inbox, "Failed to load Shared Vaults", err);
+                }
+            }
+            if let Ok(offers) = rbac::list_pending_share_offers(vault) {
+                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedOffersUpdated {
+                    offers,
                 }));
-                false
             }
-            Err(err) => {
-                push_store_error(inbox, "Failed to load Shared Vaults", err);
-                false
+            false
+        }
+        W4ViewsCommand::CreateSharedVault { name, role } => {
+            let mut opts = ShareOptions::role(role.to_privatebase());
+            let clean_name = name.trim();
+            if !clean_name.is_empty() {
+                opts.display_hint = Some(clean_name.to_owned());
             }
-        },
+            match rbac::create_shared_vault_with_id(vault, opts).await {
+                Ok((share_id, invite_uri)) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultCreated {
+                        share_id: share_id.clone(),
+                        invite_uri,
+                    }));
+                    if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
+                            vaults,
+                            members,
+                        }));
+                    }
+                    let mgr = SharedVaultManager::new(vault);
+                    if let Ok(members) = mgr.list_members(&share_id) {
+                        let rejected_writes =
+                            rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
+                            share_id,
+                            members,
+                            rejected_writes,
+                        }));
+                    }
+                }
+                Err(err) => push_store_error(inbox, "Failed to create shared vault", err),
+            }
+            false
+        }
+        W4ViewsCommand::AcceptSharedVaultInvite {
+            invite_uri,
+            local_name,
+        } => {
+            let mgr = SharedVaultManager::new(vault);
+            let db_name = {
+                let trimmed = local_name.trim();
+                if trimmed.is_empty() {
+                    format!("shared-{}", now_unix_ms())
+                } else {
+                    trimmed.to_owned()
+                }
+            };
+            match mgr
+                .accept_shared_vault_invite(
+                    invite_uri.expose_secret(),
+                    AcceptShareDestination::database(db_name),
+                )
+                .await
+            {
+                Ok(info) => {
+                    let share_id = info.id.to_hex();
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultAccepted {
+                        share_id: share_id.clone(),
+                    }));
+                    if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
+                            vaults,
+                            members,
+                        }));
+                    }
+                    if let Ok(offers) = rbac::list_pending_share_offers(vault) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedOffersUpdated {
+                            offers,
+                        }));
+                    }
+                }
+                Err(err) => push_store_error(inbox, "Failed to accept shared vault invite", err),
+            }
+            false
+        }
+        W4ViewsCommand::LoadSharedMembers { share_id } => {
+            let mgr = SharedVaultManager::new(vault);
+            match mgr.list_members(&share_id) {
+                Ok(members) => {
+                    let rejected_writes =
+                        rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
+                        share_id,
+                        members,
+                        rejected_writes,
+                    }));
+                }
+                Err(err) => push_store_error(inbox, "Failed to load shared vault members", err),
+            }
+            false
+        }
         W4ViewsCommand::InviteSharedMember {
             share_id,
             role,
@@ -333,6 +440,92 @@ pub async fn handle_w4_views_command(
             }
             false
         }
+        W4ViewsCommand::ChangeSharedMemberRole {
+            share_id,
+            member_id_hex,
+            role,
+        } => {
+            let mgr = SharedVaultManager::new(vault);
+            match mgr.set_member_role(&share_id, &member_id_hex, role).await {
+                Ok(member) => {
+                    inbox.push(WorkerEvent::W4Views(
+                        W4ViewsEvent::SharedMemberRoleChanged {
+                            share_id: share_id.clone(),
+                            member,
+                        },
+                    ));
+                    if let Ok(members) = mgr.list_members(&share_id) {
+                        let rejected_writes =
+                            rbac::list_rejected_writes(vault, &share_id).unwrap_or_default();
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMembersLoaded {
+                            share_id,
+                            members,
+                            rejected_writes,
+                        }));
+                    }
+                }
+                Err(err) => push_store_error(inbox, "Failed to update member role", err),
+            }
+            false
+        }
+        W4ViewsCommand::EvictSharedMember {
+            share_id,
+            member_id_hex,
+        } => {
+            let mgr = SharedVaultManager::new(vault);
+            let issuer_sk = match generate_signing_key() {
+                Ok(sk) => sk,
+                Err(err) => {
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("Failed to generate signing key: {err}"),
+                    });
+                    return false;
+                }
+            };
+            match mgr
+                .evict_member_and_rotate_keys(
+                    &share_id,
+                    &member_id_hex,
+                    &[],
+                    &issuer_sk,
+                    now_unix_ms(),
+                )
+                .await
+            {
+                Ok(report) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedMemberEvicted(
+                        Box::new(report),
+                    )));
+                    if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
+                            vaults,
+                            members,
+                        }));
+                    }
+                }
+                Err(err) => {
+                    push_store_error(inbox, "Failed to evict member and rotate vault keys", err)
+                }
+            }
+            false
+        }
+        W4ViewsCommand::LeaveSharedVault { share_id } => {
+            match rbac::leave_shared_vault(vault, &share_id).await {
+                Ok(()) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultLeft {
+                        share_id,
+                    }));
+                    if let Ok((vaults, members)) = load_shared_vaults_snapshot(vault) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::SharedVaultsLoaded {
+                            vaults,
+                            members,
+                        }));
+                    }
+                }
+                Err(err) => push_store_error(inbox, "Failed to leave shared vault", err),
+            }
+            false
+        }
         W4ViewsCommand::ExportComplianceEvidence { share_id } => {
             let mgr = SharedVaultManager::new(vault);
             let period = Period::last_days(30, now_unix_ms() / 1_000);
@@ -341,6 +534,36 @@ pub async fn handle_w4_views_command(
                     inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceExported(
                         Box::new(report),
                     )));
+                }
+                Err(err) => {
+                    push_store_error(inbox, "Failed to export .pbevidence compliance pack", err);
+                }
+            }
+            false
+        }
+        W4ViewsCommand::SaveComplianceEvidence {
+            share_id,
+            dest_path,
+        } => {
+            let mgr = SharedVaultManager::new(vault);
+            let period = Period::last_days(30, now_unix_ms() / 1_000);
+            match mgr.export_and_verify_evidence(&share_id, period).await {
+                Ok(report) => {
+                    let verified_offline = report.verified_offline;
+                    if let Err(err) = write_export_file_secure(&dest_path, &report.pack_bytes) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            message: format!("Failed to write .pbevidence pack: {err}"),
+                        }));
+                    } else {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceExported(
+                            Box::new(report),
+                        )));
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EvidenceSavedToDisk {
+                            share_id,
+                            dest_path,
+                            verified_offline,
+                        }));
+                    }
                 }
                 Err(err) => {
                     push_store_error(inbox, "Failed to export .pbevidence compliance pack", err);
@@ -524,6 +747,150 @@ pub async fn handle_w4_views_command(
                         }
                     }
                 }
+                ExportFormat::BitwardenJson => {
+                    let items = match load_active_items(vault).await {
+                        Ok(items) => items,
+                        Err(err) => {
+                            push_store_error(
+                                inbox,
+                                "Failed to load items for Bitwarden JSON export",
+                                err,
+                            );
+                            return false;
+                        }
+                    };
+                    let folders = match vault.list_folders().await {
+                        Ok(folders) => folders,
+                        Err(err) => {
+                            push_store_error(
+                                inbox,
+                                "Failed to load folders for Bitwarden JSON export",
+                                err,
+                            );
+                            return false;
+                        }
+                    };
+                    match cipharx_import::export::bitwarden::export_bitwarden_json(&items, &folders)
+                    {
+                        Ok(bytes) => {
+                            if let Err(err) =
+                                write_export_file_secure(&dest_path, bytes.expose_secret())
+                            {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                    message: format!(
+                                        "Failed to write Bitwarden JSON export file: {err}"
+                                    ),
+                                }));
+                            } else {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                    format,
+                                    warnings: vec![ImportWarning {
+                                        code: "bitwarden_json_unencrypted_export".to_owned(),
+                                        message: "Bitwarden JSON export is unencrypted plaintext. Protect or delete after transfer."
+                                            .to_owned(),
+                                    }],
+                                }));
+                            }
+                        }
+                        Err(err) => {
+                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                message: format!("Bitwarden JSON export failed: {err}"),
+                            }));
+                        }
+                    }
+                }
+                ExportFormat::BitwardenCsv => {
+                    let items = match load_active_items(vault).await {
+                        Ok(items) => items,
+                        Err(err) => {
+                            push_store_error(
+                                inbox,
+                                "Failed to load items for Bitwarden CSV export",
+                                err,
+                            );
+                            return false;
+                        }
+                    };
+                    let folders = match vault.list_folders().await {
+                        Ok(folders) => folders,
+                        Err(err) => {
+                            push_store_error(
+                                inbox,
+                                "Failed to load folders for Bitwarden CSV export",
+                                err,
+                            );
+                            return false;
+                        }
+                    };
+                    match cipharx_import::export::bitwarden::export_bitwarden_csv(&items, &folders)
+                    {
+                        Ok(bytes) => {
+                            if let Err(err) =
+                                write_export_file_secure(&dest_path, bytes.expose_secret())
+                            {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                    message: format!(
+                                        "Failed to write Bitwarden CSV export file: {err}"
+                                    ),
+                                }));
+                            } else {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                    format,
+                                    warnings: vec![ImportWarning {
+                                        code: "bitwarden_csv_unencrypted_export".to_owned(),
+                                        message: "Bitwarden CSV export is unencrypted plaintext. Protect or delete after transfer."
+                                            .to_owned(),
+                                    }],
+                                }));
+                            }
+                        }
+                        Err(err) => {
+                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                message: format!("Bitwarden CSV export failed: {err}"),
+                            }));
+                        }
+                    }
+                }
+                ExportFormat::GenericCsv => {
+                    let items = match load_active_items(vault).await {
+                        Ok(items) => items,
+                        Err(err) => {
+                            push_store_error(
+                                inbox,
+                                "Failed to load items for Generic CSV export",
+                                err,
+                            );
+                            return false;
+                        }
+                    };
+                    match cipharx_import::export::csv::export_generic_csv(&items) {
+                        Ok(bytes) => {
+                            if let Err(err) =
+                                write_export_file_secure(&dest_path, bytes.expose_secret())
+                            {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                    message: format!(
+                                        "Failed to write Generic CSV export file: {err}"
+                                    ),
+                                }));
+                            } else {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::VaultExported {
+                                    format,
+                                    warnings: vec![ImportWarning {
+                                        code: "generic_csv_unencrypted_export".to_owned(),
+                                        message: "Generic CSV export is unencrypted plaintext. Protect or delete after transfer."
+                                            .to_owned(),
+                                    }],
+                                }));
+                            }
+                        }
+                        Err(err) => {
+                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                message: format!("Generic CSV export failed: {err}"),
+                            }));
+                        }
+                    }
+                }
                 ExportFormat::PrivateBaseBackup => {
                     match cipharx_import::backup::export_privatebase_backup_with_warnings(
                         vault.privatebase(),
@@ -557,5 +924,422 @@ pub async fn handle_w4_views_command(
                 false
             }
         },
+        W4ViewsCommand::DeletePasskey {
+            item_id,
+            credential_id_hex,
+        } => {
+            let now_ms = now_unix_ms();
+            let target_hex = credential_id_hex.to_ascii_lowercase();
+            match vault.get_item(item_id).await {
+                Ok(mut item) => {
+                    let result = match &mut item.payload.content {
+                        ItemContent::Passkey(_) => vault.trash_item(item_id, now_ms).await,
+                        ItemContent::Login(login) => {
+                            let before = login.passkeys.len();
+                            login
+                                .passkeys
+                                .retain(|pk| encode_hex_lower(&pk.credential_id) != target_hex);
+                            if login.passkeys.len() == before {
+                                Err(StoreError::NotFound {
+                                    kind: "passkey",
+                                    id: credential_id_hex.clone(),
+                                })
+                            } else {
+                                item.sync_metadata_from_payload();
+                                vault.put_item(&item, now_ms).await.map(|_| ())
+                            }
+                        }
+                        _ => Err(StoreError::Validation(
+                            "Item does not contain a removable passkey.".to_owned(),
+                        )),
+                    };
+                    match result {
+                        Ok(()) => {
+                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::PasskeyDeleted {
+                                item_id,
+                                credential_id_hex,
+                            }));
+                            if let Ok(items) = load_active_items(vault).await {
+                                let entries = collect_passkey_inventory(&items);
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::PasskeysLoaded(
+                                    entries,
+                                )));
+                            }
+                            true
+                        }
+                        Err(err) => {
+                            push_store_error(inbox, "Failed to delete passkey", err);
+                            false
+                        }
+                    }
+                }
+                Err(err) => {
+                    push_store_error(inbox, "Failed to load passkey item for deletion", err);
+                    false
+                }
+            }
+        }
+        W4ViewsCommand::ExportPasskeysMetadata { dest_path } => {
+            match load_active_items(vault).await {
+                Ok(items) => {
+                    let entries = collect_passkey_inventory(&items);
+                    // Strictly public metadata only — private keys and PRF seeds are NEVER serialized.
+                    let public_records: Vec<serde_json::Value> = entries
+                        .iter()
+                        .map(|e| {
+                            serde_json::json!({
+                                "item_id": e.item_id.to_string(),
+                                "item_title": e.item_title,
+                                "rp_id": e.passkey.rp_id,
+                                "rp_name": e.passkey.rp_name,
+                                "user_name": e.passkey.user_name,
+                                "display_name": e.passkey.display_name,
+                                "credential_id_hex": e.credential_id_hex(),
+                                "algorithm": format!("{:?}", e.passkey.algorithm),
+                                "post_quantum": e.passkey.algorithm.is_post_quantum(),
+                                "sign_count": e.passkey.sign_count,
+                                "backup_eligible": e.passkey.backup_flags.eligible,
+                                "backup_state": e.passkey.backup_flags.backed_up,
+                                "prf_configured": e.passkey.prf_seeds.is_some(),
+                                "created_at_ms": e.passkey.created_at_ms,
+                            })
+                        })
+                        .collect();
+                    let count = public_records.len();
+                    match serde_json::to_vec_pretty(&serde_json::json!({
+                        "format": "cipharx-passkey-metadata-v1",
+                        "note": "Public passkey inventory metadata only. Private keys and PRF seeds are never exported.",
+                        "passkeys": public_records,
+                    })) {
+                        Ok(bytes) => {
+                            if let Err(err) = write_export_file_secure(&dest_path, &bytes) {
+                                inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                    message: format!(
+                                        "Failed to write passkey metadata export: {err}"
+                                    ),
+                                }));
+                            } else {
+                                inbox.push(WorkerEvent::W4Views(
+                                    W4ViewsEvent::PasskeysMetadataExported { dest_path, count },
+                                ));
+                            }
+                        }
+                        Err(err) => {
+                            inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                                message: format!("Failed to encode passkey metadata JSON: {err}"),
+                            }));
+                        }
+                    }
+                    false
+                }
+                Err(err) => {
+                    push_store_error(inbox, "Failed to load passkeys for metadata export", err);
+                    false
+                }
+            }
+        }
+        W4ViewsCommand::RefreshTravelMode => {
+            let mgr = TravelModeManager::new(vault, travel_mode_state_path());
+            if let Err(err) = mgr.ensure_schema() {
+                push_store_error(inbox, "Failed to initialize Travel Mode schema", err);
+                return false;
+            }
+            let mut policies = match mgr.list_policies() {
+                Ok(p) => p,
+                Err(err) => {
+                    push_store_error(inbox, "Failed to load Travel Mode policies", err);
+                    return false;
+                }
+            };
+            let personal_id = vault.vault_id();
+            if !policies.iter().any(|p| p.vault_id == personal_id)
+                && let Ok(policy) = mgr.set_vault_safe_for_travel(
+                    personal_id,
+                    "Personal Vault",
+                    None,
+                    true,
+                    now_unix_ms(),
+                )
+            {
+                policies.insert(0, policy);
+            }
+            match mgr.load_state() {
+                Ok(state) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeLoaded {
+                        policies,
+                        state,
+                    }));
+                }
+                Err(err) => push_store_error(inbox, "Failed to load Travel Mode state", err),
+            }
+            false
+        }
+        W4ViewsCommand::SetVaultTravelSafe {
+            vault_id,
+            vault_name,
+            safe,
+        } => {
+            let mgr = TravelModeManager::new(vault, travel_mode_state_path());
+            if let Err(err) = mgr.ensure_schema() {
+                push_store_error(inbox, "Failed to initialize Travel Mode schema", err);
+                return false;
+            }
+            let existing_share_id = mgr
+                .list_policies()
+                .ok()
+                .and_then(|list| list.into_iter().find(|p| p.vault_id == vault_id))
+                .and_then(|p| p.share_id);
+            match mgr.set_vault_safe_for_travel(
+                vault_id,
+                &vault_name,
+                existing_share_id.as_deref(),
+                safe,
+                now_unix_ms(),
+            ) {
+                Ok(policy) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelPolicyUpdated(
+                        policy,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to update Travel Mode policy", err),
+            }
+            false
+        }
+        W4ViewsCommand::ToggleTravelMode { enable } => {
+            let mgr = TravelModeManager::new(vault, travel_mode_state_path());
+            if let Err(err) = mgr.ensure_schema() {
+                push_store_error(inbox, "Failed to initialize Travel Mode schema", err);
+                return false;
+            }
+            let now_ms = now_unix_ms();
+            if enable {
+                let policies = match mgr.list_policies() {
+                    Ok(p) => p,
+                    Err(err) => {
+                        push_store_error(inbox, "Failed to load Travel Mode policies", err);
+                        return false;
+                    }
+                };
+                let personal_id = vault.vault_id();
+                let base_dir = cipharx_platform::default_personal_vault_path()
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                let managed: Vec<ManagedLocalVault> = policies
+                    .into_iter()
+                    .filter(|p| p.vault_id != personal_id)
+                    .map(|p| ManagedLocalVault {
+                        vault_id: p.vault_id,
+                        vault_name: p.vault_name,
+                        db_path: base_dir.join(format!("{}.db", p.vault_id)),
+                        share_id: p.share_id,
+                        resync_peers: Vec::new(),
+                        virtual_device_endpoint: None,
+                        handle: None,
+                    })
+                    .collect();
+                match mgr.enable_travel_mode(managed, now_ms).await {
+                    Ok(report) => {
+                        let state = mgr.load_state().unwrap_or_default();
+                        let summary = format!(
+                            "Travel Mode enabled ({} vault(s) purged locally, {} file(s) removed; zero CRDT tombstones)",
+                            report.purged_vaults.len(),
+                            report.files_removed,
+                        );
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeToggled {
+                            state,
+                            summary,
+                        }));
+                    }
+                    Err(err) => push_store_error(inbox, "Failed to enable Travel Mode", err),
+                }
+            } else {
+                match mgr
+                    .disable_travel_mode(now_ms, |_rec| VaultOpenOptions::default())
+                    .await
+                {
+                    Ok(report) => {
+                        let state = mgr.load_state().unwrap_or_default();
+                        let summary = format!(
+                            "Travel Mode disabled ({} vault(s) restored, {} pending re-sync)",
+                            report.restored_vault_ids.len(),
+                            report.pending_resync_vault_ids.len(),
+                        );
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::TravelModeToggled {
+                            state,
+                            summary,
+                        }));
+                    }
+                    Err(err) => push_store_error(inbox, "Failed to disable Travel Mode", err),
+                }
+            }
+            false
+        }
+        W4ViewsCommand::RefreshEmergencyAccess => {
+            let mgr = EmergencyAccessManager::new(vault);
+            if let Err(err) = mgr.ensure_schema() {
+                push_store_error(inbox, "Failed to initialize Emergency Access schema", err);
+                return false;
+            }
+            let _ = mgr.evaluate_wait_periods(now_unix_ms());
+            match mgr.list_grants() {
+                Ok(grants) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyAccessLoaded(
+                        grants,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to load Emergency Access grants", err),
+            }
+            false
+        }
+        W4ViewsCommand::InviteEmergencyGuardian {
+            guardian_id,
+            label,
+            level,
+            wait_secs,
+        } => {
+            let mgr = EmergencyAccessManager::new(vault);
+            if let Err(err) = mgr.ensure_schema() {
+                push_store_error(inbox, "Failed to initialize Emergency Access schema", err);
+                return false;
+            }
+            match mgr.invite_guardian(&guardian_id, &label, level, wait_secs, now_unix_ms()) {
+                Ok(grant) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
+                        grant,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to invite emergency guardian", err),
+            }
+            false
+        }
+        W4ViewsCommand::ApproveEmergencyGrant { grant_id } => {
+            let mgr = EmergencyAccessManager::new(vault);
+            match mgr.approve_recovery_request_early(grant_id, now_unix_ms()) {
+                Ok(grant) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
+                        grant,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to approve recovery request", err),
+            }
+            false
+        }
+        W4ViewsCommand::RejectEmergencyGrant { grant_id } => {
+            let mgr = EmergencyAccessManager::new(vault);
+            match mgr.reject_recovery_request(grant_id, now_unix_ms()) {
+                Ok(grant) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
+                        grant,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to reject recovery request", err),
+            }
+            false
+        }
+        W4ViewsCommand::RevokeEmergencyGrant { grant_id } => {
+            let mgr = EmergencyAccessManager::new(vault);
+            match mgr.revoke_grant(grant_id, now_unix_ms()) {
+                Ok(grant) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::EmergencyGrantUpdated(
+                        grant,
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to revoke emergency grant", err),
+            }
+            false
+        }
+        W4ViewsCommand::InspectRequestLink { url, password } => {
+            match responder::inspect_external_request_link(vault, &url, password.as_ref()).await {
+                Ok(prompt) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestLinkInspected(
+                        Box::new(prompt),
+                    )));
+                }
+                Err(err) => push_store_error(inbox, "Failed to open Request link", err),
+            }
+            false
+        }
+        W4ViewsCommand::RespondRequestLink {
+            url,
+            password,
+            answers,
+        } => {
+            match responder::submit_external_request_link(vault, &url, password.as_ref(), answers)
+                .await
+            {
+                Ok(receipt) => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestLinkSubmitted {
+                        submission_id: receipt.submission_id,
+                        submissions_left: receipt.submissions_left,
+                    }));
+                }
+                Err(err) => push_store_error(inbox, "Failed to submit Request answer", err),
+            }
+            false
+        }
+        W4ViewsCommand::DownloadRequestFile {
+            submission_id,
+            field_name,
+            dest_path,
+        } => {
+            let service = RequestService::new(vault);
+            let requests = match service.list() {
+                Ok(r) => r,
+                Err(err) => {
+                    push_store_error(inbox, "Failed to load Requests for file download", err);
+                    return false;
+                }
+            };
+            let mut found_bytes: Option<SecretBytes> = None;
+            for req in requests {
+                if let Ok(subs) = service.list_submissions(req.id)
+                    && let Some(sub) = subs.into_iter().find(|s| s.id == submission_id)
+                {
+                    for ans in sub.answers {
+                        if ans.name == field_name
+                            && let SubmittedAnswerValue::File { bytes, .. } = ans.value
+                        {
+                            found_bytes = Some(bytes);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            match found_bytes {
+                Some(bytes) => {
+                    if let Err(err) = write_export_file_secure(&dest_path, bytes.expose_secret()) {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                            message: format!("Failed to save submitted file: {err}"),
+                        }));
+                    } else {
+                        inbox.push(WorkerEvent::W4Views(W4ViewsEvent::RequestFileDownloaded {
+                            field_name,
+                            dest_path,
+                        }));
+                    }
+                }
+                None => {
+                    inbox.push(WorkerEvent::W4Views(W4ViewsEvent::Error {
+                        message: format!(
+                            "Submitted file field '{field_name}' could not be located."
+                        ),
+                    }));
+                }
+            }
+            false
+        }
+        W4ViewsCommand::DeleteRequestSubmission { submission_id } => {
+            match responder::delete_request_submission_record(vault, &submission_id) {
+                Ok(()) => {
+                    inbox.push(WorkerEvent::W4Views(
+                        W4ViewsEvent::RequestSubmissionDeleted { submission_id },
+                    ));
+                }
+                Err(err) => push_store_error(inbox, "Failed to delete Request submission", err),
+            }
+            false
+        }
     }
 }

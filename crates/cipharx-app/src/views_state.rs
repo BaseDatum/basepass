@@ -16,7 +16,7 @@ use cipharx_core::ItemType;
 use cipharx_core::generator::{
     GeneratedSecret, GeneratorConfig, PassphraseConfig, PasswordConfig, PinConfig, generate,
 };
-use cipharx_core::ids::{AttachmentId, ItemId};
+use cipharx_core::ids::{AttachmentId, FolderId, ItemId};
 use cipharx_core::item::{
     AttachmentMeta, ItemContent, ItemMetadata, ItemPayload, NoteFormat, SecureNoteItem, VaultItem,
 };
@@ -24,6 +24,7 @@ use cipharx_core::strength::{StrengthScore, estimate_password_strength};
 use cipharx_crypto::secret::{
     ExposeSecret, REDACTED, SecretBytes, SecretString, redacted_opt, secret_bytes, secret_string,
 };
+use cipharx_store::requests::responder::OpenedRequestPrompt;
 use cipharx_store::requests::{
     CreateDataRequest, CreatedDataRequest, DataRequestRecord, RequestFieldKindDto,
     RequestFieldSpec, RequestStatus, RequestSubmissionRecord, SubmittedAnswer,
@@ -229,15 +230,31 @@ impl fmt::Debug for AttachmentsViewState {
     }
 }
 
-/// Sends list, creation modal, and `fast_qr` QR preview state.
+/// Password protection mode selected inside the Create Send dialog.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendPasswordChoice {
+    #[default]
+    None,
+    Generate,
+    Custom,
+}
+
+/// Sends list, creation modal (Text / Credential / File), and `fast_qr` QR preview state.
 pub struct SendsViewState {
     pub sends: Vec<SendRecord>,
     pub selected_send_id: Option<Uuid>,
     pub last_created: Option<CreatedSend>,
     pub qr_modal_open: bool,
     pub create_modal_open: bool,
+    pub create_kind: SendKind,
     pub create_name_edit: TextEdit,
     pub create_text_edit: TextEdit,
+    pub create_source_item_id: Option<ItemId>,
+    pub create_file_name: Option<String>,
+    pub create_file_mime: Option<String>,
+    pub create_file_bytes: Option<SecretBytes>,
+    pub create_hide_sender: bool,
+    pub create_password_choice: SendPasswordChoice,
     pub create_password_edit: TextEdit,
     pub create_max_opens: Option<u32>,
     pub create_expiry_hours: u64,
@@ -252,8 +269,15 @@ impl Default for SendsViewState {
             last_created: None,
             qr_modal_open: false,
             create_modal_open: false,
+            create_kind: SendKind::Text,
             create_name_edit: TextEdit::new(String::new()),
             create_text_edit: TextEdit::new(String::new()),
+            create_source_item_id: None,
+            create_file_name: None,
+            create_file_mime: None,
+            create_file_bytes: None,
+            create_hide_sender: false,
+            create_password_choice: SendPasswordChoice::None,
             create_password_edit: TextEdit::new(String::new()).secure(),
             create_max_opens: None,
             create_expiry_hours: DEFAULT_SEND_EXPIRY_HOURS,
@@ -263,11 +287,18 @@ impl Default for SendsViewState {
 }
 
 impl SendsViewState {
-    /// Reset creation modal inputs (wiping any secret text/password buffers) and close modal.
+    /// Reset creation modal inputs (wiping any secret text/file/password buffers) and close modal.
     pub fn reset_create_modal(&mut self) {
         self.create_modal_open = false;
+        self.create_kind = SendKind::Text;
         self.create_name_edit.replace_text(String::new());
         self.create_text_edit.replace_text(String::new());
+        self.create_source_item_id = None;
+        self.create_file_name = None;
+        self.create_file_mime = None;
+        self.create_file_bytes = None;
+        self.create_hide_sender = false;
+        self.create_password_choice = SendPasswordChoice::None;
         self.create_password_edit.replace_text(String::new());
         self.create_max_opens = None;
         self.create_expiry_hours = DEFAULT_SEND_EXPIRY_HOURS;
@@ -298,6 +329,12 @@ impl fmt::Debug for SendsViewState {
             .field("last_created", &redacted_opt(&self.last_created))
             .field("qr_modal_open", &self.qr_modal_open)
             .field("create_modal_open", &self.create_modal_open)
+            .field("create_kind", &self.create_kind)
+            .field("create_source_item_id", &self.create_source_item_id)
+            .field("create_file_name", &self.create_file_name)
+            .field("create_file_bytes", &redacted_opt(&self.create_file_bytes))
+            .field("create_hide_sender", &self.create_hide_sender)
+            .field("create_password_choice", &self.create_password_choice)
             .field("create_text_edit", &REDACTED)
             .field("create_password_edit", &REDACTED)
             .field("create_max_opens", &self.create_max_opens)
@@ -307,7 +344,36 @@ impl fmt::Debug for SendsViewState {
     }
 }
 
-/// Requests list, creation modal, and sealed submission inbox state.
+/// Editable field definition inside the multi-field Request builder modal.
+pub struct RequestFieldDraft {
+    pub label_edit: TextEdit,
+    pub kind: RequestFieldKindDto,
+    pub required: bool,
+}
+
+impl RequestFieldDraft {
+    /// Construct a new field draft with a human label, kind, and required flag.
+    #[must_use]
+    pub fn new(label: impl Into<String>, kind: RequestFieldKindDto, required: bool) -> Self {
+        Self {
+            label_edit: TextEdit::new(label.into()),
+            kind,
+            required,
+        }
+    }
+}
+
+impl fmt::Debug for RequestFieldDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RequestFieldDraft")
+            .field("label", &self.label_edit.text)
+            .field("kind", &self.kind)
+            .field("required", &self.required)
+            .finish()
+    }
+}
+
+/// Requests list, multi-field creation modal, native responder modal, and sealed submission inbox.
 pub struct RequestsViewState {
     pub requests: Vec<DataRequestRecord>,
     pub selected_request_id: Option<Uuid>,
@@ -317,6 +383,20 @@ pub struct RequestsViewState {
     pub create_title_edit: TextEdit,
     pub create_message_edit: TextEdit,
     pub create_field_label_edit: TextEdit,
+    pub create_fields: Vec<RequestFieldDraft>,
+    pub create_max_submissions: u32,
+    pub create_expiry_hours: u64,
+    pub create_password_edit: TextEdit,
+    pub create_target_folder_id: Option<FolderId>,
+    pub create_auto_revoke: bool,
+    pub respond_modal_open: bool,
+    pub respond_url_edit: TextEdit,
+    pub respond_password_edit: TextEdit,
+    pub respond_prompt: Option<OpenedRequestPrompt>,
+    pub respond_answer_edits: Vec<(String, TextEdit)>,
+    pub respond_busy: bool,
+    pub respond_error: Option<String>,
+    pub respond_receipt_summary: Option<String>,
     pub polling: bool,
     pub error_message: Option<String>,
 }
@@ -332,6 +412,24 @@ impl Default for RequestsViewState {
             create_title_edit: TextEdit::new(String::new()),
             create_message_edit: TextEdit::new(String::new()),
             create_field_label_edit: TextEdit::new("Secret Value".to_owned()),
+            create_fields: vec![RequestFieldDraft::new(
+                "Secret Value",
+                RequestFieldKindDto::Secret,
+                true,
+            )],
+            create_max_submissions: 1,
+            create_expiry_hours: DEFAULT_SEND_EXPIRY_HOURS,
+            create_password_edit: TextEdit::new(String::new()).secure(),
+            create_target_folder_id: None,
+            create_auto_revoke: true,
+            respond_modal_open: false,
+            respond_url_edit: TextEdit::new(String::new()),
+            respond_password_edit: TextEdit::new(String::new()).secure(),
+            respond_prompt: None,
+            respond_answer_edits: Vec::new(),
+            respond_busy: false,
+            respond_error: None,
+            respond_receipt_summary: None,
             polling: false,
             error_message: None,
         }
@@ -346,7 +444,32 @@ impl RequestsViewState {
         self.create_message_edit.replace_text(String::new());
         self.create_field_label_edit
             .replace_text("Secret Value".to_owned());
+        self.create_fields = vec![RequestFieldDraft::new(
+            "Secret Value",
+            RequestFieldKindDto::Secret,
+            true,
+        )];
+        self.create_max_submissions = 1;
+        self.create_expiry_hours = DEFAULT_SEND_EXPIRY_HOURS;
+        self.create_password_edit.replace_text(String::new());
+        self.create_target_folder_id = None;
+        self.create_auto_revoke = true;
         self.error_message = None;
+    }
+
+    /// Wipe and close the native "Answer a Request Link" modal.
+    pub fn reset_respond_modal(&mut self) {
+        self.respond_modal_open = false;
+        self.respond_url_edit.replace_text(String::new());
+        self.respond_password_edit.replace_text(String::new());
+        self.respond_prompt = None;
+        for (_, edit) in &mut self.respond_answer_edits {
+            edit.replace_text(String::new());
+        }
+        self.respond_answer_edits.clear();
+        self.respond_busy = false;
+        self.respond_error = None;
+        self.respond_receipt_summary = None;
     }
 
     /// Wipe all decrypted submissions, request links, and form buffers on vault lock.
@@ -357,6 +480,7 @@ impl RequestsViewState {
         self.last_created = None;
         self.polling = false;
         self.reset_create_modal();
+        self.reset_respond_modal();
     }
 }
 
@@ -374,6 +498,15 @@ impl fmt::Debug for RequestsViewState {
             .field("submissions_len", &self.submissions.len())
             .field("last_created", &redacted_opt(&self.last_created))
             .field("create_modal_open", &self.create_modal_open)
+            .field("create_fields_len", &self.create_fields.len())
+            .field("create_max_submissions", &self.create_max_submissions)
+            .field("create_expiry_hours", &self.create_expiry_hours)
+            .field("create_password_edit", &REDACTED)
+            .field("create_target_folder_id", &self.create_target_folder_id)
+            .field("respond_modal_open", &self.respond_modal_open)
+            .field("respond_prompt", &self.respond_prompt.is_some())
+            .field("respond_answer_edits_len", &self.respond_answer_edits.len())
+            .field("respond_busy", &self.respond_busy)
             .field("polling", &self.polling)
             .field("error_message", &self.error_message)
             .finish()
@@ -691,6 +824,10 @@ pub fn dismiss_open_overlay(unlocked: &mut ZeroizingVaultState) -> bool {
     }
     if unlocked.views.sends.create_modal_open {
         unlocked.views.sends.reset_create_modal();
+        return true;
+    }
+    if unlocked.views.requests.respond_modal_open {
+        unlocked.views.requests.reset_respond_modal();
         return true;
     }
     if unlocked.views.requests.create_modal_open {
@@ -1100,43 +1237,183 @@ pub fn dispatch_views_command(state: &mut AppState, cmd: ViewsCommand, tx: &mut 
     }
 }
 
-/// Build a [`CreateSendRequest`] from the modal's current draft editors and dispatch it.
+/// Build a [`CreateSendRequest`] from the modal's current draft editors (supporting Text,
+/// Credential, and File payloads, sender hiding, and None / Generate / Custom password modes)
+/// and dispatch it.
 pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
     let now = state.clock;
     let req = {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
         };
-        let sends = &mut unlocked.views.sends;
-        let name = sends.create_name_edit.text.trim().to_owned();
-        let text = sends.create_text_edit.text.clone();
-        if name.is_empty() || text.trim().is_empty() {
-            unlocked.set_toast("Enter a Send name and secret text first.", now, tx);
+        let kind = unlocked.views.sends.create_kind;
+        let name = unlocked.views.sends.create_name_edit.text.trim().to_owned();
+        if name.is_empty() {
+            unlocked.set_toast("Enter a Send name first.", now, tx);
             return;
         }
-        let pw_raw = sends.create_password_edit.text.trim().to_owned();
-        let password_mode = if pw_raw.is_empty() {
-            LinkPassword::None
-        } else {
-            LinkPassword::Custom(pw_raw)
+        let pw_raw = unlocked
+            .views
+            .sends
+            .create_password_edit
+            .text
+            .trim()
+            .to_owned();
+        let password_mode = match unlocked.views.sends.create_password_choice {
+            SendPasswordChoice::None => {
+                if pw_raw.is_empty() {
+                    LinkPassword::None
+                } else {
+                    LinkPassword::Custom(pw_raw)
+                }
+            }
+            SendPasswordChoice::Generate => LinkPassword::Generate,
+            SendPasswordChoice::Custom => {
+                if pw_raw.is_empty() {
+                    unlocked.set_toast("Enter a custom access password or choose None.", now, tx);
+                    return;
+                }
+                LinkPassword::Custom(pw_raw)
+            }
         };
-        let expiry_secs = sends.create_expiry_hours.saturating_mul(3_600).max(60);
-        CreateSendRequest {
-            name,
-            kind: SendKind::Text,
-            source_item_id: None,
-            text: Some(secret_string(text)),
-            username: None,
-            password: None,
-            notes: None,
-            file_name: None,
-            file_mime: None,
-            file_bytes: None,
-            hide_sender: false,
-            expires: Expiry::After(Duration::from_secs(expiry_secs)),
-            password_mode,
-            max_opens: sends.create_max_opens,
-            link_base: None,
+        let expiry_secs = unlocked
+            .views
+            .sends
+            .create_expiry_hours
+            .saturating_mul(3_600)
+            .max(60);
+        let hide_sender = unlocked.views.sends.create_hide_sender;
+        let max_opens = unlocked.views.sends.create_max_opens;
+
+        match kind {
+            SendKind::Text => {
+                let text = unlocked.views.sends.create_text_edit.text.clone();
+                if text.trim().is_empty() {
+                    unlocked.set_toast("Enter secret text to share first.", now, tx);
+                    return;
+                }
+                CreateSendRequest {
+                    name,
+                    kind: SendKind::Text,
+                    source_item_id: None,
+                    text: Some(secret_string(text)),
+                    username: None,
+                    password: None,
+                    notes: None,
+                    file_name: None,
+                    file_mime: None,
+                    file_bytes: None,
+                    hide_sender,
+                    expires: Expiry::After(Duration::from_secs(expiry_secs)),
+                    password_mode,
+                    max_opens,
+                    link_base: None,
+                }
+            }
+            SendKind::Credential => {
+                let source_id = unlocked.views.sends.create_source_item_id;
+                let source_item = source_id
+                    .and_then(|id| unlocked.item_cache.get(&id).cloned())
+                    .or_else(|| {
+                        unlocked.selected_item.as_ref().and_then(|item| {
+                            (Some(item.metadata.id) == source_id).then(|| item.clone())
+                        })
+                    });
+                let (username, password, notes) = if let Some(item) = source_item {
+                    match &item.payload.content {
+                        ItemContent::Login(login) => (
+                            login.username.clone(),
+                            login.password.clone(),
+                            item.payload.notes.clone(),
+                        ),
+                        ItemContent::ApiCredential(api) => (
+                            api.key_id.clone(),
+                            Some(api.secret.clone()),
+                            item.payload.notes.clone(),
+                        ),
+                        ItemContent::SecureNote(note) => {
+                            (None, Some(note.body.clone()), item.payload.notes.clone())
+                        }
+                        _ => (
+                            Some(item.metadata.title.clone()),
+                            item.payload.notes.clone(),
+                            None,
+                        ),
+                    }
+                } else {
+                    let fallback = unlocked.views.sends.create_text_edit.text.clone();
+                    if fallback.trim().is_empty() {
+                        unlocked.set_toast(
+                            "Select a vault credential or enter secret text to send.",
+                            now,
+                            tx,
+                        );
+                        return;
+                    }
+                    (None, Some(secret_string(fallback)), None)
+                };
+                if username.is_none() && password.is_none() && notes.is_none() {
+                    unlocked.set_toast(
+                        "Selected item has no cached credential fields; open it once or pick another item.",
+                        now,
+                        tx,
+                    );
+                    return;
+                }
+                CreateSendRequest {
+                    name,
+                    kind: SendKind::Credential,
+                    source_item_id: source_id,
+                    text: None,
+                    username,
+                    password,
+                    notes,
+                    file_name: None,
+                    file_mime: None,
+                    file_bytes: None,
+                    hide_sender,
+                    expires: Expiry::After(Duration::from_secs(expiry_secs)),
+                    password_mode,
+                    max_opens,
+                    link_base: None,
+                }
+            }
+            SendKind::File => {
+                let Some(file_bytes) = unlocked.views.sends.create_file_bytes.clone() else {
+                    unlocked.set_toast("Choose a file to attach to this Send first.", now, tx);
+                    return;
+                };
+                let file_name = unlocked
+                    .views
+                    .sends
+                    .create_file_name
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "shared-file.bin".to_owned());
+                let file_mime = unlocked
+                    .views
+                    .sends
+                    .create_file_mime
+                    .clone()
+                    .or_else(|| Some("application/octet-stream".to_owned()));
+                CreateSendRequest {
+                    name,
+                    kind: SendKind::File,
+                    source_item_id: None,
+                    text: None,
+                    username: None,
+                    password: None,
+                    notes: None,
+                    file_name: Some(file_name),
+                    file_mime,
+                    file_bytes: Some(file_bytes),
+                    hide_sender,
+                    expires: Expiry::After(Duration::from_secs(expiry_secs)),
+                    password_mode,
+                    max_opens,
+                    link_base: None,
+                }
+            }
         }
     };
     dispatch_views_command(
@@ -1148,7 +1425,7 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
     );
 }
 
-/// Build a [`CreateDataRequest`] from the modal's current draft editors and dispatch it.
+/// Build a [`CreateDataRequest`] from the modal's multi-field builder & controls and dispatch it.
 pub fn submit_create_request(state: &mut AppState, tx: &mut Tx) {
     let req = {
         let Some(unlocked) = state.unlocked_mut() else {
@@ -1160,34 +1437,72 @@ pub fn submit_create_request(state: &mut AppState, tx: &mut Tx) {
             requests.error_message = Some("Enter a title for this Request.".to_owned());
             return;
         }
-        let field_label = {
-            let raw = requests.create_field_label_edit.text.trim();
+
+        let mut fields: Vec<RequestFieldSpec> = Vec::new();
+        let mut seen_names: Vec<String> = Vec::new();
+        for (idx, draft) in requests.create_fields.iter().enumerate() {
+            let raw = draft.label_edit.text.trim();
             if raw.is_empty() {
-                "Secret Value".to_owned()
-            } else {
-                raw.to_owned()
+                continue;
             }
-        };
-        let field_name = slugify_field_name(&field_label);
+            let base = slugify_field_name(raw);
+            let name = if seen_names.contains(&base) {
+                format!("{base}_{}", idx + 1)
+            } else {
+                base
+            };
+            seen_names.push(name.clone());
+            fields.push(RequestFieldSpec {
+                name,
+                label: raw.to_owned(),
+                kind: draft.kind,
+                required: draft.required,
+            });
+        }
+        if fields.is_empty() {
+            let fallback_label = {
+                let raw = requests.create_field_label_edit.text.trim();
+                if raw.is_empty() {
+                    "Secret Value".to_owned()
+                } else {
+                    raw.to_owned()
+                }
+            };
+            fields.push(RequestFieldSpec {
+                name: slugify_field_name(&fallback_label),
+                label: fallback_label,
+                kind: RequestFieldKindDto::Secret,
+                required: true,
+            });
+        }
+
         let message_raw = requests.create_message_edit.text.trim().to_owned();
         let message = (!message_raw.is_empty()).then_some(message_raw);
         let requester_label = Some(unlocked.vault_name.clone());
+        let pw_raw = requests.create_password_edit.text.trim().to_owned();
+        let password_mode = if pw_raw.is_empty() {
+            LinkPassword::None
+        } else {
+            LinkPassword::Custom(pw_raw)
+        };
+        let expiry_secs = requests
+            .create_expiry_hours
+            .saturating_mul(3_600)
+            .max(3_600);
+        let max_submissions = requests.create_max_submissions.max(1);
+        let auto_revoke_on_fulfilled = requests.create_auto_revoke;
+        let target_folder_id = requests.create_target_folder_id;
 
         CreateDataRequest {
             title,
             message,
             requester_label,
-            fields: vec![RequestFieldSpec {
-                name: field_name,
-                label: field_label,
-                kind: RequestFieldKindDto::Secret,
-                required: true,
-            }],
-            target_folder_id: None,
-            expires: Expiry::Default,
-            password_mode: LinkPassword::None,
-            max_submissions: 1,
-            auto_revoke_on_fulfilled: true,
+            fields,
+            target_folder_id,
+            expires: Expiry::After(Duration::from_secs(expiry_secs)),
+            password_mode,
+            max_submissions,
+            auto_revoke_on_fulfilled,
             link_base: None,
         }
     };

@@ -32,7 +32,6 @@ use zeroize::Zeroizing;
 use crate::state::{AppState, ZeroizingVaultState, item_type_short_label};
 use crate::views::components::field_card::field_card;
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
 use crate::views_state::format_byte_size;
 use crate::w4_views_state::{
@@ -72,7 +71,7 @@ fn desktop_view_inner(
     unlocked: &ZeroizingVaultState,
     k: &Kit,
     ext: &CipharxExt,
-    include_titlebar: bool,
+    _include_titlebar: bool,
 ) -> El {
     let ie = &unlocked.w4_views.import_export;
 
@@ -80,7 +79,7 @@ fn desktop_view_inner(
         .key("import-export/header")
         .w_full()
         .px(20.0)
-        .pt(if include_titlebar { 4.0 } else { 14.0 })
+        .pt(14.0)
         .pb(14.0)
         .gap(12.0)
         .items_center()
@@ -174,16 +173,12 @@ fn desktop_view_inner(
         }
     };
 
-    let mut root = col()
+    let root = col()
         .key("import-export/root")
         .w_full()
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01);
-
-    if include_titlebar {
-        root = root.child(drag_strip("import-export/titlebar-drag", 0.0));
-    }
 
     root.child(header)
         .child(Divider::horizontal().build(k).key("import-export/divider"))
@@ -909,6 +904,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
     let ie = &unlocked.w4_views.import_export;
     let export_formats = [
         ExportFormat::KeePassKdbx4,
+        ExportFormat::BitwardenJson,
+        ExportFormat::BitwardenCsv,
+        ExportFormat::GenericCsv,
         ExportFormat::FidoCxf,
         ExportFormat::PrivateBaseBackup,
     ];
@@ -924,6 +922,24 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                 "Encrypted",
                 PillTone::Success,
                 &icons::raw::LOCK,
+            ),
+            ExportFormat::BitwardenJson => (
+                "Bitwarden-compatible JSON export preserving folders, logins, cards, identities, notes, and custom fields.",
+                "Plaintext",
+                PillTone::Warning,
+                &icons::raw::TRIANGLE_ALERT,
+            ),
+            ExportFormat::BitwardenCsv => (
+                "Bitwarden CSV table for spreadsheet inspection or cross-manager migration.",
+                "Plaintext",
+                PillTone::Warning,
+                &icons::raw::TRIANGLE_ALERT,
+            ),
+            ExportFormat::GenericCsv => (
+                "Standard CSV columns (name, url, username, password, totp, notes) for universal import.",
+                "Plaintext",
+                PillTone::Warning,
+                &icons::raw::TRIANGLE_ALERT,
             ),
             ExportFormat::FidoCxf => (
                 "FIDO Credential Exchange Format JSON (unencrypted portability for passkeys & logins).",
@@ -1055,13 +1071,20 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
         );
     }
 
-    if ie.selected_export_format == ExportFormat::FidoCxf {
+    if matches!(
+        ie.selected_export_format,
+        ExportFormat::FidoCxf
+            | ExportFormat::BitwardenJson
+            | ExportFormat::BitwardenCsv
+            | ExportFormat::GenericCsv
+    ) {
         body = body.child(
             Callout::warning()
-                .title("Unencrypted Export Format")
-                .description(
-                    "FIDO CXF JSON stores credentials in plaintext JSON for cross-manager transfer. Delete the exported file immediately after importing it into your destination manager.",
-                )
+                .title("Unencrypted Plaintext Export")
+                .description(format!(
+                    "{} stores secrets in plaintext for portability. Delete the exported file immediately after transferring it to your destination manager.",
+                    export_format_label(ie.selected_export_format),
+                ))
                 .icon(&icons::raw::TRIANGLE_ALERT)
                 .build(k)
                 .key("import-export/cxf-warning-callout"),

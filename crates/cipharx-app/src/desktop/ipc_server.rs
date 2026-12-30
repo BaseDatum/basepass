@@ -203,6 +203,54 @@ impl ServerClientStore {
             }
         }
     }
+
+    fn list_clients(&self) -> Vec<(Uuid, String)> {
+        match self {
+            Self::Persistent { persistent, .. } => persistent
+                .read()
+                .map(|guard| {
+                    guard
+                        .list_clients()
+                        .into_iter()
+                        .map(|c| (c.client_id, c.label))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Self::InMemory(store) => store
+                .read()
+                .map(|guard| {
+                    guard
+                        .list_clients()
+                        .into_iter()
+                        .map(|c| (c.client_id, c.label))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn revoke(&self, client_id: Uuid) -> Result<bool, IpcTransportError> {
+        match self {
+            Self::InMemory(store) => {
+                let mut guard = store.write().map_err(|_| {
+                    IpcTransportError::Credentials("paired client store lock poisoned".into())
+                })?;
+                Ok(guard.revoke(client_id))
+            }
+            Self::Persistent { persistent, mirror } => {
+                let removed = {
+                    let mut guard = persistent.write().map_err(|_| {
+                        IpcTransportError::Credentials("persistent IPC store lock poisoned".into())
+                    })?;
+                    guard.revoke_and_persist(client_id)?
+                };
+                if removed && let Ok(mut guard) = mirror.write() {
+                    guard.revoke(client_id);
+                }
+                Ok(removed)
+            }
+        }
+    }
 }
 
 /// Handle to a running background local IPC server task.
@@ -210,6 +258,7 @@ pub struct IpcServerHandle {
     endpoint: IpcEndpoint,
     shutdown_tx: watch::Sender<bool>,
     task: Option<tokio::task::JoinHandle<()>>,
+    store_backend: ServerClientStore,
     paired_clients: Arc<RwLock<InMemoryPairedClientStore>>,
 }
 
@@ -307,6 +356,7 @@ impl IpcServerHandle {
         let loop_inbox = inbox.clone();
         let loop_approvals = Arc::clone(&approvals);
 
+        let loop_store_backend = store_backend.clone();
         let task = tokio::spawn(async move {
             loop {
                 let accept_res = tokio::select! {
@@ -325,7 +375,7 @@ impl IpcServerHandle {
                 };
 
                 let conn_identity = Arc::clone(&server_identity);
-                let conn_store = store_backend.clone();
+                let conn_store = loop_store_backend.clone();
                 let conn_vault = Arc::clone(&vault);
                 let conn_inbox = loop_inbox.clone();
                 let conn_approvals = Arc::clone(&loop_approvals);
@@ -348,11 +398,15 @@ impl IpcServerHandle {
             listening: true,
             detail: None,
         }));
+        inbox.push(WorkerEvent::PairedIpcClientsUpdated(
+            store_backend.list_clients(),
+        ));
 
         Ok(Self {
             endpoint: resolved,
             shutdown_tx,
             task: Some(task),
+            store_backend,
             paired_clients,
         })
     }
@@ -367,6 +421,17 @@ impl IpcServerHandle {
     #[must_use]
     pub const fn paired_clients(&self) -> &Arc<RwLock<InMemoryPairedClientStore>> {
         &self.paired_clients
+    }
+
+    /// List currently paired local IPC clients (`(client_id, label)`).
+    #[must_use]
+    pub fn list_paired_clients(&self) -> Vec<(Uuid, String)> {
+        self.store_backend.list_clients()
+    }
+
+    /// Revoke a paired local IPC client by ID and persist the updated store.
+    pub fn revoke_paired_client(&self, client_id: Uuid) -> Result<bool, IpcTransportError> {
+        self.store_backend.revoke(client_id)
     }
 
     /// Stop the local IPC server cleanly.
@@ -540,6 +605,9 @@ async fn handle_pairing_connection(
             .await;
         return;
     }
+    inbox.push(WorkerEvent::PairedIpcClientsUpdated(
+        paired_clients.list_clients(),
+    ));
     let _ = conn.send_wire(&complete_frame).await;
 }
 
@@ -2418,7 +2486,14 @@ pub fn approval_dialog_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: 
                 .gap(6.0)
                 .radius(k.radius.lg)
                 .fill(k.c.layer_03)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
+                .border(
+                    1.0,
+                    if k.is_increased_contrast() {
+                        k.c.border_strong
+                    } else {
+                        k.c.border_base
+                    },
+                )
                 .child(
                     text("6-Digit Verification Code (SAS)")
                         .key("desktop/ipc-sas-heading")

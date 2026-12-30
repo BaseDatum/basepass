@@ -97,6 +97,8 @@ fn all_w4_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
         "views-shared-vaults",
         "views-import-export",
         "views-passkeys",
+        "views-travel-mode",
+        "views-emergency-access",
     ];
     let actual_names: Vec<&str> = W4_VIEWS_SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(actual_names, expected_names);

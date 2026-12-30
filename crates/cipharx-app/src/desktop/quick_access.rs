@@ -7,18 +7,20 @@
 //! menu. Supports keyboard-first navigation (`Up` / `Down` / `Return` / `Escape`) without touching
 //! disk or decrypting unselected items on the UI thread.
 
+use cipharx_core::ItemType;
 use cipharx_core::ids::ItemId;
 use cipharx_core::item::ItemContent;
 use cipharx_crypto::secret::ExposeSecret;
 use cipharx_theme::{CipharxExt, Kit, icons};
-use rune::{El, LiveRegion, Tx, col, el, row, text};
+use rune::{El, LiveRegion, Tx, col, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Divider, IconButton, IconButtonVariant, Keybind, TextInput,
 };
 
 use crate::desktop::security;
-use crate::state::{AppState, SECRET_CLIPBOARD_CLEAR_SECS, ZeroizingVaultState};
-use crate::views::sidebar::icon_for_item_type;
+use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::{self, AvatarSize};
+use crate::worker::WorkerCommand;
 
 /// Maximum number of search results rendered inside the Quick Access overlay.
 pub const MAX_QUICK_ACCESS_RESULTS: usize = 8;
@@ -188,14 +190,14 @@ pub fn copy_primary_secret_for_item(state: &mut AppState, item_id: ItemId, tx: &
     });
 
     if let Some((label, value)) = copied {
-        security::copy_secret_with_countdown(
-            state,
-            &label,
-            &value,
-            SECRET_CLIPBOARD_CLEAR_SECS,
-            tx,
-        );
+        let clear_secs = security::configured_clipboard_clear_secs();
+        security::copy_secret_with_countdown(state, &label, &value, clear_secs, tx);
         close(state, tx);
+    } else if let Some(worker) = &state.worker {
+        // Off-UI-thread single-item decrypt & copy for uncached items (G12).
+        let _ = worker.send(WorkerCommand::CopyPrimarySecret { item_id });
+        close(state, tx);
+        tx.announce("Decrypting and copying secret", LiveRegion::Polite);
     } else {
         state.select_item(item_id, tx);
         close(state, tx);
@@ -278,8 +280,7 @@ pub fn overlay_view(
             };
             let item_id = entry.metadata.id;
             let is_selected = pos == qa.selected_index;
-            let has_cached = unlocked.item_cache.contains_key(&item_id);
-            let glyph = icon_for_item_type(entry.metadata.item_type);
+            let can_copy = entry.metadata.item_type != ItemType::Passkey;
             let subtitle = entry
                 .metadata
                 .subtitle
@@ -287,24 +288,21 @@ pub fn overlay_view(
                 .or(entry.metadata.primary_domain.as_deref())
                 .unwrap_or(entry.type_label);
 
-            let mut item_row = row()
-                .key(format!("quick-access/row/{item_id}"))
-                .w_full()
-                .px(10.0)
-                .py(8.0)
+            // WCAG 4.1.2: keep the outer row container non-interactive so the item-open trigger
+            // and the sibling Copy IconButton are never nested interactive controls.
+            let select_btn = row()
+                .key(format!("quick-access/select/{item_id}"))
+                .grow(1.0)
+                .min_w(0.0)
+                .px(8.0)
+                .py(6.0)
                 .gap(10.0)
                 .items_center()
                 .radius(k.radius.md)
-                .role("option")
-                .label(entry.metadata.title.clone())
-                .a11y_selected(is_selected)
+                .role("button")
+                .label(format!("Open {}", entry.metadata.title))
                 .focusable(true)
                 .press_on_return()
-                .fill(if is_selected {
-                    ext.primary_soft
-                } else {
-                    k.c.layer_01
-                })
                 .hover_fill(if is_selected {
                     ext.primary_soft
                 } else {
@@ -315,40 +313,31 @@ pub fn overlay_view(
                     s.select_item(item_id, tx);
                     close(s, tx);
                 })
-                .child(
-                    el().key("icon-well")
-                        .size(28.0, 28.0)
-                        .radius(k.radius.sm)
-                        .fill(k.c.layer_02)
-                        .center()
-                        .child(icons::render(
-                            glyph,
-                            15.0,
-                            if is_selected {
-                                k.c.icon_accent
-                            } else {
-                                k.c.icon_muted
-                            },
-                        )),
-                )
+                .child(components::monogram_avatar(
+                    format!("quick-access/avatar/{item_id}"),
+                    &entry.metadata.title,
+                    AvatarSize::Sm,
+                    k,
+                    ext,
+                ))
                 .child(
                     col()
-                        .key("copy")
+                        .key(format!("quick-access/copy/{item_id}"))
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(1.0)
                         .child(
                             text(entry.metadata.title.as_str())
-                                .key("title")
-                                .font(k.ty.ui_medium)
+                                .key(format!("quick-access/title/{item_id}"))
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .w_full(),
                         )
                         .child(
                             text(subtitle)
-                                .key("subtitle")
-                                .font(k.ty.text_xsmall)
+                                .key(format!("quick-access/sub/{item_id}"))
+                                .font(ext.item_subtitle)
                                 .color(k.c.text_muted)
                                 .truncate()
                                 .w_full(),
@@ -358,10 +347,28 @@ pub fn overlay_view(
                     Badge::new(entry.type_label)
                         .variant(BadgeVariant::Subtle)
                         .build(k)
-                        .key("type-badge"),
+                        .key(format!("quick-access/type/{item_id}")),
                 );
 
-            if has_cached {
+            let mut item_row = row()
+                .key(format!("quick-access/row/{item_id}"))
+                .w_full()
+                .px(4.0)
+                .py(2.0)
+                .gap(4.0)
+                .items_center()
+                .radius(k.radius.md)
+                .role("option")
+                .label(entry.metadata.title.clone())
+                .a11y_selected(is_selected)
+                .fill(if is_selected {
+                    ext.primary_soft
+                } else {
+                    k.c.layer_01
+                })
+                .child(select_btn);
+
+            if can_copy {
                 item_row = item_row.child(
                     IconButton::new(&icons::raw::COPY)
                         .variant(IconButtonVariant::GhostMuted)
@@ -371,7 +378,7 @@ pub fn overlay_view(
                             copy_primary_secret_for_item(s, item_id, tx);
                         })
                         .build(k)
-                        .key("copy-btn"),
+                        .key(format!("quick-access/copy-btn/{item_id}")),
                 );
             }
 
@@ -402,12 +409,20 @@ pub fn overlay_view(
                 .child(hint_chip("quick-access/hint-esc", &["Esc"], "Close", k)),
         )
         .child(
-            text("Concealed copy clears in 30s")
-                .key("quick-access/clip-note")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint),
+            text(format!(
+                "Concealed copy clears in {}s",
+                security::configured_clipboard_clear_secs()
+            ))
+            .key("quick-access/clip-note")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint),
         );
 
+    let panel_border = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_base
+    };
     let panel = col()
         .key("quick-access/overlay")
         .role("dialog")
@@ -417,7 +432,7 @@ pub fn overlay_view(
         .radius(k.radius.xl)
         .fill(k.c.layer_01)
         .backdrop_blur(12.0)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
+        .border(1.0, panel_border)
         .modal_tx(true, |s: &mut AppState, tx: &mut Tx| close(s, tx))
         .on_escape(|s: &mut AppState, tx: &mut Tx| close(s, tx))
         .focus_return("workspace/search")

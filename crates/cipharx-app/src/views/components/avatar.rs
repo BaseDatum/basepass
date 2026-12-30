@@ -1,22 +1,22 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Deterministic rounded-square monogram avatars for vault list rows (`32x32 pt`) and detail
+//! Deterministic rounded-square monogram avatars for vault list rows (`30x30 pt`) and detail
 //! headers (`44x44 pt`), colored purely from canonical `Kit` / `CipharxExt` tokens.
 
 use cipharx_theme::{CipharxExt, Kit, fonts, metrics};
 use rune::{Color, El, TextStyle, el, text};
 
-/// Typography for `AvatarSize::Sm` (`13 pt` Space Grotesk 600).
-const AVATAR_TEXT_SM: TextStyle = TextStyle::new(13.0, 600.0).family(fonts::DISPLAY).lh(16.0);
+/// Typography for `AvatarSize::Sm` (`12 pt` Space Grotesk 600).
+const AVATAR_TEXT_SM: TextStyle = TextStyle::new(12.0, 600.0).family(fonts::DISPLAY).lh(15.0);
 
 /// Typography for `AvatarSize::Lg` (`17 pt` Space Grotesk 600).
 const AVATAR_TEXT_LG: TextStyle = TextStyle::new(17.0, 600.0).family(fonts::DISPLAY).lh(20.0);
 
-/// Number of harmonious semantic surface/ink pairs cycled by [`avatar_palette_index`].
-const AVATAR_PALETTE_COUNT: usize = 5;
+/// Number of curated WCAG-AA avatar palette tiles in [`CipharxExt::avatar_palette`].
+const AVATAR_PALETTE_COUNT: usize = 8;
 
-/// Corner radius for `AvatarSize::Sm` (`32x32` list row squircle).
+/// Corner radius for `AvatarSize::Sm` (`30x30` list row squircle).
 const AVATAR_RADIUS_SM: f32 = 8.0;
 
 /// Corner radius for `AvatarSize::Lg` (`44x44` detail header squircle).
@@ -195,56 +195,18 @@ fn avatar_palette_index(title: &str) -> usize {
     (hash % (AVATAR_PALETTE_COUNT as u64)) as usize
 }
 
-/// Select one of 5 harmonious semantic `(fill, ink, border)` triples from `Kit` / `CipharxExt`.
+/// Select one of the 8 curated WCAG-AA avatar `(fill, ink, border)` triples from `CipharxExt`.
 fn avatar_colors(bucket: usize, k: &Kit, ext: &CipharxExt) -> (Color, Color, Color) {
-    let ic = k.is_increased_contrast();
-    match bucket {
-        0 => (
-            ext.primary_soft,
-            k.c.text_accent,
-            if ic {
-                k.c.text_accent
-            } else {
-                k.alpha(k.c.text_accent, 0.25)
-            },
-        ),
-        1 => (
-            k.c.success.bg,
-            k.c.success.fg,
-            if ic {
-                k.c.success.border
-            } else {
-                k.alpha(k.c.success.border, 0.30)
-            },
-        ),
-        2 => (
-            k.c.info.bg,
-            k.c.info.fg,
-            if ic {
-                k.c.info.border
-            } else {
-                k.alpha(k.c.info.border, 0.30)
-            },
-        ),
-        3 => (
-            k.c.warning.bg,
-            k.c.warning.fg,
-            if ic {
-                k.c.warning.border
-            } else {
-                k.alpha(k.c.warning.border, 0.30)
-            },
-        ),
-        _ => (
-            k.c.layer_02,
-            k.c.text_strong,
-            if ic {
-                k.c.border_strong
-            } else {
-                k.c.border_muted
-            },
-        ),
-    }
+    let fill = ext.avatar_palette[bucket % ext.avatar_palette.len()];
+    let fg = ext.avatar_fg;
+    let border = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else if ext.is_dark {
+        ext.rim_specular
+    } else {
+        k.alpha(fill, 0.25)
+    };
+    (fill, fg, border)
 }
 
 #[cfg(test)]

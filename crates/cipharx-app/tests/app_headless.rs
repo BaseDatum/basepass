@@ -17,9 +17,9 @@ use cipharx_app::state::{
 use cipharx_app::views::detail::build_password_spans;
 use cipharx_app::{
     AppState, DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES,
-    DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
-    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, DEFAULT_WINDOW_SIZE,
-    NavSection, PrivateBaseClientConfig, build_app, build_app_spec, handle_power_event,
+    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY,
+    DEFAULT_PRIVATEBASE_REGION, DEFAULT_WINDOW_SIZE, NavSection, PrivateBaseClientConfig,
+    build_app, build_app_spec, handle_power_event,
 };
 use cipharx_theme::{CipharxExt, KitEnv, fonts, kit_for_env};
 use rune::{Env, Key, KeyEvent, Mods, PaintCommand, PowerEvent, Runtime, SnapshotFrame};
@@ -379,7 +379,14 @@ fn detail_secret_wells_and_password_syntax_coloring() {
     rt.settle_all();
     rt.frame(1.0 / 60.0);
 
-    // Focus detail/notes and press Enter — return_inserts_newline(true) must insert '\n'.
+    // Scroll the detail editor pane down so detail/notes is inside visible bounds, then focus
+    // detail/notes and press Enter — return_inserts_newline(true) must insert '\n'.
+    if let Some((dx, dy)) = rt.find("workspace/detail") {
+        rt.wheel(dx, dy, -260.0);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+    }
     rt.click("detail/notes");
     rt.frame(1.0 / 60.0);
     let before = rt
@@ -554,14 +561,6 @@ fn privatebase_project_defaults_and_env_overrides() {
     );
     assert_eq!(DEFAULT_PRIVATEBASE_REGION, "eu-central");
     assert_eq!(DEFAULT_PRIVATEBASE_ENVIRONMENT, "production");
-    assert_eq!(
-        DEFAULT_PRIVATEBASE_AUTH_ISSUER,
-        "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2"
-    );
-    assert_eq!(
-        DEFAULT_PRIVATEBASE_JWKS_URL,
-        "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2/.well-known/jwks.json"
-    );
 
     let cfg = PrivateBaseClientConfig::default();
     assert_eq!(
@@ -575,10 +574,8 @@ fn privatebase_project_defaults_and_env_overrides() {
         "CIPHARX_PRIVATEBASE_PUBLISHABLE_KEY" => Some("pb_pub_test_override".to_owned()),
         "CIPHARX_PRIVATEBASE_REGION" => Some("us-east".to_owned()),
         "CIPHARX_PRIVATEBASE_ENVIRONMENT" => Some("staging".to_owned()),
-        "CIPHARX_PRIVATEBASE_AUTH_ISSUER" => Some(
-            "https://staging.privatebase.io/v1/auth/apps/0123456789abcdef0123456789abcdef/"
-                .to_owned(),
-        ),
+        "CIPHARX_PRIVATEBASE_RELAY_URL" => Some("https://relay.staging.example".to_owned()),
+        "CIPHARX_PRIVATEBASE_VD_ADDR" => Some("vd.staging.example:443".to_owned()),
         _ => None,
     });
     assert_eq!(overridden.app_id, "0123456789abcdef0123456789abcdef");
@@ -586,12 +583,12 @@ fn privatebase_project_defaults_and_env_overrides() {
     assert_eq!(overridden.region, "us-east");
     assert_eq!(overridden.environment, "staging");
     assert_eq!(
-        overridden.auth_issuer,
-        "https://staging.privatebase.io/v1/auth/apps/0123456789abcdef0123456789abcdef"
+        overridden.relay_endpoint.as_deref(),
+        Some("https://relay.staging.example")
     );
     assert_eq!(
-        overridden.jwks_url,
-        "https://staging.privatebase.io/v1/auth/apps/0123456789abcdef0123456789abcdef/.well-known/jwks.json"
+        overridden.virtual_device.as_deref(),
+        Some("vd.staging.example:443")
     );
     assert!(overridden.app_id_bytes().is_ok());
 }

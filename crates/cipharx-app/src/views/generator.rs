@@ -31,7 +31,7 @@ use rune_kit_core::{
 };
 
 use crate::state::{AppState, ZeroizingVaultState};
-use crate::views::components::{FieldCard, PillTone, drag_strip, status_pill};
+use crate::views::components::{FieldCard, PillTone, status_pill};
 use crate::views::detail::build_password_spans;
 use crate::views_state::{apply_generated_secret_to_field, switch_generator_mode};
 
@@ -127,7 +127,6 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("generator/titlebar-drag", 0.0))
         .child(
             col()
                 .key("generator/scroll")
@@ -142,7 +141,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
                         .max_w(540.0)
                         .self_center()
                         .px(24.0)
-                        .pt(8.0)
+                        .pt(20.0)
                         .pb(24.0)
                         .gap(16.0)
                         .child(header)
@@ -239,13 +238,17 @@ fn generator_panel_body(
         k.c.border_muted
     };
 
-    // Mockup `.gen`: recessed `--well`, 1 pt border, 12 pt radius, 12 pt padding, centered mono.
+    // Mockup `.gen`: recessed `--bg` / `--well`, 1 pt border, 12 pt radius, 12 pt padding, centered mono.
     let preview_well = col()
         .key("generator/preview-well")
         .w_full()
         .padding(12.0)
         .radius(12.0)
-        .fill(ext.surface_well)
+        .fill(if in_popover {
+            ext.surface_well
+        } else {
+            k.c.bg_base
+        })
         .border(1.0, border)
         .center()
         .child(preview_value_el);

@@ -5,6 +5,8 @@
 //! StatusNotifierItem host detection so closing the window never strands the user without a
 //! visible tray icon.
 
+use std::cell::RefCell;
+
 use rune::{CloseResponse, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
 
 use crate::desktop::shortcuts::parse_accelerator;
@@ -151,6 +153,35 @@ impl DesktopTrayHandle {
             lock_accel,
         ));
     }
+}
+
+thread_local! {
+    /// Main-thread owner for the live OS system tray handle so `main.rs` never drops the tray
+    /// and lock/unlock or shortcut updates can invoke `DesktopTrayHandle::sync_menu` live.
+    static ACTIVE_TRAY: RefCell<Option<DesktopTrayHandle>> = const { RefCell::new(None) };
+}
+
+/// Register the live [`DesktopTrayHandle`] on the UI thread for the lifetime of the app.
+pub fn install_active_tray(handle: DesktopTrayHandle) {
+    ACTIVE_TRAY.with(|slot| {
+        *slot.borrow_mut() = Some(handle);
+    });
+}
+
+/// Synchronize the live tray context menu (when a tray handle is installed on this thread).
+pub fn sync_active_tray_menu(vault_unlocked: bool, quick_access_accel: &str, lock_accel: &str) {
+    ACTIVE_TRAY.with(|slot| {
+        if let Some(handle) = slot.borrow().as_ref() {
+            handle.sync_menu(vault_unlocked, quick_access_accel, lock_accel);
+        }
+    });
+}
+
+/// Drop any active tray handle registered on the current thread (for clean shutdown/tests).
+pub fn clear_active_tray() {
+    ACTIVE_TRAY.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
 }
 
 /// Rasterize CiphArx's monochrome P2 Diamond Ring (`MARK_XS_MONO`) into a `px x px`

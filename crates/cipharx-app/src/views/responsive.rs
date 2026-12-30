@@ -11,19 +11,23 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cipharx_core::ItemType;
-use cipharx_core::ids::ItemId;
-use cipharx_core::item::{CustomFieldValue, ItemContent, VaultItem};
+use cipharx_core::ids::{ItemId, VaultId};
+use cipharx_core::item::{
+    ApiCredentialItem, CustomFieldValue, ItemContent, ItemMetadata, ItemPayload, PasskeyItem,
+    SecureNoteItem, SshKeyItem, VaultItem,
+};
+use cipharx_core::passkey::{PasskeyAlgorithm, StoredPasskey};
 use cipharx_core::strength::StrengthScore;
-use cipharx_core::totp::TotpSecret;
-use cipharx_crypto::secret::ExposeSecret;
+use cipharx_crypto::secret::{ExposeSecret, secret_bytes};
 use cipharx_theme::{CipharxExt, Kit, brand, icons, metrics};
 use rune::{Color, Cx, El, Icon, LiveRegion, ScrollSpec, SwipeEdge, Tx, col, el, rich, row, text};
 use rune_kit_core::{
-    Button, ButtonVariant, ControlSize, Divider, Drawer, Field, Sheet, SheetDesktopPresentation,
-    SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, Switch, TextArea, TextInput,
-    swipe_context_menu,
+    Button, ButtonVariant, ControlSize, Dialog, Divider, Drawer, Field, Sheet,
+    SheetDesktopPresentation, SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, Switch,
+    TextArea, TextInput, swipe_context_menu,
 };
 
 pub use crate::responsive_state::{
@@ -39,16 +43,19 @@ use crate::views::components::{
     tag_chips_row,
 };
 use crate::views::detail::{CONCEALED_MASK, build_password_spans};
-use crate::views::totp_well::{TOTP_URGENT_SECS, format_totp_code};
 use crate::worker::WorkerCommand;
 
-/// Quiet horizontal kind-filter chips rendered on phone vault lists (Wave 8 §5.8).
+static MOBILE_NEW_ITEM_NONCE: AtomicU64 = AtomicU64::new(1);
+
+/// Quiet horizontal kind-filter chips rendered on phone vault lists (Wave 10 §5.C).
 const PHONE_KIND_CHIPS: &[(Option<ItemType>, &str, &str)] = &[
     (None, "all", "All"),
     (Some(ItemType::Login), "logins", "Logins"),
     (Some(ItemType::Passkey), "passkeys", "Passkeys"),
+    (Some(ItemType::SshKey), "ssh", "SSH"),
     (Some(ItemType::Card), "cards", "Cards"),
     (Some(ItemType::SecureNote), "notes", "Notes"),
+    (Some(ItemType::ApiCredential), "api", "API"),
 ];
 
 /// Touch-friendly row height in logical points for the compact mobile virtualized item list
@@ -225,8 +232,10 @@ fn compact_phone_shell(
 
     match state.responsive.mobile_pane {
         MobilePane::List => {
-            let search_visible =
-                state.responsive.mobile_search_open || !unlocked.search_edit.text.is_empty();
+            // Keep inline search bar always visible on phone Vault lists; allow toggle on other views.
+            let search_visible = is_list_nav
+                || state.responsive.mobile_search_open
+                || !unlocked.search_edit.text.is_empty();
             shell = shell.child(phone_list_topbar(search_visible, safe, k, ext));
             if search_visible {
                 shell = shell.child(phone_search_bar(unlocked, safe, k));
@@ -283,7 +292,7 @@ fn compact_phone_shell(
             shell = shell.child(phone_detail_topbar(detail_title, is_list_nav, safe, k));
 
             let body_el = if is_list_nav {
-                compact_detail_view(unlocked, safe, k, ext)
+                compact_detail_view(unlocked, safe, k, ext, layer)
             } else {
                 col()
                     .key("responsive/phone-detail-pane")
@@ -302,6 +311,10 @@ fn compact_phone_shell(
                 mount_item_actions_sheet(state, unlocked, cx, k, layer);
             }
         }
+    }
+
+    if unlocked.create_item_picker_open {
+        mount_create_item_picker_modal(true, k, layer);
     }
 
     let shell_with_swipe = drawer.attach_edge_swipe(shell, cx);
@@ -358,6 +371,20 @@ fn phone_list_topbar(search_visible: bool, safe: [f32; 4], k: &Kit, ext: &Ciphar
         },
     );
 
+    let new_item_btn = touch_icon_button(
+        "responsive/new-item-btn",
+        &icons::raw::PLUS,
+        "New vault item",
+        k.c.icon_accent,
+        k,
+        |s: &mut AppState, tx: &mut Tx| {
+            if let Some(u) = s.unlocked_mut() {
+                u.create_item_picker_open = !u.create_item_picker_open;
+            }
+            tx.announce("Opened new item picker", LiveRegion::Polite);
+        },
+    );
+
     let lock_btn = touch_icon_button(
         "responsive/lock-btn",
         &icons::raw::LOCK,
@@ -395,6 +422,7 @@ fn phone_list_topbar(search_visible: bool, safe: [f32; 4], k: &Kit, ext: &Ciphar
                 .shrink(),
         )
         .child(drag_spacer)
+        .child(new_item_btn)
         .child(search_btn)
         .child(lock_btn)
 }
@@ -976,6 +1004,26 @@ fn build_compact_item_row_content(
                 ),
         );
 
+    if entry.metadata.has_totp {
+        row_el = row_el.child(status_pill(
+            "totp-badge",
+            "TOTP",
+            None,
+            PillTone::Accent,
+            k,
+            ext,
+        ));
+    }
+    if entry.metadata.has_passkey {
+        row_el = row_el.child(status_pill(
+            "pk-badge",
+            "PK",
+            None,
+            PillTone::Success,
+            k,
+            ext,
+        ));
+    }
     if entry.metadata.favorite {
         row_el = row_el.child(icons::star(14.0, k.c.icon_accent).key("fav"));
     }
@@ -992,6 +1040,7 @@ fn compact_detail_view(
     safe: [f32; 4],
     k: &Kit,
     ext: &CipharxExt,
+    layer: &mut Vec<El>,
 ) -> El {
     let Some(item) = &unlocked.selected_item else {
         return col()
@@ -1017,9 +1066,9 @@ fn compact_detail_view(
     };
 
     let body = if unlocked.detail_draft.editing {
-        compact_editor_body(unlocked, k)
+        compact_editor_body(unlocked, true, k, ext, layer)
     } else {
-        compact_inspector_body(unlocked, item, true, k, ext)
+        compact_inspector_body(unlocked, item, true, k, ext, layer)
     };
 
     col()
@@ -1041,6 +1090,7 @@ fn compact_inspector_body(
     include_hero: bool,
     k: &Kit,
     ext: &CipharxExt,
+    layer: &mut Vec<El>,
 ) -> El {
     let mut stack = col()
         .key("responsive/detail-body")
@@ -1099,6 +1149,49 @@ fn compact_inspector_body(
                     ),
             );
         stack = stack.child(hero);
+
+        let mut quick_actions = row()
+            .key("responsive/detail-quick-actions")
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .items_center();
+
+        if item.metadata.item_type == ItemType::Login {
+            quick_actions = quick_actions.child(
+                compact_button(
+                    "Open & fill",
+                    ButtonVariant::Contrast,
+                    Some(&icons::raw::EXTERNAL_LINK),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| s.open_and_fill_selected(tx),
+                )
+                .key("detail/open-fill-btn"),
+            );
+        }
+        quick_actions = quick_actions
+            .child(
+                compact_button(
+                    "Edit",
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::PENCIL),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.detail_draft.editing = true;
+                        }
+                        tx.announce("Editing vault item", LiveRegion::Polite);
+                    },
+                )
+                .key("detail/edit-btn"),
+            )
+            .child(crate::views::generator::popover_trigger_and_overlay(
+                unlocked, k, ext, layer,
+            ));
+
+        stack = stack.child(quick_actions);
     }
 
     match &item.payload.content {
@@ -1118,7 +1211,10 @@ fn compact_inspector_body(
                 ));
             }
             if let Some(totp) = &login.totp {
-                stack = stack.child(compact_totp_well(unlocked, totp, k, ext));
+                stack = stack.child(crate::views::totp_well::view(unlocked, totp, k, ext, layer));
+            }
+            if !login.passkeys.is_empty() {
+                stack = stack.child(compact_attached_passkeys_card(&login.passkeys, k, ext));
             }
             for (idx, uri) in login.uris.iter().enumerate() {
                 stack = stack.child(compact_plain_well(
@@ -1381,60 +1477,181 @@ fn compact_inspector_body(
         .build(k, ext);
     stack = stack.child(notes_card);
 
+    // Sealed BlobRef attachments panel + zero-disk preview modal (phone & tablet parity)
+    stack = stack.child(crate::views::attachments::section_view(
+        unlocked,
+        &item.metadata.attachments,
+        k,
+        ext,
+        layer,
+    ));
+
     if !item.metadata.tags.is_empty() {
         stack = stack.child(tag_chips_row("detail/tags", &item.metadata.tags, k));
     }
 
+    // Quiet metadata footer
+    stack = stack.child(
+        text(format!(
+            "Revision {} · {} · Vault {}",
+            item.metadata.rev,
+            item_type_short_label(item.metadata.item_type),
+            unlocked.vault_name
+        ))
+        .key("detail/metadata-footer")
+        .font(k.ty.text_xsmall)
+        .color(k.c.text_faint)
+        .wrap()
+        .w_full(),
+    );
+
     stack
 }
 
-fn compact_editor_body(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
-    let draft = &unlocked.detail_draft;
-    let action_row = row()
-        .key("responsive/edit-actions")
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .child(
-            compact_button(
-                "Cancel",
-                ButtonVariant::Outline,
-                None,
-                false,
-                k,
-                |s: &mut AppState, tx: &mut Tx| {
-                    if let Some(u) = s.unlocked_mut() {
-                        if let Some(current) = u.selected_item.clone() {
-                            u.detail_draft.load_from_item(&current);
-                        }
-                        u.detail_draft.editing = false;
-                    }
-                    tx.announce("Cancelled item edits", LiveRegion::Polite);
-                },
-            )
-            .key("detail/cancel-edit-btn")
-            .grow(1.0)
-            .min_w(0.0),
-        )
-        .child(
-            compact_button(
-                "Save",
-                ButtonVariant::Contrast,
-                Some(&icons::raw::CHECK),
-                false,
-                k,
-                |s: &mut AppState, tx: &mut Tx| s.save_detail_draft(tx),
-            )
-            .key("detail/save-btn")
-            .grow(1.0)
-            .min_w(0.0),
+fn compact_attached_passkeys_card(passkeys: &[StoredPasskey], k: &Kit, ext: &CipharxExt) -> El {
+    let mut card = FieldCard::new("detail/attached-passkeys")
+        .title(format!("PASSKEYS ({})", passkeys.len()))
+        .gap(8.0);
+    for (idx, pk) in passkeys.iter().enumerate() {
+        let alg_label = match pk.algorithm {
+            PasskeyAlgorithm::MlDsa44 => "ML-DSA-44",
+            PasskeyAlgorithm::MlDsa65 => "ML-DSA-65",
+            PasskeyAlgorithm::MlDsa87 => "ML-DSA-87",
+            PasskeyAlgorithm::Es256 => "ES256",
+            PasskeyAlgorithm::EdDsa => "EdDSA",
+            PasskeyAlgorithm::Ed25519 => "Ed25519",
+            PasskeyAlgorithm::Es384 => "ES384",
+            PasskeyAlgorithm::Es512 => "ES512",
+            PasskeyAlgorithm::Rs256 => "RS256",
+            PasskeyAlgorithm::Other(_) => "WebAuthn",
+        };
+        let account = pk
+            .user_name
+            .as_deref()
+            .or(pk.display_name.as_deref())
+            .unwrap_or("Discoverable passkey");
+        card = card.child(
+            row()
+                .key(format!("detail/attached-pk/{idx}"))
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .justify_between()
+                .child(
+                    col()
+                        .key("copy")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text(pk.rp_id.as_str())
+                                .key("rp")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .w_full(),
+                        )
+                        .child(
+                            text(account)
+                                .key("acct")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_muted)
+                                .truncate()
+                                .w_full(),
+                        ),
+                )
+                .child(status_pill(
+                    format!("detail/attached-pk-alg/{idx}"),
+                    alg_label,
+                    Some(&icons::raw::KEY_ROUND),
+                    if pk.algorithm.is_post_quantum() {
+                        PillTone::Accent
+                    } else {
+                        PillTone::Muted
+                    },
+                    k,
+                    ext,
+                )),
         );
+    }
+    card.build(k, ext)
+}
 
-    col()
+fn compact_editor_body(
+    unlocked: &ZeroizingVaultState,
+    include_inline_actions: bool,
+    k: &Kit,
+    ext: &CipharxExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let draft = &unlocked.detail_draft;
+    let action_row = include_inline_actions.then(|| {
+        row()
+            .key("responsive/edit-actions")
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .child(
+                compact_button(
+                    "Cancel",
+                    ButtonVariant::Outline,
+                    None,
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            if let Some(current) = u.selected_item.clone() {
+                                u.detail_draft.load_from_item(&current);
+                            }
+                            u.detail_draft.editing = false;
+                        }
+                        tx.announce("Cancelled item edits", LiveRegion::Polite);
+                    },
+                )
+                .key("detail/cancel-edit-btn")
+                .grow(1.0)
+                .min_w(0.0),
+            )
+            .child(
+                compact_button(
+                    "Save",
+                    ButtonVariant::Contrast,
+                    Some(&icons::raw::CHECK),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| s.save_detail_draft(tx),
+                )
+                .key("detail/save-btn")
+                .grow(1.0)
+                .min_w(0.0),
+            )
+    });
+
+    let mut top_row = row()
+        .key("responsive/editor-top-row")
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(status_pill(
+            "responsive/editor-kind-pill",
+            item_type_short_label(draft.item_type),
+            None,
+            PillTone::Accent,
+            k,
+            ext,
+        ));
+    if include_inline_actions {
+        top_row = top_row.child(crate::views::generator::popover_trigger_and_overlay(
+            unlocked, k, ext, layer,
+        ));
+    }
+
+    let mut form = col()
         .key("responsive/detail-editor")
         .w_full()
         .padding(16.0)
         .gap(12.0)
+        .child(top_row)
         .child(
             Field::new()
                 .label("Title")
@@ -1450,60 +1667,666 @@ fn compact_editor_body(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
                 )
                 .build(k)
                 .key("detail/edit-title-field"),
-        )
-        .child(
-            Field::new()
-                .label("Username / Identifier")
-                .control(
-                    TextInput::new(&draft.username_edit)
-                        .label("Username / Identifier")
-                        .width(None)
-                        .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut().map(|u| &mut u.detail_draft.username_edit)
-                        })
+        );
+
+    match draft.item_type {
+        ItemType::Login => {
+            form = form
+                .child(
+                    Field::new()
+                        .label("Username / Email")
+                        .control(
+                            TextInput::new(&draft.username_edit)
+                                .label("Username / Email")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.username_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-username"),
+                        )
                         .build(k)
-                        .key("detail/edit-username"),
+                        .key("detail/edit-username-field"),
                 )
-                .build(k)
-                .key("detail/edit-username-field"),
-        )
-        .child(
-            Field::new()
-                .label("Password / Secret")
-                .control(
-                    TextInput::new(&draft.password_edit)
-                        .secure()
-                        .label("Password / Secret")
-                        .width(None)
-                        .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut().map(|u| &mut u.detail_draft.password_edit)
-                        })
+                .child(
+                    Field::new()
+                        .label("Password")
+                        .control(
+                            TextInput::new(&draft.password_edit)
+                                .secure()
+                                .label("Password")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.password_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-password"),
+                        )
                         .build(k)
-                        .key("detail/edit-password"),
+                        .key("detail/edit-password-field"),
                 )
-                .build(k)
-                .key("detail/edit-password-field"),
-        )
-        .child(
-            Field::new()
-                .label("Website URI")
-                .control(
-                    TextInput::new(&draft.uri_edit)
+                .child(
+                    Field::new()
                         .label("Website URI")
-                        .placeholder("https://example.com")
+                        .control(
+                            TextInput::new(&draft.uri_edit)
+                                .label("Website URI")
+                                .placeholder("https://example.com")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.uri_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-uri"),
+                        )
+                        .build(k)
+                        .key("detail/edit-uri-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Authenticator Key (TOTP / otpauth://)")
+                        .control(
+                            TextInput::new(&draft.totp_secret_edit)
+                                .secure()
+                                .label("Authenticator Key")
+                                .placeholder("Base32 secret or otpauth://totp/...")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.totp_secret_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-totp"),
+                        )
+                        .build(k)
+                        .key("detail/edit-totp-field"),
+                );
+        }
+        ItemType::SecureNote => {}
+        ItemType::Card => {
+            form = form
+                .child(
+                    Field::new()
+                        .label("Cardholder Name")
+                        .control(
+                            TextInput::new(&draft.cardholder_edit)
+                                .label("Cardholder Name")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.cardholder_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-cardholder"),
+                        )
+                        .build(k)
+                        .key("detail/edit-cardholder-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Card Brand")
+                        .control(
+                            TextInput::new(&draft.card_brand_edit)
+                                .label("Card Brand")
+                                .placeholder("Visa, Mastercard, Amex...")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.card_brand_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-card-brand"),
+                        )
+                        .build(k)
+                        .key("detail/edit-card-brand-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Card Number")
+                        .control(
+                            TextInput::new(&draft.card_number_edit)
+                                .secure()
+                                .label("Card Number")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.card_number_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-card-number"),
+                        )
+                        .build(k)
+                        .key("detail/edit-card-number-field"),
+                )
+                .child(
+                    row()
+                        .key("detail/edit-card-exp-row")
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            Field::new()
+                                .label("Exp Month (MM)")
+                                .control(
+                                    TextInput::new(&draft.card_exp_month_edit)
+                                        .label("Exp Month")
+                                        .placeholder("01..12")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.card_exp_month_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-card-exp-month"),
+                                )
+                                .build(k)
+                                .key("detail/edit-card-exp-month-field")
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            Field::new()
+                                .label("Exp Year (YYYY)")
+                                .control(
+                                    TextInput::new(&draft.card_exp_year_edit)
+                                        .label("Exp Year")
+                                        .placeholder("2029")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.card_exp_year_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-card-exp-year"),
+                                )
+                                .build(k)
+                                .key("detail/edit-card-exp-year-field")
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .child(
+                    row()
+                        .key("detail/edit-card-sec-row")
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            Field::new()
+                                .label("Security Code (CVV)")
+                                .control(
+                                    TextInput::new(&draft.card_cvv_edit)
+                                        .secure()
+                                        .label("CVV")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.card_cvv_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-card-cvv"),
+                                )
+                                .build(k)
+                                .key("detail/edit-card-cvv-field")
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            Field::new()
+                                .label("PIN")
+                                .control(
+                                    TextInput::new(&draft.card_pin_edit)
+                                        .secure()
+                                        .label("Card PIN")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.card_pin_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-card-pin"),
+                                )
+                                .build(k)
+                                .key("detail/edit-card-pin-field")
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .child(
+                    Field::new()
+                        .label("Billing Address")
+                        .control(
+                            TextInput::new(&draft.card_billing_edit)
+                                .label("Billing Address")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.card_billing_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-card-billing"),
+                        )
+                        .build(k)
+                        .key("detail/edit-card-billing-field"),
+                );
+        }
+        ItemType::Identity => {
+            form = form
+                .child(
+                    Field::new()
+                        .label("First Name")
+                        .control(
+                            TextInput::new(&draft.id_first_edit)
+                                .label("First Name")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.id_first_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-first"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-first-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Last Name")
+                        .control(
+                            TextInput::new(&draft.id_last_edit)
+                                .label("Last Name")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.id_last_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-last"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-last-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Company")
+                        .control(
+                            TextInput::new(&draft.id_company_edit)
+                                .label("Company")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.id_company_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-company"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-company-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Email")
+                        .control(
+                            TextInput::new(&draft.id_email_edit)
+                                .label("Email")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.id_email_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-email"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-email-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Phone")
+                        .control(
+                            TextInput::new(&draft.id_phone_edit)
+                                .label("Phone")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.id_phone_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-phone"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-phone-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Street Address")
+                        .control(
+                            TextInput::new(&draft.id_address1_edit)
+                                .label("Street Address")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.id_address1_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-addr"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-addr-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("City / Postal / Country")
+                        .control(
+                            row()
+                                .key("detail/edit-id-loc-row")
+                                .w_full()
+                                .gap(6.0)
+                                .child(
+                                    TextInput::new(&draft.id_city_edit)
+                                        .label("City")
+                                        .placeholder("City")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.id_city_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-id-city")
+                                        .grow(1.0)
+                                        .min_w(0.0),
+                                )
+                                .child(
+                                    TextInput::new(&draft.id_postal_edit)
+                                        .label("Postal")
+                                        .placeholder("Postal")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.id_postal_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-id-postal")
+                                        .grow(1.0)
+                                        .min_w(0.0),
+                                )
+                                .child(
+                                    TextInput::new(&draft.id_country_edit)
+                                        .label("Country")
+                                        .placeholder("Country")
+                                        .width(None)
+                                        .on_edit_opt(|s: &mut AppState| {
+                                            s.unlocked_mut()
+                                                .map(|u| &mut u.detail_draft.id_country_edit)
+                                        })
+                                        .build(k)
+                                        .key("detail/edit-id-country")
+                                        .grow(1.0)
+                                        .min_w(0.0),
+                                ),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-loc-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("National ID / SSN")
+                        .control(
+                            TextInput::new(&draft.id_ssn_edit)
+                                .secure()
+                                .label("National ID / SSN")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.id_ssn_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-ssn"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-ssn-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Passport Number")
+                        .control(
+                            TextInput::new(&draft.id_passport_edit)
+                                .secure()
+                                .label("Passport Number")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.id_passport_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-id-passport"),
+                        )
+                        .build(k)
+                        .key("detail/edit-id-passport-field"),
+                );
+        }
+        ItemType::SshKey => {
+            form = form
+                .child(
+                    Field::new()
+                        .label("Public Key")
+                        .control(
+                            TextInput::new(&draft.ssh_public_key_edit)
+                                .label("Public Key")
+                                .placeholder("ssh-ed25519 AAAA...")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.ssh_public_key_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-ssh-pub"),
+                        )
+                        .build(k)
+                        .key("detail/edit-ssh-pub-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Private Key (PEM / OpenSSH)")
+                        .control(
+                            TextArea::new(&draft.ssh_private_key_edit)
+                                .rows(4)
+                                .width(None)
+                                .label("Private Key")
+                                .return_inserts_newline(true)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.ssh_private_key_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-ssh-priv"),
+                        )
+                        .build(k)
+                        .key("detail/edit-ssh-priv-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Fingerprint")
+                        .control(
+                            TextInput::new(&draft.ssh_fingerprint_edit)
+                                .label("Fingerprint")
+                                .placeholder("SHA256:...")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.ssh_fingerprint_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-ssh-fp"),
+                        )
+                        .build(k)
+                        .key("detail/edit-ssh-fp-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Passphrase (optional)")
+                        .control(
+                            TextInput::new(&draft.ssh_passphrase_edit)
+                                .secure()
+                                .label("Passphrase")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.ssh_passphrase_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-ssh-passphrase"),
+                        )
+                        .build(k)
+                        .key("detail/edit-ssh-passphrase-field"),
+                );
+        }
+        ItemType::ApiCredential => {
+            form = form
+                .child(
+                    Field::new()
+                        .label("Service / Provider")
+                        .control(
+                            TextInput::new(&draft.api_service_edit)
+                                .label("Service")
+                                .placeholder("e.g. Stripe, AWS, GitHub")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.api_service_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-api-service"),
+                        )
+                        .build(k)
+                        .key("detail/edit-api-service-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Key ID / Access Key")
+                        .control(
+                            TextInput::new(&draft.username_edit)
+                                .label("Key ID")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.username_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-username"),
+                        )
+                        .build(k)
+                        .key("detail/edit-username-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("API Secret / Token")
+                        .control(
+                            TextInput::new(&draft.password_edit)
+                                .secure()
+                                .label("API Secret")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.password_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-password"),
+                        )
+                        .build(k)
+                        .key("detail/edit-password-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Endpoint URL")
+                        .control(
+                            TextInput::new(&draft.uri_edit)
+                                .label("Endpoint URL")
+                                .placeholder("https://api.example.com")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut().map(|u| &mut u.detail_draft.uri_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-uri"),
+                        )
+                        .build(k)
+                        .key("detail/edit-uri-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Secondary Secret (optional)")
+                        .control(
+                            TextInput::new(&draft.api_secondary_secret_edit)
+                                .secure()
+                                .label("Secondary Secret")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.api_secondary_secret_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-api-secondary"),
+                        )
+                        .build(k)
+                        .key("detail/edit-api-secondary-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Scopes (comma-separated)")
+                        .control(
+                            TextInput::new(&draft.api_scopes_edit)
+                                .label("Scopes")
+                                .placeholder("read:secrets, write:deploy")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.detail_draft.api_scopes_edit)
+                                })
+                                .build(k)
+                                .key("detail/edit-api-scopes"),
+                        )
+                        .build(k)
+                        .key("detail/edit-api-scopes-field"),
+                );
+        }
+        ItemType::Passkey => {
+            if let Some(rp) = &draft.passkey_rp_id {
+                form = form.child(
+                    text(format!(
+                        "Passkey RP: {rp}{}",
+                        draft
+                            .passkey_user_name
+                            .as_deref()
+                            .map(|u| format!(" ({u})"))
+                            .unwrap_or_default()
+                    ))
+                    .key("detail/edit-passkey-meta")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+                );
+            }
+        }
+    }
+
+    form = form
+        .child(
+            Field::new()
+                .label("Tags (comma-separated)")
+                .control(
+                    TextInput::new(&draft.tags_edit)
+                        .label("Tags")
+                        .placeholder("work, production, critical")
                         .width(None)
                         .on_edit_opt(|s: &mut AppState| {
-                            s.unlocked_mut().map(|u| &mut u.detail_draft.uri_edit)
+                            s.unlocked_mut().map(|u| &mut u.detail_draft.tags_edit)
                         })
                         .build(k)
-                        .key("detail/edit-uri"),
+                        .key("detail/edit-tags"),
                 )
                 .build(k)
-                .key("detail/edit-uri-field"),
+                .key("detail/edit-tags-field"),
         )
         .child(
             Field::new()
-                .label("Secure Notes")
+                .label(if draft.item_type == ItemType::SecureNote {
+                    "Encrypted Note Body"
+                } else {
+                    "Secure Notes"
+                })
                 .control(
                     TextArea::new(&draft.notes_edit)
                         .rows(5)
@@ -1518,8 +2341,11 @@ fn compact_editor_body(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
                 )
                 .build(k)
                 .key("detail/edit-notes-field"),
-        )
-        .child(action_row)
+        );
+    if let Some(actions) = action_row {
+        form = form.child(actions);
+    }
+    form
 }
 
 fn compact_plain_well(field_name: &str, label: &str, value: &str, k: &Kit, ext: &CipharxExt) -> El {
@@ -1679,105 +2505,6 @@ fn compact_secret_well(
                 )),
         )
         .build(k, ext)
-}
-
-fn compact_totp_well(
-    unlocked: &ZeroizingVaultState,
-    totp: &TotpSecret,
-    k: &Kit,
-    ext: &CipharxExt,
-) -> El {
-    let evaluated = totp.code_at(unlocked.totp_now_unix_secs);
-    let (raw_code, remaining_secs) = match &evaluated {
-        Ok(c) => (c.code.expose_secret().to_owned(), c.remaining_secs),
-        Err(_) => ("------".to_owned(), 0),
-    };
-    let formatted = format_totp_code(&raw_code);
-    let urgent = remaining_secs <= TOTP_URGENT_SECS;
-    let accent = if urgent {
-        ext.totp_urgent
-    } else {
-        k.c.text_accent
-    };
-    let countdown_label = if urgent {
-        format!("{remaining_secs}s · Expiring")
-    } else {
-        format!("{remaining_secs}s")
-    };
-    let countdown_icon = if urgent {
-        &icons::raw::TRIANGLE_ALERT
-    } else {
-        &icons::raw::CLOCK
-    };
-    let countdown_tone = if urgent {
-        PillTone::Danger
-    } else {
-        PillTone::Muted
-    };
-
-    let card = FieldCard::new("detail/totp")
-        .well()
-        .gap(6.0)
-        .child(
-            row()
-                .key("totp/header")
-                .w_full()
-                .gap(6.0)
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .child(
-                    text("One-Time Password")
-                        .key("totp/label")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_faint)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(status_pill(
-                    "totp/countdown",
-                    countdown_label,
-                    Some(countdown_icon),
-                    countdown_tone,
-                    k,
-                    ext,
-                )),
-        )
-        .child(
-            row()
-                .key("totp/code-row")
-                .w_full()
-                .gap(8.0)
-                .justify_between()
-                .items_center()
-                .child(
-                    text(formatted)
-                        .key("totp/code")
-                        .font(ext.totp_hero)
-                        .color(accent)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(touch_icon_button(
-                    "totp/copy-btn",
-                    &icons::raw::COPY,
-                    "Copy TOTP code",
-                    k.c.icon_muted,
-                    k,
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.copy_secret_value("TOTP code", &raw_code, tx);
-                    },
-                )),
-        )
-        .build(k, ext);
-
-    if urgent {
-        card.border(1.0, k.c.danger.border)
-    } else {
-        card
-    }
 }
 
 fn mount_item_actions_sheet(
@@ -1942,6 +2669,21 @@ fn medium_tablet_shell(
         .max_w(340.0)
         .child(build_vault_search_input(unlocked, k));
 
+    let new_item_btn = compact_button(
+        "New",
+        ButtonVariant::Contrast,
+        Some(&icons::raw::PLUS),
+        false,
+        k,
+        |s: &mut AppState, tx: &mut Tx| {
+            if let Some(u) = s.unlocked_mut() {
+                u.create_item_picker_open = !u.create_item_picker_open;
+            }
+            tx.announce("Opened new item picker", LiveRegion::Polite);
+        },
+    )
+    .key("responsive/new-item-btn");
+
     let lock_btn = compact_button(
         "Lock",
         ButtonVariant::GhostMuted,
@@ -1982,6 +2724,7 @@ fn medium_tablet_shell(
                 .window_drag()
                 .a11y_hidden(),
         )
+        .child(new_item_btn)
         .child(lock_btn);
 
     let effective_detail_el = if is_item_list_nav(&unlocked.nav) {
@@ -2065,6 +2808,10 @@ fn medium_tablet_shell(
         );
     }
     shell = shell.child(topbar).child(split_row);
+
+    if unlocked.create_item_picker_open {
+        mount_create_item_picker_modal(false, k, layer);
+    }
 
     let shell_with_swipe = drawer.attach_edge_swipe(shell, cx);
     drawer.build(k, cx, layer);
@@ -2164,6 +2911,19 @@ fn tablet_detail_view(
                 .key("detail/save-btn"),
             );
     } else {
+        if item.metadata.item_type == ItemType::Login {
+            actions = actions.child(
+                compact_button(
+                    "Open & fill",
+                    ButtonVariant::Contrast,
+                    Some(&icons::raw::EXTERNAL_LINK),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| s.open_and_fill_selected(tx),
+                )
+                .key("detail/open-fill-btn"),
+            );
+        }
         actions = actions
             .child(
                 compact_button(
@@ -2258,17 +3018,9 @@ fn tablet_detail_view(
         .child(actions);
 
     let body = if unlocked.detail_draft.editing {
-        compact_editor_body(unlocked, k)
+        compact_editor_body(unlocked, false, k, ext, layer)
     } else {
-        let mut stack = compact_inspector_body(unlocked, item, false, k, ext);
-        stack = stack.child(crate::views::attachments::section_view(
-            unlocked,
-            &item.metadata.attachments,
-            k,
-            ext,
-            layer,
-        ));
-        stack
+        compact_inspector_body(unlocked, item, false, k, ext, layer)
     };
 
     col()
@@ -2479,6 +3231,7 @@ fn icon_for_mobile_tab(tab: MobileTab) -> &'static Icon {
         MobileTab::Vault => &icons::raw::SHIELD,
         MobileTab::Generator => &icons::raw::SPARKLES,
         MobileTab::Sends => &icons::raw::SEND,
+        MobileTab::Watchtower => &icons::raw::SHIELD_ALERT,
         MobileTab::Settings => &icons::raw::SETTINGS,
     }
 }
@@ -2528,6 +3281,8 @@ fn section_title(unlocked: &ZeroizingVaultState) -> &str {
         NavSection::SharedVaults => "Shared Vaults",
         NavSection::ImportExport => "Import & Export",
         NavSection::Passkeys => "Passkeys",
+        NavSection::TravelMode => "Travel Mode",
+        NavSection::EmergencyAccess => "Emergency Access",
     }
 }
 
@@ -2583,6 +3338,12 @@ fn copy_item_primary_secret(state: &mut AppState, item_id: ItemId, tx: &mut Tx) 
 
     if let Some((label, value)) = copied {
         state.copy_secret_value(&label, &value, tx);
+    } else if let Some(worker) = &state.worker {
+        let _ = worker.send(WorkerCommand::CopyPrimarySecret { item_id });
+        tx.announce(
+            "Copying secret to auto-clearing clipboard",
+            LiveRegion::Polite,
+        );
     } else {
         state.select_item(item_id, tx);
         state.responsive.open_detail();
@@ -2592,17 +3353,15 @@ fn copy_item_primary_secret(state: &mut AppState, item_id: ItemId, tx: &mut Tx) 
 
 fn toggle_item_favorite(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
     let now = state.clock;
-    let mut save_item: Option<VaultItem> = None;
+    let mut toggled_fav: Option<bool> = None;
     if let Some(unlocked) = state.unlocked_mut() {
-        let mut new_fav = None;
         if let Some(entry) = unlocked.items.iter_mut().find(|e| e.metadata.id == item_id) {
             entry.metadata.favorite = !entry.metadata.favorite;
-            new_fav = Some(entry.metadata.favorite);
+            toggled_fav = Some(entry.metadata.favorite);
         }
-        if let Some(fav) = new_fav {
+        if let Some(fav) = toggled_fav {
             if let Some(cached) = unlocked.item_cache.get_mut(&item_id) {
                 cached.metadata.favorite = fav;
-                save_item = Some(cached.clone());
             }
             if let Some(selected) = unlocked.selected_item.as_mut()
                 && selected.metadata.id == item_id
@@ -2621,7 +3380,165 @@ fn toggle_item_favorite(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
             );
         }
     }
-    if let (Some(item), Some(worker)) = (save_item, &state.worker) {
+    if let (Some(favorite), Some(worker)) = (toggled_fav, &state.worker) {
+        let _ = worker.send(WorkerCommand::SetItemFavorite { item_id, favorite });
+    }
+}
+
+fn mount_create_item_picker_modal(open_mobile_detail: bool, k: &Kit, layer: &mut Vec<El>) {
+    let choices: &[(ItemType, &str, &'static Icon)] = &[
+        (ItemType::Login, "Login", &icons::raw::GLOBE),
+        (ItemType::SecureNote, "Secure Note", &icons::raw::FILE_TEXT),
+        (ItemType::Card, "Payment Card", &icons::raw::CREDIT_CARD),
+        (ItemType::Identity, "Identity", &icons::raw::USER),
+        (ItemType::SshKey, "SSH Key", &icons::raw::TERMINAL),
+        (ItemType::ApiCredential, "API Credential", &icons::raw::KEY),
+        (
+            ItemType::Passkey,
+            "Passkey",
+            &icons::raw::FINGERPRINT_PATTERN,
+        ),
+    ];
+
+    let mut list = col()
+        .key("responsive/create-item-choices")
+        .w_full()
+        .gap(8.0);
+    for &(kind, label, glyph) in choices {
+        list = list.child(
+            compact_button(
+                label,
+                ButtonVariant::Outline,
+                Some(glyph),
+                false,
+                k,
+                move |s: &mut AppState, tx: &mut Tx| {
+                    create_responsive_vault_item(s, kind, open_mobile_detail, tx);
+                },
+            )
+            .key(format!("responsive/create-item/{kind:?}"))
+            .w_full(),
+        );
+    }
+
+    Dialog::new("responsive/create-item-modal", "New Vault Item")
+        .content_key("responsive/create-item-modal")
+        .description("Choose an item type to create and encrypt inside your vault.")
+        .open(true)
+        .width(360.0)
+        .fit()
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(list)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.create_item_picker_open = false;
+            }
+        })
+        .build(k, layer);
+}
+
+fn create_responsive_vault_item(
+    state: &mut AppState,
+    kind: ItemType,
+    open_mobile_detail: bool,
+    tx: &mut Tx,
+) {
+    let now_clock = state.clock;
+    let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
+    let mut to_save: Option<VaultItem> = None;
+
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.create_item_picker_open = false;
+        let now_ms = if unix_ms > 0 {
+            unix_ms
+        } else {
+            unlocked.totp_now_unix_secs.saturating_mul(1_000)
+        };
+        let (default_title, content) = match kind {
+            ItemType::Login => ("Untitled Login", ItemContent::Login(Box::default())),
+            ItemType::SecureNote => (
+                "Untitled Note",
+                ItemContent::SecureNote(SecureNoteItem::default()),
+            ),
+            ItemType::Card => ("Untitled Card", ItemContent::Card(Box::default())),
+            ItemType::Identity => ("Untitled Identity", ItemContent::Identity(Box::default())),
+            ItemType::SshKey => (
+                "Untitled SSH Key",
+                ItemContent::SshKey(SshKeyItem::default()),
+            ),
+            ItemType::ApiCredential => (
+                "Untitled API Credential",
+                ItemContent::ApiCredential(ApiCredentialItem::default()),
+            ),
+            ItemType::Passkey => (
+                "Untitled Passkey",
+                ItemContent::Passkey(Box::new(PasskeyItem {
+                    passkey: StoredPasskey {
+                        credential_id: Vec::new(),
+                        rp_id: String::new(),
+                        rp_name: None,
+                        user_handle: None,
+                        user_name: None,
+                        display_name: None,
+                        algorithm: PasskeyAlgorithm::MlDsa65,
+                        private_key: secret_bytes(Vec::new()),
+                        sign_count: 0,
+                        backup_flags: cipharx_core::passkey::BackupFlags::SYNCED_DEFAULT,
+                        created_at_ms: i64::try_from(now_ms).unwrap_or(0),
+                        prf_seeds: None,
+                    },
+                    uris: Vec::new(),
+                })),
+            ),
+        };
+
+        let seq = MOBILE_NEW_ITEM_NONCE.fetch_add(1, Ordering::Relaxed);
+        let mut rand_tail = [0u8; 10];
+        rand_tail[..8].copy_from_slice(&seq.to_be_bytes());
+        let len_u16 = (unlocked.items.len() & 0xffff) as u16;
+        rand_tail[8..10].copy_from_slice(&len_u16.to_be_bytes());
+
+        let vault_id = match &unlocked.nav {
+            NavSection::SharedVault(vid) => VaultId::parse_str(vid).ok(),
+            _ => None,
+        }
+        .or_else(|| unlocked.items.first().map(|e| e.metadata.vault_id))
+        .unwrap_or_else(|| VaultId::new_v7(now_ms, rand_tail));
+        let item_id = ItemId::new_v7(now_ms, rand_tail);
+
+        let mut meta = ItemMetadata::new(item_id, vault_id, kind, default_title, now_ms);
+        if let NavSection::Folder(fid) = &unlocked.nav {
+            meta.folder_id = Some(*fid);
+        } else if let NavSection::Tag(tid) = &unlocked.nav
+            && let Some(tag) = unlocked.tags.iter().find(|t| t.id == *tid)
+        {
+            meta.tags.push(tag.name.clone());
+        }
+
+        if let Ok(mut item) = VaultItem::new(meta, ItemPayload::new(content)) {
+            item.sync_metadata_from_payload();
+            let entry = VaultListEntry::from_metadata(item.metadata.clone());
+            unlocked.items.insert(0, entry);
+            unlocked.item_cache.insert(item_id, item.clone());
+            unlocked.selected_id = Some(item_id);
+            unlocked.selected_item = Some(item.clone());
+            unlocked.detail_draft.load_from_item(&item);
+            unlocked.detail_draft.editing = true;
+            unlocked.revealed_fields.clear();
+            unlocked.refresh_selected_strength();
+            if matches!(unlocked.nav, NavSection::Trash) {
+                unlocked.nav = NavSection::All;
+            }
+            unlocked.recompute_filtered();
+            unlocked.set_toast(format!("Created {default_title}"), now_clock, tx);
+            to_save = Some(item);
+        }
+    }
+    if open_mobile_detail {
+        state.responsive.open_detail();
+    }
+    if let (Some(item), Some(worker)) = (to_save, &state.worker) {
         let _ = worker.send(WorkerCommand::SaveItem {
             item: Box::new(item),
         });

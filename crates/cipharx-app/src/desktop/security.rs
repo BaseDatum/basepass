@@ -6,20 +6,23 @@
 //! reporting, concealed clipboard auto-clear countdown toast (`Tx::copy_secret`), and the
 //! Desktop Security & Shortcuts settings modal.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use cipharx_theme::{CipharxExt, Kit, icons};
-use rune::{El, LiveRegion, Tx, WakeKey, col, row, text};
+use rune::{El, LiveRegion, Tx, WakeKey, WindowHandle, col, row, text};
 use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Dialog, Progress, ShortcutRecorder, Switch,
 };
 
-use crate::desktop::shortcuts;
+use crate::desktop::{shortcuts, tray};
 use crate::desktop_state::{
     CaptureProtectionSupport, ClipboardCountdownState, DEFAULT_LOCK_SHORTCUT,
     DEFAULT_QUICK_ACCESS_SHORTCUT, DesktopCommand,
 };
-use crate::state::AppState;
+use crate::settings_store::{PersistedAppSettings, default_settings_path, save_persisted_settings};
+use crate::state::{AppState, NavSection, SECRET_CLIPBOARD_CLEAR_SECS, SettingsSection};
 use crate::views::components::{PillTone, field_card, field_row, status_pill};
 use crate::worker::WorkerCommand;
 
@@ -35,15 +38,89 @@ pub const IDLE_POLL_INTERVAL_SECS: f64 = 5.0;
 /// Selectable auto-lock idle timeout presets in seconds.
 pub const AUTO_LOCK_PRESETS_SECS: &[u64] = &[60, 300, 900, 1_800, 3_600];
 
+/// Selectable concealed clipboard auto-clear presets in seconds (`G11`).
+pub const CLIPBOARD_CLEAR_PRESETS_SECS: &[u64] = &[10, 30, 60, 120];
+
+static MAIN_WINDOW_HANDLE: Mutex<Option<WindowHandle>> = Mutex::new(None);
+static CONFIGURED_CLIPBOARD_CLEAR_SECS: AtomicU64 = AtomicU64::new(SECRET_CLIPBOARD_CLEAR_SECS);
+
+/// Store the live Rune [`WindowHandle`] (from `App::on_ready`) so security toggles such as
+/// `exclude_from_capture` take effect dynamically without restarting the app.
+pub fn register_window_handle(handle: WindowHandle) {
+    if let Ok(mut slot) = MAIN_WINDOW_HANDLE.lock() {
+        *slot = Some(handle);
+    }
+}
+
+/// Apply OS screen-capture exclusion dynamically on the live main window (`NSWindowSharingNone` on
+/// macOS / `WDA_EXCLUDEFROMCAPTURE` on Windows; no-op on Linux or headless runs).
+pub fn apply_exclude_from_capture(exclude: bool) {
+    if rune::is_headless() {
+        return;
+    }
+    if let Ok(slot) = MAIN_WINDOW_HANDLE.lock()
+        && let Some(handle) = slot.as_ref()
+    {
+        handle.set_exclude_from_capture(exclude);
+    }
+}
+
+/// Return the currently configured concealed clipboard auto-clear timeout in seconds.
+#[must_use]
+pub fn configured_clipboard_clear_secs() -> u64 {
+    CONFIGURED_CLIPBOARD_CLEAR_SECS
+        .load(Ordering::Relaxed)
+        .clamp(5, 300)
+}
+
+/// Update the process-wide concealed clipboard auto-clear timeout in seconds.
+pub fn set_configured_clipboard_clear_secs(secs: u64) {
+    CONFIGURED_CLIPBOARD_CLEAR_SECS.store(secs.clamp(5, 300), Ordering::Relaxed);
+}
+
+/// Persist the current non-secret desktop preferences asynchronously off the UI thread.
+pub fn persist_app_settings_async(state: &AppState) {
+    if rune::is_headless() || state.worker.is_none() {
+        return;
+    }
+    let snapshot = PersistedAppSettings::from_app_state(state);
+    let path = default_settings_path();
+    let _ = std::thread::Builder::new()
+        .name("cipharx-settings-save".to_owned())
+        .spawn(move || {
+            let _ = save_persisted_settings(&path, &snapshot);
+        });
+}
+
+/// Send the current auto-lock / sleep / screen-lock configuration to Private Base via the worker.
+pub fn dispatch_lock_config(state: &AppState) {
+    if let Some(worker) = &state.worker {
+        let sec = &state.desktop.security;
+        let _ = worker.send(WorkerCommand::ApplyLockConfig {
+            idle_secs: sec.auto_lock_idle_secs,
+            enabled: sec.auto_lock_enabled,
+            lock_on_sleep: sec.lock_on_sleep,
+            lock_on_screen_lock: sec.lock_on_screen_lock,
+        });
+    }
+}
+
 /// Cancel any armed desktop auto-lock or clipboard countdown wakes.
 pub fn cancel_desktop_wakes(tx: &mut Tx) {
     tx.cancel_wake(IDLE_POLL_WAKE_KEY);
     tx.cancel_wake(CLIPBOARD_COUNTDOWN_WAKE_KEY);
 }
 
-/// Open the Desktop Security & Shortcuts settings modal.
+/// Open Security Settings (`NavSection::Settings` -> `SettingsSection::Security`) when unlocked,
+/// or fall back to the desktop security modal if invoked on an unlocked headless scene.
 pub fn open_settings_modal(state: &mut AppState) {
-    state.desktop.security.settings_modal_open = true;
+    if state.session.is_unlocked() {
+        state.desktop.security.settings_modal_open = false;
+        state.settings_section = SettingsSection::Security;
+        state.select_nav(NavSection::Settings);
+    } else {
+        state.desktop.security.settings_modal_open = true;
+    }
 }
 
 /// Close the Desktop Security & Shortcuts settings modal.
@@ -186,6 +263,8 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState| {
                     s.desktop.security.auto_lock_idle_secs = secs;
+                    dispatch_lock_config(s);
+                    persist_app_settings_async(s);
                 })
                 .build(k)
                 .key(format!("desktop/idle-preset/{secs}")),
@@ -204,6 +283,8 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
             k,
             |s: &mut AppState| {
                 s.desktop.security.auto_lock_enabled = !s.desktop.security.auto_lock_enabled;
+                dispatch_lock_config(s);
+                persist_app_settings_async(s);
             },
         ))
         .child(field_row("desktop/idle-presets-row", "Idle timeout", presets_row).build(k))
@@ -216,6 +297,8 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
             k,
             |s: &mut AppState| {
                 s.desktop.security.lock_on_sleep = !s.desktop.security.lock_on_sleep;
+                dispatch_lock_config(s);
+                persist_app_settings_async(s);
             },
         ))
         .child(modal_switch_row(
@@ -227,6 +310,8 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
             k,
             |s: &mut AppState| {
                 s.desktop.security.lock_on_screen_lock = !s.desktop.security.lock_on_screen_lock;
+                dispatch_lock_config(s);
+                persist_app_settings_async(s);
             },
         ))
         .build(k, ext);
@@ -295,8 +380,10 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
             k,
             |s: &mut AppState| {
                 if s.desktop.security.capture_support == CaptureProtectionSupport::Supported {
-                    s.desktop.security.exclude_from_capture =
-                        !s.desktop.security.exclude_from_capture;
+                    let next = !s.desktop.security.exclude_from_capture;
+                    s.desktop.security.exclude_from_capture = next;
+                    apply_exclude_from_capture(next);
+                    persist_app_settings_async(s);
                 }
             },
         ))
@@ -316,6 +403,12 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
             shortcuts::validate_shortcut_change(&s.desktop.shortcuts.lock_accelerator, proposed)?;
         s.desktop.shortcuts.quick_access_accelerator =
             validated.unwrap_or_else(|| DEFAULT_QUICK_ACCESS_SHORTCUT.to_owned());
+        tray::sync_active_tray_menu(
+            s.session.is_unlocked(),
+            &s.desktop.shortcuts.quick_access_accelerator,
+            &s.desktop.shortcuts.lock_accelerator,
+        );
+        persist_app_settings_async(s);
         Ok(())
     })
     .build(k);
@@ -334,6 +427,12 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &CipharxExt, layer: &
         )?;
         s.desktop.shortcuts.lock_accelerator =
             validated.unwrap_or_else(|| DEFAULT_LOCK_SHORTCUT.to_owned());
+        tray::sync_active_tray_menu(
+            s.session.is_unlocked(),
+            &s.desktop.shortcuts.quick_access_accelerator,
+            &s.desktop.shortcuts.lock_accelerator,
+        );
+        persist_app_settings_async(s);
         Ok(())
     })
     .build(k);

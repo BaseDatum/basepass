@@ -37,6 +37,35 @@ use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
 /// Default Relying Party ID used for CiphArx local Passkey PRF vault unlock.
 pub const CIPHARX_UNLOCK_RP_ID: &str = "cipharx.com";
 
+/// Returns `true` when USB/NFC FIDO2 CTAP2 Passkey PRF unlock is supported in this build.
+///
+/// Private Base's `privatebase-native::ctap` backend is intentionally disabled on Windows
+/// (`cfg(not(target_os = "windows"))` because `authenticator` is Unix-only).
+#[must_use]
+pub const fn is_passkey_prf_supported_on_platform() -> bool {
+    #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+    {
+        true
+    }
+    #[cfg(not(any(target_os = "macos", all(feature = "fido2", target_os = "linux"))))]
+    {
+        false
+    }
+}
+
+/// Honest platform explanation when FIDO2 hardware security key PRF unlock is unavailable.
+#[must_use]
+pub const fn passkey_prf_unavailable_reason() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "Hardware security key PRF unlock is not available on Windows yet. Unlock using Windows Hello or your master password."
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "USB FIDO2 hardware security key unlock requires the optional `fido2` build feature on Linux. Unlock using your master password."
+    }
+}
+
 /// Maximum duration a blocking CTAP2 prompt waits for user PIN / account selection before
 /// cancelling cleanly (120 seconds).
 pub const CTAP_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -366,10 +395,7 @@ pub async fn run_passkey_prf_unlock(
     #[cfg(not(any(target_os = "macos", all(feature = "fido2", target_os = "linux"))))]
     {
         let _ = (vault, bridge, rp_id);
-        Err(
-            "USB FIDO2 hardware security key unlock requires the optional `fido2` build feature on Linux or macOS. Unlock using biometrics or your master password."
-                .to_owned(),
-        )
+        Err(passkey_prf_unavailable_reason().to_owned())
     }
 }
 

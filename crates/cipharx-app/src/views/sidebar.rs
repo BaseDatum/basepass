@@ -21,13 +21,16 @@
 //!   gear (`key("sidebar/settings-btn")`) and Lock Vault (`key("sidebar/lock-btn")`) controls.
 
 use cipharx_core::ItemType;
+use cipharx_store::SyncBadgeState;
 use cipharx_theme::{CipharxExt, Kit, brand, icons};
 use rune::{Color, El, Icon, LiveRegion, ScrollSpec, TextCase, TextStyle, Tx, col, el, row, text};
 use rune_kit_core::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 
+use crate::desktop::tray;
 use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
-use crate::state::{AppState, NavSection, ZeroizingVaultState};
+use crate::state::{AppState, NavSection, SettingsSection, ZeroizingVaultState};
 use crate::views::components;
+use crate::worker::WorkerCommand;
 
 /// Tabular-numeral typography for right-aligned sidebar item counts (`12/16`, Inter 400, `tnum`).
 const SIDEBAR_COUNT_STYLE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features("'tnum' 1");
@@ -111,7 +114,7 @@ fn build_sidebar(
         .focus_group()
         .focus_follows();
 
-    // 1. VAULTS (Ruling #2: Personal, then each shared vault, then Trash)
+    // 1. VAULTS (Ruling #2: Personal, Favorites, each shared vault, Manage Shared Vaults, Trash)
     nav_list = nav_list.child(section_header(
         "sidebar/section/vaults",
         "Vaults",
@@ -127,6 +130,23 @@ fn build_sidebar(
             count: unlocked.active_item_count(),
             count_tone: CountTone::Neutral,
             selected: matches!(unlocked.nav, NavSection::All),
+            compact,
+        },
+        k,
+        ext,
+    ));
+    nav_list = nav_list.child(build_nav_row(
+        NavRowSpec {
+            key: "sidebar/nav/favorites".to_owned(),
+            label: "Favorites",
+            target: NavSection::Favorites,
+            count: unlocked
+                .items
+                .iter()
+                .filter(|e| !e.metadata.is_deleted() && e.metadata.favorite)
+                .count(),
+            count_tone: CountTone::Neutral,
+            selected: matches!(unlocked.nav, NavSection::Favorites),
             compact,
         },
         k,
@@ -164,6 +184,20 @@ fn build_sidebar(
             ext,
         ));
     }
+
+    nav_list = nav_list.child(build_nav_row(
+        NavRowSpec {
+            key: "sidebar/nav/shared-vaults".to_owned(),
+            label: "Shared Vaults",
+            target: NavSection::SharedVaults,
+            count: unlocked.w4_views.shared_vaults.vaults.len(),
+            count_tone: CountTone::Neutral,
+            selected: matches!(unlocked.nav, NavSection::SharedVaults),
+            compact,
+        },
+        k,
+        ext,
+    ));
 
     nav_list = nav_list.child(build_nav_row(
         NavRowSpec {
@@ -316,7 +350,7 @@ fn build_sidebar(
         .as_ref()
         .map_or(0, |r| r.findings.len());
 
-    let security_specs: [(&str, &str, NavSection, usize, CountTone); 4] = [
+    let security_specs: [(&str, &str, NavSection, usize, CountTone); 6] = [
         (
             "sidebar/nav/watchtower",
             "Watchtower",
@@ -345,6 +379,20 @@ fn build_sidebar(
             unlocked.audit_rows.len(),
             CountTone::Neutral,
         ),
+        (
+            "sidebar/nav/travel-mode",
+            "Travel Mode",
+            NavSection::TravelMode,
+            usize::from(unlocked.w4_views.travel_mode.state.active),
+            CountTone::Neutral,
+        ),
+        (
+            "sidebar/nav/emergency-access",
+            "Emergency Access",
+            NavSection::EmergencyAccess,
+            unlocked.w4_views.emergency_access.grants.len(),
+            CountTone::Neutral,
+        ),
     ];
 
     nav_list = nav_list.child(section_header(
@@ -371,28 +419,187 @@ fn build_sidebar(
         ));
     }
 
-    // 4. Optional quiet filter chips for Folders & Tags (Ruling #1: hidden completely when empty).
+    // 4. Optional quiet filter chips for Folders & Tags (Ruling #1: hidden completely when empty;
+    //    inline create/rename/delete actions when populated, G13).
     if !unlocked.folders.is_empty() {
+        let selected_folder_id = match unlocked.nav {
+            NavSection::Folder(fid) => Some(fid),
+            _ => None,
+        };
+        let mut folder_header = row()
+            .key("sidebar/section/folders")
+            .w_full()
+            .pt(8.0)
+            .pb(2.0)
+            .px(8.0)
+            .items_center()
+            .justify_between()
+            .child(
+                text("Folders")
+                    .key("sidebar/section/folders/label")
+                    .font(ext.section_label)
+                    .color(k.c.text_faint)
+                    .text_case(TextCase::Uppercase)
+                    .nowrap(),
+            );
+        let mut folder_actions = row()
+            .key("sidebar/folders-actions")
+            .items_center()
+            .gap(2.0)
+            .child(
+                IconButton::new(&icons::raw::PLUS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .label("New Folder")
+                    .help("Create a new folder (uses clipboard name if short, else 'New Folder')")
+                    .press_on_return(true)
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
+                            let clip = content.text().trim();
+                            let name =
+                                if !clip.is_empty() && clip.len() <= 40 && !clip.contains('\n') {
+                                    clip.to_owned()
+                                } else {
+                                    let idx = s.unlocked().map_or(1, |u| u.folders.len() + 1);
+                                    format!("Folder {idx}")
+                                };
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::CreateFolder { name });
+                                tx.announce("Created folder", LiveRegion::Polite);
+                            }
+                        });
+                    })
+                    .build(k)
+                    .key("sidebar/folder-add-btn"),
+            );
+        if let Some(fid) = selected_folder_id {
+            folder_actions = folder_actions
+                .child(
+                    IconButton::new(&icons::raw::PENCIL)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .label("Rename Selected Folder")
+                        .help("Rename selected folder from clipboard text")
+                        .press_on_return(true)
+                        .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                            tx.read_clipboard(move |s: &mut AppState, content, tx: &mut Tx| {
+                                let name = content.text().trim().to_owned();
+                                if name.is_empty() || name.len() > 64 || name.contains('\n') {
+                                    tx.announce(
+                                        "Copy the new folder name to the clipboard first",
+                                        LiveRegion::Assertive,
+                                    );
+                                    return;
+                                }
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::RenameFolder {
+                                        folder_id: fid,
+                                        name,
+                                    });
+                                    tx.announce("Renamed folder", LiveRegion::Polite);
+                                }
+                            });
+                        })
+                        .build(k)
+                        .key("sidebar/folder-rename-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::raw::TRASH)
+                        .variant(IconButtonVariant::GhostDanger)
+                        .control_size(ControlSize::Small)
+                        .label("Delete Selected Folder")
+                        .help("Delete selected folder")
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::DeleteFolder { folder_id: fid });
+                                s.select_nav(NavSection::All);
+                                tx.announce("Deleted folder", LiveRegion::Polite);
+                            }
+                        })
+                        .build(k)
+                        .key("sidebar/folder-delete-btn"),
+                );
+        }
+        folder_header = folder_header.child(folder_actions);
         nav_list = nav_list
-            .child(section_header(
-                "sidebar/section/folders",
-                "Folders",
-                false,
-                k,
-                ext,
-            ))
+            .child(folder_header)
             .child(build_folder_chips(unlocked, compact, k, ext));
     }
 
     if !unlocked.tags.is_empty() {
+        let selected_tag_id = match unlocked.nav {
+            NavSection::Tag(tid) => Some(tid),
+            _ => None,
+        };
+        let mut tag_actions = row()
+            .key("sidebar/tags-actions")
+            .items_center()
+            .gap(2.0)
+            .child(
+                IconButton::new(&icons::raw::PLUS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .label("New Tag")
+                    .help("Create a new tag (uses clipboard text if short)")
+                    .press_on_return(true)
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
+                            let clip = content.text().trim().trim_start_matches('#');
+                            let name =
+                                if !clip.is_empty() && clip.len() <= 32 && !clip.contains('\n') {
+                                    clip.to_owned()
+                                } else {
+                                    let idx = s.unlocked().map_or(1, |u| u.tags.len() + 1);
+                                    format!("tag-{idx}")
+                                };
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::CreateTag { name });
+                                tx.announce("Created tag", LiveRegion::Polite);
+                            }
+                        });
+                    })
+                    .build(k)
+                    .key("sidebar/tag-add-btn"),
+            );
+        if let Some(tid) = selected_tag_id {
+            tag_actions = tag_actions.child(
+                IconButton::new(&icons::raw::TRASH)
+                    .variant(IconButtonVariant::GhostDanger)
+                    .control_size(ControlSize::Small)
+                    .label("Delete Selected Tag")
+                    .help("Delete selected tag")
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::DeleteTag { tag_id: tid });
+                            s.select_nav(NavSection::All);
+                            tx.announce("Deleted tag", LiveRegion::Polite);
+                        }
+                    })
+                    .build(k)
+                    .key("sidebar/tag-delete-btn"),
+            );
+        }
+        let tag_header = row()
+            .key("sidebar/section/tags")
+            .w_full()
+            .pt(8.0)
+            .pb(2.0)
+            .px(8.0)
+            .items_center()
+            .justify_between()
+            .child(
+                text("Tags")
+                    .key("sidebar/section/tags/label")
+                    .font(ext.section_label)
+                    .color(k.c.text_faint)
+                    .text_case(TextCase::Uppercase)
+                    .nowrap(),
+            )
+            .child(tag_actions);
         nav_list = nav_list
-            .child(section_header(
-                "sidebar/section/tags",
-                "Tags",
-                false,
-                k,
-                ext,
-            ))
+            .child(tag_header)
             .child(build_tag_chips(unlocked, compact, k, ext));
     }
 
@@ -410,7 +617,11 @@ fn build_sidebar(
         .key("sidebar/brand-wrap")
         .w_full()
         .px(12.0)
-        .pt(if compact { 12.0 } else { 0.0 })
+        .pt(if compact || titlebar_inset <= 0.0 {
+            12.0
+        } else {
+            0.0
+        })
         .pb(8.0)
         .child(brand::lockup(
             k,
@@ -439,7 +650,7 @@ fn build_sidebar(
         .min_h(0.0)
         .fill(k.c.bg_base);
 
-    if !compact {
+    if !compact && titlebar_inset > 0.0 {
         root = root.child(components::drag_strip(
             "sidebar/titlebar-drag",
             titlebar_inset,
@@ -754,8 +965,24 @@ fn build_filter_chip(
     chip
 }
 
+fn sync_indicator_visuals(unlocked: &ZeroizingVaultState, k: &Kit) -> (Color, String) {
+    if let Some(summary) = &unlocked.sync_summary {
+        let dot = match summary.badge {
+            SyncBadgeState::Synced => k.c.success.icon,
+            SyncBadgeState::Syncing | SyncBadgeState::Parked { .. } => k.c.icon_accent,
+            SyncBadgeState::Paused => k.c.warning.icon,
+            SyncBadgeState::Attention => k.c.danger.icon,
+            SyncBadgeState::Offline => k.c.icon_faint,
+        };
+        (dot, summary.label.clone())
+    } else {
+        (k.c.icon_faint, "Local vault · E2EE".to_owned())
+    }
+}
+
 fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
     let settings_active = matches!(unlocked.nav, NavSection::Settings);
+    let (sync_dot_color, sync_label) = sync_indicator_visuals(unlocked, k);
 
     row()
         .key("sidebar/footer")
@@ -768,25 +995,38 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxEx
         .child(
             row()
                 .key("sidebar/sync-status")
+                .role("button")
+                .label(format!("Sync status: {sync_label}. Open Sync & Devices"))
+                .focusable(true)
+                .press_on_return()
                 .grow(1.0)
                 .min_w(0.0)
+                .px(4.0)
+                .py(2.0)
                 .gap(6.0)
+                .radius(k.radius.sm)
+                .hover_fill(k.c.hover)
+                .press_fill(k.c.pressed)
                 .items_center()
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.set_settings_section(SettingsSection::SyncAndDevices);
+                    tx.announce("Opened Sync & Devices diagnostics", LiveRegion::Polite);
+                })
                 .child(
                     el().key("sidebar/sync-dot")
                         .size(6.0, 6.0)
                         .min_w(6.0)
                         .min_h(6.0)
                         .radius(3.0)
-                        .fill(k.c.success.icon)
+                        .fill(sync_dot_color)
                         .a11y_hidden(),
                 )
                 .child(
-                    text("Synced · Private Base · E2EE")
+                    text(sync_label)
                         .key("sidebar/sync-text")
                         .font(ext.item_subtitle)
                         .color(k.c.text_faint)
-                        .wrap()
+                        .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 ),
@@ -815,7 +1055,14 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxEx
                         .label("Lock Vault")
                         .help("Lock Vault")
                         .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            s.lock(tx);
+                            tray::sync_active_tray_menu(
+                                false,
+                                &s.desktop.shortcuts.quick_access_accelerator,
+                                &s.desktop.shortcuts.lock_accelerator,
+                            );
+                        })
                         .build(k)
                         .key("sidebar/lock-btn"),
                 ),
@@ -824,6 +1071,7 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxEx
 
 fn build_compact_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
     let settings_active = matches!(unlocked.nav, NavSection::Settings);
+    let (sync_dot_color, sync_label) = sync_indicator_visuals(unlocked, k);
 
     col()
         .key("sidebar/footer")
@@ -835,24 +1083,36 @@ fn build_compact_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxEx
         .child(
             row()
                 .key("sidebar/sync-status")
+                .role("button")
+                .label(format!("Sync status: {sync_label}. Open Sync & Devices"))
+                .focusable(true)
+                .press_on_return()
                 .w_full()
+                .min_h(MOBILE_TOUCH_TARGET_PT)
+                .px(6.0)
                 .gap(6.0)
+                .radius(k.radius.sm)
+                .hover_fill(k.c.hover)
                 .items_center()
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.set_settings_section(SettingsSection::SyncAndDevices);
+                    tx.announce("Opened Sync & Devices", LiveRegion::Polite);
+                })
                 .child(
                     el().key("sidebar/sync-dot")
                         .size(6.0, 6.0)
                         .min_w(6.0)
                         .min_h(6.0)
                         .radius(3.0)
-                        .fill(k.c.success.icon)
+                        .fill(sync_dot_color)
                         .a11y_hidden(),
                 )
                 .child(
-                    text("Synced · Private Base · E2EE")
+                    text(sync_label)
                         .key("sidebar/sync-text")
                         .font(ext.item_subtitle)
                         .color(k.c.text_faint)
-                        .wrap()
+                        .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 ),

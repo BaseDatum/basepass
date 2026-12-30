@@ -17,7 +17,9 @@ use rune_kit_core::{
 };
 
 use crate::state::{AppState, ZeroizingVaultState};
-use crate::views::components::{FieldCard, PillTone, status_pill};
+use crate::views::components::{
+    FieldCard, FieldRow, PillTone, field_card::micro_action_btn, status_pill,
+};
 
 /// Remaining seconds threshold at or below which the TOTP well switches to urgent danger styling.
 pub const TOTP_URGENT_SECS: u32 = 5;
@@ -29,6 +31,19 @@ pub const TOTP_URGENT_SECS: u32 = 5;
 /// mobile cameras scan reliably regardless of OS polarity.
 #[must_use]
 pub fn qr_canvas(matrix: &QrMatrix, target_size_pt: f32, accessible_label: &str, k: &Kit) -> El {
+    qr_canvas_with_prefix("qr", matrix, target_size_pt, accessible_label, k)
+}
+
+/// Render a high-contrast QR matrix with custom key prefix (`"{key_prefix}-frame"` /
+/// `"{key_prefix}-canvas"`) so multiple QR cards can coexist cleanly under strict keys.
+#[must_use]
+pub fn qr_canvas_with_prefix(
+    key_prefix: &str,
+    matrix: &QrMatrix,
+    target_size_pt: f32,
+    accessible_label: &str,
+    k: &Kit,
+) -> El {
     let quiet: usize = 2;
     let total_modules = matrix.size().saturating_add(quiet.saturating_mul(2)).max(1);
     let module_pt = (target_size_pt / total_modules as f32).floor().max(2.0);
@@ -52,7 +67,7 @@ pub fn qr_canvas(matrix: &QrMatrix, target_size_pt: f32, accessible_label: &str,
         shape = shape.rect([x, y, module_pt, module_pt], qr_fg);
     }
 
-    el().key("qr-frame")
+    el().key(format!("{key_prefix}-frame"))
         .radius(k.radius.lg)
         .fill(qr_bg)
         .border(1.0, k.c.border_strong)
@@ -60,7 +75,7 @@ pub fn qr_canvas(matrix: &QrMatrix, target_size_pt: f32, accessible_label: &str,
         .center()
         .child(
             canvas(shape)
-                .key("qr-canvas")
+                .key(format!("{key_prefix}-canvas"))
                 .size(canvas_pt, canvas_pt)
                 .role("img")
                 .label(accessible_label.to_owned()),
@@ -272,6 +287,120 @@ pub fn view(
     } else {
         well
     }
+}
+
+/// Render the mockup-faithful inline `.f` TOTP row inside Card 1 of the detail inspector (`G25`):
+/// `92 pt` `"one-time code"` label | `24 pt` `ext.totp_hero` (`0.06em` tracking) + `26x26`
+/// `ProgressCircle` (`Live<f32>`) + tabular countdown (`18 s`, danger icon+text at `<= 5 s`) |
+/// subtle QR button + `micro_action_btn("Copy")`.
+#[must_use]
+pub fn inline_row(
+    unlocked: &ZeroizingVaultState,
+    totp: &TotpSecret,
+    k: &Kit,
+    ext: &CipharxExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let evaluated = totp.code_at(unlocked.totp_now_unix_secs);
+    let period = totp.period().max(1);
+    let (raw_code, remaining_secs) = match &evaluated {
+        Ok(c) => (c.code.expose_secret().to_owned(), c.remaining_secs),
+        Err(_) => ("------".to_owned(), 0),
+    };
+
+    let formatted = format_totp_code(&raw_code);
+    let progress_frac = (remaining_secs as f32 / period as f32).clamp(0.0, 1.0);
+    let urgent = remaining_secs <= TOTP_URGENT_SECS;
+
+    let accent_color = if urgent {
+        ext.totp_urgent
+    } else {
+        k.c.text_accent
+    };
+    let code_color = if urgent {
+        ext.totp_urgent
+    } else {
+        k.c.text_strong
+    };
+    let track_color = k.alpha(accent_color, 0.22);
+
+    if unlocked.views.totp.show_qr_modal {
+        mount_totp_qr_modal(totp, k, ext, layer);
+    }
+
+    let ring = ProgressCircle::new(progress_frac)
+        .size(26.0)
+        .thickness(2.5)
+        .color(accent_color)
+        .track_color(track_color)
+        .label("TOTP time remaining")
+        .value_text(format!("{remaining_secs}s of {period}s remaining"))
+        .build(k)
+        .key("totp/ring")
+        .live_range_value(&unlocked.views.totp.progress);
+
+    let countdown_el = if urgent {
+        status_pill(
+            "totp/countdown",
+            format!("{remaining_secs}s · Expiring"),
+            Some(&icons::raw::TRIANGLE_ALERT),
+            PillTone::Danger,
+            k,
+            ext,
+        )
+    } else {
+        text(format!("{remaining_secs} s"))
+            .key("totp/countdown")
+            .font(ext.ui_tabular)
+            .color(k.c.text_faint)
+            .nowrap()
+    };
+
+    let value_row = row()
+        .key("detail/totp/value-row")
+        .w_full()
+        .items_center()
+        .gap(10.0)
+        .child(
+            text(formatted)
+                .key("totp/code")
+                .font(ext.totp_hero)
+                .color(code_color)
+                .selectable(true)
+                .nowrap(),
+        )
+        .child(ring)
+        .child(countdown_el);
+
+    let qr_btn = IconButton::new(&icons::raw::QR_CODE)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Show TOTP QR code")
+        .help("Show TOTP QR code")
+        .press_on_return(true)
+        .on_press(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.totp.show_qr_modal = true;
+            }
+        })
+        .build(k)
+        .key("totp/qr-btn");
+
+    let copy_code = raw_code;
+    let copy_btn = micro_action_btn(
+        "totp/copy-btn",
+        "Copy",
+        "Copy one-time code",
+        k,
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.copy_secret_value("TOTP code", &copy_code, tx);
+        },
+    );
+
+    FieldRow::new("detail/totp", "one-time code", value_row)
+        .trailing(qr_btn)
+        .trailing(copy_btn)
+        .build(k)
 }
 
 fn mount_totp_qr_modal(totp: &TotpSecret, k: &Kit, ext: &CipharxExt, layer: &mut Vec<El>) {

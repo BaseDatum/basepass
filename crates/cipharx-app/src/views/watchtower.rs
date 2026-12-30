@@ -19,7 +19,6 @@ use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, Progre
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
-use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
 use crate::w4_views_state::{W4ViewsCommand, WatchtowerFilter, dispatch_w4_views_command};
 
@@ -156,7 +155,6 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> E
         .h_full()
         .min_h(0.0)
         .fill(k.c.layer_01)
-        .child(drag_strip("watchtower/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("watchtower/divider"))
         .child(
@@ -336,7 +334,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxE
 
 fn watchtower_summary_rows(report: &WatchtowerReport, k: &Kit, ext: &CipharxExt) -> El {
     let s = &report.summary;
-    let metrics_rows: [(&str, usize, &str, &str, Color); 4] = [
+    let metrics_rows: [(&str, usize, &str, &str, Color); 5] = [
         (
             "breached",
             s.breached_count,
@@ -376,6 +374,17 @@ fn watchtower_summary_rows(report: &WatchtowerReport, k: &Kit, ext: &CipharxExt)
             "Missing 2FA",
             "Accounts supporting passkeys or TOTP",
             if s.missing_2fa_count > 0 {
+                k.c.text_accent
+            } else {
+                k.c.text_faint
+            },
+        ),
+        (
+            "passkey-available",
+            s.passkey_available_count,
+            "Passkeys available",
+            "Logins on passkey-capable domains without a passkey yet",
+            if s.passkey_available_count > 0 {
                 k.c.text_accent
             } else {
                 k.c.text_faint
@@ -930,16 +939,17 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
             );
 
         if let Some(url) = docs_url {
+            let open_url = url.clone();
+            let can_open = open_url.starts_with("https://");
             detail_card = detail_card.child(
                 field_row(
                     "watchtower/inspector-docs",
-                    "2FA guide",
+                    "Setup guide",
                     row()
                         .key("docs-inner")
                         .w_full()
-                        .gap(6.0)
+                        .gap(8.0)
                         .items_center()
-                        .child(icons::external_link(14.0, k.c.icon_accent).key("docs-icon"))
                         .child(
                             text(url)
                                 .key("docs-url")
@@ -948,6 +958,21 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                                 .truncate()
                                 .grow(1.0)
                                 .min_w(0.0),
+                        )
+                        .child(
+                            Button::new("Open Guide")
+                                .variant(ButtonVariant::Outline)
+                                .control_size(ControlSize::Small)
+                                .icon(&icons::raw::EXTERNAL_LINK)
+                                .disabled(!can_open)
+                                .press_on_return(true)
+                                .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                                    if open_url.starts_with("https://") {
+                                        let _ = tx.open_url(&open_url);
+                                    }
+                                })
+                                .build(k)
+                                .key("watchtower/inspector-docs-open-btn"),
                         ),
                 )
                 .build(k),
@@ -1399,7 +1424,7 @@ fn finding_row(
 
 fn category_breakdown_card(report: &WatchtowerReport, k: &Kit, ext: &CipharxExt) -> El {
     let s = &report.summary;
-    let rows: [(&str, &str, usize, &'static Icon); 7] = [
+    let rows: [(&str, &str, usize, &'static Icon); 8] = [
         (
             "breached",
             "Breached (HIBP)",
@@ -1436,6 +1461,12 @@ fn category_breakdown_card(report: &WatchtowerReport, k: &Kit, ext: &CipharxExt)
             "Missing 2FA",
             s.missing_2fa_count,
             &icons::raw::KEY_ROUND,
+        ),
+        (
+            "passkey-available",
+            "Passkey Available",
+            s.passkey_available_count,
+            &icons::raw::FINGERPRINT_PATTERN,
         ),
     ];
 
@@ -1555,6 +1586,7 @@ fn issue_icon(issue: &WatchtowerIssueKind) -> &'static Icon {
         WatchtowerIssueKind::InsecureHttpUri { .. } => &icons::raw::GLOBE,
         WatchtowerIssueKind::ExpiringCard { .. } => &icons::raw::CREDIT_CARD,
         WatchtowerIssueKind::MissingTwoFactor { .. } => &icons::raw::KEY_ROUND,
+        WatchtowerIssueKind::PasskeyAvailable { .. } => &icons::raw::FINGERPRINT_PATTERN,
         WatchtowerIssueKind::BreachedPassword { .. } => &icons::raw::OCTAGON_ALERT,
     }
 }
@@ -1626,6 +1658,13 @@ fn finding_copy(finding: &WatchtowerFinding) -> (&'static str, String, String, O
             "Missing 2FA",
             format!("{domain} supports passkeys or TOTP two-factor authentication"),
             "Enroll a passkey or scan a TOTP QR code into this login item to strengthen account protection."
+                .to_owned(),
+            docs_url.clone(),
+        ),
+        WatchtowerIssueKind::PasskeyAvailable { domain, docs_url } => (
+            "Passkey Available",
+            format!("{domain} supports phishing-resistant WebAuthn passkeys"),
+            "Upgrade this login by enrolling a passkey on the service and storing it directly in CiphArx."
                 .to_owned(),
             docs_url.clone(),
         ),

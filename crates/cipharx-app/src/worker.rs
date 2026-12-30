@@ -10,32 +10,46 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cipharx_agent::{
     AgentAuditEntry, CipharxAgentManager, GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary,
     SeatProposalRecord,
 };
-use cipharx_core::ids::ItemId;
-use cipharx_core::item::{Folder, ItemMetadata, VaultItem};
-use cipharx_crypto::secret::{REDACTED, SecretString};
-use cipharx_platform::recovery::{RecoveryKitArtifact, RecoveryService};
+use cipharx_core::ids::{AttachmentId, FolderId, ItemId};
+use cipharx_core::item::{Folder, ItemContent, ItemMetadata, VaultItem};
+use cipharx_crypto::secret::{ExposeSecret, REDACTED, SecretString};
+use cipharx_platform::recovery::{
+    RecoveryKitArtifact, RecoveryService, export_recovery_backup, list_recovery_devices,
+    list_recovery_factors, recovery_status, replace_recovery_kit,
+};
 use cipharx_platform::unlock::{
-    DesktopAdapterBundle, KdfTargetProfile, KeystoreBackendStatus, UnlockController, UnlockError,
-    desktop_adapters,
+    DesktopAdapterBundle, KdfTargetProfile, KeystoreBackendStatus, KeystoreSelection,
+    UnlockController, UnlockError, desktop_adapters_for_selection, keystore_selection_from_env,
+    resolve_quickstart_keystore_for,
 };
 use cipharx_store::{
-    ActivityEvent, CipharxVault, ItemChangeEvent, ItemFilter, PrivateBaseProjectConfig, StoreError,
-    TagRecord, VaultOpenOptions, VaultProfile, VaultStore,
+    ActivityEvent, CipharxVault, ItemChangeEvent, ItemFilter, PasswordHistorySnapshot,
+    PrivateBaseProjectConfig, StoreError, TagRecord, VaultOpenOptions, VaultProfile, VaultStore,
+    VaultSyncSummary,
 };
 use cipharx_watchtower::{WatchtowerConfig, WatchtowerEngine, WatchtowerSummary};
-use privatebase::BiometricPromptOptions;
-use privatebase::WatchEvent;
+use privatebase::account::{EraseOptions, EraseOutcome};
+use privatebase::agents::AgentEvent;
+use privatebase::{
+    BiometricPromptOptions, BlobSubscription, KeyGateSummary, KnownPeerRecord, LanPairingOffer,
+    LanPairingPurpose, PendingApproval, PendingPairingConfirmation, PlatformLockSignal,
+    PrivateBase, Recover, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus, WatchEvent,
+};
 use rune::Waker;
 use tokio::sync::mpsc;
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
 /// Default Private Base service identifier used for OS keychain and biometric adapters.
 pub const CIPHARX_SERVICE_NAME: &str = "com.basedatum.cipharx.vault";
@@ -87,36 +101,195 @@ pub enum WorkerCommand {
     /// Attempt OS hardware biometric unlock via `DesktopAdapterBundle`.
     UnlockBiometric,
     /// Attempt FIDO2 CTAP2 Passkey PRF hardware security key unlock off the UI thread.
-    UnlockPasskeyPrf { rp_id: String },
+    UnlockPasskeyPrf {
+        rp_id: String,
+    },
     /// Reset vault lock offline using a 24-word BIP-39 Recovery Kit phrase.
-    ResetLockWithRecoveryKit { kit_words: SecretString },
+    ResetLockWithRecoveryKit {
+        kit_words: SecretString,
+    },
     /// Prepare a fresh Recovery Kit artifact for onboarding display and 3-word confirmation.
     PrepareRecoveryKit,
     /// Confirm the pending Recovery Kit using 3 `(position, word)` answers.
-    ConfirmRecoveryKit { answers: [(u8, String); 3] },
+    ConfirmRecoveryKit {
+        answers: [(u8, String); 3],
+    },
     /// Lock the underlying `CipharxVault` and evict in-memory secrets.
     Lock,
     /// Reload metadata lists, folders, tags, seats, proposals, and audit/activity logs.
     RefreshVault,
     /// Decrypt and load a single item by ID for the detail pane.
-    LoadItem { item_id: ItemId },
+    LoadItem {
+        item_id: ItemId,
+    },
     /// Persist an edited or newly created `VaultItem`.
-    SaveItem { item: Box<VaultItem> },
+    SaveItem {
+        item: Box<VaultItem>,
+    },
     /// Soft-delete an item to Trash.
-    TrashItem { item_id: ItemId },
+    TrashItem {
+        item_id: ItemId,
+    },
     /// Restore a soft-deleted item from Trash.
-    RestoreItem { item_id: ItemId },
+    RestoreItem {
+        item_id: ItemId,
+    },
     /// Permanently delete a trashed item.
-    PurgeItem { item_id: ItemId },
+    PurgeItem {
+        item_id: ItemId,
+    },
+    /// Toggle favorite flag on an item without loading the full payload on the UI thread.
+    SetItemFavorite {
+        item_id: ItemId,
+        favorite: bool,
+    },
+    /// Decrypt an item off the UI thread and copy its primary secret to the concealed clipboard.
+    CopyPrimarySecret {
+        item_id: ItemId,
+    },
+    /// Permanently purge all trashed items.
+    EmptyTrash,
+    /// Load per-column password history for `item_id`.
+    LoadPasswordHistory {
+        item_id: ItemId,
+    },
+    /// Restore a historical password version by index for `item_id`.
+    RestorePasswordHistory {
+        item_id: ItemId,
+        version_index: usize,
+    },
+    /// Create a new folder.
+    CreateFolder {
+        name: String,
+    },
+    /// Rename an existing folder.
+    RenameFolder {
+        folder_id: FolderId,
+        name: String,
+    },
+    /// Delete a folder (detaching items).
+    DeleteFolder {
+        folder_id: FolderId,
+    },
+    /// Create a new tag.
+    CreateTag {
+        name: String,
+    },
+    /// Delete a tag by ID.
+    DeleteTag {
+        tag_id: Uuid,
+    },
+    /// Decrypt an attachment and write it atomically (`0o600`) to `dest_path` off the UI thread.
+    DownloadAttachment {
+        item_id: ItemId,
+        attachment_id: AttachmentId,
+        dest_path: PathBuf,
+    },
+    /// Pin or unpin an encrypted attachment blob for offline access.
+    SetAttachmentPinned {
+        key_ref: String,
+        pinned: bool,
+    },
+    /// Atomically write sensitive bytes (`0o600`, `sync_all`, rename) off the UI thread (`BL-05`).
+    WritePrivateFile {
+        dest_path: PathBuf,
+        bytes: Zeroizing<Vec<u8>>,
+        label: String,
+    },
+    // Sync, Device Linking & LAN Pairing (G01 + P0):
+    RefreshSyncStatus,
+    InspectSync,
+    SetSyncRunning {
+        running: bool,
+    },
+    SyncNowVirtualDevice,
+    CreateDeviceInvite,
+    JoinVaultWithInvite {
+        path: PathBuf,
+        invite_token: SecretString,
+    },
+    CreateLanPairingOffer,
+    ConfirmLanPairing {
+        nonce: [u8; 16],
+        approve: bool,
+    },
+    // Security & Unlock Enrollment (G03 / G11):
+    ApplyLockConfig {
+        idle_secs: u64,
+        enabled: bool,
+        lock_on_sleep: bool,
+        lock_on_screen_lock: bool,
+    },
+    NotifyPlatformLockSignal {
+        signal: PlatformLockSignal,
+    },
+    TouchActivity,
+    ChangeMasterPassword {
+        current: SecretString,
+        next: SecretString,
+    },
+    EnrollBiometric {
+        current_password: SecretString,
+    },
+    RemoveBiometric,
+    EnrollPasskeyPrf {
+        rp_id: String,
+        current_password: Option<SecretString>,
+    },
+    RemoveKeyGate {
+        gate_id: String,
+    },
+    RunPasskeySelfTest {
+        rp_id: String,
+        credential_id: Vec<u8>,
+    },
+    // Recovery Center & Backup Restore (G14 + P0):
+    RefreshRecoveryCenter,
+    ReplaceRecoveryKit {
+        current_kit_words: SecretString,
+    },
+    ExportRecoveryBackup {
+        dest_path: PathBuf,
+    },
+    RestoreFromBackupFile {
+        backup_path: PathBuf,
+        kit_words: SecretString,
+    },
+    RemoveRecoveryDevice {
+        device_id_hex: String,
+        authorizing_kit: Option<SecretString>,
+    },
+    ObjectToDeviceRemoval {
+        request_id_hex: String,
+    },
+    StartQrRecoveryRequest,
+    ApproveQrRecoveryRequest {
+        request_code: String,
+    },
+    ConfirmQrRecoveryApproval {
+        approve: bool,
+    },
+    // Paired IPC Clients & Account Erasure (G15 / P2):
+    RevokeIpcClient {
+        client_id: Uuid,
+    },
+    FetchServerMetadataReport,
+    EraseCloudAccount {
+        dry_run: bool,
+    },
     /// Grant a scoped, expiring AI agent seat via `CipharxAgentManager`.
-    GrantSeat { request: Box<GrantSeatRequest> },
+    GrantSeat {
+        request: Box<GrantSeatRequest>,
+    },
     /// Revoke an existing agent seat.
     RevokeSeat {
         grant_id: String,
         wipe_advisory: bool,
     },
     /// Merge an agent write proposal into the vault.
-    MergeProposal { proposal_id: String },
+    MergeProposal {
+        proposal_id: String,
+    },
     /// Reject an agent write proposal.
     RejectProposal {
         proposal_id: String,
@@ -189,6 +362,161 @@ impl fmt::Debug for WorkerCommand {
                 .debug_struct("PurgeItem")
                 .field("item_id", item_id)
                 .finish(),
+            Self::SetItemFavorite { item_id, favorite } => f
+                .debug_struct("SetItemFavorite")
+                .field("item_id", item_id)
+                .field("favorite", favorite)
+                .finish(),
+            Self::CopyPrimarySecret { item_id } => f
+                .debug_struct("CopyPrimarySecret")
+                .field("item_id", item_id)
+                .finish(),
+            Self::EmptyTrash => f.write_str("EmptyTrash"),
+            Self::LoadPasswordHistory { item_id } => f
+                .debug_struct("LoadPasswordHistory")
+                .field("item_id", item_id)
+                .finish(),
+            Self::RestorePasswordHistory {
+                item_id,
+                version_index,
+            } => f
+                .debug_struct("RestorePasswordHistory")
+                .field("item_id", item_id)
+                .field("version_index", version_index)
+                .finish(),
+            Self::CreateFolder { name } => {
+                f.debug_struct("CreateFolder").field("name", name).finish()
+            }
+            Self::RenameFolder { folder_id, name } => f
+                .debug_struct("RenameFolder")
+                .field("folder_id", folder_id)
+                .field("name", name)
+                .finish(),
+            Self::DeleteFolder { folder_id } => f
+                .debug_struct("DeleteFolder")
+                .field("folder_id", folder_id)
+                .finish(),
+            Self::CreateTag { name } => f.debug_struct("CreateTag").field("name", name).finish(),
+            Self::DeleteTag { tag_id } => {
+                f.debug_struct("DeleteTag").field("tag_id", tag_id).finish()
+            }
+            Self::DownloadAttachment {
+                item_id,
+                attachment_id,
+                dest_path,
+            } => f
+                .debug_struct("DownloadAttachment")
+                .field("item_id", item_id)
+                .field("attachment_id", attachment_id)
+                .field("dest_path", dest_path)
+                .finish(),
+            Self::SetAttachmentPinned { key_ref, pinned } => f
+                .debug_struct("SetAttachmentPinned")
+                .field("key_ref", key_ref)
+                .field("pinned", pinned)
+                .finish(),
+            Self::WritePrivateFile {
+                dest_path, label, ..
+            } => f
+                .debug_struct("WritePrivateFile")
+                .field("dest_path", dest_path)
+                .field("label", label)
+                .field("bytes", &REDACTED)
+                .finish(),
+            Self::RefreshSyncStatus => f.write_str("RefreshSyncStatus"),
+            Self::InspectSync => f.write_str("InspectSync"),
+            Self::SetSyncRunning { running } => f
+                .debug_struct("SetSyncRunning")
+                .field("running", running)
+                .finish(),
+            Self::SyncNowVirtualDevice => f.write_str("SyncNowVirtualDevice"),
+            Self::CreateDeviceInvite => f.write_str("CreateDeviceInvite"),
+            Self::JoinVaultWithInvite { path, .. } => f
+                .debug_struct("JoinVaultWithInvite")
+                .field("path", path)
+                .field("invite_token", &REDACTED)
+                .finish(),
+            Self::CreateLanPairingOffer => f.write_str("CreateLanPairingOffer"),
+            Self::ConfirmLanPairing { approve, .. } => f
+                .debug_struct("ConfirmLanPairing")
+                .field("approve", approve)
+                .finish(),
+            Self::ApplyLockConfig {
+                idle_secs,
+                enabled,
+                lock_on_sleep,
+                lock_on_screen_lock,
+            } => f
+                .debug_struct("ApplyLockConfig")
+                .field("idle_secs", idle_secs)
+                .field("enabled", enabled)
+                .field("lock_on_sleep", lock_on_sleep)
+                .field("lock_on_screen_lock", lock_on_screen_lock)
+                .finish(),
+            Self::NotifyPlatformLockSignal { signal } => f
+                .debug_struct("NotifyPlatformLockSignal")
+                .field("signal", signal)
+                .finish(),
+            Self::TouchActivity => f.write_str("TouchActivity"),
+            Self::ChangeMasterPassword { .. } => f
+                .debug_struct("ChangeMasterPassword")
+                .field("current", &REDACTED)
+                .field("next", &REDACTED)
+                .finish(),
+            Self::EnrollBiometric { .. } => f
+                .debug_struct("EnrollBiometric")
+                .field("current_password", &REDACTED)
+                .finish(),
+            Self::RemoveBiometric => f.write_str("RemoveBiometric"),
+            Self::EnrollPasskeyPrf { rp_id, .. } => f
+                .debug_struct("EnrollPasskeyPrf")
+                .field("rp_id", rp_id)
+                .finish(),
+            Self::RemoveKeyGate { gate_id } => f
+                .debug_struct("RemoveKeyGate")
+                .field("gate_id", gate_id)
+                .finish(),
+            Self::RunPasskeySelfTest { rp_id, .. } => f
+                .debug_struct("RunPasskeySelfTest")
+                .field("rp_id", rp_id)
+                .finish(),
+            Self::RefreshRecoveryCenter => f.write_str("RefreshRecoveryCenter"),
+            Self::ReplaceRecoveryKit { .. } => f
+                .debug_struct("ReplaceRecoveryKit")
+                .field("current_kit_words", &REDACTED)
+                .finish(),
+            Self::ExportRecoveryBackup { dest_path } => f
+                .debug_struct("ExportRecoveryBackup")
+                .field("dest_path", dest_path)
+                .finish(),
+            Self::RestoreFromBackupFile { backup_path, .. } => f
+                .debug_struct("RestoreFromBackupFile")
+                .field("backup_path", backup_path)
+                .field("kit_words", &REDACTED)
+                .finish(),
+            Self::RemoveRecoveryDevice { device_id_hex, .. } => f
+                .debug_struct("RemoveRecoveryDevice")
+                .field("device_id_hex", device_id_hex)
+                .finish(),
+            Self::ObjectToDeviceRemoval { request_id_hex } => f
+                .debug_struct("ObjectToDeviceRemoval")
+                .field("request_id_hex", request_id_hex)
+                .finish(),
+            Self::StartQrRecoveryRequest => f.write_str("StartQrRecoveryRequest"),
+            Self::ApproveQrRecoveryRequest { .. } => f.write_str("ApproveQrRecoveryRequest"),
+            Self::ConfirmQrRecoveryApproval { approve } => f
+                .debug_struct("ConfirmQrRecoveryApproval")
+                .field("approve", approve)
+                .finish(),
+            Self::RevokeIpcClient { client_id } => f
+                .debug_struct("RevokeIpcClient")
+                .field("client_id", client_id)
+                .finish(),
+            Self::FetchServerMetadataReport => f.write_str("FetchServerMetadataReport"),
+            Self::EraseCloudAccount { dry_run } => f
+                .debug_struct("EraseCloudAccount")
+                .field("dry_run", dry_run)
+                .finish(),
             Self::GrantSeat { request } => f
                 .debug_struct("GrantSeat")
                 .field("label", &request.label)
@@ -228,6 +556,8 @@ pub enum WorkerEvent {
     VaultOpened {
         vault_name: String,
         is_locked: bool,
+        is_first_run: bool,
+        parked_updates_count: u64,
         biometric_available: bool,
         biometric_label: String,
         keystore_status: KeystoreBackendStatus,
@@ -256,6 +586,63 @@ pub enum WorkerEvent {
     SeatRevoked { grant_id: String },
     /// Proposal merged or rejected.
     ProposalResolved { proposal_id: String, merged: bool },
+    /// Primary secret decrypted off-thread and ready to place on the concealed clipboard.
+    PrimarySecretCopied { label: String, value: SecretString },
+    /// Historical passwords loaded for `item_id`.
+    PasswordHistoryLoaded {
+        item_id: ItemId,
+        snapshots: Vec<PasswordHistorySnapshot>,
+    },
+    /// Attachment decrypted and written safely off the UI thread.
+    AttachmentDownloaded {
+        file_name: String,
+        dest_path: PathBuf,
+    },
+    /// Generic sensitive file (e.g. Recovery Kit PDF or backup) saved atomically off-thread.
+    PrivateFileSaved { label: String, dest_path: PathBuf },
+    /// Sync status snapshot refreshed.
+    SyncStatusUpdated(Box<VaultSyncSummary>),
+    /// Redacted sync inspector JSON loaded.
+    SyncInspectorLoaded { report_text: String },
+    /// Known paired peers refreshed.
+    KnownPeersUpdated(Vec<KnownPeerRecord>),
+    /// Single-use device enrolment invite generated.
+    DeviceInviteCreated { invite_token: SecretString },
+    /// Offline LAN pairing offer generated.
+    LanPairingOfferCreated(Box<LanPairingOffer>),
+    /// Pending LAN pairing confirmation requests refreshed.
+    LanPairingConfirmationsUpdated(Vec<PendingPairingConfirmation>),
+    /// Park-while-locked envelope count refreshed.
+    ParkStatusUpdated { parked_updates: u64 },
+    /// Recovery Center state refreshed.
+    RecoveryCenterUpdated {
+        status: Box<RecoveryStatus>,
+        devices: Vec<RecoveryDevice>,
+        factors: Vec<RecoveryFactorInfo>,
+        key_gates: Vec<KeyGateSummary>,
+    },
+    /// QR recovery request / SAS comparison words ready.
+    QrApprovalChallenge {
+        request_code: String,
+        sas_words: [String; 4],
+    },
+    /// QR recovery completed and enrolled the new device.
+    QrRecoveryCompleted { device_id_hex: String },
+    /// Live AI agent write proposal arrived from Private Base.
+    AgentProposalArrived {
+        proposal_id: String,
+        seat_label: String,
+    },
+    /// Active paired local IPC clients list updated.
+    PairedIpcClientsUpdated(Vec<(Uuid, String)>),
+    /// Blind Art. 15 server metadata report loaded.
+    ServerMetadataReportLoaded { summary: String },
+    /// Account erasure dry-run or execution outcome.
+    AccountErasureOutcome {
+        dry_run: bool,
+        summary: String,
+        receipt_json: Option<String>,
+    },
     /// Wave 3 feature views event (attachments, Sends, Requests).
     Views(crate::views_state::ViewsEvent),
     /// Wave 4 feature views event (Watchtower, Shared Vaults, Import/Export, Passkeys).
@@ -272,6 +659,8 @@ impl fmt::Debug for WorkerEvent {
             Self::VaultOpened {
                 vault_name,
                 is_locked,
+                is_first_run,
+                parked_updates_count,
                 biometric_available,
                 biometric_label,
                 keystore_status,
@@ -279,6 +668,8 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("VaultOpened")
                 .field("vault_name", vault_name)
                 .field("is_locked", is_locked)
+                .field("is_first_run", is_first_run)
+                .field("parked_updates_count", parked_updates_count)
                 .field("biometric_available", biometric_available)
                 .field("biometric_label", biometric_label)
                 .field("keystore_status", keystore_status)
@@ -328,6 +719,95 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("ProposalResolved")
                 .field("proposal_id", proposal_id)
                 .field("merged", merged)
+                .finish(),
+            Self::PrimarySecretCopied { label, .. } => f
+                .debug_struct("PrimarySecretCopied")
+                .field("label", label)
+                .field("value", &REDACTED)
+                .finish(),
+            Self::PasswordHistoryLoaded { item_id, snapshots } => f
+                .debug_struct("PasswordHistoryLoaded")
+                .field("item_id", item_id)
+                .field("count", &snapshots.len())
+                .finish(),
+            Self::AttachmentDownloaded {
+                file_name,
+                dest_path,
+            } => f
+                .debug_struct("AttachmentDownloaded")
+                .field("file_name", file_name)
+                .field("dest_path", dest_path)
+                .finish(),
+            Self::PrivateFileSaved { label, dest_path } => f
+                .debug_struct("PrivateFileSaved")
+                .field("label", label)
+                .field("dest_path", dest_path)
+                .finish(),
+            Self::SyncStatusUpdated(summary) => {
+                f.debug_tuple("SyncStatusUpdated").field(summary).finish()
+            }
+            Self::SyncInspectorLoaded { report_text } => f
+                .debug_struct("SyncInspectorLoaded")
+                .field("bytes", &report_text.len())
+                .finish(),
+            Self::KnownPeersUpdated(peers) => f
+                .debug_struct("KnownPeersUpdated")
+                .field("count", &peers.len())
+                .finish(),
+            Self::DeviceInviteCreated { .. } => f
+                .debug_struct("DeviceInviteCreated")
+                .field("invite_token", &REDACTED)
+                .finish(),
+            Self::LanPairingOfferCreated(_) => f.write_str("LanPairingOfferCreated(..)"),
+            Self::LanPairingConfirmationsUpdated(list) => f
+                .debug_struct("LanPairingConfirmationsUpdated")
+                .field("count", &list.len())
+                .finish(),
+            Self::ParkStatusUpdated { parked_updates } => f
+                .debug_struct("ParkStatusUpdated")
+                .field("parked_updates", parked_updates)
+                .finish(),
+            Self::RecoveryCenterUpdated {
+                devices,
+                factors,
+                key_gates,
+                ..
+            } => f
+                .debug_struct("RecoveryCenterUpdated")
+                .field("devices", &devices.len())
+                .field("factors", &factors.len())
+                .field("key_gates", &key_gates.len())
+                .finish(),
+            Self::QrApprovalChallenge { sas_words, .. } => f
+                .debug_struct("QrApprovalChallenge")
+                .field("sas_words", sas_words)
+                .finish(),
+            Self::QrRecoveryCompleted { device_id_hex } => f
+                .debug_struct("QrRecoveryCompleted")
+                .field("device_id_hex", device_id_hex)
+                .finish(),
+            Self::AgentProposalArrived {
+                proposal_id,
+                seat_label,
+            } => f
+                .debug_struct("AgentProposalArrived")
+                .field("proposal_id", proposal_id)
+                .field("seat_label", seat_label)
+                .finish(),
+            Self::PairedIpcClientsUpdated(clients) => f
+                .debug_struct("PairedIpcClientsUpdated")
+                .field("count", &clients.len())
+                .finish(),
+            Self::ServerMetadataReportLoaded { summary } => f
+                .debug_struct("ServerMetadataReportLoaded")
+                .field("summary", summary)
+                .finish(),
+            Self::AccountErasureOutcome {
+                dry_run, summary, ..
+            } => f
+                .debug_struct("AccountErasureOutcome")
+                .field("dry_run", dry_run)
+                .field("summary", summary)
                 .finish(),
             Self::Views(ev) => f.debug_tuple("Views").field(ev).finish(),
             Self::W4Views(ev) => f.debug_tuple("W4Views").field(ev).finish(),
@@ -488,11 +968,17 @@ pub fn biometric_platform_label(adapters: &DesktopAdapterBundle) -> String {
 
 struct WorkerState {
     vault: Option<Arc<CipharxVault>>,
+    vault_path: Option<PathBuf>,
+    vault_profile: VaultProfile,
     shared_vault: Arc<RwLock<Option<Arc<CipharxVault>>>>,
     vault_name: String,
+    keystore_selection: KeystoreSelection,
     adapters: DesktopAdapterBundle,
     pending_recovery_kit: Option<privatebase::RecoveryKit>,
+    pending_qr_approval: Option<PendingApproval>,
     watch_guard: Option<privatebase::WatchGuard>,
+    blob_subscription: Option<BlobSubscription>,
+    agent_event_sub_id: Option<u64>,
     change_task: Option<tokio::task::JoinHandle<()>>,
     watchtower: WatchtowerEngine,
     client_config: PrivateBaseProjectConfig,
@@ -514,14 +1000,22 @@ async fn run_worker_loop(
     cmd_tx: mpsc::UnboundedSender<WorkerCommand>,
     inbox: WorkerInbox,
 ) {
-    let adapters = desktop_adapters(CIPHARX_SERVICE_NAME, None);
+    let keystore_selection = keystore_selection_from_env();
+    let adapters =
+        desktop_adapters_for_selection(CIPHARX_SERVICE_NAME, None, keystore_selection.clone());
     let mut state = WorkerState {
         vault: None,
+        vault_path: None,
+        vault_profile: VaultProfile::Desktop,
         shared_vault: Arc::new(RwLock::new(None)),
         vault_name: "Personal Vault".to_owned(),
+        keystore_selection,
         adapters,
         pending_recovery_kit: None,
+        pending_qr_approval: None,
         watch_guard: None,
+        blob_subscription: None,
+        agent_event_sub_id: None,
         change_task: None,
         watchtower: WatchtowerEngine::new(),
         client_config: PrivateBaseProjectConfig::default(),
@@ -550,7 +1044,14 @@ async fn run_worker_loop(
                     task.abort();
                 }
                 state.watch_guard = None;
+                state.blob_subscription = None;
+                if let (Some(sub_id), Some(vault)) =
+                    (state.agent_event_sub_id.take(), state.vault.as_ref())
+                {
+                    let _ = vault.privatebase().agents().unsubscribe(sub_id);
+                }
                 state.pending_recovery_kit = None;
+                state.pending_qr_approval = None;
                 state.vault = None;
                 if let Ok(mut slot) = state.shared_vault.write() {
                     *slot = None;
@@ -570,10 +1071,11 @@ async fn run_worker_loop(
                 password,
                 configure_if_unset,
             } => {
-                handle_unlock_password(&mut state, &password, configure_if_unset, &inbox).await;
+                handle_unlock_password(&mut state, &password, configure_if_unset, &cmd_tx, &inbox)
+                    .await;
             }
             WorkerCommand::UnlockBiometric => {
-                handle_unlock_biometric(&mut state, &inbox).await;
+                handle_unlock_biometric(&mut state, &cmd_tx, &inbox).await;
             }
             WorkerCommand::UnlockPasskeyPrf { rp_id } => {
                 let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
@@ -630,7 +1132,7 @@ async fn run_worker_loop(
                 });
             }
             WorkerCommand::ResetLockWithRecoveryKit { kit_words } => {
-                handle_reset_lock_with_kit(&mut state, &kit_words, &inbox).await;
+                handle_reset_lock_with_kit(&mut state, &kit_words, &cmd_tx, &inbox).await;
             }
             WorkerCommand::PrepareRecoveryKit => {
                 handle_prepare_recovery_kit(&mut state, &inbox);
@@ -641,10 +1143,21 @@ async fn run_worker_loop(
             WorkerCommand::Lock => {
                 state.ipc_approvals.cancel_all();
                 state.pending_recovery_kit = None;
+                state.pending_qr_approval = None;
+                state.blob_subscription = None;
+                if let (Some(sub_id), Some(vault)) =
+                    (state.agent_event_sub_id.take(), state.vault.as_ref())
+                {
+                    let _ = vault.privatebase().agents().unsubscribe(sub_id);
+                }
                 crate::w4_views_worker::clear_pending_import_bytes();
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
                         Ok(_) => {
+                            let parked = vault.park_status().parked_count;
+                            inbox.push(WorkerEvent::ParkStatusUpdated {
+                                parked_updates: parked,
+                            });
                             inbox.push(WorkerEvent::VaultLocked {
                                 reason: "Vault locked".to_owned(),
                             });
@@ -755,6 +1268,924 @@ async fn run_worker_loop(
                         }
                         Err(err) => inbox.push(WorkerEvent::Error {
                             message: format!("failed to permanently delete item: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::SetItemFavorite { item_id, favorite } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.set_item_favorite(item_id, favorite, now_unix_ms()) {
+                        Ok(()) => {
+                            schedule_refresh(&cmd_tx, &state.refresh_pending);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to update favorite: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::CopyPrimarySecret { item_id } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.get_item(item_id).await {
+                        Ok(item) => {
+                            if let Some((label, value)) = extract_primary_secret(&item) {
+                                inbox.push(WorkerEvent::PrimarySecretCopied { label, value });
+                            } else {
+                                inbox.push(WorkerEvent::Error {
+                                    message: "Item has no primary secret to copy.".to_owned(),
+                                });
+                            }
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to load item secret: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::EmptyTrash => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault
+                        .list_items(&ItemFilter {
+                            trashed_only: true,
+                            ..ItemFilter::default()
+                        })
+                        .await
+                    {
+                        Ok(trashed) => {
+                            for meta in trashed {
+                                if let Err(err) = vault.purge_item(meta.id).await {
+                                    inbox.push(WorkerEvent::Error {
+                                        message: format!("failed to purge trashed item: {err}"),
+                                    });
+                                    break;
+                                }
+                            }
+                            schedule_refresh(&cmd_tx, &state.refresh_pending);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to list trashed items: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::LoadPasswordHistory { item_id } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.list_password_history(item_id, Some(25)).await {
+                        Ok(snapshots) => {
+                            inbox.push(WorkerEvent::PasswordHistoryLoaded { item_id, snapshots });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to load password history: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::RestorePasswordHistory {
+                item_id,
+                version_index,
+            } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.list_password_history(item_id, Some(50)).await {
+                        Ok(snapshots) => {
+                            if let Some(target) = snapshots.get(version_index) {
+                                match vault
+                                    .restore_password_history(
+                                        item_id,
+                                        &target.entry_id,
+                                        now_unix_ms(),
+                                    )
+                                    .await
+                                {
+                                    Ok(()) => {
+                                        if let Ok(item) = vault.get_item(item_id).await {
+                                            inbox.push(WorkerEvent::ItemLoaded(Box::new(item)));
+                                        }
+                                        if let Ok(updated) =
+                                            vault.list_password_history(item_id, Some(25)).await
+                                        {
+                                            inbox.push(WorkerEvent::PasswordHistoryLoaded {
+                                                item_id,
+                                                snapshots: updated,
+                                            });
+                                        }
+                                        schedule_refresh(&cmd_tx, &state.refresh_pending);
+                                    }
+                                    Err(err) => inbox.push(WorkerEvent::Error {
+                                        message: format!("failed to restore password: {err}"),
+                                    }),
+                                }
+                            } else {
+                                inbox.push(WorkerEvent::Error {
+                                    message: "Password history entry not found.".to_owned(),
+                                });
+                            }
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to read password history: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::CreateFolder { name } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        let now = now_unix_ms();
+                        let folder = Folder {
+                            id: FolderId::from_uuid(Uuid::now_v7()),
+                            vault_id: vault.vault_id(),
+                            name: trimmed.to_owned(),
+                            created_at_ms: now,
+                            updated_at_ms: now,
+                        };
+                        match vault.upsert_folder(&folder).await {
+                            Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                            Err(err) => inbox.push(WorkerEvent::Error {
+                                message: format!("failed to create folder: {err}"),
+                            }),
+                        }
+                    }
+                }
+            }
+            WorkerCommand::RenameFolder { folder_id, name } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        match vault.list_folders().await {
+                            Ok(folders) => {
+                                if let Some(mut folder) =
+                                    folders.into_iter().find(|f| f.id == folder_id)
+                                {
+                                    folder.name = trimmed.to_owned();
+                                    folder.updated_at_ms = now_unix_ms();
+                                    match vault.upsert_folder(&folder).await {
+                                        Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                                        Err(err) => inbox.push(WorkerEvent::Error {
+                                            message: format!("failed to rename folder: {err}"),
+                                        }),
+                                    }
+                                }
+                            }
+                            Err(err) => inbox.push(WorkerEvent::Error {
+                                message: format!("failed to load folders: {err}"),
+                            }),
+                        }
+                    }
+                }
+            }
+            WorkerCommand::DeleteFolder { folder_id } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.delete_folder(folder_id, now_unix_ms()).await {
+                        Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to delete folder: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::CreateTag { name } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        let tag = TagRecord {
+                            id: Uuid::new_v4(),
+                            name: trimmed.to_owned(),
+                            color: None,
+                            created_at_ms: now_unix_ms(),
+                        };
+                        match vault.upsert_tag(&tag).await {
+                            Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                            Err(err) => inbox.push(WorkerEvent::Error {
+                                message: format!("failed to create tag: {err}"),
+                            }),
+                        }
+                    }
+                }
+            }
+            WorkerCommand::DeleteTag { tag_id } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.delete_tag(tag_id) {
+                        Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to delete tag: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::DownloadAttachment {
+                item_id,
+                attachment_id,
+                dest_path,
+            } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let file_name = vault
+                        .get_item(item_id)
+                        .await
+                        .ok()
+                        .and_then(|item| {
+                            item.metadata
+                                .attachments
+                                .into_iter()
+                                .find(|a| a.id == attachment_id)
+                                .map(|a| a.file_name)
+                        })
+                        .unwrap_or_else(|| "attachment".to_owned());
+                    match vault.read_attachment(item_id, attachment_id).await {
+                        Ok(secret_bytes) => {
+                            match write_private_file_atomic(
+                                &dest_path,
+                                secret_bytes.expose_secret(),
+                            ) {
+                                Ok(()) => inbox.push(WorkerEvent::AttachmentDownloaded {
+                                    file_name,
+                                    dest_path,
+                                }),
+                                Err(err) => inbox.push(WorkerEvent::Error { message: err }),
+                            }
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to decrypt attachment: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::SetAttachmentPinned { key_ref, pinned } => {
+                if let Some(vault) = state.vault.as_ref()
+                    && let Err(err) = vault.set_attachment_pinned(&key_ref, pinned)
+                {
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("failed to update attachment pin state: {err}"),
+                    });
+                }
+            }
+            WorkerCommand::WritePrivateFile {
+                dest_path,
+                bytes,
+                label,
+            } => match write_private_file_atomic(&dest_path, &bytes) {
+                Ok(()) => inbox.push(WorkerEvent::PrivateFileSaved { label, dest_path }),
+                Err(err) => inbox.push(WorkerEvent::Error { message: err }),
+            },
+            WorkerCommand::RefreshSyncStatus => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.sync_summary() {
+                        Ok(summary) => {
+                            inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to refresh sync status: {err}"),
+                        }),
+                    }
+                    if !vault.is_locked() {
+                        if let Ok(peers) = vault.known_peers() {
+                            inbox.push(WorkerEvent::KnownPeersUpdated(peers));
+                        }
+                        if let Ok(pending) = vault.pending_lan_pairings() {
+                            inbox.push(WorkerEvent::LanPairingConfirmationsUpdated(pending));
+                        }
+                    }
+                }
+            }
+            WorkerCommand::InspectSync => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.inspect_sync_report() {
+                        Ok(report) => {
+                            let report_text = serde_json::to_string_pretty(&report)
+                                .unwrap_or_else(|_| format!("{report:#?}"));
+                            inbox.push(WorkerEvent::SyncInspectorLoaded { report_text });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to inspect sync diagnostics: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::SetSyncRunning { running } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let res = if running {
+                        vault.start_sync().await
+                    } else {
+                        vault.stop_sync().await
+                    };
+                    if let Err(err) = res {
+                        inbox.push(WorkerEvent::Error {
+                            message: format!("failed to change sync state: {err}"),
+                        });
+                    } else if let Ok(summary) = vault.sync_summary() {
+                        inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                    }
+                }
+            }
+            WorkerCommand::SyncNowVirtualDevice => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.sync_now_virtual_device().await {
+                        Ok(summary) => {
+                            inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("virtual device sync failed: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::CreateDeviceInvite => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.create_device_invite() {
+                        Ok(invite_token) => {
+                            inbox.push(WorkerEvent::DeviceInviteCreated { invite_token });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to create device invite: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::JoinVaultWithInvite { path, invite_token } => {
+                let mut pb_opts =
+                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
+                        CIPHARX_SERVICE_NAME,
+                        state.keystore_selection.clone(),
+                    ));
+                if let Some(store) = state.adapters.platform_key_store.clone() {
+                    pb_opts = pb_opts.platform_key_store(store);
+                }
+                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+                let open_opts = VaultOpenOptions::new(state.vault_name.clone())
+                    .with_profile(state.vault_profile)
+                    .with_privatebase_options(pb_opts);
+                match CipharxVault::join_with_invite(&path, invite_token.expose_secret(), open_opts)
+                    .await
+                {
+                    Ok(joined) => {
+                        let vault = Arc::new(joined);
+                        state.vault_path = Some(path);
+                        state.vault = Some(Arc::clone(&vault));
+                        if let Ok(mut slot) = state.shared_vault.write() {
+                            *slot = Some(Arc::clone(&vault));
+                        }
+                        if !vault.is_locked() {
+                            let _ = vault.on_unlocked();
+                            attach_unlocked_subscriptions(&mut state, &cmd_tx, &inbox);
+                            if let Ok(snapshot) = load_snapshot(
+                                &vault,
+                                &state.vault_name,
+                                &state.watchtower,
+                                &state.client_config,
+                            )
+                            .await
+                            {
+                                inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                            }
+                        }
+                    }
+                    Err(err) => inbox.push(WorkerEvent::Error {
+                        message: format!("failed to join vault with invite: {err}"),
+                    }),
+                }
+            }
+            WorkerCommand::CreateLanPairingOffer => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.create_lan_pairing_offer(LanPairingPurpose::EnrolDevice) {
+                        Ok(offer) => {
+                            inbox.push(WorkerEvent::LanPairingOfferCreated(Box::new(offer)));
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to create LAN pairing QR: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::ConfirmLanPairing { nonce, approve } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.confirm_lan_pairing(nonce, approve) {
+                        Ok(()) => {
+                            if let Ok(pending) = vault.pending_lan_pairings() {
+                                inbox.push(WorkerEvent::LanPairingConfirmationsUpdated(pending));
+                            }
+                            if let Ok(peers) = vault.known_peers() {
+                                inbox.push(WorkerEvent::KnownPeersUpdated(peers));
+                            }
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to confirm LAN pairing: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::ApplyLockConfig {
+                idle_secs,
+                enabled,
+                lock_on_sleep,
+                lock_on_screen_lock,
+            } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let mut cfg = vault.privatebase().lock_config();
+                    cfg.enabled = enabled;
+                    cfg.idle_timeout = if enabled && idle_secs > 0 {
+                        Some(Duration::from_secs(idle_secs))
+                    } else {
+                        None
+                    };
+                    cfg.lock_on_system_sleep = lock_on_sleep;
+                    cfg.lock_on_screen_lock = lock_on_screen_lock;
+                    if let Err(err) = vault.privatebase().set_lock_config(cfg) {
+                        inbox.push(WorkerEvent::Error {
+                            message: format!("failed to apply lock configuration: {err}"),
+                        });
+                    }
+                }
+            }
+            WorkerCommand::NotifyPlatformLockSignal { signal } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.privatebase().notify_platform_signal(signal) {
+                        Ok(Some(_)) if vault.is_locked() => {
+                            inbox.push(WorkerEvent::VaultLocked {
+                                reason: "Vault locked by OS power signal".to_owned(),
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("failed to process platform lock signal: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::TouchActivity => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let _ = vault.privatebase().touch_activity();
+                }
+            }
+            WorkerCommand::ChangeMasterPassword { current, next } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match UnlockController::change_master_password(
+                        vault.privatebase(),
+                        &current,
+                        &next,
+                        KdfTargetProfile::platform_default(),
+                    ) {
+                        Ok(()) => {
+                            inbox.push(WorkerEvent::Error {
+                                message: "Master password rotated successfully.".to_owned(),
+                            });
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Master password rotation failed: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::EnrollBiometric { current_password } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let prompt = BiometricPromptOptions {
+                        title: "Enroll Biometric Unlock".to_owned(),
+                        subtitle: Some(state.vault_name.clone()),
+                        reason: "Authenticate to enroll OS biometric unlock for CiphArx".to_owned(),
+                        allow_device_credential_fallback: false,
+                    };
+                    match UnlockController::configure_biometric(
+                        vault.privatebase(),
+                        &current_password,
+                        &prompt,
+                        state.adapters.biometric.as_ref(),
+                    ) {
+                        Ok(()) => {
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Biometric enrollment failed: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::RemoveBiometric => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match UnlockController::remove_biometric(
+                        vault.privatebase(),
+                        state.adapters.biometric.as_ref(),
+                    ) {
+                        Ok(()) => refresh_recovery_center_state(vault, &inbox),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to remove biometric unlock: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::EnrollPasskeyPrf {
+                rp_id,
+                current_password,
+            } => {
+                let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "No vault database is open.".to_owned(),
+                    });
+                    continue;
+                };
+                let bridge = Arc::clone(&state.ctap_bridge);
+                let task_inbox = inbox.clone();
+                tokio::spawn(async move {
+                    #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+                    {
+                        let bridge_for_clear = Arc::clone(&bridge);
+                        let v = Arc::clone(&vault);
+                        let res = tokio::task::spawn_blocking(move || {
+                            let auth =
+                                cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "cipharx-fido2",
+                                "FIDO2 Hardware Security Key",
+                                rp_id,
+                                auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            UnlockController::enroll_passkey_prf(
+                                v.privatebase(),
+                                &gate,
+                                current_password.as_ref(),
+                            )
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                        })
+                        .await;
+                        bridge_for_clear.clear_prompt();
+                        match res {
+                            Ok(Ok(())) => refresh_recovery_center_state(&vault, &task_inbox),
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error { message: msg }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF enrollment task aborted: {err}"),
+                            }),
+                        }
+                    }
+                    #[cfg(not(any(
+                        target_os = "macos",
+                        all(feature = "fido2", target_os = "linux")
+                    )))]
+                    {
+                        let _ = (vault, bridge, rp_id, current_password);
+                        task_inbox.push(WorkerEvent::Error {
+                            message: crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                .to_owned(),
+                        });
+                    }
+                });
+            }
+            WorkerCommand::RemoveKeyGate { gate_id } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match UnlockController::remove_key_gate(vault.privatebase(), &gate_id, None) {
+                        Ok(()) => refresh_recovery_center_state(vault, &inbox),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to remove unlock key gate: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::RunPasskeySelfTest {
+                rp_id,
+                credential_id,
+            } => {
+                let bridge = Arc::clone(&state.ctap_bridge);
+                let task_inbox = inbox.clone();
+                tokio::spawn(async move {
+                    #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+                    {
+                        let bridge_for_clear = Arc::clone(&bridge);
+                        let res = tokio::task::spawn_blocking(move || {
+                            let auth =
+                                cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "cipharx-fido2",
+                                "FIDO2 Hardware Security Key",
+                                rp_id,
+                                auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            UnlockController::run_passkey_self_test(&gate, &credential_id)
+                                .map_err(|e| e.to_string())
+                        })
+                        .await;
+                        bridge_for_clear.clear_prompt();
+                        match res {
+                            Ok(Ok(())) => task_inbox.push(WorkerEvent::Error {
+                                message: "90-day Passkey PRF self-test succeeded.".to_owned(),
+                            }),
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF self-test failed: {msg}"),
+                            }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF self-test aborted: {err}"),
+                            }),
+                        }
+                    }
+                    #[cfg(not(any(
+                        target_os = "macos",
+                        all(feature = "fido2", target_os = "linux")
+                    )))]
+                    {
+                        let _ = (bridge, rp_id, credential_id);
+                        task_inbox.push(WorkerEvent::Error {
+                            message: crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                .to_owned(),
+                        });
+                    }
+                });
+            }
+            WorkerCommand::RefreshRecoveryCenter => {
+                if let Some(vault) = state.vault.as_ref() {
+                    refresh_recovery_center_state(vault, &inbox);
+                }
+            }
+            WorkerCommand::ReplaceRecoveryKit { current_kit_words } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match replace_recovery_kit(vault.privatebase(), &current_kit_words) {
+                        Ok((kit, artifact)) => {
+                            state.pending_recovery_kit = Some(kit);
+                            inbox.push(WorkerEvent::RecoveryKitReady(Box::new(artifact)));
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to rotate Recovery Kit: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::ExportRecoveryBackup { dest_path } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match export_recovery_backup(vault.privatebase(), &dest_path) {
+                        Ok(_report) => inbox.push(WorkerEvent::PrivateFileSaved {
+                            label: "Portable backup".to_owned(),
+                            dest_path,
+                        }),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Backup export failed: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::RestoreFromBackupFile {
+                backup_path,
+                kit_words,
+            } => {
+                let Some(target_path) = state.vault_path.clone() else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "No local vault path is configured.".to_owned(),
+                    });
+                    continue;
+                };
+                let mut pb_opts =
+                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
+                        CIPHARX_SERVICE_NAME,
+                        state.keystore_selection.clone(),
+                    ));
+                if let Some(store) = state.adapters.platform_key_store.clone() {
+                    pb_opts = pb_opts.platform_key_store(store);
+                }
+                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+                let recover = Recover::kit(kit_words.expose_secret())
+                    .backup(backup_path)
+                    .replace_local(true);
+                match PrivateBase::recover_with(&target_path, recover, pb_opts).await {
+                    Ok(recovered_pb) => {
+                        recovered_pb.close().await;
+                        let vault_name = state.vault_name.clone();
+                        let vault_profile = state.vault_profile;
+                        handle_open_vault(
+                            &mut state,
+                            target_path,
+                            vault_name,
+                            vault_profile,
+                            &cmd_tx,
+                            &inbox,
+                        )
+                        .await;
+                    }
+                    Err(err) => inbox.push(WorkerEvent::UnlockRejected {
+                        message: format!("Backup restore failed: {err}"),
+                        rate_limited: false,
+                    }),
+                }
+            }
+            WorkerCommand::RemoveRecoveryDevice {
+                device_id_hex,
+                authorizing_kit,
+            } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.privatebase().recovery().remove_device(
+                        &device_id_hex,
+                        authorizing_kit.as_ref().map(ExposeSecret::expose_secret),
+                    ) {
+                        Ok(_) => refresh_recovery_center_state(vault, &inbox),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to schedule device removal: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::ObjectToDeviceRemoval { request_id_hex } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault
+                        .privatebase()
+                        .recovery()
+                        .object_to_removal(&request_id_hex)
+                    {
+                        Ok(()) => refresh_recovery_center_state(vault, &inbox),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to object to device removal: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::StartQrRecoveryRequest => {
+                let Some(target_path) = state.vault_path.clone() else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "No local vault path is configured.".to_owned(),
+                    });
+                    continue;
+                };
+                let mut pb_opts =
+                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
+                        CIPHARX_SERVICE_NAME,
+                        state.keystore_selection.clone(),
+                    ));
+                if let Some(store) = state.adapters.platform_key_store.clone() {
+                    pb_opts = pb_opts.platform_key_store(store);
+                }
+                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+                match PrivateBase::recover_request_with(&target_path, pb_opts).await {
+                    Ok(req) => {
+                        let request_code = req.qr_text().to_owned();
+                        inbox.push(WorkerEvent::QrApprovalChallenge {
+                            request_code,
+                            sas_words: [
+                                "Scan".to_owned(),
+                                "QR".to_owned(),
+                                "to".to_owned(),
+                                "confirm".to_owned(),
+                            ],
+                        });
+                        let task_inbox = inbox.clone();
+                        let refresh_cmd_tx = cmd_tx.clone();
+                        let vault_name = state.vault_name.clone();
+                        let profile = state.vault_profile;
+                        let client_config = state.client_config.clone();
+                        tokio::spawn(async move {
+                            match req.wait().await {
+                                Ok(recovered_pb) => {
+                                    recovered_pb.close().await;
+                                    let _ = refresh_cmd_tx.send(WorkerCommand::OpenVault {
+                                        path: target_path,
+                                        vault_name,
+                                        profile,
+                                        client_config,
+                                    });
+                                    task_inbox.push(WorkerEvent::QrRecoveryCompleted {
+                                        device_id_hex: "recovered".to_owned(),
+                                    });
+                                }
+                                Err(err) => task_inbox.push(WorkerEvent::Error {
+                                    message: format!("QR device recovery did not complete: {err}"),
+                                }),
+                            }
+                        });
+                    }
+                    Err(err) => inbox.push(WorkerEvent::Error {
+                        message: format!("Failed to start QR recovery request: {err}"),
+                    }),
+                }
+            }
+            WorkerCommand::ApproveQrRecoveryRequest { request_code } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.privatebase().recovery().approve(&request_code).await {
+                        Ok(pending) => {
+                            let words = pending.comparison_words();
+                            let sas_words = [
+                                words[0].to_owned(),
+                                words[1].to_owned(),
+                                words[2].to_owned(),
+                                words[3].to_owned(),
+                            ];
+                            state.pending_qr_approval = Some(pending);
+                            inbox.push(WorkerEvent::QrApprovalChallenge {
+                                request_code,
+                                sas_words,
+                            });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to inspect QR recovery code: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::ConfirmQrRecoveryApproval { approve } => {
+                if let Some(pending) = state.pending_qr_approval.take() {
+                    if approve {
+                        match pending.confirm().await {
+                            Ok(device_id_hex) => {
+                                inbox.push(WorkerEvent::QrRecoveryCompleted { device_id_hex });
+                                if let Some(vault) = state.vault.as_ref() {
+                                    refresh_recovery_center_state(vault, &inbox);
+                                }
+                            }
+                            Err(err) => inbox.push(WorkerEvent::Error {
+                                message: format!("Failed to confirm QR device approval: {err}"),
+                            }),
+                        }
+                    } else if let Err(err) = pending.reject().await {
+                        inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to reject QR device approval: {err}"),
+                        });
+                    }
+                } else {
+                    inbox.push(WorkerEvent::Error {
+                        message: "No QR recovery request is awaiting confirmation.".to_owned(),
+                    });
+                }
+            }
+            WorkerCommand::RevokeIpcClient { client_id } => {
+                if let Some(srv) = &state.ipc_server {
+                    match srv.revoke_paired_client(client_id) {
+                        Ok(_) => {
+                            inbox.push(WorkerEvent::PairedIpcClientsUpdated(
+                                srv.list_paired_clients(),
+                            ));
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to revoke paired IPC client: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::FetchServerMetadataReport => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault.privatebase().account().server_report().await {
+                        Ok(report) => {
+                            let summary = format!(
+                                "Server metadata: {} database(s), {} device(s), {} factor(s), {} link(s)",
+                                report.databases.len(),
+                                report.devices.len(),
+                                report.factors.len(),
+                                report.links.len()
+                            );
+                            inbox.push(WorkerEvent::ServerMetadataReportLoaded { summary });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Server metadata report unavailable: {err}"),
+                        }),
+                    }
+                }
+            }
+            WorkerCommand::EraseCloudAccount { dry_run } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let opts = EraseOptions {
+                        dry_run,
+                        ..EraseOptions::default()
+                    };
+                    match vault.privatebase().account().erase(opts).await {
+                        Ok(outcome) => {
+                            let (summary, receipt_json) = match outcome {
+                                EraseOutcome::DryRun {
+                                    local_database_count,
+                                    sole_owned_share_labels,
+                                    joined_share_count,
+                                    published_link_count,
+                                    ..
+                                } => (
+                                    format!(
+                                        "{local_database_count} local db(s), {} sole-owned share(s), {joined_share_count} joined share(s), {published_link_count} link(s)",
+                                        sole_owned_share_labels.len()
+                                    ),
+                                    None,
+                                ),
+                                EraseOutcome::Pending {
+                                    erasure_id_hex,
+                                    queued_locally,
+                                } => (
+                                    if queued_locally {
+                                        format!("Erasure queued offline ({erasure_id_hex})")
+                                    } else {
+                                        format!("Erasure pending on server ({erasure_id_hex})")
+                                    },
+                                    None,
+                                ),
+                                EraseOutcome::Erased {
+                                    receipt,
+                                    local_wiped,
+                                } => (
+                                    if local_wiped {
+                                        "Cloud account and local vault erased.".to_owned()
+                                    } else {
+                                        "Cloud account erased.".to_owned()
+                                    },
+                                    serde_json::to_string_pretty(&receipt).ok(),
+                                ),
+                            };
+                            inbox.push(WorkerEvent::AccountErasureOutcome {
+                                dry_run,
+                                summary,
+                                receipt_json,
+                            });
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Cloud account erasure failed: {err}"),
                         }),
                     }
                 }
@@ -959,10 +2390,15 @@ async fn handle_open_vault(
     }
     state.watch_guard = None;
 
-    let mut pb_opts = privatebase::Options::default();
+    let existed_before_open = path.exists();
+    let mut pb_opts = privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
+        CIPHARX_SERVICE_NAME,
+        state.keystore_selection.clone(),
+    ));
     if let Some(store) = state.adapters.platform_key_store.clone() {
         pb_opts = pb_opts.platform_key_store(store);
     }
+    pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
     let options = VaultOpenOptions::new(vault_name.clone())
         .with_profile(profile)
         .with_privatebase_options(pb_opts);
@@ -1033,6 +2469,10 @@ async fn handle_open_vault(
     }
 
     let is_locked = vault.is_locked();
+    let unlock_status = vault.privatebase().unlock_status().ok();
+    let is_first_run = !existed_before_open
+        || unlock_status.is_some_and(|s| !s.has_master_password && !s.has_biometric);
+    let parked_updates_count = vault.park_status().parked_count;
     let biometric_available = matches!(
         state.adapters.biometric.availability(),
         privatebase::BiometricAvailability::Available
@@ -1041,6 +2481,8 @@ async fn handle_open_vault(
     let keystore_status = state.adapters.keystore_status;
 
     state.vault_name = vault_name.clone();
+    state.vault_path = Some(path);
+    state.vault_profile = profile;
     state.vault = Some(Arc::clone(&vault));
     if let Ok(mut slot) = state.shared_vault.write() {
         *slot = Some(Arc::clone(&vault));
@@ -1049,16 +2491,20 @@ async fn handle_open_vault(
     inbox.push(WorkerEvent::VaultOpened {
         vault_name: vault_name.clone(),
         is_locked,
+        is_first_run,
+        parked_updates_count,
         biometric_available,
         biometric_label,
         keystore_status,
     });
 
-    if !is_locked
-        && let Ok(snapshot) =
+    if !is_locked {
+        attach_unlocked_subscriptions(state, cmd_tx, inbox);
+        if let Ok(snapshot) =
             load_snapshot(&vault, &vault_name, &state.watchtower, &state.client_config).await
-    {
-        inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+        {
+            inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+        }
     }
 }
 
@@ -1096,9 +2542,10 @@ async fn handle_unlock_password(
     state: &mut WorkerState,
     password: &SecretString,
     configure_if_unset: bool,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
-    let Some(vault) = state.vault.as_ref() else {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         inbox.push(WorkerEvent::UnlockRejected {
             message: "No vault database is open.".to_owned(),
             rate_limited: false,
@@ -1131,8 +2578,9 @@ async fn handle_unlock_password(
                 });
                 return;
             }
+            attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_snapshot(
-                vault,
+                &vault,
                 &state.vault_name,
                 &state.watchtower,
                 &state.client_config,
@@ -1155,8 +2603,12 @@ async fn handle_unlock_password(
     }
 }
 
-async fn handle_unlock_biometric(state: &mut WorkerState, inbox: &WorkerInbox) {
-    let Some(vault) = state.vault.as_ref() else {
+async fn handle_unlock_biometric(
+    state: &mut WorkerState,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         inbox.push(WorkerEvent::UnlockRejected {
             message: "No vault database is open.".to_owned(),
             rate_limited: false,
@@ -1181,8 +2633,9 @@ async fn handle_unlock_biometric(state: &mut WorkerState, inbox: &WorkerInbox) {
                 });
                 return;
             }
+            attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_snapshot(
-                vault,
+                &vault,
                 &state.vault_name,
                 &state.watchtower,
                 &state.client_config,
@@ -1208,9 +2661,10 @@ async fn handle_unlock_biometric(state: &mut WorkerState, inbox: &WorkerInbox) {
 async fn handle_reset_lock_with_kit(
     state: &mut WorkerState,
     kit_words: &SecretString,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
-    let Some(vault) = state.vault.as_ref() else {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         inbox.push(WorkerEvent::UnlockRejected {
             message: "No vault database is open.".to_owned(),
             rate_limited: false,
@@ -1227,8 +2681,9 @@ async fn handle_reset_lock_with_kit(
                     });
                     return;
                 }
+                attach_unlocked_subscriptions(state, cmd_tx, inbox);
                 if let Ok(snapshot) = load_snapshot(
-                    vault,
+                    &vault,
                     &state.vault_name,
                     &state.watchtower,
                     &state.client_config,
@@ -1295,6 +2750,164 @@ fn handle_confirm_recovery_kit(
             message: format!("Recovery Kit confirmation failed: {err}"),
         }),
     }
+}
+
+fn attach_unlocked_subscriptions(
+    state: &mut WorkerState,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    let Some(vault) = state.vault.as_ref() else {
+        return;
+    };
+    if state.blob_subscription.is_none()
+        && let Ok(sub) = vault.start_blob_event_bridge()
+    {
+        state.blob_subscription = Some(sub);
+    }
+    if state.agent_event_sub_id.is_none() {
+        let ev_inbox = inbox.clone();
+        let refresh_tx = cmd_tx.clone();
+        let refresh_flag = Arc::clone(&state.refresh_pending);
+        if let Ok(sub_id) = vault.privatebase().agents().on_event(move |event| {
+            if let AgentEvent::ProposalReceived {
+                proposal_id,
+                grant_id,
+                ..
+            } = event
+            {
+                ev_inbox.push(WorkerEvent::AgentProposalArrived {
+                    proposal_id: hex_encode(&proposal_id),
+                    seat_label: format!("Seat {}", &hex_encode(&grant_id)[..8]),
+                });
+                schedule_refresh(&refresh_tx, &refresh_flag);
+            }
+        }) {
+            state.agent_event_sub_id = Some(sub_id);
+        }
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn refresh_recovery_center_state(vault: &CipharxVault, inbox: &WorkerInbox) {
+    let pb = vault.privatebase();
+    let status = match recovery_status(pb) {
+        Ok(s) => s,
+        Err(err) => {
+            inbox.push(WorkerEvent::Error {
+                message: format!("Failed to load recovery status: {err}"),
+            });
+            return;
+        }
+    };
+    let devices = list_recovery_devices(pb).unwrap_or_default();
+    let factors = list_recovery_factors(pb).unwrap_or_default();
+    let key_gates = pb.list_key_gates().unwrap_or_default();
+    inbox.push(WorkerEvent::RecoveryCenterUpdated {
+        status: Box::new(status),
+        devices,
+        factors,
+        key_gates,
+    });
+}
+
+fn extract_primary_secret(item: &VaultItem) -> Option<(String, SecretString)> {
+    match &item.payload.content {
+        ItemContent::Login(login) => login
+            .password
+            .clone()
+            .map(|pw| (format!("{} password", item.metadata.title), pw)),
+        ItemContent::ApiCredential(api) => Some((
+            format!("{} secret", item.metadata.title),
+            api.secret.clone(),
+        )),
+        ItemContent::Card(card) => card
+            .number
+            .clone()
+            .map(|n| (format!("{} card number", item.metadata.title), n)),
+        ItemContent::SshKey(ssh) => Some((
+            format!("{} private key", item.metadata.title),
+            ssh.private_key.clone(),
+        )),
+        ItemContent::SecureNote(note) => {
+            Some((format!("{} note", item.metadata.title), note.body.clone()))
+        }
+        ItemContent::Identity(id) => id
+            .ssn
+            .clone()
+            .or_else(|| id.passport_number.clone())
+            .or_else(|| id.license_number.clone())
+            .map(|s| (format!("{} secret", item.metadata.title), s)),
+        ItemContent::Passkey(_) => None,
+    }
+}
+
+fn write_private_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create destination directory: {err}"))?;
+    }
+    let pid = std::process::id();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let base_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("cipharx-export");
+    let tmp_name = format!(".{base_name}.{pid}.{stamp}.tmp");
+    let tmp_path = match dest.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    };
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let write_res: Result<(), String> = (|| {
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|err| format!("Failed to create private output file: {err}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+        }
+        file.write_all(bytes)
+            .map_err(|err| format!("Failed to write private output file: {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("Failed to sync private output file: {err}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to finalize private output file: {err}"));
+    }
+
+    Ok(())
 }
 
 async fn load_snapshot(

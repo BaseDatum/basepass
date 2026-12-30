@@ -151,7 +151,8 @@ pub fn section_view(
                     .fill(divider_color)
                     .a11y_hidden(),
             );
-            card = card.child(attachment_row(selected_item_id, meta, k, ext));
+            let is_pinned = unlocked.pinned_attachment_refs.contains(&meta.key_ref);
+            card = card.child(attachment_row(selected_item_id, meta, is_pinned, k, ext));
         }
     }
 
@@ -163,7 +164,13 @@ pub fn section_view(
     card.build(k, ext)
 }
 
-fn attachment_row(item_id: Option<ItemId>, meta: &AttachmentMeta, k: &Kit, ext: &CipharxExt) -> El {
+fn attachment_row(
+    item_id: Option<ItemId>,
+    meta: &AttachmentMeta,
+    is_pinned: bool,
+    k: &Kit,
+    ext: &CipharxExt,
+) -> El {
     let att_id = meta.id;
     let row_key = format!("attachments/row/{att_id}");
     let mime_label = meta
@@ -173,6 +180,8 @@ fn attachment_row(item_id: Option<ItemId>, meta: &AttachmentMeta, k: &Kit, ext: 
     let size_label = format_byte_size(meta.size_bytes);
     let meta_caption = format!("{mime_label} · {size_label}");
     let preview_mime = meta.mime_type.clone();
+    let download_file_name = meta.file_name.clone();
+    let key_ref_for_pin = meta.key_ref.clone();
     let over_preview_cap = meta.size_bytes as usize > MAX_INLINE_PREVIEW_BYTES;
 
     let mut actions = row()
@@ -211,6 +220,83 @@ fn attachment_row(item_id: Option<ItemId>, meta: &AttachmentMeta, k: &Kit, ext: 
                     .build(k)
                     .key(format!("{row_key}/preview-btn"))
                     .radius(6.0),
+            )
+            .child(
+                Button::new("Download")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::DOWNLOAD)
+                    .help(format!("Decrypt and save {} to disk", meta.file_name))
+                    .press_on_return(true)
+                    .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                        let mut opts = FileDialogOptions::new().add_to_recent(false);
+                        opts.title = "Save Decrypted Attachment".to_owned();
+                        opts.file_name = Some(download_file_name.clone());
+                        tx.save_file(opts, move |s: &mut AppState, result, tx: &mut Tx| {
+                            if let Ok(Some(dest_path)) = result
+                                && let Some(worker) = &s.worker
+                            {
+                                let _ = worker.send(WorkerCommand::DownloadAttachment {
+                                    item_id: owner_id,
+                                    attachment_id: att_id,
+                                    dest_path,
+                                });
+                                tx.announce(
+                                    "Decrypting and saving attachment",
+                                    rune::LiveRegion::Polite,
+                                );
+                            }
+                        });
+                    })
+                    .build(k)
+                    .key(format!("{row_key}/download-btn"))
+                    .radius(6.0),
+            )
+            .child(
+                Button::new(if is_pinned {
+                    "Pinned Offline"
+                } else {
+                    "Keep Offline"
+                })
+                .variant(if is_pinned {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .control_size(ControlSize::Small)
+                .help(if is_pinned {
+                    "Unpin encrypted attachment blob from local offline cache"
+                } else {
+                    "Pin encrypted attachment blob locally for offline access"
+                })
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    let next_pinned = !is_pinned;
+                    if let Some(u) = s.unlocked_mut() {
+                        if next_pinned {
+                            u.pinned_attachment_refs.insert(key_ref_for_pin.clone());
+                        } else {
+                            u.pinned_attachment_refs.remove(&key_ref_for_pin);
+                        }
+                    }
+                    if let Some(worker) = &s.worker {
+                        let _ = worker.send(WorkerCommand::SetAttachmentPinned {
+                            key_ref: key_ref_for_pin.clone(),
+                            pinned: next_pinned,
+                        });
+                        tx.announce(
+                            if next_pinned {
+                                "Pinned attachment for offline access"
+                            } else {
+                                "Unpinned attachment from offline cache"
+                            },
+                            rune::LiveRegion::Polite,
+                        );
+                    }
+                })
+                .build(k)
+                .key(format!("{row_key}/pin-btn"))
+                .radius(6.0),
             )
             .child(
                 IconButton::new(&icons::raw::TRASH)

@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -18,18 +19,24 @@ use cipharx_agent::{
 use cipharx_core::ItemType;
 use cipharx_core::ids::{FolderId, ItemId, VaultId};
 use cipharx_core::item::{
-    ApiCredentialItem, CardItem, CustomField, Folder, IdentityItem, ItemContent, ItemMetadata,
-    ItemPayload, LoginItem, LoginUri, NoteFormat, SecureNoteItem, SshKeyItem, SshKeyType,
-    VaultItem,
+    ApiCredentialItem, CardItem, CustomField, CustomFieldValue, Folder, IdentityItem, ItemContent,
+    ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, SecureNoteItem, SshKeyItem,
+    SshKeyType, VaultItem,
 };
-use cipharx_core::totp::TotpSecret;
+use cipharx_core::totp::{TotpAlgorithm, TotpSecret};
 use cipharx_core::uri::MatchMode;
 use cipharx_crypto::secret::{ExposeSecret, REDACTED, SecretString, secret_string};
 use cipharx_platform::recovery::RecoveryKitArtifact;
 use cipharx_platform::unlock::KeystoreBackendStatus;
-use cipharx_store::{ActivityAction, ActivityEvent, TagRecord};
+use cipharx_store::{
+    ActivityAction, ActivityEvent, PasswordHistorySnapshot, TagRecord, VaultSyncSummary,
+};
 use cipharx_theme::{Kit, KitEnv, KitTheme, metrics, motion};
 use cipharx_watchtower::WatchtowerSummary;
+use privatebase::{
+    KeyGateSummary, KnownPeerRecord, LanPairingOffer, PendingPairingConfirmation,
+    PlatformLockSignal, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus,
+};
 use rune::{Latest, LiveRegion, PowerEvent, TextEdit, Tx, Waker};
 use rune_kit_core::{PaneState, PopupBackdrop, TableState};
 use uuid::Uuid;
@@ -101,6 +108,7 @@ pub enum SettingsSection {
     #[default]
     Appearance,
     Security,
+    SyncAndDevices,
     ImportExport,
     About,
 }
@@ -175,6 +183,8 @@ pub enum NavSection {
     Passkeys,
     Generator,
     Settings,
+    TravelMode,
+    EmergencyAccess,
 }
 
 impl NavSection {
@@ -205,6 +215,8 @@ impl NavSection {
             Self::Passkeys => "passkeys",
             Self::Generator => "generator",
             Self::Settings => "settings",
+            Self::TravelMode => "travel-mode",
+            Self::EmergencyAccess => "emergency-access",
         }
     }
 
@@ -235,8 +247,19 @@ impl NavSection {
             Self::Passkeys => "Passkeys",
             Self::Generator => "Generator",
             Self::Settings => "Settings",
+            Self::TravelMode => "Travel Mode",
+            Self::EmergencyAccess => "Emergency Access",
         }
     }
+}
+
+/// Active sub-tab inside the lock screen's Reset/Restore recovery modal (`SF-05`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LockRecoverySubTab {
+    #[default]
+    KitWords,
+    BackupFile,
+    QrApprove,
 }
 
 /// Active mode inside the lock screen's Recovery Kit dialog.
@@ -252,6 +275,7 @@ pub enum RecoveryModalMode {
 pub struct RecoveryOnboardingState {
     pub open: bool,
     pub mode: RecoveryModalMode,
+    pub reset_subtab: LockRecoverySubTab,
     pub reset_words_edit: TextEdit,
     pub confirm_word_edits: [TextEdit; 3],
     pub artifact: Option<RecoveryKitArtifact>,
@@ -264,6 +288,7 @@ impl Default for RecoveryOnboardingState {
         Self {
             open: false,
             mode: RecoveryModalMode::ResetLock,
+            reset_subtab: LockRecoverySubTab::KitWords,
             reset_words_edit: TextEdit::new(String::new()).secure(),
             confirm_word_edits: [
                 TextEdit::new(String::new()).secure(),
@@ -281,6 +306,7 @@ impl RecoveryOnboardingState {
     /// Wipe all sensitive phrase buffers and close the dialog.
     pub fn clear_and_close(&mut self) {
         self.open = false;
+        self.reset_subtab = LockRecoverySubTab::KitWords;
         self.reset_words_edit.replace_text(String::new());
         for edit in &mut self.confirm_word_edits {
             edit.replace_text(String::new());
@@ -314,6 +340,14 @@ impl fmt::Debug for RecoveryOnboardingState {
 pub struct LockedState {
     /// Secure master-password editor (`TextEdit::secure()`; volatile-wiped on drop and clear).
     pub password_edit: TextEdit,
+    /// First-run vault creation password confirmation (`TextEdit::secure()`).
+    pub confirm_password_edit: TextEdit,
+    pub is_first_run: bool,
+    pub parked_updates_count: u64,
+    pub backup_restore_path: Option<PathBuf>,
+    pub qr_approval_request_uri: Option<String>,
+    pub qr_approval_sas_words: Option<[String; 4]>,
+    pub worker_startup_error: Option<String>,
     pub biometric_available: bool,
     pub biometric_label: String,
     pub passkey_available: bool,
@@ -333,6 +367,13 @@ impl Default for LockedState {
     fn default() -> Self {
         Self {
             password_edit: TextEdit::new(String::new()).secure(),
+            confirm_password_edit: TextEdit::new(String::new()).secure(),
+            is_first_run: false,
+            parked_updates_count: 0,
+            backup_restore_path: None,
+            qr_approval_request_uri: None,
+            qr_approval_sas_words: None,
+            worker_startup_error: None,
             biometric_available: true,
             biometric_label: "Touch ID".to_owned(),
             passkey_available: true,
@@ -351,6 +392,7 @@ impl LockedState {
     /// Wipe any entered password bytes immediately and reset transient error/shake state.
     pub fn clear_password(&mut self) {
         self.password_edit.replace_text(String::new());
+        self.confirm_password_edit.replace_text(String::new());
     }
 
     /// Trigger the damped horizontal rejected-auth shake (`motion::AUTH_REJECT_SECS` = 0.28 s).
@@ -466,27 +508,185 @@ pub const fn item_type_short_label(kind: ItemType) -> &'static str {
     }
 }
 
-/// In-memory editor buffers for the currently selected item in the detail inspector.
+/// Active security confirmation modal inside `Settings -> Security` (`BL-04`, `SF-06`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SecurityPromptKind {
+    #[default]
+    None,
+    ChangeMasterPassword,
+    EnrollBiometric,
+    ConfirmEraseCloudAccount,
+}
+
+/// Zeroizing modal state for in-app password confirmation dialogs (never reads master passwords
+/// from clipboard history).
+pub struct SecurityPromptModalState {
+    pub kind: SecurityPromptKind,
+    pub current_password_edit: TextEdit,
+    pub new_password_edit: TextEdit,
+    pub confirm_password_edit: TextEdit,
+    pub error_message: Option<String>,
+}
+
+impl Default for SecurityPromptModalState {
+    fn default() -> Self {
+        Self {
+            kind: SecurityPromptKind::None,
+            current_password_edit: TextEdit::new(String::new()).secure(),
+            new_password_edit: TextEdit::new(String::new()).secure(),
+            confirm_password_edit: TextEdit::new(String::new()).secure(),
+            error_message: None,
+        }
+    }
+}
+
+impl SecurityPromptModalState {
+    /// Open `kind` after clearing any prior buffers.
+    pub fn open(&mut self, kind: SecurityPromptKind) {
+        self.clear_and_close();
+        self.kind = kind;
+    }
+
+    /// Whether a security confirmation modal is currently open.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        !matches!(self.kind, SecurityPromptKind::None)
+    }
+
+    /// Wipe all sensitive password fields and close the modal.
+    pub fn clear_and_close(&mut self) {
+        self.kind = SecurityPromptKind::None;
+        self.current_password_edit.replace_text(String::new());
+        self.new_password_edit.replace_text(String::new());
+        self.confirm_password_edit.replace_text(String::new());
+        self.error_message = None;
+    }
+}
+
+impl Drop for SecurityPromptModalState {
+    fn drop(&mut self) {
+        self.clear_and_close();
+    }
+}
+
+impl fmt::Debug for SecurityPromptModalState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecurityPromptModalState")
+            .field("kind", &self.kind)
+            .field("current_password_edit", &REDACTED)
+            .field("new_password_edit", &REDACTED)
+            .field("confirm_password_edit", &REDACTED)
+            .field("error_message", &self.error_message)
+            .finish()
+    }
+}
+
+/// In-memory editor buffers for the currently selected item in the detail inspector (all 7 types).
 pub struct DetailDraft {
     pub item_id: Option<ItemId>,
+    pub item_type: ItemType,
     pub editing: bool,
+    pub folder_id: Option<FolderId>,
     pub title_edit: TextEdit,
     pub username_edit: TextEdit,
     pub password_edit: TextEdit,
+    pub totp_secret_edit: TextEdit,
     pub uri_edit: TextEdit,
+    pub extra_uris: Vec<(TextEdit, MatchMode)>,
+    pub tags_edit: TextEdit,
+    pub custom_fields: Vec<(TextEdit, TextEdit, bool)>,
     pub notes_edit: TextEdit,
+    // Card fields:
+    pub cardholder_edit: TextEdit,
+    pub card_brand_edit: TextEdit,
+    pub card_number_edit: TextEdit,
+    pub card_exp_month_edit: TextEdit,
+    pub card_exp_year_edit: TextEdit,
+    pub card_cvv_edit: TextEdit,
+    pub card_pin_edit: TextEdit,
+    pub card_billing_edit: TextEdit,
+    // Identity fields:
+    pub id_title_edit: TextEdit,
+    pub id_first_edit: TextEdit,
+    pub id_middle_edit: TextEdit,
+    pub id_last_edit: TextEdit,
+    pub id_company_edit: TextEdit,
+    pub id_email_edit: TextEdit,
+    pub id_phone_edit: TextEdit,
+    pub id_address1_edit: TextEdit,
+    pub id_city_edit: TextEdit,
+    pub id_state_edit: TextEdit,
+    pub id_postal_edit: TextEdit,
+    pub id_country_edit: TextEdit,
+    pub id_ssn_edit: TextEdit,
+    pub id_passport_edit: TextEdit,
+    pub id_license_edit: TextEdit,
+    pub id_birth_date_edit: TextEdit,
+    // SSH Key fields:
+    pub ssh_private_key_edit: TextEdit,
+    pub ssh_public_key_edit: TextEdit,
+    pub ssh_fingerprint_edit: TextEdit,
+    pub ssh_passphrase_edit: TextEdit,
+    pub ssh_comment_edit: TextEdit,
+    // API Credential extra fields:
+    pub api_service_edit: TextEdit,
+    pub api_secondary_secret_edit: TextEdit,
+    pub api_scopes_edit: TextEdit,
+    // Passkey read/edit metadata:
+    pub passkey_rp_id: Option<String>,
+    pub passkey_user_name: Option<String>,
 }
 
 impl Default for DetailDraft {
     fn default() -> Self {
         Self {
             item_id: None,
+            item_type: ItemType::Login,
             editing: false,
+            folder_id: None,
             title_edit: TextEdit::new(String::new()),
             username_edit: TextEdit::new(String::new()),
             password_edit: TextEdit::new(String::new()).secure(),
+            totp_secret_edit: TextEdit::new(String::new()).secure(),
             uri_edit: TextEdit::new(String::new()),
+            extra_uris: Vec::new(),
+            tags_edit: TextEdit::new(String::new()),
+            custom_fields: Vec::new(),
             notes_edit: TextEdit::new(String::new()),
+            cardholder_edit: TextEdit::new(String::new()),
+            card_brand_edit: TextEdit::new(String::new()),
+            card_number_edit: TextEdit::new(String::new()).secure(),
+            card_exp_month_edit: TextEdit::new(String::new()),
+            card_exp_year_edit: TextEdit::new(String::new()),
+            card_cvv_edit: TextEdit::new(String::new()).secure(),
+            card_pin_edit: TextEdit::new(String::new()).secure(),
+            card_billing_edit: TextEdit::new(String::new()),
+            id_title_edit: TextEdit::new(String::new()),
+            id_first_edit: TextEdit::new(String::new()),
+            id_middle_edit: TextEdit::new(String::new()),
+            id_last_edit: TextEdit::new(String::new()),
+            id_company_edit: TextEdit::new(String::new()),
+            id_email_edit: TextEdit::new(String::new()),
+            id_phone_edit: TextEdit::new(String::new()),
+            id_address1_edit: TextEdit::new(String::new()),
+            id_city_edit: TextEdit::new(String::new()),
+            id_state_edit: TextEdit::new(String::new()),
+            id_postal_edit: TextEdit::new(String::new()),
+            id_country_edit: TextEdit::new(String::new()),
+            id_ssn_edit: TextEdit::new(String::new()).secure(),
+            id_passport_edit: TextEdit::new(String::new()).secure(),
+            id_license_edit: TextEdit::new(String::new()).secure(),
+            id_birth_date_edit: TextEdit::new(String::new()),
+            ssh_private_key_edit: TextEdit::new(String::new()).secure(),
+            ssh_public_key_edit: TextEdit::new(String::new()),
+            ssh_fingerprint_edit: TextEdit::new(String::new()),
+            ssh_passphrase_edit: TextEdit::new(String::new()).secure(),
+            ssh_comment_edit: TextEdit::new(String::new()),
+            api_service_edit: TextEdit::new(String::new()),
+            api_secondary_secret_edit: TextEdit::new(String::new()).secure(),
+            api_scopes_edit: TextEdit::new(String::new()),
+            passkey_rp_id: None,
+            passkey_user_name: None,
         }
     }
 }
@@ -496,7 +696,42 @@ impl DetailDraft {
     pub fn load_from_item(&mut self, item: &VaultItem) {
         self.clear_and_zeroize();
         self.item_id = Some(item.metadata.id);
+        self.item_type = item.metadata.item_type;
+        self.folder_id = item.metadata.folder_id;
         self.title_edit.replace_text(item.metadata.title.clone());
+        self.tags_edit.replace_text(item.metadata.tags.join(", "));
+        for cf in &item.payload.custom_fields {
+            match &cf.value {
+                CustomFieldValue::Text(v) => {
+                    self.custom_fields.push((
+                        TextEdit::new(cf.name.clone()),
+                        TextEdit::new(v.clone()),
+                        false,
+                    ));
+                }
+                CustomFieldValue::Hidden(s) => {
+                    self.custom_fields.push((
+                        TextEdit::new(cf.name.clone()),
+                        TextEdit::new(s.expose_secret().to_owned()).secure(),
+                        true,
+                    ));
+                }
+                CustomFieldValue::Boolean(b) => {
+                    self.custom_fields.push((
+                        TextEdit::new(cf.name.clone()),
+                        TextEdit::new(b.to_string()),
+                        false,
+                    ));
+                }
+                CustomFieldValue::Linked(target) => {
+                    self.custom_fields.push((
+                        TextEdit::new(cf.name.clone()),
+                        TextEdit::new(format!("{target:?}")),
+                        false,
+                    ));
+                }
+            }
+        }
         match &item.payload.content {
             ItemContent::Login(login) => {
                 if let Some(u) = &login.username {
@@ -506,28 +741,153 @@ impl DetailDraft {
                     self.password_edit
                         .replace_text(p.expose_secret().to_owned());
                 }
+                if let Some(totp) = &login.totp {
+                    self.totp_secret_edit
+                        .replace_text(totp.to_otpauth_uri().expose_secret().to_owned());
+                }
                 if let Some(first_uri) = login.uris.first() {
                     self.uri_edit.replace_text(first_uri.uri.clone());
+                }
+                for extra in login.uris.iter().skip(1) {
+                    self.extra_uris.push((
+                        TextEdit::new(extra.uri.clone()),
+                        extra.match_mode.unwrap_or(MatchMode::Domain),
+                    ));
                 }
             }
             ItemContent::SecureNote(note) => {
                 self.notes_edit
                     .replace_text(note.body.expose_secret().to_owned());
             }
+            ItemContent::Card(card) => {
+                if let Some(v) = &card.cardholder_name {
+                    self.cardholder_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &card.brand {
+                    self.card_brand_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &card.number {
+                    self.card_number_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(m) = card.exp_month {
+                    self.card_exp_month_edit.replace_text(m.to_string());
+                }
+                if let Some(y) = card.exp_year {
+                    self.card_exp_year_edit.replace_text(y.to_string());
+                }
+                if let Some(v) = &card.security_code {
+                    self.card_cvv_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &card.pin {
+                    self.card_pin_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &card.billing_address {
+                    self.card_billing_edit.replace_text(v.clone());
+                }
+            }
+            ItemContent::Identity(id) => {
+                if let Some(v) = &id.title {
+                    self.id_title_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.first_name {
+                    self.id_first_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.middle_name {
+                    self.id_middle_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.last_name {
+                    self.id_last_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.company {
+                    self.id_company_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.email {
+                    self.id_email_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.phone {
+                    self.id_phone_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.address1 {
+                    self.id_address1_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.city {
+                    self.id_city_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.state {
+                    self.id_state_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.postal_code {
+                    self.id_postal_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.country {
+                    self.id_country_edit.replace_text(v.clone());
+                }
+                if let Some(v) = &id.ssn {
+                    self.id_ssn_edit.replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &id.passport_number {
+                    self.id_passport_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &id.license_number {
+                    self.id_license_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &id.birth_date {
+                    self.id_birth_date_edit.replace_text(v.clone());
+                }
+            }
+            ItemContent::SshKey(ssh) => {
+                self.ssh_private_key_edit
+                    .replace_text(ssh.private_key.expose_secret().to_owned());
+                self.ssh_public_key_edit
+                    .replace_text(ssh.public_key.clone());
+                self.ssh_fingerprint_edit
+                    .replace_text(ssh.fingerprint.clone());
+                if let Some(v) = &ssh.passphrase {
+                    self.ssh_passphrase_edit
+                        .replace_text(v.expose_secret().to_owned());
+                }
+                if let Some(v) = &ssh.comment {
+                    self.ssh_comment_edit.replace_text(v.clone());
+                }
+            }
             ItemContent::ApiCredential(api) => {
+                if let Some(v) = &api.service {
+                    self.api_service_edit.replace_text(v.clone());
+                }
                 if let Some(key_id) = &api.key_id {
                     self.username_edit.replace_text(key_id.clone());
                 }
                 self.password_edit
                     .replace_text(api.secret.expose_secret().to_owned());
+                if let Some(sec2) = &api.secondary_secret {
+                    self.api_secondary_secret_edit
+                        .replace_text(sec2.expose_secret().to_owned());
+                }
+                if !api.scopes.is_empty() {
+                    self.api_scopes_edit.replace_text(api.scopes.join(", "));
+                }
                 if let Some(endpoint) = &api.endpoint {
                     self.uri_edit.replace_text(endpoint.clone());
                 }
             }
-            ItemContent::Card(_)
-            | ItemContent::Identity(_)
-            | ItemContent::SshKey(_)
-            | ItemContent::Passkey(_) => {}
+            ItemContent::Passkey(pk) => {
+                self.passkey_rp_id = Some(pk.passkey.rp_id.clone());
+                self.passkey_user_name = pk.passkey.user_name.clone();
+                if let Some(first_uri) = pk.uris.first() {
+                    self.uri_edit.replace_text(first_uri.uri.clone());
+                }
+                for extra in pk.uris.iter().skip(1) {
+                    self.extra_uris.push((
+                        TextEdit::new(extra.uri.clone()),
+                        extra.match_mode.unwrap_or(MatchMode::Domain),
+                    ));
+                }
+            }
         }
         if !matches!(&item.payload.content, ItemContent::SecureNote(_))
             && let Some(notes) = &item.payload.notes
@@ -540,12 +900,59 @@ impl DetailDraft {
     /// Wipe every editor buffer immediately (volatile zeroization via `TextEdit::replace_text`).
     pub fn clear_and_zeroize(&mut self) {
         self.item_id = None;
+        self.item_type = ItemType::Login;
         self.editing = false;
+        self.folder_id = None;
         self.title_edit.replace_text(String::new());
         self.username_edit.replace_text(String::new());
         self.password_edit.replace_text(String::new());
+        self.totp_secret_edit.replace_text(String::new());
         self.uri_edit.replace_text(String::new());
+        for (edit, _) in &mut self.extra_uris {
+            edit.replace_text(String::new());
+        }
+        self.extra_uris.clear();
+        self.tags_edit.replace_text(String::new());
+        for (name, val, _) in &mut self.custom_fields {
+            name.replace_text(String::new());
+            val.replace_text(String::new());
+        }
+        self.custom_fields.clear();
         self.notes_edit.replace_text(String::new());
+        self.cardholder_edit.replace_text(String::new());
+        self.card_brand_edit.replace_text(String::new());
+        self.card_number_edit.replace_text(String::new());
+        self.card_exp_month_edit.replace_text(String::new());
+        self.card_exp_year_edit.replace_text(String::new());
+        self.card_cvv_edit.replace_text(String::new());
+        self.card_pin_edit.replace_text(String::new());
+        self.card_billing_edit.replace_text(String::new());
+        self.id_title_edit.replace_text(String::new());
+        self.id_first_edit.replace_text(String::new());
+        self.id_middle_edit.replace_text(String::new());
+        self.id_last_edit.replace_text(String::new());
+        self.id_company_edit.replace_text(String::new());
+        self.id_email_edit.replace_text(String::new());
+        self.id_phone_edit.replace_text(String::new());
+        self.id_address1_edit.replace_text(String::new());
+        self.id_city_edit.replace_text(String::new());
+        self.id_state_edit.replace_text(String::new());
+        self.id_postal_edit.replace_text(String::new());
+        self.id_country_edit.replace_text(String::new());
+        self.id_ssn_edit.replace_text(String::new());
+        self.id_passport_edit.replace_text(String::new());
+        self.id_license_edit.replace_text(String::new());
+        self.id_birth_date_edit.replace_text(String::new());
+        self.ssh_private_key_edit.replace_text(String::new());
+        self.ssh_public_key_edit.replace_text(String::new());
+        self.ssh_fingerprint_edit.replace_text(String::new());
+        self.ssh_passphrase_edit.replace_text(String::new());
+        self.ssh_comment_edit.replace_text(String::new());
+        self.api_service_edit.replace_text(String::new());
+        self.api_secondary_secret_edit.replace_text(String::new());
+        self.api_scopes_edit.replace_text(String::new());
+        self.passkey_rp_id = None;
+        self.passkey_user_name = None;
     }
 }
 
@@ -768,6 +1175,22 @@ pub struct ZeroizingVaultState {
     pub totp_now_unix_secs: u64,
     pub toast_message: Option<String>,
     pub toast_until: Option<f64>,
+    pub sync_summary: Option<VaultSyncSummary>,
+    pub sync_inspector_text: Option<String>,
+    pub pending_device_invite: Option<SecretString>,
+    pub lan_pairing_offer: Option<LanPairingOffer>,
+    pub pending_lan_confirmations: Vec<PendingPairingConfirmation>,
+    pub known_peers: Vec<KnownPeerRecord>,
+    pub recovery_status: Option<RecoveryStatus>,
+    pub recovery_devices: Vec<RecoveryDevice>,
+    pub recovery_factors: Vec<RecoveryFactorInfo>,
+    pub key_gates: Vec<KeyGateSummary>,
+    pub password_history: Vec<PasswordHistorySnapshot>,
+    pub paired_ipc_clients: Vec<(Uuid, String)>,
+    pub create_item_picker_open: bool,
+    pub pending_qr_approval: Option<(String, [String; 4])>,
+    pub pinned_attachment_refs: HashSet<String>,
+    pub security_prompt: SecurityPromptModalState,
     pub views: crate::views_state::ViewsState,
     pub w4_views: crate::w4_views_state::W4ViewsState,
 }
@@ -809,6 +1232,22 @@ impl ZeroizingVaultState {
             totp_now_unix_secs: SCENE_UNIX_SECS,
             toast_message: None,
             toast_until: None,
+            sync_summary: None,
+            sync_inspector_text: None,
+            pending_device_invite: None,
+            lan_pairing_offer: None,
+            pending_lan_confirmations: Vec::new(),
+            known_peers: Vec::new(),
+            recovery_status: None,
+            recovery_devices: Vec::new(),
+            recovery_factors: Vec::new(),
+            key_gates: Vec::new(),
+            password_history: Vec::new(),
+            paired_ipc_clients: Vec::new(),
+            create_item_picker_open: false,
+            pending_qr_approval: None,
+            pinned_attachment_refs: HashSet::new(),
+            security_prompt: SecurityPromptModalState::default(),
             views: crate::views_state::ViewsState::default(),
             w4_views: crate::w4_views_state::W4ViewsState::default(),
         }
@@ -921,7 +1360,9 @@ impl ZeroizingVaultState {
                 | NavSection::ImportExport
                 | NavSection::Passkeys
                 | NavSection::Generator
-                | NavSection::Settings => false,
+                | NavSection::Settings
+                | NavSection::TravelMode
+                | NavSection::EmergencyAccess => false,
             };
             if !matches_nav {
                 continue;
@@ -1047,6 +1488,22 @@ impl Drop for ZeroizingVaultState {
         self.activity_events.clear();
         self.audit_rows.clear();
         self.toast_message = None;
+        self.sync_summary = None;
+        self.sync_inspector_text = None;
+        self.pending_device_invite = None;
+        self.lan_pairing_offer = None;
+        self.pending_lan_confirmations.clear();
+        self.known_peers.clear();
+        self.recovery_status = None;
+        self.recovery_devices.clear();
+        self.recovery_factors.clear();
+        self.key_gates.clear();
+        self.password_history.clear();
+        self.paired_ipc_clients.clear();
+        self.create_item_picker_open = false;
+        self.pending_qr_approval = None;
+        self.pinned_attachment_refs.clear();
+        self.security_prompt.clear_and_close();
         self.views.clear_and_zeroize();
         self.w4_views.clear_and_zeroize();
     }
@@ -1311,6 +1768,11 @@ impl AppState {
         // `ZeroizingVaultState::drop`, zeroizing every in-memory secret buffer.
         self.session = VaultSession::Locked(locked);
         self.desktop.on_vault_locked(tx);
+        crate::desktop::tray::sync_active_tray_menu(
+            false,
+            &self.desktop.shortcuts.quick_access_accelerator,
+            &self.desktop.shortcuts.lock_accelerator,
+        );
         self.responsive.reset_on_lock();
         tx.clear_secret_clipboard();
         tx.blur();
@@ -1320,6 +1782,18 @@ impl AppState {
 
     /// Handle OS power / screen-lock events (`App::on_power`) respecting desktop security policy.
     pub fn handle_power_event(&mut self, event: PowerEvent, tx: &mut Tx) {
+        if let Some(worker) = &self.worker {
+            let signal = match event {
+                PowerEvent::WillSleep => Some(PlatformLockSignal::SystemSleep),
+                PowerEvent::ScreenLocked | PowerEvent::SessionInactive => {
+                    Some(PlatformLockSignal::ScreenLocked)
+                }
+                _ => None,
+            };
+            if let Some(sig) = signal {
+                let _ = worker.send(WorkerCommand::NotifyPlatformLockSignal { signal: sig });
+            }
+        }
         if self.desktop.security.should_lock_on_power(event) && self.session.is_unlocked() {
             self.lock(tx);
         }
@@ -1331,6 +1805,9 @@ impl AppState {
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
+        if locked.worker_startup_error.is_some() {
+            return;
+        }
         if locked.password_edit.text.is_empty() {
             locked.trigger_reject_shake("Enter your master password to unlock.", now, tx);
             tx.announce("Master password required", LiveRegion::Assertive);
@@ -1367,6 +1844,9 @@ impl AppState {
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
+        if locked.worker_startup_error.is_some() {
+            return;
+        }
         if !locked.biometric_available {
             locked.trigger_reject_shake("Biometric unlock is unavailable on this device.", now, tx);
             return;
@@ -1388,6 +1868,9 @@ impl AppState {
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
+        if locked.worker_startup_error.is_some() {
+            return;
+        }
         if let Some(worker) = &self.worker {
             locked.error_message = None;
             locked.unlocking = true;
@@ -1425,6 +1908,9 @@ impl AppState {
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
+        if locked.worker_startup_error.is_some() {
+            return;
+        }
         match locked.recovery_modal.mode {
             RecoveryModalMode::ResetLock => {
                 let raw = locked
@@ -1540,6 +2026,18 @@ impl AppState {
             NavSection::Passkeys => Some(WorkerCommand::W4Views(
                 crate::w4_views_state::W4ViewsCommand::RefreshPasskeys,
             )),
+            NavSection::TravelMode => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RefreshTravelMode,
+            )),
+            NavSection::EmergencyAccess => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RefreshEmergencyAccess,
+            )),
+            NavSection::Settings if self.settings_section == SettingsSection::SyncAndDevices => {
+                Some(WorkerCommand::RefreshSyncStatus)
+            }
+            NavSection::Settings if self.settings_section == SettingsSection::Security => {
+                Some(WorkerCommand::RefreshRecoveryCenter)
+            }
             _ => None,
         };
         if let Some(unlocked) = self.unlocked_mut() {
@@ -1587,13 +2085,8 @@ impl AppState {
 
     /// Copy a secret string to the concealed, auto-clearing OS clipboard (`Tx::copy_secret`).
     pub fn copy_secret_value(&mut self, label: &str, value: &str, tx: &mut Tx) {
-        crate::desktop::security::copy_secret_with_countdown(
-            self,
-            label,
-            value,
-            SECRET_CLIPBOARD_CLEAR_SECS,
-            tx,
-        );
+        let clear_secs = crate::desktop::security::configured_clipboard_clear_secs();
+        crate::desktop::security::copy_secret_with_countdown(self, label, value, clear_secs, tx);
     }
 
     /// Desktop "Open & fill" action (Owner Ruling #3):
@@ -1646,18 +2139,17 @@ impl AppState {
                     return;
                 }
                 if let Some(password) = password_opt {
+                    let clear_secs = crate::desktop::security::configured_clipboard_clear_secs();
                     crate::desktop::security::copy_secret_with_countdown(
                         self,
                         &format!("{host} password"),
                         password.expose_secret(),
-                        SECRET_CLIPBOARD_CLEAR_SECS,
+                        clear_secs,
                         tx,
                     );
                     if let Some(unlocked) = self.unlocked_mut() {
                         unlocked.set_toast(
-                            format!(
-                                "Opened {host} & copied password (clears in {SECRET_CLIPBOARD_CLEAR_SECS}s)"
-                            ),
+                            format!("Opened {host} & copied password (clears in {clear_secs}s)"),
                             now,
                             tx,
                         );
@@ -1717,6 +2209,35 @@ impl AppState {
             if !title.is_empty() {
                 item.metadata.title = title;
             }
+            item.metadata.folder_id = unlocked.detail_draft.folder_id;
+            item.metadata.tags = unlocked
+                .detail_draft
+                .tags_edit
+                .text
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            item.payload.custom_fields = unlocked
+                .detail_draft
+                .custom_fields
+                .iter()
+                .filter_map(|(name_edit, val_edit, is_hidden)| {
+                    let name = name_edit.text.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    if *is_hidden {
+                        Some(CustomField::hidden(
+                            name,
+                            secret_string(val_edit.text.clone()),
+                        ))
+                    } else {
+                        Some(CustomField::text(name, val_edit.text.clone()))
+                    }
+                })
+                .collect();
             let notes_text = unlocked.detail_draft.notes_edit.text.clone();
             match &mut item.payload.content {
                 ItemContent::Login(login) => {
@@ -1724,31 +2245,162 @@ impl AppState {
                     login.username = (!u.is_empty()).then_some(u);
                     let p = unlocked.detail_draft.password_edit.text.clone();
                     login.password = (!p.is_empty()).then(|| secret_string(p));
-                    let uri = unlocked.detail_draft.uri_edit.text.trim().to_owned();
-                    if !uri.is_empty() {
-                        if let Some(first) = login.uris.first_mut() {
-                            first.uri = uri;
-                        } else {
-                            login.uris.push(LoginUri::new(uri, Some(MatchMode::Domain)));
+                    let totp_raw = unlocked
+                        .detail_draft
+                        .totp_secret_edit
+                        .text
+                        .trim()
+                        .to_owned();
+                    if totp_raw.is_empty() {
+                        login.totp = None;
+                    } else if let Ok(parsed) = parse_totp_draft(&totp_raw) {
+                        login.totp = Some(parsed);
+                    }
+                    let mut uris = Vec::new();
+                    let primary_uri = unlocked.detail_draft.uri_edit.text.trim().to_owned();
+                    if !primary_uri.is_empty() {
+                        let mode = login
+                            .uris
+                            .first()
+                            .and_then(|u| u.match_mode)
+                            .or(Some(MatchMode::Domain));
+                        uris.push(LoginUri::new(primary_uri, mode));
+                    }
+                    for (edit, mode) in &unlocked.detail_draft.extra_uris {
+                        let u = edit.text.trim();
+                        if !u.is_empty() {
+                            uris.push(LoginUri::new(u.to_owned(), Some(*mode)));
                         }
                     }
+                    login.uris = uris;
                     item.payload.notes =
                         (!notes_text.is_empty()).then(|| secret_string(notes_text));
                 }
                 ItemContent::SecureNote(note) => {
                     note.body = secret_string(notes_text);
                 }
+                ItemContent::Card(card) => {
+                    card.cardholder_name =
+                        non_empty_trimmed(&unlocked.detail_draft.cardholder_edit.text);
+                    card.brand = non_empty_trimmed(&unlocked.detail_draft.card_brand_edit.text);
+                    let num = unlocked
+                        .detail_draft
+                        .card_number_edit
+                        .text
+                        .trim()
+                        .to_owned();
+                    card.number = (!num.is_empty()).then(|| secret_string(num));
+                    card.exp_month = unlocked
+                        .detail_draft
+                        .card_exp_month_edit
+                        .text
+                        .trim()
+                        .parse::<u8>()
+                        .ok();
+                    card.exp_year = unlocked
+                        .detail_draft
+                        .card_exp_year_edit
+                        .text
+                        .trim()
+                        .parse::<u16>()
+                        .ok();
+                    let cvv = unlocked.detail_draft.card_cvv_edit.text.trim().to_owned();
+                    card.security_code = (!cvv.is_empty()).then(|| secret_string(cvv));
+                    let pin = unlocked.detail_draft.card_pin_edit.text.trim().to_owned();
+                    card.pin = (!pin.is_empty()).then(|| secret_string(pin));
+                    card.billing_address =
+                        non_empty_trimmed(&unlocked.detail_draft.card_billing_edit.text);
+                    item.payload.notes =
+                        (!notes_text.is_empty()).then(|| secret_string(notes_text));
+                }
+                ItemContent::Identity(id) => {
+                    id.title = non_empty_trimmed(&unlocked.detail_draft.id_title_edit.text);
+                    id.first_name = non_empty_trimmed(&unlocked.detail_draft.id_first_edit.text);
+                    id.middle_name = non_empty_trimmed(&unlocked.detail_draft.id_middle_edit.text);
+                    id.last_name = non_empty_trimmed(&unlocked.detail_draft.id_last_edit.text);
+                    id.company = non_empty_trimmed(&unlocked.detail_draft.id_company_edit.text);
+                    id.email = non_empty_trimmed(&unlocked.detail_draft.id_email_edit.text);
+                    id.phone = non_empty_trimmed(&unlocked.detail_draft.id_phone_edit.text);
+                    id.address1 = non_empty_trimmed(&unlocked.detail_draft.id_address1_edit.text);
+                    id.city = non_empty_trimmed(&unlocked.detail_draft.id_city_edit.text);
+                    id.state = non_empty_trimmed(&unlocked.detail_draft.id_state_edit.text);
+                    id.postal_code = non_empty_trimmed(&unlocked.detail_draft.id_postal_edit.text);
+                    id.country = non_empty_trimmed(&unlocked.detail_draft.id_country_edit.text);
+                    id.birth_date =
+                        non_empty_trimmed(&unlocked.detail_draft.id_birth_date_edit.text);
+                    let ssn = unlocked.detail_draft.id_ssn_edit.text.trim().to_owned();
+                    id.ssn = (!ssn.is_empty()).then(|| secret_string(ssn));
+                    let pass = unlocked
+                        .detail_draft
+                        .id_passport_edit
+                        .text
+                        .trim()
+                        .to_owned();
+                    id.passport_number = (!pass.is_empty()).then(|| secret_string(pass));
+                    let lic = unlocked.detail_draft.id_license_edit.text.trim().to_owned();
+                    id.license_number = (!lic.is_empty()).then(|| secret_string(lic));
+                    item.payload.notes =
+                        (!notes_text.is_empty()).then(|| secret_string(notes_text));
+                }
+                ItemContent::SshKey(ssh) => {
+                    let priv_k = unlocked.detail_draft.ssh_private_key_edit.text.clone();
+                    if !priv_k.is_empty() {
+                        ssh.private_key = secret_string(priv_k);
+                    }
+                    ssh.public_key = unlocked
+                        .detail_draft
+                        .ssh_public_key_edit
+                        .text
+                        .trim()
+                        .to_owned();
+                    ssh.fingerprint = unlocked
+                        .detail_draft
+                        .ssh_fingerprint_edit
+                        .text
+                        .trim()
+                        .to_owned();
+                    let pp = unlocked.detail_draft.ssh_passphrase_edit.text.clone();
+                    ssh.passphrase = (!pp.is_empty()).then(|| secret_string(pp));
+                    ssh.comment = non_empty_trimmed(&unlocked.detail_draft.ssh_comment_edit.text);
+                    item.payload.notes =
+                        (!notes_text.is_empty()).then(|| secret_string(notes_text));
+                }
                 ItemContent::ApiCredential(api) => {
+                    api.service = non_empty_trimmed(&unlocked.detail_draft.api_service_edit.text);
+                    api.endpoint = non_empty_trimmed(&unlocked.detail_draft.uri_edit.text);
                     let kid = unlocked.detail_draft.username_edit.text.trim().to_owned();
                     api.key_id = (!kid.is_empty()).then_some(kid);
                     let sec = unlocked.detail_draft.password_edit.text.clone();
                     if !sec.is_empty() {
                         api.secret = secret_string(sec);
                     }
+                    let sec2 = unlocked.detail_draft.api_secondary_secret_edit.text.clone();
+                    api.secondary_secret = (!sec2.is_empty()).then(|| secret_string(sec2));
+                    api.scopes = unlocked
+                        .detail_draft
+                        .api_scopes_edit
+                        .text
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
                     item.payload.notes =
                         (!notes_text.is_empty()).then(|| secret_string(notes_text));
                 }
-                _ => {
+                ItemContent::Passkey(pk) => {
+                    let mut uris = Vec::new();
+                    let primary_uri = unlocked.detail_draft.uri_edit.text.trim().to_owned();
+                    if !primary_uri.is_empty() {
+                        uris.push(LoginUri::new(primary_uri, Some(MatchMode::Domain)));
+                    }
+                    for (edit, mode) in &unlocked.detail_draft.extra_uris {
+                        let u = edit.text.trim();
+                        if !u.is_empty() {
+                            uris.push(LoginUri::new(u.to_owned(), Some(*mode)));
+                        }
+                    }
+                    pk.uris = uris;
                     item.payload.notes =
                         (!notes_text.is_empty()).then(|| secret_string(notes_text));
                 }
@@ -2052,6 +2704,8 @@ impl AppState {
             WorkerEvent::VaultOpened {
                 vault_name,
                 is_locked,
+                is_first_run,
+                parked_updates_count,
                 biometric_available,
                 biometric_label,
                 keystore_status,
@@ -2061,6 +2715,8 @@ impl AppState {
                 self.biometric_label = biometric_label.clone();
                 self.keystore_status = keystore_status;
                 if let Some(locked) = self.locked_mut() {
+                    locked.is_first_run = is_first_run;
+                    locked.parked_updates_count = parked_updates_count;
                     locked.biometric_available = biometric_available;
                     locked.biometric_label = biometric_label;
                     locked.keystore_status = keystore_status;
@@ -2079,6 +2735,17 @@ impl AppState {
                     }
                 }
                 self.session = VaultSession::Unlocked(Box::new(st));
+                crate::desktop::tray::sync_active_tray_menu(
+                    true,
+                    &self.desktop.shortcuts.quick_access_accelerator,
+                    &self.desktop.shortcuts.lock_accelerator,
+                );
+                if let Some(worker) = &self.worker {
+                    let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+                    let _ = worker.send(WorkerCommand::W4Views(
+                        crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+                    ));
+                }
                 tx.instant();
                 tx.announce("Vault unlocked", LiveRegion::Polite);
             }
@@ -2169,6 +2836,169 @@ impl AppState {
                     );
                 }
             }
+            WorkerEvent::PrimarySecretCopied { label, value } => {
+                self.copy_secret_value(&label, value.expose_secret(), tx);
+            }
+            WorkerEvent::PasswordHistoryLoaded { item_id, snapshots } => {
+                if let Some(unlocked) = self.unlocked_mut()
+                    && unlocked.selected_id == Some(item_id)
+                {
+                    unlocked.password_history = snapshots;
+                }
+            }
+            WorkerEvent::AttachmentDownloaded {
+                file_name,
+                dest_path,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(
+                        format!("Saved {file_name} to {}", dest_path.display()),
+                        now,
+                        tx,
+                    );
+                }
+            }
+            WorkerEvent::PrivateFileSaved { label, dest_path } => {
+                let msg = format!("Saved {label} to {}", dest_path.display());
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(msg, now, tx);
+                } else {
+                    tx.announce(msg, LiveRegion::Polite);
+                }
+            }
+            WorkerEvent::SyncStatusUpdated(summary) => {
+                if let Some(locked) = self.locked_mut() {
+                    locked.parked_updates_count = summary.parked_updates;
+                }
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.sync_summary = Some(*summary);
+                }
+            }
+            WorkerEvent::SyncInspectorLoaded { report_text } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.sync_inspector_text = Some(report_text);
+                    unlocked.set_toast("Loaded sync diagnostics report", now, tx);
+                }
+            }
+            WorkerEvent::KnownPeersUpdated(peers) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.known_peers = peers;
+                }
+            }
+            WorkerEvent::DeviceInviteCreated { invite_token } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.pending_device_invite = Some(invite_token);
+                    unlocked.set_toast("Created single-use device invite", now, tx);
+                }
+            }
+            WorkerEvent::LanPairingOfferCreated(offer) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.lan_pairing_offer = Some(*offer);
+                    unlocked.set_toast("LAN pairing QR ready", now, tx);
+                }
+            }
+            WorkerEvent::LanPairingConfirmationsUpdated(pending) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.pending_lan_confirmations = pending;
+                }
+            }
+            WorkerEvent::ParkStatusUpdated { parked_updates } => {
+                if let Some(locked) = self.locked_mut() {
+                    locked.parked_updates_count = parked_updates;
+                }
+                if let Some(unlocked) = self.unlocked_mut()
+                    && let Some(summary) = unlocked.sync_summary.as_mut()
+                {
+                    summary.parked_updates = parked_updates;
+                }
+            }
+            WorkerEvent::RecoveryCenterUpdated {
+                status,
+                devices,
+                factors,
+                key_gates,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.recovery_status = Some(*status);
+                    unlocked.recovery_devices = devices;
+                    unlocked.recovery_factors = factors;
+                    unlocked.key_gates = key_gates;
+                }
+            }
+            WorkerEvent::QrApprovalChallenge {
+                request_code,
+                sas_words,
+            } => {
+                if let Some(locked) = self.locked_mut() {
+                    locked.qr_approval_request_uri = Some(request_code.clone());
+                    locked.qr_approval_sas_words = Some(sas_words.clone());
+                }
+                if let Some(unlocked) = self.unlocked_mut() {
+                    let sas_joined = sas_words.join(" · ");
+                    unlocked.pending_qr_approval = Some((request_code, sas_words));
+                    unlocked.set_toast(format!("Verify 4-word SAS: {sas_joined}"), now, tx);
+                }
+            }
+            WorkerEvent::QrRecoveryCompleted { device_id_hex } => {
+                if let Some(locked) = self.locked_mut() {
+                    locked.qr_approval_request_uri = None;
+                    locked.qr_approval_sas_words = None;
+                    locked.recovery_modal.clear_and_close();
+                }
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.pending_qr_approval = None;
+                    unlocked.set_toast(
+                        format!(
+                            "Approved device {}",
+                            device_id_hex.chars().take(12).collect::<String>()
+                        ),
+                        now,
+                        tx,
+                    );
+                }
+            }
+            WorkerEvent::AgentProposalArrived {
+                proposal_id,
+                seat_label,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(
+                        format!(
+                            "Agent proposal arrived from {seat_label} ({})",
+                            proposal_id.chars().take(8).collect::<String>()
+                        ),
+                        now,
+                        tx,
+                    );
+                }
+            }
+            WorkerEvent::PairedIpcClientsUpdated(clients) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.paired_ipc_clients = clients;
+                }
+            }
+            WorkerEvent::ServerMetadataReportLoaded { summary } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(summary, now, tx);
+                }
+            }
+            WorkerEvent::AccountErasureOutcome {
+                dry_run,
+                summary,
+                receipt_json: _,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(
+                        if dry_run {
+                            format!("Dry run: {summary}")
+                        } else {
+                            summary
+                        },
+                        now,
+                        tx,
+                    );
+                }
+            }
             WorkerEvent::Views(ev) => {
                 crate::views_state::apply_views_event(self, ev, now, tx);
             }
@@ -2186,6 +3016,19 @@ impl AppState {
                 }
             }
         }
+    }
+}
+
+fn non_empty_trimmed(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn parse_totp_draft(raw: &str) -> Result<TotpSecret, cipharx_core::totp::TotpError> {
+    if raw.to_ascii_lowercase().starts_with("otpauth://") {
+        TotpSecret::from_otpauth_uri(raw)
+    } else {
+        TotpSecret::from_base32(raw, TotpAlgorithm::Sha1, 6, 30, None, None)
     }
 }
 
@@ -2278,6 +3121,14 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "views-passkeys",
         crate::w4_views_state::scene_views_passkeys,
+    ),
+    (
+        "views-travel-mode",
+        crate::w4_views_state::scene_views_travel_mode,
+    ),
+    (
+        "views-emergency-access",
+        crate::w4_views_state::scene_views_emergency_access,
     ),
     (
         "responsive-phone-list",
@@ -2713,6 +3564,7 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         expiring_card_count: 0,
         missing_2fa_count: 0,
         breached_count: 0,
+        passkey_available_count: 0,
         health_score: 100,
     });
 

@@ -125,19 +125,13 @@ fn desktop_workspace_geometry_sidebar_ia_and_brand_marks() {
             detail_r[2]
         );
 
-        // Flush 38 pt drag strips across all 3 columns.
-        for strip_key in [
-            "sidebar/titlebar-drag",
-            "list/titlebar-drag",
-            "detail/titlebar-drag",
-        ] {
-            let r = find_rect(&rt, strip_key);
-            assert!(
-                (36.0..=40.0).contains(&r[3]),
-                "[{scene_name}] {strip_key} height {} not in [36, 40]",
-                r[3]
-            );
-        }
+        // Unified 38 pt top workspace titlebar spanning all 3 columns.
+        let r = find_rect(&rt, "workspace/titlebar");
+        assert!(
+            (36.0..=40.0).contains(&r[3]),
+            "[{scene_name}] workspace/titlebar height {} not in [36, 40]",
+            r[3]
+        );
 
         // Brand mark (20 pt) and detail monogram avatar (44 pt).
         let brand_mark = find_rect(&rt, "sidebar/brand/mark");
@@ -241,8 +235,8 @@ fn lock_screen_geometry_movable_drag_strip_brand_mark_and_pq_badge() {
 
         let mark_r = find_rect(&rt, "lock/brand-mark");
         assert!(
-            (54.0..=58.0).contains(&mark_r[2]) && (54.0..=58.0).contains(&mark_r[3]),
-            "[{scene_name}] lock/brand-mark rect {mark_r:?} must be 56x56 pt"
+            (74.0..=78.0).contains(&mark_r[2]) && (74.0..=78.0).contains(&mark_r[3]),
+            "[{scene_name}] lock/brand-mark rect {mark_r:?} must be 76x76 pt"
         );
 
         let pw_r = find_rect(&rt, "lock/password");
@@ -332,7 +326,7 @@ fn settings_cmd_comma_tabs_theme_switch_and_embedded_import_export() {
     );
     assert!(!rt.state.desktop.security.settings_modal_open);
 
-    let drag_r = find_rect(&rt, "settings/titlebar-drag");
+    let drag_r = find_rect(&rt, "workspace/titlebar");
     assert!((36.0..=40.0).contains(&drag_r[3]));
     assert!(rt.find("settings/tabs").is_some());
     assert!(rt.find("settings/theme-segmented").is_some());
@@ -357,14 +351,14 @@ fn settings_cmd_comma_tabs_theme_switch_and_embedded_import_export() {
     rt.frame(1.0 / 60.0);
     rt.settle_all();
     assert!(rt.find("settings/security-card").is_some());
-    assert!(rt.find("desktop/capture-support-badge").is_some());
+    assert!(rt.find("settings/capture-support-badge").is_some());
     assert_clean_frame(&mut rt, DEFAULT_WINDOW_SIZE, "settings-security");
 
     // Switch to Import & Export tab — must NOT mount duplicate import-export/titlebar-drag (Blocker B3).
     rt.update(|s, _| s.set_settings_section(SettingsSection::ImportExport));
     rt.frame(1.0 / 60.0);
     rt.settle_all();
-    assert!(rt.find("settings/titlebar-drag").is_some());
+    assert!(rt.find("workspace/titlebar").is_some());
     assert!(
         rt.find("import-export/titlebar-drag").is_none(),
         "Settings -> Import & Export must use embedded_view without duplicate 38 pt drag strip"
