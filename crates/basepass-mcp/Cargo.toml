@@ -11,6 +11,10 @@ repository.workspace = true
 homepage.workspace = true
 description = "Built-in BasePass MCP server powered by Private Base agent-seat and rmcp"
 
+[lib]
+name = "basepass_mcp"
+path = "src/lib.rs"
+
 [[bin]]
 name = "basepass-mcp"
 path = "src/main.rs"
@@ -20,7 +24,26 @@ workspace = true
 
 [dependencies]
 agent-seat.workspace = true
+async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+base64.workspace = true
 basepass-agent.workspace = true
+basepass-core.workspace = true
+basepass-crypto.workspace = true
+basepass-ipc.workspace = true
+basepass-platform.workspace = true
+basepass-store.workspace = true
 clap.workspace = true
+hex = "0.4.3"
+privatebase.workspace = true
 rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+tokio-util = { version = "0.7.20", default-features = false }
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
