@@ -27,7 +27,7 @@ use basepass_core::item::{
 };
 use basepass_core::passkey::{
     BasePassCredentialStore, PasskeyAuthenticator, PasskeyAuthenticatorConfig, PasskeyError,
-    StaticUserValidation, prf_inputs_from_raw_salts, validate_rp_id,
+    StaticUserValidation, prf_inputs_from_raw_salts, validate_client_data_hash, validate_rp_id,
 };
 use basepass_core::uri::MatchMode;
 use basepass_crypto::secret::{SecretString, secret_string};
@@ -696,6 +696,7 @@ async fn dispatch_rpc_request(
             if let Some(vault) = current_vault(vault_slot) {
                 let _ = vault.lock();
             }
+            approvals.cancel_all();
             inbox.push(WorkerEvent::VaultLocked {
                 reason: format!("Vault locked by local client ({client_label})"),
             });
@@ -798,38 +799,55 @@ async fn dispatch_rpc_request(
             include_secrets,
             ..
         } => {
-            let Some(vault) = current_vault(vault_slot) else {
-                return IpcResponse::Error {
-                    code: IpcErrorCode::VaultLocked,
-                    message: "vault is not open".to_owned(),
-                };
+            let vault = match require_unlocked_vault(vault_slot) {
+                Ok(v) => v,
+                Err(err_resp) => return *err_resp,
             };
-            if vault.is_locked() {
-                return IpcResponse::Error {
-                    code: IpcErrorCode::VaultLocked,
-                    message: "vault is locked".to_owned(),
-                };
-            }
 
-            let item = match vault.get_item(ItemId::from_uuid(item_id)).await {
-                Ok(item) => item,
+            let target_id = ItemId::from_uuid(item_id);
+            let metas = match vault.list_items(&ItemFilter::default()).await {
+                Ok(list) => list,
+                Err(StoreError::Locked) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::VaultLocked,
+                        message: "vault is locked".to_owned(),
+                    };
+                }
                 Err(_) => {
                     return IpcResponse::Error {
-                        code: IpcErrorCode::NotFound,
-                        message: "vault item not found".to_owned(),
+                        code: IpcErrorCode::Internal,
+                        message: "failed to query vault item metadata".to_owned(),
                     };
                 }
             };
+            let Some(meta) = metas
+                .into_iter()
+                .find(|m| m.id == target_id && !m.is_deleted())
+            else {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::NotFound,
+                    message: "vault item not found".to_owned(),
+                };
+            };
+            let item_title = meta.title;
+            drop(vault);
 
             if include_secrets {
                 let approved = request_owner_approval(
                     client_label,
-                    format!("Read decrypted secrets for \"{}\"", item.metadata.title),
+                    format!("Read decrypted secrets for \"{item_title}\""),
                     inbox,
                     approvals,
                 )
                 .await;
                 if !approved {
+                    if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
+                        return IpcResponse::Error {
+                            code: IpcErrorCode::VaultLocked,
+                            message: "vault locked while awaiting secret access approval"
+                                .to_owned(),
+                        };
+                    }
                     return IpcResponse::Error {
                         code: IpcErrorCode::UserDenied,
                         message: "secret access denied by vault owner".to_owned(),
@@ -837,27 +855,99 @@ async fn dispatch_rpc_request(
                 }
             }
 
+            let vault_after = match require_unlocked_vault(vault_slot) {
+                Ok(v) => v,
+                Err(err_resp) => return *err_resp,
+            };
+
+            let item = match vault_after.get_item(target_id).await {
+                Ok(item) if !item.metadata.is_deleted() => item,
+                Err(StoreError::Locked) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::VaultLocked,
+                        message: "vault is locked".to_owned(),
+                    };
+                }
+                _ => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::NotFound,
+                        message: "vault item not found".to_owned(),
+                    };
+                }
+            };
+
             IpcResponse::ItemDetail {
                 item: vault_item_to_ipc_payload(&item, include_secrets),
             }
         }
         IpcRequest::TotpCode { item_id, .. } => {
-            let Some(vault) = current_vault(vault_slot) else {
+            let vault = match require_unlocked_vault(vault_slot) {
+                Ok(v) => v,
+                Err(err_resp) => return *err_resp,
+            };
+
+            let target_id = ItemId::from_uuid(item_id);
+            let metas = match vault.list_items(&ItemFilter::default()).await {
+                Ok(list) => list,
+                Err(StoreError::Locked) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::VaultLocked,
+                        message: "vault is locked".to_owned(),
+                    };
+                }
+                Err(_) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::Internal,
+                        message: "failed to query vault item metadata".to_owned(),
+                    };
+                }
+            };
+            let Some(meta) = metas
+                .into_iter()
+                .find(|m| m.id == target_id && !m.is_deleted())
+            else {
                 return IpcResponse::Error {
-                    code: IpcErrorCode::VaultLocked,
-                    message: "vault is not open".to_owned(),
+                    code: IpcErrorCode::NotFound,
+                    message: "vault item not found".to_owned(),
                 };
             };
-            if vault.is_locked() {
+            let item_title = meta.title;
+            drop(vault);
+
+            let approved = request_owner_approval(
+                client_label,
+                format!("Generate live TOTP code for \"{item_title}\""),
+                inbox,
+                approvals,
+            )
+            .await;
+            if !approved {
+                if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::VaultLocked,
+                        message: "vault locked while awaiting TOTP access approval".to_owned(),
+                    };
+                }
                 return IpcResponse::Error {
-                    code: IpcErrorCode::VaultLocked,
-                    message: "vault is locked".to_owned(),
+                    code: IpcErrorCode::UserDenied,
+                    message: "TOTP access denied by vault owner".to_owned(),
                 };
             }
 
-            let item = match vault.get_item(ItemId::from_uuid(item_id)).await {
-                Ok(item) => item,
-                Err(_) => {
+            let vault_after = match require_unlocked_vault(vault_slot) {
+                Ok(v) => v,
+                Err(err_resp) => return *err_resp,
+            };
+
+            let item = match vault_after.get_item(target_id).await {
+                Ok(item) if !item.metadata.is_deleted() => item,
+                Err(StoreError::Locked) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::VaultLocked,
+                        message: "vault is locked".to_owned(),
+                    };
+                }
+                _ => {
                     return IpcResponse::Error {
                         code: IpcErrorCode::NotFound,
                         message: "vault item not found".to_owned(),
@@ -866,7 +956,7 @@ async fn dispatch_rpc_request(
             };
 
             let totp = match &item.payload.content {
-                ItemContent::Login(login) => login.totp.clone(),
+                ItemContent::Login(login) => login.totp.as_ref(),
                 _ => None,
             };
             let Some(totp_secret) = totp else {
@@ -875,20 +965,6 @@ async fn dispatch_rpc_request(
                     message: "item has no configured TOTP secret".to_owned(),
                 };
             };
-
-            let approved = request_owner_approval(
-                client_label,
-                format!("Generate live TOTP code for \"{}\"", item.metadata.title),
-                inbox,
-                approvals,
-            )
-            .await;
-            if !approved {
-                return IpcResponse::Error {
-                    code: IpcErrorCode::UserDenied,
-                    message: "TOTP access denied by vault owner".to_owned(),
-                };
-            }
 
             match totp_secret.code_at(now_unix_secs()) {
                 Ok(code) => IpcResponse::TotpCode {
@@ -1051,6 +1127,7 @@ async fn dispatch_rpc_request(
             user_name,
             user_display_name,
             challenge_b64,
+            client_data_hash_b64,
             pub_key_cred_params,
             exclude_credential_ids_b64,
             user_verification,
@@ -1066,6 +1143,7 @@ async fn dispatch_rpc_request(
                     user_name,
                     user_display_name,
                     challenge_b64,
+                    client_data_hash_b64,
                     pub_key_cred_params,
                     exclude_credential_ids_b64,
                     user_verification,
@@ -1083,6 +1161,7 @@ async fn dispatch_rpc_request(
             origin,
             rp_id,
             challenge_b64,
+            client_data_hash_b64,
             allow_credential_ids_b64,
             user_verification,
             prf_eval_first_b64,
@@ -1093,6 +1172,7 @@ async fn dispatch_rpc_request(
                     origin,
                     rp_id,
                     challenge_b64,
+                    client_data_hash_b64,
                     allow_credential_ids_b64,
                     user_verification,
                     prf_eval_first_b64,
@@ -1148,6 +1228,7 @@ struct PasskeyCreateInput {
     user_name: String,
     user_display_name: Option<String>,
     challenge_b64: String,
+    client_data_hash_b64: Option<String>,
     pub_key_cred_params: Vec<i32>,
     exclude_credential_ids_b64: Vec<String>,
     user_verification: UserVerificationRequirement,
@@ -1159,6 +1240,7 @@ struct PasskeyGetInput {
     origin: String,
     rp_id: String,
     challenge_b64: String,
+    client_data_hash_b64: Option<String>,
     allow_credential_ids_b64: Vec<String>,
     user_verification: UserVerificationRequirement,
     prf_eval_first_b64: Option<String>,
@@ -1245,12 +1327,58 @@ fn build_client_data_json(
     Ok((json_bytes, hash))
 }
 
+fn resolve_ipc_client_data(
+    ceremony_type: &str,
+    canonical_origin: &str,
+    challenge_b64: &str,
+    client_data_hash_b64: Option<&str>,
+) -> Result<(Vec<u8>, [u8; 32]), Box<IpcResponse>> {
+    let challenge_empty = challenge_b64.trim().is_empty();
+    let hash_opt = client_data_hash_b64.filter(|s| !s.trim().is_empty());
+    match (challenge_empty, hash_opt) {
+        (false, Some(_)) => Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "specify either challenge_b64 or client_data_hash_b64, not both".to_owned(),
+        })),
+        (true, None) => Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "either challenge_b64 or client_data_hash_b64 is required".to_owned(),
+        })),
+        (false, None) => {
+            let challenge_bytes = decode_base64_flexible(challenge_b64).map_err(|msg| {
+                Box::new(IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: format!("invalid challenge_b64: {msg}"),
+                })
+            })?;
+            build_client_data_json(ceremony_type, &challenge_bytes, canonical_origin)
+        }
+        (true, Some(hash_raw)) => {
+            let raw = decode_base64_flexible(hash_raw).map_err(|msg| {
+                Box::new(IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: format!("invalid client_data_hash_b64: {msg}"),
+                })
+            })?;
+            let hash = validate_client_data_hash(&raw).map_err(|err| {
+                Box::new(IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: err.to_string(),
+                })
+            })?;
+            Ok((Vec::new(), hash))
+        }
+    }
+}
+
 fn map_passkey_error_to_ipc(err: &PasskeyError) -> IpcResponse {
     match err {
-        PasskeyError::InvalidRpId { .. } => IpcResponse::Error {
-            code: IpcErrorCode::InvalidRequest,
-            message: err.to_string(),
-        },
+        PasskeyError::InvalidRpId { .. } | PasskeyError::InvalidClientDataHash(_) => {
+            IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: err.to_string(),
+            }
+        }
         PasskeyError::Ctap2(StatusCode::Known(Ctap2Error::NoCredentials)) => IpcResponse::Error {
             code: IpcErrorCode::NotFound,
             message: "no matching passkey found in vault".to_owned(),
@@ -1358,14 +1486,14 @@ async fn handle_passkey_create(
         }
     };
 
-    let challenge_bytes = match decode_base64_flexible(&input.challenge_b64) {
-        Ok(b) => b,
-        Err(msg) => {
-            return IpcResponse::Error {
-                code: IpcErrorCode::InvalidRequest,
-                message: format!("invalid challenge_b64: {msg}"),
-            };
-        }
+    let (client_data_json, client_data_hash) = match resolve_ipc_client_data(
+        "webauthn.create",
+        &canonical_origin,
+        &input.challenge_b64,
+        input.client_data_hash_b64.as_deref(),
+    ) {
+        Ok(pair) => pair,
+        Err(err_resp) => return *err_resp,
     };
 
     let mut exclude_descriptors = Vec::with_capacity(input.exclude_credential_ids_b64.len());
@@ -1453,12 +1581,6 @@ async fn handle_passkey_create(
         Ok(v) => v,
         Err(err_resp) => return *err_resp,
     };
-
-    let (client_data_json, client_data_hash) =
-        match build_client_data_json("webauthn.create", &challenge_bytes, &canonical_origin) {
-            Ok(pair) => pair,
-            Err(err_resp) => return *err_resp,
-        };
 
     let now_ms = now_unix_ms();
     let mut storage = VaultPasskeyStorage::new(Arc::clone(&vault_after));
@@ -1612,14 +1734,14 @@ async fn handle_passkey_get(
             Err(err_resp) => return *err_resp,
         };
 
-    let challenge_bytes = match decode_base64_flexible(&input.challenge_b64) {
-        Ok(b) => b,
-        Err(msg) => {
-            return IpcResponse::Error {
-                code: IpcErrorCode::InvalidRequest,
-                message: format!("invalid challenge_b64: {msg}"),
-            };
-        }
+    let (client_data_json, client_data_hash) = match resolve_ipc_client_data(
+        "webauthn.get",
+        &canonical_origin,
+        &input.challenge_b64,
+        input.client_data_hash_b64.as_deref(),
+    ) {
+        Ok(pair) => pair,
+        Err(err_resp) => return *err_resp,
     };
 
     let mut allow_ids: Vec<Vec<u8>> = Vec::with_capacity(input.allow_credential_ids_b64.len());
@@ -1723,12 +1845,6 @@ async fn handle_passkey_get(
         Ok(v) => v,
         Err(err_resp) => return *err_resp,
     };
-
-    let (client_data_json, client_data_hash) =
-        match build_client_data_json("webauthn.get", &challenge_bytes, &canonical_origin) {
-            Ok(pair) => pair,
-            Err(err_resp) => return *err_resp,
-        };
 
     let mut storage = VaultPasskeyStorage::new(Arc::clone(&vault_after));
     storage.set_now_ms(now_unix_ms());

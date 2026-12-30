@@ -449,6 +449,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                 user_name: "alice@example.com".into(),
                 user_display_name: Some("Alice".into()),
                 challenge_b64: challenge.clone(),
+                client_data_hash_b64: None,
                 pub_key_cred_params: vec![-7, -49],
                 exclude_credential_ids_b64: Vec::new(),
                 user_verification: UserVerificationRequirement::Required,
@@ -486,6 +487,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                     user_name: "alice@example.com".into(),
                     user_display_name: None,
                     challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
                     pub_key_cred_params: vec![-7],
                     exclude_credential_ids_b64: Vec::new(),
                     user_verification: UserVerificationRequirement::Preferred,
@@ -516,6 +518,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                 origin: "https://app.example.com".into(),
                 rp_id: "example.com".into(),
                 challenge_b64: challenge.clone(),
+                client_data_hash_b64: None,
                 allow_credential_ids_b64: Vec::new(),
                 user_verification: UserVerificationRequirement::Preferred,
                 prf_eval_first_b64: None,
@@ -552,6 +555,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                     user_name: "alice@example.com".into(),
                     user_display_name: Some("Alice".into()),
                     challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
                     pub_key_cred_params: vec![-7, -49],
                     exclude_credential_ids_b64: Vec::new(),
                     user_verification: UserVerificationRequirement::Required,
@@ -600,6 +604,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                     user_name: "alice@example.com".into(),
                     user_display_name: Some("Alice".into()),
                     challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
                     pub_key_cred_params: vec![-7, -49],
                     exclude_credential_ids_b64: Vec::new(),
                     user_verification: UserVerificationRequirement::Required,
@@ -685,6 +690,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
                     origin: "https://app.example.com".into(),
                     rp_id: "example.com".into(),
                     challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
                     allow_credential_ids_b64: vec![created_cred_id.clone()],
                     user_verification: UserVerificationRequirement::Required,
                     prf_eval_first_b64: Some(prf_salt_1.clone()),
@@ -946,5 +952,347 @@ async fn s6_ssh_sign_enforces_fingerprint_approval_and_signs_git_payload() {
     }
 
     client.close();
+    server.stop(&inbox);
+}
+
+#[tokio::test]
+async fn w5_passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
+    use passkey_types::ctap2::AuthenticatorData;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("passkey-hash-ipc.db");
+    let vault = Arc::new(
+        BasePassVault::open(&db_path, VaultOpenOptions::new("Passkey Hash IPC Vault"))
+            .await
+            .expect("open vault"),
+    );
+
+    let vault_slot = Arc::new(RwLock::new(Some(Arc::clone(&vault))));
+    let inbox = WorkerInbox::new();
+    let approvals = Arc::new(IpcApprovalBridge::new());
+    let ep = temp_ipc_endpoint(&dir, "w5-passkey-hash.sock");
+
+    let mut server = IpcServerHandle::start(
+        Some(ep.clone()),
+        Arc::clone(&vault_slot),
+        inbox.clone(),
+        Arc::clone(&approvals),
+    )
+    .expect("start server");
+
+    let creds = pair_test_client(&ep, "Windows Plugin", &inbox, &approvals).await;
+    let mut client = AuthenticatedClientChannel::connect(&ep, &creds)
+        .await
+        .expect("connect");
+
+    let create_hash = [0x42u8; 32];
+    let assert_hash = [0x55u8; 32];
+    let user_id = URL_SAFE_NO_PAD.encode(b"win-plugin-user-1");
+
+    // 1. Both challenge_b64 and client_data_hash_b64 rejected before prompting.
+    let both_resp = client
+        .request(
+            1,
+            &IpcRequest::PasskeyCreate {
+                origin: "https://example.com".into(),
+                rp_id: "example.com".into(),
+                rp_name: Some("Example".into()),
+                user_id_b64: user_id.clone(),
+                user_name: "win@example.com".into(),
+                user_display_name: None,
+                challenge_b64: URL_SAFE_NO_PAD.encode(b"raw-challenge"),
+                client_data_hash_b64: Some(URL_SAFE_NO_PAD.encode(create_hash)),
+                pub_key_cred_params: vec![-49, -7],
+                exclude_credential_ids_b64: Vec::new(),
+                user_verification: UserVerificationRequirement::Required,
+                discoverable: true,
+                prf_eval_first_b64: None,
+            },
+        )
+        .await
+        .expect("both response");
+    assert!(matches!(
+        both_resp.payload,
+        IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            ..
+        }
+    ));
+
+    // 2. Non-32-byte client_data_hash_b64 rejected before prompting.
+    let short_resp = client
+        .request(
+            2,
+            &IpcRequest::PasskeyCreate {
+                origin: "https://example.com".into(),
+                rp_id: "example.com".into(),
+                rp_name: Some("Example".into()),
+                user_id_b64: user_id.clone(),
+                user_name: "win@example.com".into(),
+                user_display_name: None,
+                challenge_b64: String::new(),
+                client_data_hash_b64: Some(URL_SAFE_NO_PAD.encode([0x11u8; 16])),
+                pub_key_cred_params: vec![-49, -7],
+                exclude_credential_ids_b64: Vec::new(),
+                user_verification: UserVerificationRequirement::Required,
+                discoverable: true,
+                prf_eval_first_b64: None,
+            },
+        )
+        .await
+        .expect("short hash response");
+    assert!(matches!(
+        short_resp.payload,
+        IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            ..
+        }
+    ));
+
+    // 3. Valid 32-byte client_data_hash_b64 create + assertion verifies directly against exact digest.
+    let created_cred_id = {
+        let inbox_ok = inbox.clone();
+        let approvals_ok = Arc::clone(&approvals);
+        let resolver = tokio::spawn(async move {
+            let prompt = wait_for_prompt(&inbox_ok).await;
+            assert!(approvals_ok.resolve(prompt.request_id, true));
+        });
+        let resp = client
+            .request(
+                3,
+                &IpcRequest::PasskeyCreate {
+                    origin: "https://example.com".into(),
+                    rp_id: "example.com".into(),
+                    rp_name: Some("Example".into()),
+                    user_id_b64: user_id,
+                    user_name: "win@example.com".into(),
+                    user_display_name: Some("Win User".into()),
+                    challenge_b64: String::new(),
+                    client_data_hash_b64: Some(URL_SAFE_NO_PAD.encode(create_hash)),
+                    pub_key_cred_params: vec![-49, -7],
+                    exclude_credential_ids_b64: Vec::new(),
+                    user_verification: UserVerificationRequirement::Required,
+                    discoverable: true,
+                    prf_eval_first_b64: None,
+                },
+            )
+            .await
+            .expect("create response");
+        resolver.await.expect("resolver");
+        match resp.payload {
+            IpcResponse::PasskeyCreated {
+                credential_id_b64,
+                client_data_json_b64,
+                algorithm,
+                ..
+            } => {
+                assert_eq!(algorithm, -49);
+                assert!(client_data_json_b64.is_empty());
+                credential_id_b64
+            }
+            other => panic!("expected PasskeyCreated, got {other:?}"),
+        }
+    };
+
+    {
+        let inbox_ok = inbox.clone();
+        let approvals_ok = Arc::clone(&approvals);
+        let resolver = tokio::spawn(async move {
+            let prompt = wait_for_prompt(&inbox_ok).await;
+            assert!(approvals_ok.resolve(prompt.request_id, true));
+        });
+        let resp = client
+            .request(
+                4,
+                &IpcRequest::PasskeyGet {
+                    origin: "https://example.com".into(),
+                    rp_id: "example.com".into(),
+                    challenge_b64: String::new(),
+                    client_data_hash_b64: Some(URL_SAFE_NO_PAD.encode(assert_hash)),
+                    allow_credential_ids_b64: vec![created_cred_id.clone()],
+                    user_verification: UserVerificationRequirement::Required,
+                    prf_eval_first_b64: None,
+                    prf_eval_second_b64: None,
+                },
+            )
+            .await
+            .expect("get response");
+        resolver.await.expect("resolver");
+        match resp.payload {
+            IpcResponse::PasskeyAssertion {
+                authenticator_data_b64,
+                client_data_json_b64,
+                signature_b64,
+                ..
+            } => {
+                assert!(client_data_json_b64.is_empty());
+                let auth_data_bytes = URL_SAFE_NO_PAD
+                    .decode(&authenticator_data_b64)
+                    .expect("authData");
+                let sig_bytes = URL_SAFE_NO_PAD.decode(&signature_b64).expect("signature");
+                let auth_data =
+                    AuthenticatorData::from_slice(&auth_data_bytes).expect("valid authData");
+                let stored = vault
+                    .list_passkeys_for_rp("example.com")
+                    .await
+                    .expect("list passkeys");
+                stored[0]
+                    .verify_assertion(&auth_data, &assert_hash, &sig_bytes)
+                    .expect(
+                        "signature must verify directly against exact pre-hashed clientDataHash",
+                    );
+            }
+            other => panic!("expected PasskeyAssertion, got {other:?}"),
+        }
+    }
+
+    client.close();
+    server.stop(&inbox);
+}
+
+#[tokio::test]
+async fn w5_sec01_sec02_item_get_and_totp_reject_trashed_and_cancel_on_lock() {
+    use basepass_core::item::LoginItem;
+    use basepass_core::totp::TotpSecret;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("sec01-ipc.db");
+    let vault = Arc::new(
+        BasePassVault::open(&db_path, VaultOpenOptions::new("SEC01 IPC Vault"))
+            .await
+            .expect("open vault"),
+    );
+
+    let active_id = ItemId::new_v7(1_798_588_950_000, [0xA1; 10]);
+    let trashed_id = ItemId::new_v7(1_798_588_951_000, [0xA2; 10]);
+    let totp = TotpSecret::from_otpauth_uri(
+        "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+    )
+    .expect("valid totp");
+
+    for (id, title) in [(active_id, "Active Login"), (trashed_id, "Trashed Login")] {
+        let login = LoginItem {
+            username: Some("alice@example.com".to_owned()),
+            password: Some(SecretString::from("TopSecret-SEC01-2026!")),
+            totp: Some(totp.clone()),
+            ..LoginItem::default()
+        };
+        let meta = ItemMetadata::new(
+            id,
+            vault.vault_id(),
+            ItemType::Login,
+            title,
+            1_798_588_950_000,
+        );
+        let mut item = VaultItem::new(meta, ItemPayload::new(ItemContent::Login(Box::new(login))))
+            .expect("item");
+        item.sync_metadata_from_payload();
+        vault
+            .put_item(&item, 1_798_588_950_000)
+            .await
+            .expect("put item");
+    }
+    vault
+        .trash_item(trashed_id, 1_798_588_952_000)
+        .await
+        .expect("trash item");
+
+    let vault_slot = Arc::new(RwLock::new(Some(Arc::clone(&vault))));
+    let inbox = WorkerInbox::new();
+    let approvals = Arc::new(IpcApprovalBridge::new());
+    let ep = temp_ipc_endpoint(&dir, "w5-sec01.sock");
+
+    let mut server = IpcServerHandle::start(
+        Some(ep.clone()),
+        Arc::clone(&vault_slot),
+        inbox.clone(),
+        Arc::clone(&approvals),
+    )
+    .expect("start server");
+
+    let creds = pair_test_client(&ep, "bp CLI", &inbox, &approvals).await;
+    let mut client1 = AuthenticatedClientChannel::connect(&ep, &creds)
+        .await
+        .expect("connect client1");
+    let mut client2 = AuthenticatedClientChannel::connect(&ep, &creds)
+        .await
+        .expect("connect client2");
+
+    // 1. Trashed items must return NotFound on ItemGet and TotpCode without prompting.
+    let trashed_get = client1
+        .request(
+            1,
+            &IpcRequest::ItemGet {
+                vault_id: vault.vault_id().as_uuid(),
+                item_id: trashed_id.as_uuid(),
+                include_secrets: true,
+            },
+        )
+        .await
+        .expect("trashed ItemGet");
+    assert!(matches!(
+        trashed_get.payload,
+        IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            ..
+        }
+    ));
+
+    let trashed_totp = client1
+        .request(
+            2,
+            &IpcRequest::TotpCode {
+                vault_id: vault.vault_id().as_uuid(),
+                item_id: trashed_id.as_uuid(),
+            },
+        )
+        .await
+        .expect("trashed TotpCode");
+    assert!(matches!(
+        trashed_totp.payload,
+        IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            ..
+        }
+    ));
+
+    // 2. Locking via IPC while an ItemGet secret approval prompt is pending must immediately
+    //    cancel the prompt (SEC-02) and fail closed with VaultLocked (SEC-01).
+    let req_task = tokio::spawn(async move {
+        let resp = client1
+            .request(
+                3,
+                &IpcRequest::ItemGet {
+                    vault_id: vault.vault_id().as_uuid(),
+                    item_id: active_id.as_uuid(),
+                    include_secrets: true,
+                },
+            )
+            .await
+            .expect("item get during lock");
+        client1.close();
+        resp.payload
+    });
+
+    let _pending_prompt = wait_for_prompt(&inbox).await;
+    let lock_resp = client2
+        .request(10, &IpcRequest::Lock { vault_id: None })
+        .await
+        .expect("lock rpc");
+    assert!(matches!(lock_resp.payload, IpcResponse::Locked));
+
+    let item_get_payload = req_task.await.expect("join req_task");
+    assert!(
+        matches!(
+            item_get_payload,
+            IpcResponse::Error {
+                code: IpcErrorCode::VaultLocked | IpcErrorCode::UserDenied,
+                ..
+            }
+        ),
+        "in-flight ItemGet must fail closed when vault locks, got {item_get_payload:?}"
+    );
+
+    client2.close();
     server.stop(&inbox);
 }
