@@ -25,10 +25,15 @@ pub mod limits;
 pub mod model;
 pub mod onepassword;
 pub mod proton;
+pub mod registry;
 pub(crate) mod util;
 pub(crate) mod zip_guard;
 
 pub use commit::commit_import;
+pub use csv_generic::{
+    CSV_PREVIEW_SECRET_MASK, CsvColumnKind, CsvColumnMappingPreview, inspect_generic_csv,
+    inspect_generic_csv_with_mapping, parse_generic_csv_with_mapping,
+};
 pub use error::{BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE, ImportError};
 pub use limits::{
     ImportLimits, MAX_GROUP_DEPTH, MAX_IMPORT_ENTRIES, MAX_IMPORT_GROUPS, MAX_IMPORT_INPUT_BYTES,
@@ -40,4 +45,8 @@ pub use model::{
     BrowserFlavor, ExportFormat, ImportCommitOptions, ImportFormat, ImportPreview, ImportReport,
     ImportWarning, ImportedAttachment, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
+};
+pub use registry::{
+    IMPORTER_SOURCES, ImporterCategory, ImporterSourceDescriptor, all_importer_sources,
+    detect_import_format, find_importer_source, parse_with_registry,
 };
