@@ -1,28 +1,48 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Encrypted local-first persistence and sync layer backed by Private Base.
+//! Encrypted local-first persistence and CRDT sync layer backed by Private Base.
 //!
 //! Maps BasePass vaults, secret-column item payloads, password history, sealed blob
-//! attachments, Sends, and data Requests onto `privatebase` encrypted SQLite databases
-//! with post-quantum-hybrid CRDT replication and key-evicting vault lock state.
+//! attachments, passkeys, folders, tags, Sends, data Requests, and metadata-only activity
+//! logs onto [`privatebase::PrivateBase`] encrypted SQLite databases with post-quantum
+//! hybrid CRDT replication, key-evicting vault lock, and `ReceiveAndPark` locked sync.
 
 #![forbid(unsafe_code)]
 
-use thiserror::Error;
+pub mod activity;
+pub mod attachments;
+pub mod error;
+pub mod folders;
+pub mod history;
+pub mod items;
+pub mod requests; // owned by W2-SENDREQ
+pub mod schema;
+pub mod search;
+pub mod sends; // owned by W2-SENDREQ
+pub mod tags;
+pub mod traits;
+pub mod trash;
+pub mod vault;
+pub mod watch;
 
-/// Errors surfaced by the BasePass persistence and synchronization layer.
-#[derive(Debug, Error)]
-pub enum StoreError {
-    /// The vault must be unlocked before accessing encrypted records.
-    #[error("vault is locked")]
-    Locked,
-    /// Underlying Private Base storage or sync failure.
-    #[error("privatebase error: {0}")]
-    PrivateBase(String),
-}
-
+pub use activity::{ActivityAction, ActivityEvent};
 pub use basepass_core::ItemType;
-pub use basepass_core::ids::{ItemId, VaultId};
-pub use basepass_core::item::ItemMetadata;
+pub use basepass_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
+pub use basepass_core::item::{Folder, ItemMetadata, VaultItem};
+pub use error::StoreError;
+pub use history::PasswordHistorySnapshot;
 pub use privatebase;
+pub use search::{SearchHit, SearchQuery};
+pub use tags::TagRecord;
+pub use traits::{ItemFilter, VaultStore};
+pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};
+pub use vault::{
+    BasePassVault, DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES,
+    DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
+    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_PRIVATEBASE_APP_ID,
+    ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_JWKS_URL,
+    ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION, PrivateBaseProjectConfig,
+    VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
+};
+pub use watch::ItemChangeEvent;
