@@ -19,5 +19,15 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+basepass-agent.workspace = true
+basepass-core.workspace = true
+basepass-crypto.workspace = true
 basepass-ipc.workspace = true
+basepass-native-host.workspace = true
+basepass-store.workspace = true
 clap.workspace = true
+privatebase.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

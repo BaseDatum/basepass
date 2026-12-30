@@ -9,6 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+mod agent;
+mod browser;
+
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -26,9 +29,14 @@ struct Cli {
 enum Command {
     /// Print workspace protocol and binary version information.
     Status,
+    /// Manage scoped AI agent seats and audit activity.
+    Agent(agent::AgentArgs),
+    /// Register WebExtension native messaging host manifests.
+    Browser(browser::BrowserArgs),
 }
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Status) | None => {
@@ -37,6 +45,18 @@ fn main() {
                 env!("CARGO_PKG_VERSION"),
                 basepass_ipc::PROTOCOL_VERSION
             );
+        }
+        Some(Command::Agent(args)) => {
+            if let Err(err) = agent::run_agent_command(args).await {
+                eprintln!("basepass: {err}");
+                std::process::exit(1);
+            }
+        }
+        Some(Command::Browser(args)) => {
+            if let Err(err) = browser::run_browser_command(args) {
+                eprintln!("basepass: {err}");
+                std::process::exit(1);
+            }
         }
     }
 }
