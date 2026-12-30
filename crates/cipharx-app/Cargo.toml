@@ -57,6 +57,11 @@ url = "2.5.9"
 uuid.workspace = true
 zeroize.workspace = true
 
+# Enable native OS file dialogs (NSOpenPanel/NSSavePanel, Win32 IFileDialog, XDG portal)
+# for desktop targets only — never iOS or Android.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+rune = { workspace = true, features = ["native-file-dialog"] }
+
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 cipharx-agent.workspace = true
 cipharx-import.workspace = true

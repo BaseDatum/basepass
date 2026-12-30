@@ -46,6 +46,10 @@ fn main() {
         match VaultWorkerHandle::spawn(state.inbox.clone()) {
             Ok(worker) => {
                 let db_path = default_personal_vault_path();
+                if let Some(locked) = state.locked_mut() {
+                    locked.is_first_run =
+                        cipharx_app::worker::vault_requires_first_run_setup(&db_path);
+                }
                 let _ = worker.send(WorkerCommand::OpenVault {
                     path: db_path,
                     vault_name: state.vault_name.clone(),

@@ -809,11 +809,13 @@ fn build_row_trailing_indicator(
     None
 }
 
-/// Create a fresh editable vault item of the explicitly requested [`ItemType`] (`G02`).
+/// Create a fresh in-memory editable vault item draft of the explicitly requested [`ItemType`].
+///
+/// Nothing is written to SQLite, added to `unlocked.items`, synced, or audited until the user
+/// presses Save; pressing Cancel discards the draft completely.
 pub fn create_new_vault_item_of_type(state: &mut AppState, kind: ItemType, tx: &mut Tx) {
-    let now_clock = state.clock;
     let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
-    let mut to_save: Option<VaultItem> = None;
+    let mut draft_item: Option<VaultItem> = None;
 
     if let Some(unlocked) = state.unlocked_mut() {
         unlocked.create_item_picker_open = false;
@@ -822,24 +824,33 @@ pub fn create_new_vault_item_of_type(state: &mut AppState, kind: ItemType, tx: &
         } else {
             unlocked.totp_now_unix_secs.saturating_mul(1_000)
         };
-        let (default_title, content) = match kind {
-            ItemType::Login => ("Untitled Login", ItemContent::Login(Box::default())),
+        let (default_title, content): (String, ItemContent) = match kind {
+            ItemType::Login => (
+                "Untitled Login".to_owned(),
+                ItemContent::Login(Box::default()),
+            ),
             ItemType::SecureNote => (
-                "Untitled Note",
+                "Untitled Note".to_owned(),
                 ItemContent::SecureNote(SecureNoteItem::default()),
             ),
-            ItemType::Card => ("Untitled Card", ItemContent::Card(Box::default())),
-            ItemType::Identity => ("Untitled Identity", ItemContent::Identity(Box::default())),
+            ItemType::Card => (
+                "Untitled Card".to_owned(),
+                ItemContent::Card(Box::default()),
+            ),
+            ItemType::Identity => (
+                "Untitled Identity".to_owned(),
+                ItemContent::Identity(Box::default()),
+            ),
             ItemType::SshKey => (
-                "Untitled SSH Key",
+                crate::views::detail::default_ssh_key_title(Some("ed25519"), None, now_ms),
                 ItemContent::SshKey(SshKeyItem::default()),
             ),
             ItemType::ApiCredential => (
-                "Untitled API Key",
+                "Untitled API Key".to_owned(),
                 ItemContent::ApiCredential(ApiCredentialItem::default()),
             ),
             ItemType::Passkey => (
-                "Untitled Passkey",
+                "Untitled Passkey".to_owned(),
                 ItemContent::Passkey(Box::new(PasskeyItem {
                     passkey: StoredPasskey {
                         credential_id: Vec::new(),
@@ -883,29 +894,12 @@ pub fn create_new_vault_item_of_type(state: &mut AppState, kind: ItemType, tx: &
             meta.tags.push(tag.name.clone());
         }
 
-        if let Ok(mut item) = VaultItem::new(meta, ItemPayload::new(content)) {
-            item.sync_metadata_from_payload();
-            let entry = VaultListEntry::from_metadata(item.metadata.clone());
-            unlocked.items.insert(0, entry);
-            unlocked.item_cache.insert(item_id, item.clone());
-            unlocked.selected_id = Some(item_id);
-            unlocked.selected_item = Some(item.clone());
-            unlocked.detail_draft.load_from_item(&item);
-            unlocked.detail_draft.editing = true;
-            unlocked.revealed_fields.clear();
-            unlocked.refresh_selected_strength();
-            if matches!(unlocked.nav, NavSection::Trash) {
-                unlocked.nav = NavSection::All;
-            }
-            unlocked.recompute_filtered();
-            unlocked.set_toast(format!("Created {default_title}"), now_clock, tx);
-            to_save = Some(item);
+        if let Ok(item) = VaultItem::new(meta, ItemPayload::new(content)) {
+            draft_item = Some(item);
         }
     }
 
-    if let (Some(item), Some(worker)) = (to_save, &state.worker) {
-        let _ = worker.send(WorkerCommand::SaveItem {
-            item: Box::new(item),
-        });
+    if let Some(item) = draft_item {
+        state.begin_new_item_draft(item, tx);
     }
 }

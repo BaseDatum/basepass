@@ -42,7 +42,10 @@ use crate::views::components::{
     AvatarSize, FieldCard, FieldRow, PillTone, drag_strip, monogram_avatar, status_pill,
     tag_chips_row,
 };
-use crate::views::detail::{CONCEALED_MASK, build_password_spans};
+use crate::views::detail::{
+    CONCEALED_MASK, SecretDisplayMode, build_password_spans, default_ssh_key_title,
+    is_multiline_secret_field,
+};
 use crate::worker::WorkerCommand;
 
 static MOBILE_NEW_ITEM_NONCE: AtomicU64 = AtomicU64::new(1);
@@ -1242,6 +1245,7 @@ fn compact_inspector_body(
                     "Password",
                     password.expose_secret(),
                     unlocked.revealed_fields.contains("password"),
+                    SecretDisplayMode::Password,
                     unlocked.selected_password_strength,
                     k,
                     ext,
@@ -1273,6 +1277,7 @@ fn compact_inspector_body(
                 "Encrypted Note Body",
                 note.body.expose_secret(),
                 unlocked.revealed_fields.contains("note-body"),
+                SecretDisplayMode::PlainMono,
                 None,
                 k,
                 ext,
@@ -1294,6 +1299,7 @@ fn compact_inspector_body(
                     "Card Number",
                     number.expose_secret(),
                     unlocked.revealed_fields.contains("card-number"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1314,6 +1320,7 @@ fn compact_inspector_body(
                     "Security Code",
                     cvv.expose_secret(),
                     unlocked.revealed_fields.contains("card-cvv"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1325,6 +1332,7 @@ fn compact_inspector_body(
                     "Card PIN",
                     pin.expose_secret(),
                     unlocked.revealed_fields.contains("card-pin"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1347,6 +1355,7 @@ fn compact_inspector_body(
                     "National ID / SSN",
                     ssn.expose_secret(),
                     unlocked.revealed_fields.contains("ssn"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1358,6 +1367,7 @@ fn compact_inspector_body(
                     "Passport Number",
                     passport.expose_secret(),
                     unlocked.revealed_fields.contains("passport"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1385,6 +1395,7 @@ fn compact_inspector_body(
                     "Private Key",
                     ssh.private_key.expose_secret(),
                     unlocked.revealed_fields.contains("private-key"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1395,6 +1406,7 @@ fn compact_inspector_body(
                     "Passphrase",
                     passphrase.expose_secret(),
                     unlocked.revealed_fields.contains("passphrase"),
+                    SecretDisplayMode::Password,
                     None,
                     k,
                     ext,
@@ -1413,6 +1425,7 @@ fn compact_inspector_body(
                 "API Secret",
                 api.secret.expose_secret(),
                 unlocked.revealed_fields.contains("api-secret"),
+                SecretDisplayMode::PlainMono,
                 None,
                 k,
                 ext,
@@ -1423,6 +1436,7 @@ fn compact_inspector_body(
                     "Secondary Secret",
                     secondary.expose_secret(),
                     unlocked.revealed_fields.contains("secondary-secret"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1461,6 +1475,7 @@ fn compact_inspector_body(
                     &field.name,
                     sec.expose_secret(),
                     unlocked.revealed_fields.contains(&key_slug),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1640,15 +1655,7 @@ fn compact_editor_body(
                     None,
                     false,
                     k,
-                    |s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            if let Some(current) = u.selected_item.clone() {
-                                u.detail_draft.load_from_item(&current);
-                            }
-                            u.detail_draft.editing = false;
-                        }
-                        tx.announce("Cancelled item edits", LiveRegion::Polite);
-                    },
+                    |s: &mut AppState, tx: &mut Tx| s.cancel_detail_edit(tx),
                 )
                 .key("detail/cancel-edit-btn")
                 .grow(1.0)
@@ -2423,11 +2430,13 @@ fn compact_plain_well(field_name: &str, label: &str, value: &str, k: &Kit, ext: 
         .build(k, ext)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compact_secret_well(
     field_name: &str,
     label: &str,
     secret_plaintext: &str,
     revealed: bool,
+    mode: SecretDisplayMode,
     strength: Option<StrengthScore>,
     k: &Kit,
     ext: &CipharxExt,
@@ -2436,6 +2445,49 @@ fn compact_secret_well(
     let reveal_announce = label.to_owned();
     let copy_label = label.to_owned();
     let copy_secret = secret_plaintext.to_owned();
+    let multiline = is_multiline_secret_field(field_name, secret_plaintext);
+
+    let reveal_btn = touch_icon_button(
+        "reveal-btn",
+        if revealed {
+            &icons::raw::EYE_OFF
+        } else {
+            &icons::raw::EYE
+        },
+        if revealed {
+            format!("Hide {label}")
+        } else {
+            format!("Reveal {label}")
+        },
+        if revealed {
+            k.c.icon_accent
+        } else {
+            k.c.icon_muted
+        },
+        k,
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.toggle_reveal_field(&reveal_name);
+            tx.announce(
+                if revealed {
+                    format!("Hid {reveal_announce}")
+                } else {
+                    format!("Revealed {reveal_announce}")
+                },
+                LiveRegion::Polite,
+            );
+        },
+    );
+
+    let copy_btn = touch_icon_button(
+        "copy-btn",
+        &icons::raw::COPY,
+        format!("Copy {label}"),
+        k.c.icon_muted,
+        k,
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.copy_secret_value(&copy_label, &copy_secret, tx);
+        },
+    );
 
     let mut header_row = row()
         .key("header")
@@ -2475,24 +2527,56 @@ fn compact_secret_well(
     }
 
     let value_el = if revealed {
-        let spans = build_password_spans(secret_plaintext, ext);
-        rich(secret_plaintext, spans)
-            .key("value")
-            .font(ext.secret_mono)
-            .color(ext.secret_alpha)
-            .selectable(true)
-            .wrap()
-            .grow(1.0)
-            .min_w(0.0)
+        match mode {
+            SecretDisplayMode::Password => {
+                let spans = build_password_spans(secret_plaintext, ext);
+                rich(secret_plaintext, spans)
+                    .key("value")
+                    .font(ext.secret_mono)
+                    .color(ext.secret_alpha)
+                    .selectable(true)
+                    .wrap_anywhere()
+                    .shrink()
+                    .grow(1.0)
+                    .min_w(0.0)
+            }
+            SecretDisplayMode::PlainMono => text(secret_plaintext)
+                .key("value")
+                .font(ext.secret_mono)
+                .color(k.c.text_base)
+                .selectable(true)
+                .wrap_anywhere()
+                .shrink()
+                .grow(1.0)
+                .min_w(0.0),
+        }
     } else {
         text(CONCEALED_MASK)
             .key("value")
             .font(ext.secret_mono)
             .color(k.c.text_muted)
             .truncate()
+            .shrink()
             .grow(1.0)
             .min_w(0.0)
     };
+
+    if revealed && multiline {
+        header_row = header_row.child(
+            row()
+                .key("header-actions")
+                .items_center()
+                .gap(4.0)
+                .child(reveal_btn)
+                .child(copy_btn),
+        );
+        return FieldCard::new(format!("detail/field/{field_name}"))
+            .well()
+            .gap(6.0)
+            .child(header_row)
+            .child(value_el.w_full())
+            .build(k, ext);
+    }
 
     FieldCard::new(format!("detail/field/{field_name}"))
         .well()
@@ -2505,46 +2589,8 @@ fn compact_secret_well(
                 .gap(4.0)
                 .items_center()
                 .child(value_el)
-                .child(touch_icon_button(
-                    "reveal-btn",
-                    if revealed {
-                        &icons::raw::EYE_OFF
-                    } else {
-                        &icons::raw::EYE
-                    },
-                    if revealed {
-                        format!("Hide {label}")
-                    } else {
-                        format!("Reveal {label}")
-                    },
-                    if revealed {
-                        k.c.icon_accent
-                    } else {
-                        k.c.icon_muted
-                    },
-                    k,
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.toggle_reveal_field(&reveal_name);
-                        tx.announce(
-                            if revealed {
-                                format!("Hid {reveal_announce}")
-                            } else {
-                                format!("Revealed {reveal_announce}")
-                            },
-                            LiveRegion::Polite,
-                        );
-                    },
-                ))
-                .child(touch_icon_button(
-                    "copy-btn",
-                    &icons::raw::COPY,
-                    format!("Copy {label}"),
-                    k.c.icon_muted,
-                    k,
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.copy_secret_value(&copy_label, &copy_secret, tx);
-                    },
-                )),
+                .child(reveal_btn)
+                .child(copy_btn),
         )
         .build(k, ext)
 }
@@ -2929,15 +2975,7 @@ fn tablet_detail_view(
                     None,
                     false,
                     k,
-                    |s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            if let Some(current) = u.selected_item.clone() {
-                                u.detail_draft.load_from_item(&current);
-                            }
-                            u.detail_draft.editing = false;
-                        }
-                        tx.announce("Cancelled item edits", LiveRegion::Polite);
-                    },
+                    |s: &mut AppState, tx: &mut Tx| s.cancel_detail_edit(tx),
                 )
                 .key("detail/cancel-edit-btn"),
             )
@@ -3158,20 +3196,24 @@ pub(crate) fn compact_button(
 ) -> El {
     let label_str = label.into();
     let display = label_str.clone();
-    let mut btn = Button::new(label_str)
-        .label_with(move |font, ink| {
-            text(display)
-                .font(font)
-                .color(ink)
-                .truncate()
-                .shrink()
-                .min_w(0.0)
-        })
-        .variant(variant)
-        .control_size(ControlSize::Regular)
-        .disabled(disabled)
-        .press_on_return(true)
-        .on_press(on_press);
+    let mut btn = crate::views::components::scroll_safe_disabled(
+        Button::new(label_str)
+            .label_with(move |font, ink| {
+                text(display)
+                    .font(font)
+                    .color(ink)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+            })
+            .variant(variant)
+            .control_size(ControlSize::Regular)
+            .press_on_return(true)
+            .on_press(on_press),
+        disabled,
+        variant,
+        k,
+    );
     if let Some(ic) = glyph {
         btn = btn.icon(ic);
     }
@@ -3486,9 +3528,8 @@ fn create_responsive_vault_item(
     open_mobile_detail: bool,
     tx: &mut Tx,
 ) {
-    let now_clock = state.clock;
     let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
-    let mut to_save: Option<VaultItem> = None;
+    let mut draft_item: Option<VaultItem> = None;
 
     if let Some(unlocked) = state.unlocked_mut() {
         unlocked.create_item_picker_open = false;
@@ -3497,24 +3538,33 @@ fn create_responsive_vault_item(
         } else {
             unlocked.totp_now_unix_secs.saturating_mul(1_000)
         };
-        let (default_title, content) = match kind {
-            ItemType::Login => ("Untitled Login", ItemContent::Login(Box::default())),
+        let (default_title, content): (String, ItemContent) = match kind {
+            ItemType::Login => (
+                "Untitled Login".to_owned(),
+                ItemContent::Login(Box::default()),
+            ),
             ItemType::SecureNote => (
-                "Untitled Note",
+                "Untitled Note".to_owned(),
                 ItemContent::SecureNote(SecureNoteItem::default()),
             ),
-            ItemType::Card => ("Untitled Card", ItemContent::Card(Box::default())),
-            ItemType::Identity => ("Untitled Identity", ItemContent::Identity(Box::default())),
+            ItemType::Card => (
+                "Untitled Card".to_owned(),
+                ItemContent::Card(Box::default()),
+            ),
+            ItemType::Identity => (
+                "Untitled Identity".to_owned(),
+                ItemContent::Identity(Box::default()),
+            ),
             ItemType::SshKey => (
-                "Untitled SSH Key",
+                default_ssh_key_title(Some("ed25519"), None, now_ms),
                 ItemContent::SshKey(SshKeyItem::default()),
             ),
             ItemType::ApiCredential => (
-                "Untitled API Credential",
+                "Untitled API Credential".to_owned(),
                 ItemContent::ApiCredential(ApiCredentialItem::default()),
             ),
             ItemType::Passkey => (
-                "Untitled Passkey",
+                "Untitled Passkey".to_owned(),
                 ItemContent::Passkey(Box::new(PasskeyItem {
                     passkey: StoredPasskey {
                         credential_id: Vec::new(),
@@ -3558,32 +3608,15 @@ fn create_responsive_vault_item(
             meta.tags.push(tag.name.clone());
         }
 
-        if let Ok(mut item) = VaultItem::new(meta, ItemPayload::new(content)) {
-            item.sync_metadata_from_payload();
-            let entry = VaultListEntry::from_metadata(item.metadata.clone());
-            unlocked.items.insert(0, entry);
-            unlocked.item_cache.insert(item_id, item.clone());
-            unlocked.selected_id = Some(item_id);
-            unlocked.selected_item = Some(item.clone());
-            unlocked.detail_draft.load_from_item(&item);
-            unlocked.detail_draft.editing = true;
-            unlocked.revealed_fields.clear();
-            unlocked.refresh_selected_strength();
-            if matches!(unlocked.nav, NavSection::Trash) {
-                unlocked.nav = NavSection::All;
-            }
-            unlocked.recompute_filtered();
-            unlocked.set_toast(format!("Created {default_title}"), now_clock, tx);
-            to_save = Some(item);
+        if let Ok(item) = VaultItem::new(meta, ItemPayload::new(content)) {
+            draft_item = Some(item);
         }
     }
     if open_mobile_detail {
         state.responsive.open_detail();
     }
-    if let (Some(item), Some(worker)) = (to_save, &state.worker) {
-        let _ = worker.send(WorkerCommand::SaveItem {
-            item: Box::new(item),
-        });
+    if let Some(item) = draft_item {
+        state.begin_new_item_draft(item, tx);
     }
 }
 

@@ -143,10 +143,10 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 unlocked.seat_modal.reset();
                 return true;
             }
-            if unlocked.detail_draft.editing {
-                unlocked.detail_draft.editing = false;
-                return true;
-            }
+        }
+        if state.unlocked().is_some_and(|u| u.detail_draft.editing) {
+            state.cancel_detail_edit(tx);
+            return true;
         }
     }
 
@@ -219,11 +219,12 @@ pub fn build_app_spec(initial: AppState) -> AppSpec<AppState> {
 pub fn build_app(initial: AppState) -> App<AppState> {
     let quick_accel = initial.desktop.shortcuts.quick_access_accelerator.clone();
     let lock_accel = initial.desktop.shortcuts.lock_accelerator.clone();
+    let initial_exclude = initial.desktop.security.exclude_from_capture;
     let spec = base_app_spec(AppState::default);
     let app = App::new(spec)
         .with_state(initial)
         .strict_keys(true)
-        .exclude_from_capture(true)
+        .exclude_from_capture(initial_exclude)
         .on_power(handle_power_event)
         .on_key_capture(on_key_capture)
         .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES);

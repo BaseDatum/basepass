@@ -17,7 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::desktop_state::{
     CaptureProtectionSupport, DEFAULT_AUTO_LOCK_IDLE_SECS, DEFAULT_LOCK_SHORTCUT,
-    DEFAULT_QUICK_ACCESS_SHORTCUT,
+    DEFAULT_QUICK_ACCESS_SHORTCUT, default_exclude_from_capture,
 };
 use crate::state::{AppState, SECRET_CLIPBOARD_CLEAR_SECS, ThemePreference};
 
@@ -45,15 +45,14 @@ pub struct PersistedAppSettings {
 
 impl Default for PersistedAppSettings {
     fn default() -> Self {
-        let capture_supported =
-            CaptureProtectionSupport::current_platform() == CaptureProtectionSupport::Supported;
+        let capture_support = CaptureProtectionSupport::current_platform();
         Self {
             theme: ThemePreference::System,
             auto_lock_enabled: true,
             auto_lock_idle_secs: DEFAULT_AUTO_LOCK_IDLE_SECS,
             lock_on_sleep: true,
             lock_on_screen_lock: true,
-            exclude_from_capture: capture_supported,
+            exclude_from_capture: default_exclude_from_capture(capture_support),
             clipboard_clear_secs: SECRET_CLIPBOARD_CLEAR_SECS,
             hibp_opt_in: false,
             quick_access_accelerator: DEFAULT_QUICK_ACCESS_SHORTCUT.to_owned(),

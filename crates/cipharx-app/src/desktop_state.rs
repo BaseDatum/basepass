@@ -93,6 +93,14 @@ pub struct DesktopSecurityState {
     pub last_idle_poll_at: f64,
 }
 
+/// Default screen-capture protection policy: enabled in release builds on platforms that support
+/// window capture exclusion, and off by default in debug builds so developers can screenshot UI
+/// issues without toggling it manually.
+#[must_use]
+pub const fn default_exclude_from_capture(support: CaptureProtectionSupport) -> bool {
+    !cfg!(debug_assertions) && matches!(support, CaptureProtectionSupport::Supported)
+}
+
 impl Default for DesktopSecurityState {
     fn default() -> Self {
         let capture_support = CaptureProtectionSupport::current_platform();
@@ -101,7 +109,7 @@ impl Default for DesktopSecurityState {
             auto_lock_idle_secs: DEFAULT_AUTO_LOCK_IDLE_SECS,
             lock_on_sleep: true,
             lock_on_screen_lock: true,
-            exclude_from_capture: capture_support == CaptureProtectionSupport::Supported,
+            exclude_from_capture: default_exclude_from_capture(capture_support),
             capture_support,
             settings_modal_open: false,
             last_idle_poll_at: 0.0,

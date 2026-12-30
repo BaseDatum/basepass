@@ -908,6 +908,16 @@ impl fmt::Debug for VaultWorkerHandle {
 impl VaultWorkerHandle {
     /// Spawn a dedicated background Tokio worker thread attached to `inbox`.
     pub fn spawn(inbox: WorkerInbox) -> Result<Self, std::io::Error> {
+        Self::spawn_with_keystore(inbox, keystore_selection_from_env())
+    }
+
+    /// Spawn a dedicated background Tokio worker thread using an explicit [`KeystoreSelection`]
+    /// (used by hermetic tests with [`KeystoreSelection::InMemory`] so they never touch the host
+    /// OS keychain).
+    pub fn spawn_with_keystore(
+        inbox: WorkerInbox,
+        keystore_selection: KeystoreSelection,
+    ) -> Result<Self, std::io::Error> {
         let (tx, rx) = mpsc::unbounded_channel();
         let worker_inbox = inbox.clone();
         let cmd_loopback = tx.clone();
@@ -927,7 +937,12 @@ impl VaultWorkerHandle {
                         return;
                     }
                 };
-                rt.block_on(run_worker_loop(rx, cmd_loopback, worker_inbox));
+                rt.block_on(run_worker_loop(
+                    rx,
+                    cmd_loopback,
+                    worker_inbox,
+                    keystore_selection,
+                ));
             })?;
 
         Ok(Self { tx, inbox })
@@ -1001,8 +1016,8 @@ async fn run_worker_loop(
     mut rx: mpsc::UnboundedReceiver<WorkerCommand>,
     cmd_tx: mpsc::UnboundedSender<WorkerCommand>,
     inbox: WorkerInbox,
+    keystore_selection: KeystoreSelection,
 ) {
-    let keystore_selection = keystore_selection_from_env();
     let adapters =
         desktop_adapters_for_selection(CIPHARX_SERVICE_NAME, None, keystore_selection.clone());
     let mut state = WorkerState {
@@ -2379,6 +2394,14 @@ async fn run_worker_loop(
     }
 }
 
+/// Returns `true` when `db_path` does not yet exist or lacks a configured Private Base
+/// `.privatebase-lock` unlock envelope, so the UI can show first-run master-password setup
+/// immediately on Frame 1 before the background open completes.
+#[must_use]
+pub fn vault_requires_first_run_setup(db_path: &std::path::Path) -> bool {
+    !db_path.exists() || !privatebase::sync_engine::app_lock::envelope_path_for(db_path).exists()
+}
+
 async fn handle_open_vault(
     state: &mut WorkerState,
     path: PathBuf,
@@ -2470,10 +2493,16 @@ async fn handle_open_vault(
         }));
     }
 
-    let is_locked = vault.is_locked();
-    let unlock_status = vault.privatebase().unlock_status().ok();
-    let is_first_run = !existed_before_open
-        || unlock_status.is_some_and(|s| !s.has_master_password && !s.has_biometric);
+    let has_unlock_gate = match vault.privatebase().unlock_status() {
+        Ok(status) => {
+            status.has_master_password || status.has_biometric || status.enrolled_gate_count > 0
+        }
+        Err(_) => false,
+    };
+    let is_first_run = !existed_before_open || !has_unlock_gate;
+    // Never treat an unconfigured first-run vault as unlocked: the user must choose and confirm a
+    // master password before entering the workspace.
+    let is_locked = vault.is_locked() || is_first_run;
     let parked_updates_count = vault.park_status().parked_count;
     let biometric_available = matches!(
         state.adapters.biometric.availability(),
@@ -2500,7 +2529,7 @@ async fn handle_open_vault(
         keystore_status,
     });
 
-    if !is_locked {
+    if !is_locked && !is_first_run {
         attach_unlocked_subscriptions(state, cmd_tx, inbox);
         if let Ok(snapshot) =
             load_snapshot(&vault, &vault_name, &state.watchtower, &state.client_config).await
@@ -2556,20 +2585,41 @@ async fn handle_unlock_password(
     };
 
     let pb = vault.privatebase();
-    let unlock_res = match UnlockController::unlock_with_password(pb, password) {
-        Ok(ev) => Ok(ev),
-        Err(UnlockError::MethodNotConfigured) if configure_if_unset => {
-            if let Err(cfg_err) = UnlockController::configure_master_password(
-                pb,
-                password,
-                KdfTargetProfile::platform_default(),
-            ) {
-                Err(cfg_err)
+    let has_master_password = pb
+        .unlock_status()
+        .is_ok_and(|status| status.has_master_password);
+    let unlock_res: Result<(), UnlockError> = if !has_master_password && configure_if_unset {
+        UnlockController::configure_master_password(
+            pb,
+            password,
+            KdfTargetProfile::platform_default(),
+        )
+        .and_then(|()| {
+            if pb.is_locked() {
+                UnlockController::unlock_with_password(pb, password).map(|_| ())
             } else {
-                UnlockController::unlock_with_password(pb, password)
+                Ok(())
             }
+        })
+    } else {
+        match UnlockController::unlock_with_password(pb, password) {
+            Ok(_) => Ok(()),
+            Err(UnlockError::MethodNotConfigured) if configure_if_unset => {
+                UnlockController::configure_master_password(
+                    pb,
+                    password,
+                    KdfTargetProfile::platform_default(),
+                )
+                .and_then(|()| {
+                    if pb.is_locked() {
+                        UnlockController::unlock_with_password(pb, password).map(|_| ())
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            Err(err) => Err(err),
         }
-        Err(err) => Err(err),
     };
 
     match unlock_res {

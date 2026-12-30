@@ -122,10 +122,10 @@ fn on_mobile_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bo
                 unlocked.seat_modal.reset();
                 return true;
             }
-            if unlocked.detail_draft.editing {
-                unlocked.detail_draft.editing = false;
-                return true;
-            }
+        }
+        if state.unlocked().is_some_and(|u| u.detail_draft.editing) {
+            state.cancel_detail_edit(tx);
+            return true;
         }
     }
 
@@ -135,11 +135,12 @@ fn on_mobile_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bo
 /// Build the configured phone-sized [`App<AppState>`] using the real `cipharx_app` root view and
 /// scene table (`PHONE_VIEWPORT_SIZE` = `390×844`).
 fn build_phone_app(initial: AppState) -> App<AppState> {
+    let initial_exclude = initial.desktop.security.exclude_from_capture;
     let mut spec = build_app_spec(initial);
     spec.size = PHONE_VIEWPORT_SIZE;
     App::new(spec)
         .strict_keys(true)
-        .exclude_from_capture(true)
+        .exclude_from_capture(initial_exclude)
         .on_power(handle_power_event)
         .on_key_capture(on_mobile_key_capture)
         .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES)

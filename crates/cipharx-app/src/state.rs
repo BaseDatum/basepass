@@ -586,6 +586,12 @@ pub struct DetailDraft {
     pub item_id: Option<ItemId>,
     pub item_type: ItemType,
     pub editing: bool,
+    /// `true` when editing a brand-new item that has never been persisted to the vault store.
+    /// Pressing Cancel discards the draft completely without writing, syncing, trashing, or
+    /// auditing it.
+    pub is_new_unsaved: bool,
+    /// Previously selected item before opening an unsaved new-item draft, restored on Cancel.
+    pub previous_selected_id: Option<ItemId>,
     pub folder_id: Option<FolderId>,
     pub title_edit: TextEdit,
     pub username_edit: TextEdit,
@@ -643,6 +649,8 @@ impl Default for DetailDraft {
             item_id: None,
             item_type: ItemType::Login,
             editing: false,
+            is_new_unsaved: false,
+            previous_selected_id: None,
             folder_id: None,
             title_edit: TextEdit::new(String::new()),
             username_edit: TextEdit::new(String::new()),
@@ -902,6 +910,8 @@ impl DetailDraft {
         self.item_id = None;
         self.item_type = ItemType::Login;
         self.editing = false;
+        self.is_new_unsaved = false;
+        self.previous_selected_id = None;
         self.folder_id = None;
         self.title_edit.replace_text(String::new());
         self.username_edit.replace_text(String::new());
@@ -1819,15 +1829,17 @@ impl AppState {
             tx.announce("Master password required", LiveRegion::Assertive);
             return;
         }
+        let configure_if_unset = locked.is_first_run;
         let password = secret_string(std::mem::take(&mut locked.password_edit.text));
         locked.password_edit.replace_text(String::new());
+        locked.confirm_password_edit.replace_text(String::new());
         locked.error_message = None;
         locked.unlocking = true;
 
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPassword {
                 password,
-                configure_if_unset: true,
+                configure_if_unset,
             });
         } else {
             // Standalone / headless mode without a live DB worker: accept non-empty password
@@ -2204,6 +2216,103 @@ impl AppState {
         }
     }
 
+    /// Start editing a brand-new item purely in memory without persisting it to SQLite, syncing,
+    /// or adding it to `unlocked.items` until the user explicitly presses Save.
+    pub fn begin_new_item_draft(&mut self, mut item: VaultItem, tx: &mut Tx) {
+        if let Some(unlocked) = self.unlocked_mut() {
+            let prev_id = if unlocked.detail_draft.is_new_unsaved {
+                unlocked.detail_draft.previous_selected_id
+            } else {
+                unlocked.selected_id
+            };
+            item.sync_metadata_from_payload();
+            let item_id = item.metadata.id;
+            unlocked.selected_id = Some(item_id);
+            unlocked.selected_item = Some(item.clone());
+            unlocked.detail_draft.load_from_item(&item);
+            unlocked.detail_draft.editing = true;
+            unlocked.detail_draft.is_new_unsaved = true;
+            unlocked.detail_draft.previous_selected_id = prev_id;
+            unlocked.revealed_fields.clear();
+            unlocked.refresh_selected_strength();
+            if matches!(unlocked.nav, NavSection::Trash) {
+                unlocked.nav = NavSection::All;
+                unlocked.recompute_filtered();
+            }
+        }
+        tx.focus_when_shown("detail/edit-title", true);
+    }
+
+    /// Cancel detail editing.
+    ///
+    /// - If the item is a never-saved new draft (`detail_draft.is_new_unsaved`), discards it
+    ///   completely (zeroing buffers, restoring the previous selection, and emitting zero DB,
+    ///   Trash, audit, or sync operations).
+    /// - If editing an existing saved item, drops unsaved field edits and returns to inspector
+    ///   view.
+    pub fn cancel_detail_edit(&mut self, tx: &mut Tx) {
+        let mut need_worker_load: Option<ItemId> = None;
+        let mut discarded_new = false;
+        let mut no_selected_after_discard = false;
+
+        if let Some(unlocked) = self.unlocked_mut() {
+            if unlocked.detail_draft.is_new_unsaved {
+                discarded_new = true;
+                let restore_id = unlocked.detail_draft.previous_selected_id;
+                unlocked.detail_draft.clear_and_zeroize();
+                unlocked.revealed_fields.clear();
+
+                let target_id = restore_id
+                    .filter(|id| unlocked.items.iter().any(|e| e.metadata.id == *id))
+                    .or_else(|| {
+                        unlocked
+                            .filtered_indices
+                            .first()
+                            .copied()
+                            .and_then(|idx| unlocked.items.get(idx))
+                            .map(|e| e.metadata.id)
+                    });
+
+                unlocked.selected_id = target_id;
+                if let Some(id) = target_id {
+                    if let Some(cached) = unlocked.item_cache.get(&id).cloned() {
+                        unlocked.detail_draft.load_from_item(&cached);
+                        unlocked.selected_item = Some(cached);
+                        unlocked.refresh_selected_strength();
+                    } else {
+                        unlocked.selected_item = None;
+                        unlocked.selected_password_strength = None;
+                        need_worker_load = Some(id);
+                    }
+                } else {
+                    unlocked.selected_item = None;
+                    unlocked.selected_password_strength = None;
+                    no_selected_after_discard = true;
+                }
+            } else {
+                if let Some(current) = unlocked.selected_item.clone() {
+                    unlocked.detail_draft.load_from_item(&current);
+                }
+                unlocked.detail_draft.editing = false;
+            }
+        }
+
+        if discarded_new && no_selected_after_discard {
+            self.responsive.back_to_list();
+        }
+        if let (Some(item_id), Some(worker)) = (need_worker_load, &self.worker) {
+            let _ = worker.send(WorkerCommand::LoadItem { item_id });
+        }
+        tx.announce(
+            if discarded_new {
+                "Discarded new item draft"
+            } else {
+                "Cancelled item edits"
+            },
+            LiveRegion::Polite,
+        );
+    }
+
     /// Save changes from `detail_draft` back into the selected `VaultItem` and persist off-thread.
     pub fn save_detail_draft(&mut self, tx: &mut Tx) {
         let now = self.clock;
@@ -2415,15 +2524,29 @@ impl AppState {
             let id = item.metadata.id;
             let updated_entry = VaultListEntry::from_metadata(item.metadata.clone());
             let saved_item = item.clone();
+            let was_new = unlocked.detail_draft.is_new_unsaved;
             if let Some(slot) = unlocked.items.iter_mut().find(|e| e.metadata.id == id) {
                 *slot = updated_entry;
+            } else {
+                unlocked.items.insert(0, updated_entry);
             }
+            unlocked.selected_id = Some(id);
             unlocked.item_cache.insert(id, saved_item.clone());
             unlocked.detail_draft.editing = false;
+            unlocked.detail_draft.is_new_unsaved = false;
+            unlocked.detail_draft.previous_selected_id = None;
             unlocked.recompute_filtered();
             to_save = Some(saved_item);
             unlocked.refresh_selected_strength();
-            unlocked.set_toast("Item saved", now, tx);
+            unlocked.set_toast(
+                if was_new {
+                    "Item created"
+                } else {
+                    "Item saved"
+                },
+                now,
+                tx,
+            );
         }
         if let (Some(item), Some(worker)) = (to_save, &self.worker) {
             let _ = worker.send(WorkerCommand::SaveItem {
@@ -2720,14 +2843,23 @@ impl AppState {
                 self.biometric_available = biometric_available;
                 self.biometric_label = biometric_label.clone();
                 self.keystore_status = keystore_status;
-                if let Some(locked) = self.locked_mut() {
+                if is_locked || is_first_run {
+                    if self.session.is_unlocked() {
+                        self.lock(tx);
+                    }
+                    if let Some(locked) = self.locked_mut() {
+                        locked.is_first_run = is_first_run;
+                        locked.parked_updates_count = parked_updates_count;
+                        locked.biometric_available = biometric_available;
+                        locked.biometric_label = biometric_label;
+                        locked.keystore_status = keystore_status;
+                    }
+                } else if let Some(locked) = self.locked_mut() {
                     locked.is_first_run = is_first_run;
                     locked.parked_updates_count = parked_updates_count;
                     locked.biometric_available = biometric_available;
                     locked.biometric_label = biometric_label;
                     locked.keystore_status = keystore_status;
-                } else if is_locked {
-                    self.lock(tx);
                 }
             }
             WorkerEvent::Unlocked(snapshot) => {

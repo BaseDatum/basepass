@@ -40,6 +40,57 @@ use crate::worker::WorkerCommand;
 /// Fixed mask rendered when a secret well is concealed (never leaks secret length or bytes).
 pub const CONCEALED_MASK: &str = "••••••••••••";
 
+/// Rendering style for a revealed secret field.
+///
+/// Only actual passwords and passphrases use character-class digit/symbol colouring; keys,
+/// certificates, PEM blocks, recovery codes, notes, card numbers, and tokens render in plain
+/// monospace text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SecretDisplayMode {
+    Password,
+    PlainMono,
+}
+
+/// Returns `true` when a secret field should use the stacked header-row + full-width multi-line
+/// block layout once revealed so action buttons never overlap long or multi-line key/note text.
+#[must_use]
+pub(crate) fn is_multiline_secret_field(field_name: &str, value: &str) -> bool {
+    matches!(field_name, "private-key" | "note-body") || value.contains('\n') || value.len() > 64
+}
+
+/// Build a meaningful default title for a newly created or generated SSH key.
+///
+/// Uses the key comment when non-empty; otherwise formats `"SSH key · <algorithm> · <YYYY-MM-DD>"`.
+#[must_use]
+pub(crate) fn default_ssh_key_title(
+    algorithm: Option<&str>,
+    comment: Option<&str>,
+    unix_ms: u64,
+) -> String {
+    if let Some(c) = comment.map(str::trim).filter(|c| !c.is_empty()) {
+        return c.to_owned();
+    }
+    let effective_ms = if unix_ms > 0 {
+        unix_ms
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+    };
+    let date = format_iso_date(effective_ms);
+    match algorithm.filter(|a| !a.is_empty()) {
+        Some(alg) => format!("SSH key · {alg} · {date}"),
+        None => format!("SSH key · {date}"),
+    }
+}
+
+/// Returns `true` if `title` is empty or still an auto-generated SSH key placeholder that should
+/// update when the user generates a keypair or enters a comment.
+fn is_default_ssh_key_title(title: &str) -> bool {
+    let t = title.trim();
+    t.is_empty() || t == "Untitled SSH Key" || t.starts_with("SSH key · ")
+}
+
 /// Month abbreviations for quiet civil-date formatting of item timestamps.
 const MONTH_NAMES: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -206,14 +257,7 @@ fn detail_header(
                     .variant(ButtonVariant::Outline)
                     .control_size(ControlSize::Regular)
                     .press_on_return(true)
-                    .on_press(|s: &mut AppState| {
-                        if let Some(u) = s.unlocked_mut() {
-                            if let Some(current) = u.selected_item.clone() {
-                                u.detail_draft.load_from_item(&current);
-                            }
-                            u.detail_draft.editing = false;
-                        }
-                    })
+                    .on_press(|s: &mut AppState, tx: &mut Tx| s.cancel_detail_edit(tx))
                     .build(k)
                     .key("detail/cancel-edit-btn")
                     .radius(8.0),
@@ -403,6 +447,7 @@ fn inspector_body(
                     "password",
                     password.expose_secret(),
                     unlocked.revealed_fields.contains("password"),
+                    SecretDisplayMode::Password,
                     unlocked.selected_password_strength,
                     k,
                     ext,
@@ -447,6 +492,7 @@ fn inspector_body(
                 "note",
                 note.body.expose_secret(),
                 unlocked.revealed_fields.contains("note-body"),
+                SecretDisplayMode::PlainMono,
                 None,
                 k,
                 ext,
@@ -474,6 +520,7 @@ fn inspector_body(
                     "card number",
                     number.expose_secret(),
                     unlocked.revealed_fields.contains("card-number"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -495,6 +542,7 @@ fn inspector_body(
                     "security code",
                     cvv.expose_secret(),
                     unlocked.revealed_fields.contains("card-cvv"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -506,6 +554,7 @@ fn inspector_body(
                     "card pin",
                     pin.expose_secret(),
                     unlocked.revealed_fields.contains("card-pin"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -568,6 +617,7 @@ fn inspector_body(
                     "national id",
                     ssn.expose_secret(),
                     unlocked.revealed_fields.contains("ssn"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -579,6 +629,7 @@ fn inspector_body(
                     "passport",
                     passport.expose_secret(),
                     unlocked.revealed_fields.contains("passport"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -590,6 +641,7 @@ fn inspector_body(
                     "license",
                     license.expose_secret(),
                     unlocked.revealed_fields.contains("license"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -626,6 +678,7 @@ fn inspector_body(
                     "private key",
                     ssh.private_key.expose_secret(),
                     unlocked.revealed_fields.contains("private-key"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -637,6 +690,7 @@ fn inspector_body(
                     "passphrase",
                     passphrase.expose_secret(),
                     unlocked.revealed_fields.contains("passphrase"),
+                    SecretDisplayMode::Password,
                     None,
                     k,
                     ext,
@@ -706,6 +760,7 @@ fn inspector_body(
                 "api secret",
                 api.secret.expose_secret(),
                 unlocked.revealed_fields.contains("api-secret"),
+                SecretDisplayMode::PlainMono,
                 None,
                 k,
                 ext,
@@ -716,6 +771,7 @@ fn inspector_body(
                     "secondary",
                     secondary.expose_secret(),
                     unlocked.revealed_fields.contains("secondary-secret"),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -799,6 +855,7 @@ fn inspector_body(
                     &field.name,
                     sec.expose_secret(),
                     unlocked.revealed_fields.contains(&key_slug),
+                    SecretDisplayMode::PlainMono,
                     None,
                     k,
                     ext,
@@ -1981,11 +2038,21 @@ fn custom_fields_editor(unlocked: &ZeroizingVaultState, k: &Kit, _ext: &CipharxE
 
 fn populate_generated_ssh_key(state: &mut AppState, algorithm: SshKeygenAlgorithm, tx: &mut Tx) {
     let now = state.clock;
+    let unix_ms = u64::try_from(tx.unix_ms()).unwrap_or(0);
     let Some(u) = state.unlocked_mut() else {
         return;
     };
     let comment_raw = u.detail_draft.ssh_comment_edit.text.trim().to_owned();
     let comment_opt = (!comment_raw.is_empty()).then_some(comment_raw.as_str());
+    let alg_slug = match algorithm {
+        SshKeygenAlgorithm::Ed25519 => "ed25519",
+        SshKeygenAlgorithm::EcdsaP256 => "ecdsa-p256",
+    };
+    let now_ms = if unix_ms > 0 {
+        unix_ms
+    } else {
+        u.totp_now_unix_secs.saturating_mul(1_000)
+    };
     match generate_ssh_keypair(algorithm, comment_opt) {
         Ok(generated) => {
             u.detail_draft
@@ -1997,6 +2064,11 @@ fn populate_generated_ssh_key(state: &mut AppState, algorithm: SshKeygenAlgorith
             u.detail_draft
                 .ssh_fingerprint_edit
                 .replace_text(generated.fingerprint);
+            if is_default_ssh_key_title(&u.detail_draft.title_edit.text) {
+                let suggested = default_ssh_key_title(Some(alg_slug), comment_opt, now_ms);
+                u.detail_draft.title_edit.replace_text(suggested);
+                tx.focus("detail/edit-title", true);
+            }
             u.set_toast("Generated new SSH keypair", now, tx);
         }
         Err(err) => {
@@ -2170,14 +2242,21 @@ fn uri_field_row(
         .build(k)
 }
 
-/// Concealed/revealed secret inspector row inside a `FieldCard` with character-class syntax
-/// highlighting, optional 4-segment strength bar (`components::field_card::strength_bar`),
-/// reveal toggle, and auto-clearing concealed clipboard copy.
+/// Concealed/revealed secret inspector row inside a `FieldCard`.
+///
+/// - Passwords and passphrases (`SecretDisplayMode::Password`) use character-class syntax
+///   highlighting (`build_password_spans`).
+/// - Keys, certificates, PEM blocks, notes, recovery codes, card numbers, and tokens
+///   (`SecretDisplayMode::PlainMono`) render in plain monospace without digit/symbol colouring.
+/// - Multi-line revealed secrets place Hide/Copy buttons in a dedicated header row above a
+///   full-width wrapped monospace block so buttons never overlap key or note text.
+#[allow(clippy::too_many_arguments)]
 fn secret_field_row(
     field_name: &str,
     label: &str,
     secret_plaintext: &str,
     revealed: bool,
+    mode: SecretDisplayMode,
     strength: Option<StrengthScore>,
     k: &Kit,
     ext: &CipharxExt,
@@ -2186,36 +2265,42 @@ fn secret_field_row(
     let reveal_name = field_name.to_owned();
     let copy_label = label.to_owned();
     let copy_secret = secret_plaintext.to_owned();
+    let multiline = is_multiline_secret_field(field_name, secret_plaintext);
 
     let secret_el = if revealed {
-        let spans = build_password_spans(secret_plaintext, ext);
-        rich(secret_plaintext, spans)
-            .key(format!("{row_key}/text"))
-            .font(ext.secret_mono)
-            .color(ext.secret_alpha)
-            .selectable(true)
-            .wrap()
-            .w_full()
+        match mode {
+            SecretDisplayMode::Password => {
+                let spans = build_password_spans(secret_plaintext, ext);
+                rich(secret_plaintext, spans)
+                    .key(format!("{row_key}/text"))
+                    .font(ext.secret_mono)
+                    .color(ext.secret_alpha)
+                    .selectable(true)
+                    .wrap_anywhere()
+                    .shrink()
+                    .min_w(0.0)
+                    .w_full()
+            }
+            SecretDisplayMode::PlainMono => text(secret_plaintext)
+                .key(format!("{row_key}/text"))
+                .font(ext.secret_mono)
+                .color(k.c.text_base)
+                .selectable(true)
+                .wrap_anywhere()
+                .shrink()
+                .min_w(0.0)
+                .w_full(),
+        }
     } else {
         text(CONCEALED_MASK)
             .key(format!("{row_key}/text"))
             .font(ext.secret_mono)
             .color(k.c.text_muted)
             .truncate()
+            .shrink()
+            .min_w(0.0)
             .w_full()
     };
-
-    let mut value_stack = col()
-        .key(format!("{row_key}/stack"))
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(5.0)
-        .child(secret_el);
-
-    if let Some(score) = strength {
-        value_stack = value_stack.child(strength_bar(score, k).key(format!("{row_key}/strength")));
-    }
 
     let reveal_btn = micro_action_btn(
         format!("{row_key}/reveal-btn"),
@@ -2238,6 +2323,74 @@ fn secret_field_row(
             s.copy_secret_value(&copy_label, &copy_secret, tx);
         },
     );
+
+    if revealed && multiline {
+        let border = if k.is_increased_contrast() {
+            k.c.border_base
+        } else {
+            k.c.border_muted
+        };
+        let header = row()
+            .key(format!("{row_key}/header"))
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(12.0)
+            .child(
+                text(label)
+                    .key(format!("{row_key}/label"))
+                    .font(k.text(rune::TextStyle::new(11.5, 400.0).lh(15.0)))
+                    .color(k.c.text_faint)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                row()
+                    .key(format!("{row_key}/trailing"))
+                    .items_center()
+                    .gap(4.0)
+                    .child(reveal_btn)
+                    .child(copy_btn),
+            );
+
+        let mut value_box = col()
+            .key(format!("{row_key}/value"))
+            .w_full()
+            .min_w(0.0)
+            .px(10.0)
+            .py(8.0)
+            .radius(6.0)
+            .fill(ext.surface_well)
+            .border(1.0, border)
+            .gap(6.0)
+            .child(secret_el);
+
+        if let Some(score) = strength {
+            value_box = value_box.child(strength_bar(score, k).key(format!("{row_key}/strength")));
+        }
+
+        return col()
+            .key(row_key)
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .child(header)
+            .child(value_box);
+    }
+
+    let mut value_stack = col()
+        .key(format!("{row_key}/stack"))
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(5.0)
+        .child(secret_el);
+
+    if let Some(score) = strength {
+        value_stack = value_stack.child(strength_bar(score, k).key(format!("{row_key}/strength")));
+    }
 
     FieldRow::new(row_key, label, value_stack)
         .trailing(reveal_btn)
@@ -2367,6 +2520,18 @@ fn passkey_alg_label(alg: PasskeyAlgorithm) -> String {
 
 /// Format a Unix epoch millisecond timestamp as `"DD Mon YYYY"` (UTC) without external date crates.
 fn format_unix_date(unix_ms: u64) -> String {
+    let (year, m, d) = unix_ms_to_ymd(unix_ms);
+    let month = MONTH_NAMES[(m as usize).saturating_sub(1).min(11)];
+    format!("{d} {month} {year}")
+}
+
+/// Format a Unix epoch millisecond timestamp as `"YYYY-MM-DD"` (UTC).
+fn format_iso_date(unix_ms: u64) -> String {
+    let (year, m, d) = unix_ms_to_ymd(unix_ms);
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn unix_ms_to_ymd(unix_ms: u64) -> (i64, u64, u64) {
     let days = (unix_ms / 86_400_000) as i64;
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -2378,6 +2543,5 @@ fn format_unix_date(unix_ms: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(m <= 2);
-    let month = MONTH_NAMES[(m as usize).saturating_sub(1).min(11)];
-    format!("{d} {month} {year}")
+    (year, m, d)
 }
