@@ -8,18 +8,16 @@ Declarative branded viewer kit for CiphArx Send and Request links, conforming to
 
 | File | Role | Format | Size | Contract Cap |
 | :--- | :--- | :--- | ---: | ---: |
-| `theme.json` | `ThemeJson` | JSON | 2.2 KiB | 16 KiB |
-| `kit.json` | `KitJson` | JSON (schema 1, authoring form) | 9.3 KiB | 64 KiB |
-| `images/logo.png` | `Logo` | PNG | 3.1 KiB | 128 KiB |
-| `images/logo-dark.png` | `LogoDark` | PNG | 3.1 KiB | 128 KiB |
-| `images/favicon.png` | `Favicon` | PNG | 1.0 KiB | 16 KiB |
-| `images/eclipse-mark.png` | `KitImage` | PNG | 5.7 KiB | 256 KiB |
-| `images/hero-lockup.png` | `KitImage` | PNG | 23.4 KiB | 256 KiB |
-| `fonts/SpaceGrotesk-Variable.woff2` | `KitFont` | WOFF2 (SIL OFL 1.1) | 48.1 KiB | 160 KiB |
-| `fonts/JetBrainsMono-Variable.woff2` | `KitFont` | WOFF2 (SIL OFL 1.1) | 111.0 KiB | 160 KiB |
-| **Total release** | `ViewerReleaseKind::Kit` | — | **~206.9 KiB** | **1,536 KiB (1.5 MiB)** |
+| `theme.json` | `ThemeJson` | JSON | 2.2 KiB (2,285 B) | 32 KiB |
+| `kit.json` | `KitJson` | JSON (schema 1, authoring form) | 8.9 KiB (9,148 B) | 64 KiB |
+| `images/logo.png` | `Logo` | PNG (320×68 light-surface horizontal lockup) | 8.8 KiB (8,984 B) | 128 KiB |
+| `images/logo-dark.png` | `LogoDark` | PNG (320×68 dark-surface horizontal lockup) | 8.8 KiB (8,971 B) | 128 KiB |
+| `images/favicon.png` | `Favicon` | PNG (32×32) | 1.0 KiB (1,026 B) | 16 KiB |
+| `images/eclipse-mark.png` | `KitImage` | PNG (192×192) | 5.7 KiB (5,831 B) | 256 KiB |
+| `images/hero-lockup.png` | `KitImage` | PNG (1200×630) | 23.4 KiB (23,930 B) | 256 KiB |
+| **Total release** | `ViewerReleaseKind::Kit` | — | **~58.8 KiB (60,175 B)** | **1,536 KiB (1.5 MiB)** |
 
-Font licences: Space Grotesk (`crates/cipharx-theme/fonts/SpaceGrotesk-OFL.txt`) and JetBrains Mono (`crates/cipharx-theme/fonts/JetBrainsMono-OFL.txt`) are licensed under SIL OFL 1.1. `InterVariable.woff2` (344 KiB) exceeds the 160 KiB `KitFont` limit and is omitted; body text inherits the theme's `system` sans stack.
+Typography policy: the kit ships **zero kit fonts** and renders strictly with system fonts (`theme.json` `"font": "system"`), staying immune to strict `font-src 'none'` CSP policies and avoiding external/bundled font dependencies. All palette and image names satisfy `^[a-z][a-z0-9_-]{0,31}$` without containing `"url"`, and every child node is strictly nested inside a `stack` or `grid`.
 
 ## Planned CLI Commands (Do Not Run Against Production Yet)
 

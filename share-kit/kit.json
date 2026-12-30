@@ -26,18 +26,6 @@
       "file": "images/hero-lockup.png"
     }
   },
-  "fonts": {
-    "display-grotesk": {
-      "file": "fonts/SpaceGrotesk-Variable.woff2",
-      "weight": 700,
-      "style": "normal"
-    },
-    "mono-label": {
-      "file": "fonts/JetBrainsMono-Variable.woff2",
-      "weight": 600,
-      "style": "normal"
-    }
-  },
   "strings": {
     "en": {
       "brand.lockup-alt": "CiphArx post-quantum password vault lockup",
@@ -99,7 +87,7 @@
                     "pages": ["send"]
                   },
                   "style": {
-                    "font": "mono-label",
+                    "weight": "semibold",
                     "color": "palette.hero-accent",
                     "tracking": "wide",
                     "transform": "uppercase"
@@ -113,7 +101,7 @@
                     "pages": ["request"]
                   },
                   "style": {
-                    "font": "mono-label",
+                    "weight": "semibold",
                     "color": "palette.hero-accent",
                     "tracking": "wide",
                     "transform": "uppercase"
@@ -127,7 +115,6 @@
                     "pages": ["send"]
                   },
                   "style": {
-                    "font": "display-grotesk",
                     "size": "xl",
                     "weight": "bold",
                     "color": "palette.hero-ink",
@@ -142,7 +129,6 @@
                     "pages": ["request"]
                   },
                   "style": {
-                    "font": "display-grotesk",
                     "size": "xl",
                     "weight": "bold",
                     "color": "palette.hero-ink",
@@ -247,7 +233,7 @@
               "role": "eyebrow",
               "text": "pillar.zk-eyebrow",
               "style": {
-                "font": "mono-label",
+                "weight": "semibold",
                 "color": "accent",
                 "tracking": "wide",
                 "transform": "uppercase"
@@ -281,7 +267,7 @@
               "role": "eyebrow",
               "text": "pillar.pq-eyebrow",
               "style": {
-                "font": "mono-label",
+                "weight": "semibold",
                 "color": "accent",
                 "tracking": "wide",
                 "transform": "uppercase"

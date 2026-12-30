@@ -7,17 +7,20 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cipharx_core::DEFAULT_PRIVATEBASE_APP_ID_BYTES;
 use cipharx_crypto::sealed_envelope::generate_signing_key;
 use link_core::{
-    LinkError, VIEWER_ALL_TOKENS, VIEWER_COPY_KEYS, VIEWER_MAX_FAVICON_BYTES,
+    LinkError, VIEWER_ALL_TOKENS, VIEWER_COPY_KEYS, VIEWER_KIT_SCHEMA_V1, VIEWER_MAX_FAVICON_BYTES,
+    VIEWER_MAX_KIT_IMAGE_BYTES, VIEWER_MAX_KIT_JSON_BYTES, VIEWER_MAX_KIT_RELEASE_BYTES,
     VIEWER_MAX_LOGO_BYTES, VIEWER_MAX_RELEASE_BYTES, VIEWER_MAX_THEME_JSON_BYTES,
     VIEWER_MIN_CONTRAST_RATIO, VIEWER_RELEASE_MAGIC, VIEWER_THEME_SCHEMA_V1, ViewerFileRole,
     ViewerFont, ViewerReleaseFile, ViewerReleaseKind, ViewerReleaseV1, check_viewer_file,
     contrast_ratio_hex, detect_image_content_type, sha256_digest, sign_viewer_release,
-    validate_theme, verify_viewer_release, viewer_key_id, viewer_release_digest,
+    validate_theme, validate_viewer_release, verify_viewer_release, viewer_key_id,
+    viewer_release_digest,
 };
 
 fn branded_viewer_dir() -> PathBuf {
@@ -250,13 +253,163 @@ fn branded_viewer_release_ml_dsa_65_ed25519_sign_verify_and_tamper_rejection() {
         LinkError::Malformed(_) | LinkError::ContentInvalid(_)
     ));
 
-    // Tamper 5: ViewerReleaseKind::Bundle is reserved and refused in v1.
-    let bundle_release = ViewerReleaseV1 {
-        kind: ViewerReleaseKind::Bundle,
+    // Tamper 5: ViewerReleaseKind::Kit without a KitJson file must be refused.
+    let incomplete_kit_release = ViewerReleaseV1 {
+        kind: ViewerReleaseKind::Kit,
         ..release
     };
     assert!(
-        sign_viewer_release(&signing_key, &bundle_release).is_err(),
-        "ViewerReleaseKind::Bundle must be refused in v1"
+        sign_viewer_release(&signing_key, &incomplete_kit_release).is_err(),
+        "ViewerReleaseKind::Kit without a KitJson file must be refused"
     );
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[test]
+fn share_kit_passes_unified_link_core_kit_validation_without_kit_fonts() {
+    let kit_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share-kit");
+    let read_kit_file = |rel: &str| {
+        let p = kit_dir.join(rel);
+        std::fs::read(&p).unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()))
+    };
+
+    // System fonts only: no bundled kit font files.
+    assert!(
+        !kit_dir.join("fonts").exists(),
+        "share-kit/fonts must be absent; kit renders with system fonts only"
+    );
+
+    let theme_bytes = read_kit_file("theme.json");
+    let logo_bytes = read_kit_file("images/logo.png");
+    let logo_dark_bytes = read_kit_file("images/logo-dark.png");
+    let favicon_bytes = read_kit_file("images/favicon.png");
+
+    // Distinct light-surface and dark-surface logos (CiphArx dark export != light export).
+    assert_ne!(
+        logo_bytes, logo_dark_bytes,
+        "share-kit/images/logo-dark.png must differ from share-kit/images/logo.png"
+    );
+    assert_ne!(
+        read_asset("assets/logo.png"),
+        read_asset("assets/logo-dark.png"),
+        "web/branded-viewer/assets/logo-dark.png must differ from logo.png"
+    );
+
+    // Transform authoring kit.json ("file": "images/...") to signed release form ("sha256": "...").
+    let raw_kit = read_kit_file("kit.json");
+    let mut kit_val: serde_json::Value =
+        serde_json::from_slice(&raw_kit).expect("share-kit/kit.json valid JSON");
+
+    assert!(
+        kit_val.get("fonts").is_none(),
+        "share-kit/kit.json must not declare kit fonts"
+    );
+
+    let mut manifest_files = vec![
+        build_release_file(ViewerFileRole::ThemeJson, &theme_bytes, "application/json"),
+        build_release_file(ViewerFileRole::Logo, &logo_bytes, "image/png"),
+        build_release_file(ViewerFileRole::LogoDark, &logo_dark_bytes, "image/png"),
+        build_release_file(ViewerFileRole::Favicon, &favicon_bytes, "image/png"),
+    ];
+    let mut file_map: BTreeMap<[u8; 32], Vec<u8>> = BTreeMap::new();
+    file_map.insert(sha256_digest(&theme_bytes), theme_bytes.clone());
+    file_map.insert(sha256_digest(&logo_bytes), logo_bytes.clone());
+    file_map.insert(sha256_digest(&logo_dark_bytes), logo_dark_bytes.clone());
+    file_map.insert(sha256_digest(&favicon_bytes), favicon_bytes.clone());
+
+    if let Some(images) = kit_val.get_mut("images").and_then(|v| v.as_object_mut()) {
+        for (name, entry) in images.iter_mut() {
+            assert!(
+                !name.contains("url"),
+                "kit image name '{name}' must not contain 'url'"
+            );
+            let obj = entry.as_object_mut().expect("image entry object");
+            let rel_path = obj
+                .remove("file")
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .expect("authoring image entry has 'file'");
+            let bytes = read_kit_file(&rel_path);
+            assert!(bytes.len() <= VIEWER_MAX_KIT_IMAGE_BYTES);
+            let ct = detect_image_content_type(&bytes).expect("kit image magic");
+            let digest = sha256_digest(&bytes);
+            obj.insert(
+                "sha256".to_owned(),
+                serde_json::Value::String(hex_lower(&digest)),
+            );
+            manifest_files.push(build_release_file(ViewerFileRole::KitImage, &bytes, ct));
+            file_map.insert(digest, bytes);
+        }
+    }
+
+    let kit_bytes = serde_json::to_vec(&kit_val).expect("serialize resolved kit.json");
+    assert!(kit_bytes.len() <= VIEWER_MAX_KIT_JSON_BYTES);
+    manifest_files.push(build_release_file(
+        ViewerFileRole::KitJson,
+        &kit_bytes,
+        "application/json",
+    ));
+    file_map.insert(sha256_digest(&kit_bytes), kit_bytes);
+
+    let signing_key = generate_signing_key().expect("generate hybrid developer signing key");
+    let key_id = viewer_key_id(signing_key.verifying_key());
+    let release = ViewerReleaseV1 {
+        magic: VIEWER_RELEASE_MAGIC,
+        app_id: DEFAULT_PRIVATEBASE_APP_ID_BYTES,
+        key_id,
+        seq: 1,
+        created_at_unix_secs: 1_767_052_800,
+        kind: ViewerReleaseKind::Kit,
+        theme_schema: VIEWER_THEME_SCHEMA_V1,
+        files: manifest_files,
+    };
+
+    let signed = sign_viewer_release(&signing_key, &release).expect("sign Kit release");
+    let total_bytes: usize = signed.body.len() + file_map.values().map(Vec::len).sum::<usize>();
+    assert!(
+        total_bytes <= VIEWER_MAX_KIT_RELEASE_BYTES,
+        "combined kit release size {total_bytes} exceeds {VIEWER_MAX_KIT_RELEASE_BYTES}"
+    );
+
+    let validated = validate_viewer_release(
+        &signed,
+        &DEFAULT_PRIVATEBASE_APP_ID_BYTES,
+        &key_id,
+        &file_map,
+    )
+    .expect("CiphArx share-kit must pass Private Base unified kit validation and contrast checks");
+
+    let plan = validated
+        .kit
+        .expect("validated Kit release includes KitRenderPlan");
+    assert_eq!(plan.schema, VIEWER_KIT_SCHEMA_V1);
+    assert!(
+        plan.fonts.is_empty(),
+        "compiled kit plan must not depend on kit fonts"
+    );
+    for entry in &plan.palette {
+        assert!(!entry.var.contains("url"), "palette var contains 'url'");
+    }
+    for entry in &plan.images {
+        assert!(!entry.name.contains("url"), "image name contains 'url'");
+    }
+    // Every non-root plan node must be a child of a stack or grid.
+    for node in &plan.nodes {
+        if let Some(parent_idx) = node.parent {
+            let parent = &plan.nodes[usize::from(parent_idx)];
+            assert!(
+                matches!(parent.class, "kit-stack" | "kit-grid"),
+                "plan node child has non-container parent class '{}'",
+                parent.class
+            );
+        }
+    }
 }
