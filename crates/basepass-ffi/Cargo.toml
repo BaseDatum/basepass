@@ -20,10 +20,18 @@ path = "src/bin/basepass-bindgen.rs"
 doc = false
 required-features = ["bindgen-cli"]
 
+[[bin]]
+name = "basepass-autofill-rss-bench"
+path = "src/bin/basepass-autofill-rss-bench.rs"
+doc = false
+required-features = ["rss-bench"]
+
 [features]
 default = []
 # Builds the `basepass-bindgen` CLI using pinned `uniffi = "0.31.0"` for Swift & Kotlin codegen.
 bindgen-cli = ["uniffi/cli"]
+# Builds the Rune-free iOS Simulator AutoFill 30 MiB peak RSS harness binary (zero new deps).
+rss-bench = []
 # Opt out of exporting `JNI_OnLoad` on Android when embedded in a host `cdylib` defining its own.
 no-jni-onload = ["encrypted-sqlite/no-jni-onload"]
 

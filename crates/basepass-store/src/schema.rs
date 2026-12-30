@@ -334,6 +334,17 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
 /// declare secret columns, configure per-column history depths, and set sealed blob column
 /// policies.
 pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), StoreError> {
+    // 0. Bound SQLite page cache on mobile/extension profiles to stay within iOS 30 MiB
+    // AutoFill extension Jetsam limits (Contract §12 #3).
+    if profile == VaultProfile::Mobile {
+        let db = pb.database().map_err(StoreError::from_privatebase)?;
+        db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA cache_size = -512; PRAGMA mmap_size = 0;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
+    }
+
     // 1. Create tables and non-unique indexes.
     for ddl in SCHEMA_DDL {
         pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;

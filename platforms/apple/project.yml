@@ -209,12 +209,19 @@ targets:
       - macOS
     sources:
       - path: Tests/BasePassUnitTests
-        optional: true
+        includes:
+          - "BasePassSharedTests.swift"
+          - "BasePassCredentialProviderTests.swift"
+          - "AutoFillMemoryBudgetTests.swift"
     settings:
       base:
         PRODUCT_NAME: BasePassUnitTests
         PRODUCT_BUNDLE_IDENTIFIER: "$(BASEPASS_BUNDLE_ID_PREFIX).tests.unit"
         GENERATE_INFOPLIST_FILE: "YES"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        "TEST_HOST[sdk=iphoneos*]": "$(BUILT_PRODUCTS_DIR)/BasePassApp.app/BasePassApp"
+        "TEST_HOST[sdk=iphonesimulator*]": "$(BUILT_PRODUCTS_DIR)/BasePassApp.app/BasePassApp"
+        "TEST_HOST[sdk=macosx*]": "$(BUILT_PRODUCTS_DIR)/BasePassApp.app/Contents/MacOS/BasePassApp"
     dependencies:
       - target: BasePassApp
       - target: BasePassShared
@@ -233,7 +240,9 @@ targets:
       - macOS
     sources:
       - path: Tests/BasePassUITests
-        optional: true
+        includes:
+          - "BasePassMobileUITests.swift"
+          - "BasePassRuneLaunchUITests.swift"
     settings:
       base:
         PRODUCT_NAME: BasePassUITests

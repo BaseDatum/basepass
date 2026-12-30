@@ -549,7 +549,11 @@ impl BasePassVault {
             let _ = self.ensure_vault_meta(now_ms)?;
         }
         self.mark_search_dirty();
-        let _ = self.ensure_search_index_hydrated();
+        // Desktop vaults hydrate the in-RAM search index eagerly on unlock; mobile/extension
+        // vaults keep it lazy until explicitly searched to minimize AutoFill extension RSS.
+        if self.profile == VaultProfile::Desktop {
+            let _ = self.ensure_search_index_hydrated();
+        }
         Ok(())
     }
 

@@ -9,6 +9,7 @@
 //! the UI frame loop performs zero blocking I/O and returns `false` from `poll()` at rest.
 
 #![forbid(unsafe_code)]
+#![cfg(not(target_os = "ios"))]
 
 use std::cell::RefCell;
 

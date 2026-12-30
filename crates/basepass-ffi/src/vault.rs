@@ -101,9 +101,9 @@ fn mobile_pq_runtime() -> Result<&'static tokio::runtime::Runtime, FfiError> {
     static RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(1)
             .thread_name("basepass-ffi-pq")
-            .thread_stack_size(8 * 1024 * 1024)
+            .thread_stack_size(4 * 1024 * 1024)
             .enable_all()
             .build()
             .map_err(|err| err.to_string())
