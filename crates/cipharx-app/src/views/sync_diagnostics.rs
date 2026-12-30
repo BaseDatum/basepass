@@ -73,63 +73,78 @@ fn build_sync_status_card(
         .items_center()
         .flex_wrap()
         .child(
-            Button::new("Sync Now")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::REFRESH_CW)
-                .disabled(!has_worker)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    if let Some(worker) = &s.worker {
-                        let _ = worker.send(WorkerCommand::SyncNowVirtualDevice);
-                        tx.announce("Syncing with Virtual Device and peers", LiveRegion::Polite);
-                    }
-                })
-                .build(k)
-                .key("sync-diag/sync-now-btn"),
+            crate::views::components::scroll_safe_disabled(
+                Button::new("Sync Now")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::REFRESH_CW)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::SyncNowVirtualDevice);
+                            tx.announce(
+                                "Syncing with Virtual Device and peers",
+                                LiveRegion::Polite,
+                            );
+                        }
+                    }),
+                !has_worker,
+                ButtonVariant::Contrast,
+                k,
+            )
+            .build(k)
+            .key("sync-diag/sync-now-btn"),
         )
         .child(
-            Button::new(if is_running {
-                "Pause Sync"
-            } else {
-                "Resume Sync"
-            })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .disabled(!has_worker)
-            .press_on_return(true)
-            .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                if let Some(worker) = &s.worker {
-                    let _ = worker.send(WorkerCommand::SetSyncRunning {
-                        running: !is_running,
-                    });
-                    tx.announce(
-                        if is_running {
-                            "Pausing Private Base sync"
-                        } else {
-                            "Resuming Private Base sync"
-                        },
-                        LiveRegion::Polite,
-                    );
-                }
-            })
+            crate::views::components::scroll_safe_disabled(
+                Button::new(if is_running {
+                    "Pause Sync"
+                } else {
+                    "Resume Sync"
+                })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    if let Some(worker) = &s.worker {
+                        let _ = worker.send(WorkerCommand::SetSyncRunning {
+                            running: !is_running,
+                        });
+                        tx.announce(
+                            if is_running {
+                                "Pausing Private Base sync"
+                            } else {
+                                "Resuming Private Base sync"
+                            },
+                            LiveRegion::Polite,
+                        );
+                    }
+                }),
+                !has_worker,
+                ButtonVariant::Outline,
+                k,
+            )
             .build(k)
             .key("sync-diag/toggle-sync-btn"),
         )
         .child(
-            Button::new("Refresh")
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .disabled(!has_worker)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    if let Some(worker) = &s.worker {
-                        let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-                        tx.announce("Refreshing sync status", LiveRegion::Polite);
-                    }
-                })
-                .build(k)
-                .key("sync-diag/refresh-btn"),
+            crate::views::components::scroll_safe_disabled(
+                Button::new("Refresh")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+                            tx.announce("Refreshing sync status", LiveRegion::Polite);
+                        }
+                    }),
+                !has_worker,
+                ButtonVariant::GhostMuted,
+                k,
+            )
+            .build(k)
+            .key("sync-diag/refresh-btn"),
         );
 
     if let Some(summary) = &unlocked.sync_summary {
@@ -378,46 +393,53 @@ fn build_device_linking_card(
                 .flex_wrap()
                 .items_center()
                 .child(
-                    Button::new("Create Device Invite")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::QR_CODE)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::CreateDeviceInvite);
-                                tx.announce("Generating Private Base device invite", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key("sync-diag/create-invite-btn"),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Create Device Invite")
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::QR_CODE)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::CreateDeviceInvite);
+                                    tx.announce(
+                                        "Generating Private Base device invite",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Contrast,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/create-invite-btn"),
                 )
                 .child(
-                    Button::new("Join with Clipboard Invite")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::LINK)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                            tx.read_clipboard(|_s: &mut AppState, content, tx: &mut Tx| {
-                                let token = content.text().trim().to_owned();
-                                if token.is_empty() {
-                                    tx.announce(
-                                        "Copy a Private Base device invite token first",
-                                        LiveRegion::Assertive,
-                                    );
-                                    return;
-                                }
-                                let mut opts = FileDialogOptions::new()
-                                    .add_to_recent(false)
-                                    .filter("CiphArx Vault Database", &["db"]);
-                                opts.title = "Choose Local Vault Path for Joined Account".into();
-                                opts.file_name = Some("personal.db".into());
-                                tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| {
-                                    if let Ok(Some(path)) = res
-                                        && let Some(worker) = &s.worker
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Join with Clipboard Invite")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::LINK)
+                            .press_on_return(true)
+                            .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                                tx.read_clipboard(|_s: &mut AppState, content, tx: &mut Tx| {
+                                    let token = content.text().trim().to_owned();
+                                    if token.is_empty() {
+                                        tx.announce(
+                                            "Copy a Private Base device invite token first",
+                                            LiveRegion::Assertive,
+                                        );
+                                        return;
+                                    }
+                                    let mut opts = FileDialogOptions::new()
+                                        .add_to_recent(false)
+                                        .filter("CiphArx Vault Database", &["db"]);
+                                    opts.title = "Choose Local Vault Path for Joined Account".into();
+                                    opts.file_name = Some("personal.db".into());
+                                    tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| {
+                                        if let Ok(Some(path)) = res
+                                            && let Some(worker) = &s.worker
                                     {
                                         let _ = worker.send(WorkerCommand::JoinVaultWithInvite {
                                             path,
@@ -430,9 +452,13 @@ fn build_device_linking_card(
                                     }
                                 });
                             });
-                        })
-                        .build(k)
-                        .key("sync-diag/join-invite-btn"),
+                        }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/join-invite-btn"),
                 ),
         );
 
@@ -527,20 +553,27 @@ fn build_lan_pairing_card(
                 .gap(8.0)
                 .items_center()
                 .child(
-                    Button::new("Show LAN Pairing QR")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::QR_CODE)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::CreateLanPairingOffer);
-                                tx.announce("Generating offline LAN pairing QR", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key("sync-diag/lan-offer-btn"),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Show LAN Pairing QR")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::QR_CODE)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::CreateLanPairingOffer);
+                                    tx.announce(
+                                        "Generating offline LAN pairing QR",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/lan-offer-btn"),
                 ),
         );
 
@@ -758,20 +791,27 @@ fn build_inspector_card(
                         .min_w(0.0),
                 )
                 .child(
-                    Button::new("Run Sync Inspector")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::TERMINAL)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::InspectSync);
-                                tx.announce("Loading Private Base sync inspector report", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key("sync-diag/inspect-btn"),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Run Sync Inspector")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::TERMINAL)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::InspectSync);
+                                    tx.announce(
+                                        "Loading Private Base sync inspector report",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/inspect-btn"),
                 ),
         );
 

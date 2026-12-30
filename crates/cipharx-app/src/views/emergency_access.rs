@@ -199,46 +199,54 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
         if grant.status == EmergencyGrantStatus::RecoveryRequested {
             actions = actions
                 .child(
-                    Button::new("Approve Now")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Regular)
-                        .icon(&icons::raw::CHECK)
-                        .disabled(ea.busy)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if let Some(u) = s.unlocked_mut() {
-                                u.feature_views.emergency_access.busy = true;
-                            }
-                            dispatch_feature_views_command(
-                                s,
-                                FeatureViewsCommand::ApproveEmergencyGrant { grant_id },
-                                tx,
-                            );
-                        })
-                        .build(k)
-                        .key("emergency-access/approve-btn")
-                        .radius(8.0),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Approve Now")
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Regular)
+                            .icon(&icons::raw::CHECK)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                if let Some(u) = s.unlocked_mut() {
+                                    u.feature_views.emergency_access.busy = true;
+                                }
+                                dispatch_feature_views_command(
+                                    s,
+                                    FeatureViewsCommand::ApproveEmergencyGrant { grant_id },
+                                    tx,
+                                );
+                            }),
+                        ea.busy,
+                        ButtonVariant::Contrast,
+                        k,
+                    )
+                    .build(k)
+                    .key("emergency-access/approve-btn")
+                    .radius(8.0),
                 )
                 .child(
-                    Button::new("Reject Request")
-                        .variant(ButtonVariant::Danger)
-                        .control_size(ControlSize::Regular)
-                        .icon(&icons::raw::X)
-                        .disabled(ea.busy)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if let Some(u) = s.unlocked_mut() {
-                                u.feature_views.emergency_access.busy = true;
-                            }
-                            dispatch_feature_views_command(
-                                s,
-                                FeatureViewsCommand::RejectEmergencyGrant { grant_id },
-                                tx,
-                            );
-                        })
-                        .build(k)
-                        .key("emergency-access/reject-btn")
-                        .radius(8.0),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Reject Request")
+                            .variant(ButtonVariant::Danger)
+                            .control_size(ControlSize::Regular)
+                            .icon(&icons::raw::X)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                if let Some(u) = s.unlocked_mut() {
+                                    u.feature_views.emergency_access.busy = true;
+                                }
+                                dispatch_feature_views_command(
+                                    s,
+                                    FeatureViewsCommand::RejectEmergencyGrant { grant_id },
+                                    tx,
+                                );
+                            }),
+                        ea.busy,
+                        ButtonVariant::Danger,
+                        k,
+                    )
+                    .build(k)
+                    .key("emergency-access/reject-btn")
+                    .radius(8.0),
                 );
         }
 
@@ -247,25 +255,29 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
             EmergencyGrantStatus::Revoked | EmergencyGrantStatus::Rejected
         ) {
             actions = actions.child(
-                Button::new("Revoke Grant")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Regular)
-                    .icon(&icons::raw::TRASH)
-                    .disabled(ea.busy)
-                    .press_on_return(true)
-                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            u.feature_views.emergency_access.busy = true;
-                        }
-                        dispatch_feature_views_command(
-                            s,
-                            FeatureViewsCommand::RevokeEmergencyGrant { grant_id },
-                            tx,
-                        );
-                    })
-                    .build(k)
-                    .key("emergency-access/revoke-btn")
-                    .radius(8.0),
+                crate::views::components::scroll_safe_disabled(
+                    Button::new("Revoke Grant")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::TRASH)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.feature_views.emergency_access.busy = true;
+                            }
+                            dispatch_feature_views_command(
+                                s,
+                                FeatureViewsCommand::RevokeEmergencyGrant { grant_id },
+                                tx,
+                            );
+                        }),
+                    ea.busy,
+                    ButtonVariant::Outline,
+                    k,
+                )
+                .build(k)
+                .key("emergency-access/revoke-btn")
+                .radius(8.0),
             );
         }
 

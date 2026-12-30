@@ -17,7 +17,9 @@ use rune::{El, FileDialogOptions, LiveRegion, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider};
 
 use crate::state::{AppState, ZeroizingVaultState};
-use crate::views::components::{PillTone, field_card, field_row, status_pill};
+use crate::views::components::{
+    PillTone, field_card, field_row, scroll_safe_disabled, status_pill,
+};
 use crate::views::lock_screen::PRIVATEBASE_BACKUP_V1_ATTACHMENTS_WARNING;
 use crate::worker::WorkerCommand;
 
@@ -71,20 +73,24 @@ fn build_health_card(
         .title("Account Recovery Health")
         .gap(10.0);
 
-    let refresh_btn = Button::new("Refresh")
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
-        .icon(&icons::raw::REFRESH_CW)
-        .disabled(!has_worker)
-        .press_on_return(true)
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
-            if let Some(worker) = &s.worker {
-                let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
-                tx.announce("Refreshing recovery center status", LiveRegion::Polite);
-            }
-        })
-        .build(k)
-        .key("recovery-center/refresh-btn");
+    let refresh_btn = scroll_safe_disabled(
+        Button::new("Refresh")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::REFRESH_CW)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                if let Some(worker) = &s.worker {
+                    let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
+                    tx.announce("Refreshing recovery center status", LiveRegion::Polite);
+                }
+            }),
+        !has_worker,
+        ButtonVariant::Outline,
+        k,
+    )
+    .build(k)
+    .key("recovery-center/refresh-btn");
 
     if let Some(status) = &unlocked.recovery_status {
         let (level_label, level_icon, level_tone) = match status.level {
@@ -272,93 +278,105 @@ fn build_kit_and_backup_card(
         .flex_wrap()
         .items_center()
         .child(
-            Button::new(if kit_saved {
-                "View / Confirm Kit"
-            } else {
-                "Prepare Recovery Kit"
-            })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .icon(&icons::raw::KEY_ROUND)
-            .disabled(!has_worker)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| {
-                if let Some(worker) = &s.worker {
-                    let _ = worker.send(WorkerCommand::PrepareRecoveryKit);
-                    tx.announce("Preparing Private Base Recovery Kit", LiveRegion::Polite);
-                }
-            })
+            scroll_safe_disabled(
+                Button::new(if kit_saved {
+                    "View / Confirm Kit"
+                } else {
+                    "Prepare Recovery Kit"
+                })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::KEY_ROUND)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    if let Some(worker) = &s.worker {
+                        let _ = worker.send(WorkerCommand::PrepareRecoveryKit);
+                        tx.announce("Preparing Private Base Recovery Kit", LiveRegion::Polite);
+                    }
+                }),
+                !has_worker,
+                ButtonVariant::Outline,
+                k,
+            )
             .build(k)
             .key("recovery-center/prepare-kit-btn"),
         )
         .child(
-            Button::new("Replace Kit (from Clipboard)")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::REFRESH_CW)
-                .help("Copy your current 24-word Recovery Kit phrase first, then press to rotate it.")
-                .disabled(!has_worker)
-                .press_on_return(true)
-                .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                    tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
-                        let raw = content.text().trim().to_owned();
-                        if raw.split_whitespace().count() < 12 {
-                            tx.announce(
-                                "Copy your current 24-word Recovery Kit phrase to the clipboard first",
-                                LiveRegion::Assertive,
-                            );
-                            return;
-                        }
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::ReplaceRecoveryKit {
-                                current_kit_words: secret_string(raw),
-                            });
-                            tx.announce(
-                                "Rotating Private Base Recovery Kit",
-                                LiveRegion::Polite,
-                            );
-                        }
-                    });
-                })
-                .build(k)
-                .key("recovery-center/replace-kit-btn"),
-        )
-        .child(
-            Button::new("Export .privatebase-backup")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::DOWNLOAD)
-                .disabled(!has_worker)
-                .press_on_return(true)
-                .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                    let mut opts = FileDialogOptions::new()
-                        .add_to_recent(false)
-                        .filter("Private Base Backup", &["privatebase-backup"]);
-                    opts.title = "Export Encrypted Private Base Backup".into();
-                    opts.file_name = Some("cipharx-vault.privatebase-backup".into());
-                    tx.save_file(opts, |s: &mut AppState, res, tx: &mut Tx| match res {
-                        Ok(Some(dest_path)) => {
+            scroll_safe_disabled(
+                Button::new("Replace Kit (from Clipboard)")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::REFRESH_CW)
+                    .help("Copy your current 24-word Recovery Kit phrase first, then press to rotate it.")
+                    .press_on_return(true)
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
+                            let raw = content.text().trim().to_owned();
+                            if raw.split_whitespace().count() < 12 {
+                                tx.announce(
+                                    "Copy your current 24-word Recovery Kit phrase to the clipboard first",
+                                    LiveRegion::Assertive,
+                                );
+                                return;
+                            }
                             if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::ExportRecoveryBackup {
-                                    dest_path,
+                                let _ = worker.send(WorkerCommand::ReplaceRecoveryKit {
+                                    current_kit_words: secret_string(raw),
                                 });
                                 tx.announce(
-                                    "Exporting encrypted portable backup",
+                                    "Rotating Private Base Recovery Kit",
                                     LiveRegion::Polite,
                                 );
                             }
-                        }
-                        Ok(None) => {}
-                        Err(err) => {
-                            tx.announce(
-                                format!("Backup save cancelled: {err}"),
-                                LiveRegion::Assertive,
-                            );
-                        }
-                    });
-                })
-                .build(k)
-                .key("recovery-center/export-backup-btn"),
+                        });
+                    }),
+                !has_worker,
+                ButtonVariant::Outline,
+                k,
+            )
+            .build(k)
+            .key("recovery-center/replace-kit-btn"),
+        )
+        .child(
+            scroll_safe_disabled(
+                Button::new("Export .privatebase-backup")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::DOWNLOAD)
+                    .press_on_return(true)
+                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                        let mut opts = FileDialogOptions::new()
+                            .add_to_recent(false)
+                            .filter("Private Base Backup", &["privatebase-backup"]);
+                        opts.title = "Export Encrypted Private Base Backup".into();
+                        opts.file_name = Some("cipharx-vault.privatebase-backup".into());
+                        tx.save_file(opts, |s: &mut AppState, res, tx: &mut Tx| match res {
+                            Ok(Some(dest_path)) => {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::ExportRecoveryBackup {
+                                        dest_path,
+                                    });
+                                    tx.announce(
+                                        "Exporting encrypted portable backup",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                tx.announce(
+                                    format!("Backup save cancelled: {err}"),
+                                    LiveRegion::Assertive,
+                                );
+                            }
+                        });
+                    }),
+                !has_worker,
+                ButtonVariant::Contrast,
+                k,
+            )
+            .build(k)
+            .key("recovery-center/export-backup-btn"),
         );
 
     field_card("recovery-center/kit-backup-card")
@@ -570,46 +588,54 @@ fn build_devices_card(
                         ext,
                     )
                 } else {
-                    Button::new("Object to Removal")
-                        .variant(ButtonVariant::Danger)
-                        .control_size(ControlSize::Small)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::ObjectToDeviceRemoval {
-                                    request_id_hex: req_hex.clone(),
-                                });
-                                tx.announce(
-                                    "Submitted objection to pending device removal",
-                                    LiveRegion::Polite,
-                                );
-                            }
-                        })
-                        .build(k)
-                        .key(format!("recovery-center/dev-object-btn/{idx}"))
+                    scroll_safe_disabled(
+                        Button::new("Object to Removal")
+                            .variant(ButtonVariant::Danger)
+                            .control_size(ControlSize::Small)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::ObjectToDeviceRemoval {
+                                        request_id_hex: req_hex.clone(),
+                                    });
+                                    tx.announce(
+                                        "Submitted objection to pending device removal",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Danger,
+                        k,
+                    )
+                    .build(k)
+                    .key(format!("recovery-center/dev-object-btn/{idx}"))
                 }
             } else if !dev.is_this_device && dev.active {
                 let remove_hex = full_hex.clone();
-                Button::new("Remove (72h)")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .disabled(!has_worker)
-                    .press_on_return(true)
-                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::RemoveRecoveryDevice {
-                                device_id_hex: remove_hex.clone(),
-                                authorizing_kit: None,
-                            });
-                            tx.announce(
-                                "Scheduled 72-hour delayed device removal",
-                                LiveRegion::Polite,
-                            );
-                        }
-                    })
-                    .build(k)
-                    .key(format!("recovery-center/dev-remove-btn/{idx}"))
+                scroll_safe_disabled(
+                    Button::new("Remove (72h)")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::RemoveRecoveryDevice {
+                                    device_id_hex: remove_hex.clone(),
+                                    authorizing_kit: None,
+                                });
+                                tx.announce(
+                                    "Scheduled 72-hour delayed device removal",
+                                    LiveRegion::Polite,
+                                );
+                            }
+                        }),
+                    !has_worker,
+                    ButtonVariant::Outline,
+                    k,
+                )
+                .build(k)
+                .key(format!("recovery-center/dev-remove-btn/{idx}"))
             } else {
                 text("")
                     .key(format!("recovery-center/dev-noop/{idx}"))
@@ -700,75 +726,89 @@ fn build_qr_approval_card(
             .flex_wrap()
             .items_center()
             .child(
-                Button::new("Paste Request Code & Inspect")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::QR_CODE)
-                    .disabled(!has_worker)
-                    .press_on_return(true)
-                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                        tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
-                            let code = content.text().trim().to_owned();
-                            if code.is_empty() {
-                                tx.announce(
-                                    "Copy a privatebase-recover:// request code first",
-                                    LiveRegion::Assertive,
-                                );
-                                return;
+                scroll_safe_disabled(
+                    Button::new("Paste Request Code & Inspect")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::QR_CODE)
+                        .press_on_return(true)
+                        .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                            tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
+                                let code = content.text().trim().to_owned();
+                                if code.is_empty() {
+                                    tx.announce(
+                                        "Copy a privatebase-recover:// request code first",
+                                        LiveRegion::Assertive,
+                                    );
+                                    return;
+                                }
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::ApproveQrRecoveryRequest {
+                                        request_code: code,
+                                    });
+                                    tx.announce(
+                                        "Inspecting QR device recovery request",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            });
+                        }),
+                    !has_worker,
+                    ButtonVariant::Outline,
+                    k,
+                )
+                .build(k)
+                .key("recovery-center/qr-inspect-btn"),
+            )
+            .child(
+                scroll_safe_disabled(
+                    Button::new("Confirm SAS & Approve")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::SHIELD_CHECK)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.pending_qr_approval = None;
                             }
                             if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::ApproveQrRecoveryRequest {
-                                    request_code: code,
+                                let _ = worker.send(WorkerCommand::ConfirmQrRecoveryApproval {
+                                    approve: true,
                                 });
-                                tx.announce(
-                                    "Inspecting QR device recovery request",
-                                    LiveRegion::Polite,
-                                );
+                                tx.announce("Approved new device recovery", LiveRegion::Polite);
                             }
-                        });
-                    })
-                    .build(k)
-                    .key("recovery-center/qr-inspect-btn"),
+                        }),
+                    !has_worker || !has_pending_sas,
+                    ButtonVariant::Contrast,
+                    k,
+                )
+                .build(k)
+                .key("recovery-center/qr-confirm-btn"),
             )
             .child(
-                Button::new("Confirm SAS & Approve")
-                    .variant(ButtonVariant::Contrast)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::SHIELD_CHECK)
-                    .disabled(!has_worker || !has_pending_sas)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            u.pending_qr_approval = None;
-                        }
-                        if let Some(worker) = &s.worker {
-                            let _ = worker
-                                .send(WorkerCommand::ConfirmQrRecoveryApproval { approve: true });
-                            tx.announce("Approved new device recovery", LiveRegion::Polite);
-                        }
-                    })
-                    .build(k)
-                    .key("recovery-center/qr-confirm-btn"),
-            )
-            .child(
-                Button::new("Reject")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::X)
-                    .disabled(!has_worker || !has_pending_sas)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            u.pending_qr_approval = None;
-                        }
-                        if let Some(worker) = &s.worker {
-                            let _ = worker
-                                .send(WorkerCommand::ConfirmQrRecoveryApproval { approve: false });
-                            tx.announce("Rejected QR device recovery", LiveRegion::Polite);
-                        }
-                    })
-                    .build(k)
-                    .key("recovery-center/qr-reject-btn"),
+                scroll_safe_disabled(
+                    Button::new("Reject")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::X)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.pending_qr_approval = None;
+                            }
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::ConfirmQrRecoveryApproval {
+                                    approve: false,
+                                });
+                                tx.announce("Rejected QR device recovery", LiveRegion::Polite);
+                            }
+                        }),
+                    !has_worker || !has_pending_sas,
+                    ButtonVariant::Outline,
+                    k,
+                )
+                .build(k)
+                .key("recovery-center/qr-reject-btn"),
             ),
     )
     .build(k, ext)

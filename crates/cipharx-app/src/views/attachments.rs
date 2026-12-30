@@ -191,35 +191,39 @@ fn attachment_row(
     if let Some(owner_id) = item_id {
         actions = actions
             .child(
-                Button::new("Preview")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::EYE)
-                    .disabled(over_preview_cap)
-                    .help(if over_preview_cap {
-                        "Attachment exceeds 2 MiB inline preview limit"
-                    } else {
-                        "Decrypt and preview in volatile RAM"
-                    })
-                    .press_on_return(true)
-                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            u.views.attachments.loading = true;
-                            u.views.attachments.error_message = None;
-                        }
-                        dispatch_views_command(
-                            s,
-                            ViewsCommand::LoadAttachmentPreview {
-                                item_id: owner_id,
-                                attachment_id: att_id,
-                                mime_type: preview_mime.clone(),
-                            },
-                            tx,
-                        );
-                    })
-                    .build(k)
-                    .key(format!("{row_key}/preview-btn"))
-                    .radius(6.0),
+                crate::views::components::scroll_safe_disabled(
+                    Button::new("Preview")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::EYE)
+                        .help(if over_preview_cap {
+                            "Attachment exceeds 2 MiB inline preview limit"
+                        } else {
+                            "Decrypt and preview in volatile RAM"
+                        })
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.attachments.loading = true;
+                                u.views.attachments.error_message = None;
+                            }
+                            dispatch_views_command(
+                                s,
+                                ViewsCommand::LoadAttachmentPreview {
+                                    item_id: owner_id,
+                                    attachment_id: att_id,
+                                    mime_type: preview_mime.clone(),
+                                },
+                                tx,
+                            );
+                        }),
+                    over_preview_cap,
+                    ButtonVariant::Outline,
+                    k,
+                )
+                .build(k)
+                .key(format!("{row_key}/preview-btn"))
+                .radius(6.0),
             )
             .child(
                 Button::new("Download")

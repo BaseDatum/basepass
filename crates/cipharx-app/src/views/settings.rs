@@ -48,7 +48,9 @@ use crate::desktop_state::{
 use crate::state::{
     AppState, SecurityPromptKind, SettingsSection, ThemePreference, ZeroizingVaultState,
 };
-use crate::views::components::{PillTone, field_card, field_row, status_pill};
+use crate::views::components::{
+    PillTone, field_card, field_row, scroll_safe_disabled, status_pill,
+};
 use crate::views::{recovery_center, sync_diagnostics};
 use crate::worker::WorkerCommand;
 
@@ -387,23 +389,28 @@ fn security_section(
     for &secs in AUTO_LOCK_PRESETS_SECS {
         let active = sec.auto_lock_idle_secs == secs;
         let label = format_idle_preset(secs);
+        let variant = if active {
+            ButtonVariant::Contrast
+        } else {
+            ButtonVariant::Outline
+        };
         presets_row = presets_row.child(
-            Button::new(label)
-                .variant(if active {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Outline
-                })
-                .control_size(ControlSize::Small)
-                .disabled(!sec.auto_lock_enabled)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState| {
-                    s.desktop.security.auto_lock_idle_secs = secs;
-                    dispatch_lock_config(s);
-                    persist_app_settings_async(s);
-                })
-                .build(k)
-                .key(format!("settings/idle-preset/{secs}")),
+            scroll_safe_disabled(
+                Button::new(label)
+                    .variant(variant)
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState| {
+                        s.desktop.security.auto_lock_idle_secs = secs;
+                        dispatch_lock_config(s);
+                        persist_app_settings_async(s);
+                    }),
+                !sec.auto_lock_enabled,
+                variant,
+                k,
+            )
+            .build(k)
+            .key(format!("settings/idle-preset/{secs}")),
         );
     }
 
@@ -690,21 +697,25 @@ fn build_unlock_enrollment_card(
                 );
             if !is_master {
                 gate_row = gate_row.child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::RemoveKeyGate {
-                                    gate_id: gate_id.clone(),
-                                });
-                                tx.announce("Removing unlock key gate", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key(format!("settings/gate-rm/{idx}")),
+                    scroll_safe_disabled(
+                        Button::new("Remove")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::RemoveKeyGate {
+                                        gate_id: gate_id.clone(),
+                                    });
+                                    tx.announce("Removing unlock key gate", LiveRegion::Polite);
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key(format!("settings/gate-rm/{idx}")),
                 );
             }
             card = card.child(gate_row);
@@ -737,94 +748,110 @@ fn build_unlock_enrollment_card(
         .flex_wrap()
         .items_center()
         .child(
-            Button::new("Change Master Password")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::KEY_ROUND)
-                .help(
-                    "Rotate your master password via Argon2id using a secure confirmation dialog.",
-                )
-                .disabled(!has_worker)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    if let Some(u) = s.unlocked_mut() {
-                        u.security_prompt
-                            .open(SecurityPromptKind::ChangeMasterPassword);
-                    }
-                    tx.focus_when_shown("settings/pw-modal/current-input", true);
-                })
-                .build(k)
-                .key("settings/change-pw-btn"),
-        )
-        .child(
-            Button::new(bio_label)
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::FINGERPRINT_PATTERN)
-                .disabled(bio_disabled)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    if has_biometric_gate {
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::RemoveBiometric);
-                            tx.announce("Removing biometric unlock", LiveRegion::Polite);
-                        }
-                    } else {
+            scroll_safe_disabled(
+                Button::new("Change Master Password")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::KEY_ROUND)
+                    .help(
+                        "Rotate your master password via Argon2id using a secure confirmation dialog.",
+                    )
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
-                            u.security_prompt.open(SecurityPromptKind::EnrollBiometric);
+                            u.security_prompt
+                                .open(SecurityPromptKind::ChangeMasterPassword);
                         }
-                        tx.focus_when_shown("settings/bio-modal/current-input", true);
-                    }
-                })
-                .build(k)
-                .key("settings/biometric-enroll-btn"),
+                        tx.focus_when_shown("settings/pw-modal/current-input", true);
+                    }),
+                !has_worker,
+                ButtonVariant::Outline,
+                k,
+            )
+            .build(k)
+            .key("settings/change-pw-btn"),
         )
         .child(
-            Button::new("Enroll Security Key (PRF)")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::SHIELD_CHECK)
-                .help(if prf_supported {
-                    "Enroll a USB/NFC FIDO2 CTAP2 security key as an unlock factor"
-                } else {
-                    passkey_prf_unavailable_reason()
-                })
-                .disabled(!has_worker || !prf_supported)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    if let Some(worker) = &s.worker {
-                        let _ = worker.send(WorkerCommand::EnrollPasskeyPrf {
-                            rp_id: CIPHARX_UNLOCK_RP_ID.to_owned(),
-                            current_password: None,
-                        });
-                        tx.announce(
-                            "Starting FIDO2 security key PRF enrollment",
-                            LiveRegion::Polite,
-                        );
-                    }
-                })
-                .build(k)
-                .key("settings/prf-enroll-btn"),
+            scroll_safe_disabled(
+                Button::new(bio_label)
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::FINGERPRINT_PATTERN)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if has_biometric_gate {
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::RemoveBiometric);
+                                tx.announce("Removing biometric unlock", LiveRegion::Polite);
+                            }
+                        } else {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.security_prompt.open(SecurityPromptKind::EnrollBiometric);
+                            }
+                            tx.focus_when_shown("settings/bio-modal/current-input", true);
+                        }
+                    }),
+                bio_disabled,
+                ButtonVariant::Outline,
+                k,
+            )
+            .build(k)
+            .key("settings/biometric-enroll-btn"),
+        )
+        .child(
+            scroll_safe_disabled(
+                Button::new("Enroll Security Key (PRF)")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::SHIELD_CHECK)
+                    .help(if prf_supported {
+                        "Enroll a USB/NFC FIDO2 CTAP2 security key as an unlock factor"
+                    } else {
+                        passkey_prf_unavailable_reason()
+                    })
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::EnrollPasskeyPrf {
+                                rp_id: CIPHARX_UNLOCK_RP_ID.to_owned(),
+                                current_password: None,
+                            });
+                            tx.announce(
+                                "Starting FIDO2 security key PRF enrollment",
+                                LiveRegion::Polite,
+                            );
+                        }
+                    }),
+                !has_worker || !prf_supported,
+                ButtonVariant::Outline,
+                k,
+            )
+            .build(k)
+            .key("settings/prf-enroll-btn"),
         );
 
     if let Some((rp_id, cred_id)) = first_prf_factor {
         actions = actions.child(
-            Button::new("Run 90-Day PRF Self-Test")
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .disabled(!has_worker || !prf_supported)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    if let Some(worker) = &s.worker {
-                        let _ = worker.send(WorkerCommand::RunPasskeySelfTest {
-                            rp_id: rp_id.clone(),
-                            credential_id: cred_id.clone(),
-                        });
-                        tx.announce("Running M22 Passkey PRF self-test", LiveRegion::Polite);
-                    }
-                })
-                .build(k)
-                .key("settings/prf-selftest-btn"),
+            scroll_safe_disabled(
+                Button::new("Run 90-Day PRF Self-Test")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::RunPasskeySelfTest {
+                                rp_id: rp_id.clone(),
+                                credential_id: cred_id.clone(),
+                            });
+                            tx.announce("Running M22 Passkey PRF self-test", LiveRegion::Polite);
+                        }
+                    }),
+                !has_worker || !prf_supported,
+                ButtonVariant::GhostMuted,
+                k,
+            )
+            .build(k)
+            .key("settings/prf-selftest-btn"),
         );
     }
 
@@ -1023,20 +1050,28 @@ fn build_shortcuts_and_integrations_card(
                             .min_w(0.0),
                     )
                     .child(
-                        Button::new("Revoke")
-                            .variant(ButtonVariant::Outline)
-                            .control_size(ControlSize::Small)
-                            .disabled(!has_worker)
-                            .press_on_return(true)
-                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                if let Some(worker) = &s.worker {
-                                    let _ = worker
-                                        .send(WorkerCommand::RevokeIpcClient { client_id: cid });
-                                    tx.announce("Revoked paired IPC client", LiveRegion::Polite);
-                                }
-                            })
-                            .build(k)
-                            .key(format!("settings/ipc-client-revoke/{idx}")),
+                        scroll_safe_disabled(
+                            Button::new("Revoke")
+                                .variant(ButtonVariant::Outline)
+                                .control_size(ControlSize::Small)
+                                .press_on_return(true)
+                                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                    if let Some(worker) = &s.worker {
+                                        let _ = worker.send(WorkerCommand::RevokeIpcClient {
+                                            client_id: cid,
+                                        });
+                                        tx.announce(
+                                            "Revoked paired IPC client",
+                                            LiveRegion::Polite,
+                                        );
+                                    }
+                                }),
+                            !has_worker,
+                            ButtonVariant::Outline,
+                            k,
+                        )
+                        .build(k)
+                        .key(format!("settings/ipc-client-revoke/{idx}")),
                     ),
             );
         }
@@ -1274,57 +1309,74 @@ fn build_privacy_and_erasure_card(has_worker: bool, k: &Kit, ext: &CipharxExt) -
                 .flex_wrap()
                 .items_center()
                 .child(
-                    Button::new("Inspect Server Metadata")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::INFO)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::FetchServerMetadataReport);
-                                tx.announce("Fetching Private Base server metadata report", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key("settings/privacy-metadata-btn"),
+                    scroll_safe_disabled(
+                        Button::new("Inspect Server Metadata")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::INFO)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::FetchServerMetadataReport);
+                                    tx.announce(
+                                        "Fetching Private Base server metadata report",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/privacy-metadata-btn"),
                 )
                 .child(
-                    Button::new("Preview Cloud Erasure (Dry Run)")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::EraseCloudAccount {
-                                    dry_run: true,
-                                });
-                                tx.announce("Running cloud erasure dry-run preview", LiveRegion::Polite);
-                            }
-                        })
-                        .build(k)
-                        .key("settings/privacy-dryrun-btn"),
+                    scroll_safe_disabled(
+                        Button::new("Preview Cloud Erasure (Dry Run)")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker
+                                        .send(WorkerCommand::EraseCloudAccount { dry_run: true });
+                                    tx.announce(
+                                        "Running cloud erasure dry-run preview",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/privacy-dryrun-btn"),
                 )
                 .child(
-                    Button::new("Erase Cloud Account")
-                        .variant(ButtonVariant::Danger)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::TRASH)
-                        .disabled(!has_worker)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(u) = s.unlocked_mut() {
-                                u.security_prompt
-                                    .open(SecurityPromptKind::ConfirmEraseCloudAccount);
-                            }
-                            tx.announce(
-                                "Confirm permanent cloud account erasure",
-                                LiveRegion::Assertive,
-                            );
-                        })
-                        .build(k)
-                        .key("settings/privacy-erase-btn"),
+                    scroll_safe_disabled(
+                        Button::new("Erase Cloud Account")
+                            .variant(ButtonVariant::Danger)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::TRASH)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(u) = s.unlocked_mut() {
+                                    u.security_prompt
+                                        .open(SecurityPromptKind::ConfirmEraseCloudAccount);
+                                }
+                                tx.announce(
+                                    "Confirm permanent cloud account erasure",
+                                    LiveRegion::Assertive,
+                                );
+                            }),
+                        !has_worker,
+                        ButtonVariant::Danger,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/privacy-erase-btn"),
                 ),
         )
         .build(k, ext)
@@ -1928,13 +1980,18 @@ fn switch_row(
     k: &Kit,
     on_toggle: impl Fn(&mut AppState) + 'static,
 ) -> El {
-    let mut sw = Switch::new(checked)
+    let mut sw_builder = Switch::new(checked)
         .key(switch_key)
         .label(label)
         .hide_label()
         .disabled(disabled)
-        .on_toggle(on_toggle)
-        .build(k);
+        .on_toggle(on_toggle);
+    if disabled {
+        // Avoid Rune's offscreen `layer_opacity` dim wrapper on compact disabled switches inside
+        // scrollers; `Switch::standard()` uses flat disabled fill/border tokens instead.
+        sw_builder = sw_builder.standard();
+    }
+    let mut sw = sw_builder.build(k);
 
     let mut line = row()
         .key(row_key)

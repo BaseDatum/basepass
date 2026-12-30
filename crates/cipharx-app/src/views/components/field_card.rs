@@ -185,7 +185,12 @@ impl FieldRow {
             .color(k.c.text_faint)
             .truncate();
 
-        let value_wrap = el().key(value_key).grow(1.0).min_w(0.0).child(self.value);
+        let value_wrap = el()
+            .key(value_key)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .child(self.value);
 
         let trailing_el = if self.trailing.is_empty() {
             None
@@ -275,6 +280,45 @@ fn tag_chips_row_inner(key: String, tags: &[String], k: &Kit) -> El {
     }
 
     row().key(key).w_full().flex_wrap().gap(6.0).children(chips)
+}
+
+/// Apply scroll-safe disabled styling to a [`Button`] inside a `.scroll(...)` container.
+///
+/// Rune's default disabled button dimming wraps the button in `El::layer_opacity(< 1.0)`, which
+/// creates an offscreen compositing layer when the button has overlapping children (background +
+/// icon + label) and forces full scrollport repaints on every scroll frame. This helper sets
+/// `disabled_opacity = 1.0` and applies muted leaf token colours directly instead.
+#[must_use]
+pub fn scroll_safe_disabled(
+    btn: Button,
+    disabled: bool,
+    variant: ButtonVariant,
+    k: &Kit,
+) -> Button {
+    if !disabled {
+        return btn;
+    }
+    let fill = match variant {
+        ButtonVariant::Contrast | ButtonVariant::Submit => k.c.layer_03,
+        ButtonVariant::Neutral | ButtonVariant::Danger | ButtonVariant::Warning => k.c.layer_02,
+        _ => rune::Color::TRANSPARENT,
+    };
+    let ring = match variant {
+        ButtonVariant::Outline | ButtonVariant::Loading => Some((1.0, k.c.border_muted)),
+        _ => None,
+    };
+    let ink = k.c.text_faint;
+    let icon = k.c.icon_faint;
+    btn.disabled(true).skin_with(move |mut s| {
+        s.disabled_opacity = 1.0;
+        s.fill = fill;
+        s.sheen = None;
+        s.shadows.clear();
+        s.ring = ring;
+        s.ink = ink;
+        s.icon = icon;
+        s
+    })
 }
 
 /// Compact bordered micro-button matching the mockup `.ico` row actions (`show` / `hide` / `copy`).

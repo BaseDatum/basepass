@@ -309,51 +309,59 @@ fn travel_mode_body(
     );
 
     let toggle_btn = if tm.state.active {
-        Button::new("Disable Travel Mode & Re-Sync")
-            .variant(ButtonVariant::Contrast)
-            .control_size(ControlSize::Regular)
-            .icon(&icons::raw::REFRESH_CW)
-            .disabled(tm.busy)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| {
-                if let Some(u) = s.unlocked_mut() {
-                    u.feature_views.travel_mode.busy = true;
-                    u.feature_views.travel_mode.error_message = None;
-                }
-                dispatch_feature_views_command(
-                    s,
-                    FeatureViewsCommand::ToggleTravelMode { enable: false },
-                    tx,
-                );
-            })
-            .build(k)
-            .key("travel-mode/disable-btn")
-            .min_h(if compact {
-                MOBILE_TOUCH_TARGET_PT
-            } else {
-                36.0
-            })
-            .radius(8.0)
+        crate::views::components::scroll_safe_disabled(
+            Button::new("Disable Travel Mode & Re-Sync")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Regular)
+                .icon(&icons::raw::REFRESH_CW)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.feature_views.travel_mode.busy = true;
+                        u.feature_views.travel_mode.error_message = None;
+                    }
+                    dispatch_feature_views_command(
+                        s,
+                        FeatureViewsCommand::ToggleTravelMode { enable: false },
+                        tx,
+                    );
+                }),
+            tm.busy,
+            ButtonVariant::Contrast,
+            k,
+        )
+        .build(k)
+        .key("travel-mode/disable-btn")
+        .min_h(if compact {
+            MOBILE_TOUCH_TARGET_PT
+        } else {
+            36.0
+        })
+        .radius(8.0)
     } else {
-        Button::new("Enable Travel Mode")
-            .variant(ButtonVariant::Danger)
-            .control_size(ControlSize::Regular)
-            .icon(&icons::raw::SHIELD_ALERT)
-            .disabled(tm.busy || safe_count == 0)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState| {
-                if let Some(u) = s.unlocked_mut() {
-                    u.feature_views.travel_mode.confirm_enable_open = true;
-                }
-            })
-            .build(k)
-            .key("travel-mode/enable-btn")
-            .min_h(if compact {
-                MOBILE_TOUCH_TARGET_PT
-            } else {
-                36.0
-            })
-            .radius(8.0)
+        crate::views::components::scroll_safe_disabled(
+            Button::new("Enable Travel Mode")
+                .variant(ButtonVariant::Danger)
+                .control_size(ControlSize::Regular)
+                .icon(&icons::raw::SHIELD_ALERT)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.feature_views.travel_mode.confirm_enable_open = true;
+                    }
+                }),
+            tm.busy || safe_count == 0,
+            ButtonVariant::Danger,
+            k,
+        )
+        .build(k)
+        .key("travel-mode/enable-btn")
+        .min_h(if compact {
+            MOBILE_TOUCH_TARGET_PT
+        } else {
+            36.0
+        })
+        .radius(8.0)
     };
 
     let status_desc = if tm.state.active {

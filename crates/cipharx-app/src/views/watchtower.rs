@@ -970,19 +970,23 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                                 .min_w(0.0),
                         )
                         .child(
-                            Button::new("Open Guide")
-                                .variant(ButtonVariant::Outline)
-                                .control_size(ControlSize::Small)
-                                .icon(&icons::raw::EXTERNAL_LINK)
-                                .disabled(!can_open)
-                                .press_on_return(true)
-                                .on_press(move |_s: &mut AppState, tx: &mut Tx| {
-                                    if open_url.starts_with("https://") {
-                                        let _ = tx.open_url(&open_url);
-                                    }
-                                })
-                                .build(k)
-                                .key("watchtower/inspector-docs-open-btn"),
+                            crate::views::components::scroll_safe_disabled(
+                                Button::new("Open Guide")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .icon(&icons::raw::EXTERNAL_LINK)
+                                    .press_on_return(true)
+                                    .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                                        if open_url.starts_with("https://") {
+                                            let _ = tx.open_url(&open_url);
+                                        }
+                                    }),
+                                !can_open,
+                                ButtonVariant::Outline,
+                                k,
+                            )
+                            .build(k)
+                            .key("watchtower/inspector-docs-open-btn"),
                         ),
                 )
                 .build(k),
@@ -1260,26 +1264,34 @@ fn hibp_privacy_card(
                         .key("watchtower/hibp-opt-in-switch"),
                 )
                 .child(
-                    Button::new(if scanning {
-                        "Scanning HIBP..."
-                    } else {
-                        "Run HIBP Breach Scan"
-                    })
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::SHIELD_ALERT)
-                    .disabled(!opt_in || scanning)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(u) = s.unlocked_mut() {
-                            if !u.feature_views.watchtower.hibp_opt_in {
-                                return;
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new(if scanning {
+                            "Scanning HIBP..."
+                        } else {
+                            "Run HIBP Breach Scan"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::SHIELD_ALERT)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                if !u.feature_views.watchtower.hibp_opt_in {
+                                    return;
+                                }
+                                u.feature_views.watchtower.hibp_scanning = true;
+                                u.feature_views.watchtower.last_hibp_error = None;
                             }
-                            u.feature_views.watchtower.hibp_scanning = true;
-                            u.feature_views.watchtower.last_hibp_error = None;
-                        }
-                        dispatch_feature_views_command(s, FeatureViewsCommand::RunOptInHibpScan, tx);
-                    })
+                            dispatch_feature_views_command(
+                                s,
+                                FeatureViewsCommand::RunOptInHibpScan,
+                                tx,
+                            );
+                        }),
+                        !opt_in || scanning,
+                        ButtonVariant::Outline,
+                        k,
+                    )
                     .build(k)
                     .key("watchtower/hibp-scan-btn"),
                 ),

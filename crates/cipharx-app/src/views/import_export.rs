@@ -1479,17 +1479,21 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt
                         ),
                 )
                 .child(
-                    Button::new("Choose File")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::UPLOAD)
-                        .disabled(ie.busy)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            trigger_pick_import_file(s, fmt, tx);
-                        })
-                        .build(k)
-                        .key("import-export/pick-file-btn"),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Choose File")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::UPLOAD)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                trigger_pick_import_file(s, fmt, tx);
+                            }),
+                        ie.busy,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("import-export/pick-file-btn"),
                 ),
         );
 
@@ -1535,16 +1539,20 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt
             .justify_end()
             .items_center()
             .child(
-                Button::new(if ie.busy {
-                    "Parsing..."
-                } else {
-                    "Preview Import"
-                })
-                .variant(ButtonVariant::Contrast)
-                .icon(&icons::raw::SEARCH)
-                .disabled(ie.busy || ie.source_bytes.is_none())
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_preview(s, tx))
+                crate::views::components::scroll_safe_disabled(
+                    Button::new(if ie.busy {
+                        "Parsing..."
+                    } else {
+                        "Preview Import"
+                    })
+                    .variant(ButtonVariant::Contrast)
+                    .icon(&icons::raw::SEARCH)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_preview(s, tx)),
+                    ie.busy || ie.source_bytes.is_none(),
+                    ButtonVariant::Contrast,
+                    k,
+                )
                 .build(k)
                 .key("import-export/preview-btn"),
             ),
@@ -1807,16 +1815,20 @@ fn preview_step_card(
                     .key("import-export/preview-back-btn"),
             )
             .child(
-                Button::new(if ie.busy {
-                    "Importing..."
-                } else {
-                    "Commit Import to Vault"
-                })
-                .variant(ButtonVariant::Contrast)
-                .icon(&icons::raw::CHECK)
-                .disabled(ie.busy)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_commit(s, tx))
+                crate::views::components::scroll_safe_disabled(
+                    Button::new(if ie.busy {
+                        "Importing..."
+                    } else {
+                        "Commit Import to Vault"
+                    })
+                    .variant(ButtonVariant::Contrast)
+                    .icon(&icons::raw::CHECK)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_commit(s, tx)),
+                    ie.busy,
+                    ButtonVariant::Contrast,
+                    k,
+                )
                 .build(k)
                 .key("import-export/commit-btn"),
             ),
