@@ -1,0 +1,9 @@
+{
+  "name": "io.basepass.native_host",
+  "description": "BasePass native messaging host",
+  "path": "@BINARY_PATH@",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://@CHROME_EXT_ID@/"
+  ]
+}

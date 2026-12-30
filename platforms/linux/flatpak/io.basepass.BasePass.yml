@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# BasePass Flatpak manifest (local bundle build; Flathub publishing out of scope).
+#
+# Sandbox discipline:
+#   - Minimal permissions only: no broad host filesystem access and no raw all-device access.
+#   - Secret storage uses the host session bus via `org.freedesktop.secrets`.
+#   - Desktop integration (file chooser, URI open, notifications, screencast control)
+#     uses `org.freedesktop.portal.Desktop`.
+#   - Native messaging with sandboxed or host browsers in Flatpak environments should
+#     use the xdg-desktop-portal WebExtensions portal (`org.freedesktop.portal.WebExtensions`)
+#     rather than punching holes into browser config directories, or run `bp browser install`
+#     with the native host package on the host system.
+
+id: io.basepass.BasePass
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: basepass-app
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.portal.Desktop
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/basepass/cargo
+    CARGO_BUILD_JOBS: '4'
+
+modules:
+  - name: basepass
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked -p basepass-app -p basepass-cli -p basepass-native-host
+      - install -Dm755 target/release/basepass-app /app/bin/basepass-app
+      - install -Dm755 target/release/bp /app/bin/bp
+      - install -Dm755 target/release/basepass /app/bin/basepass
+      - install -Dm755 target/release/basepass-native-host /app/bin/basepass-native-host
+      - install -Dm644 platforms/linux/desktop/io.basepass.BasePass.desktop /app/share/applications/io.basepass.BasePass.desktop
+      - install -Dm644 platforms/linux/desktop/io.basepass.BasePass.metainfo.xml /app/share/metainfo/io.basepass.BasePass.metainfo.xml
+      - |
+        for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+          install -Dm644 "assets/brand/out/linux/hicolor/${size}/apps/basepass.png" \
+            "/app/share/icons/hicolor/${size}/apps/io.basepass.BasePass.png"
+        done
+      - install -Dm644 assets/brand/out/linux/hicolor/scalable/apps/basepass.svg /app/share/icons/hicolor/scalable/apps/io.basepass.BasePass.svg
+      - install -Dm644 assets/brand/out/linux/hicolor/symbolic/apps/basepass-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.basepass.BasePass-symbolic.svg
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/io.basepass.BasePass/LICENSE-APACHE
+      - install -Dm644 LICENSE-MIT /app/share/licenses/io.basepass.BasePass/LICENSE-MIT
+    sources:
+      # Local checkout source for offline/dev flatpak-builder runs via build-flatpak.sh.
+      # For fully air-gapped CI/store builds, vendor crates with flatpak-cargo-generator
+      # into cargo-sources.json and add `--offline` to the cargo build invocation.
+      - type: dir
+        path: ../../..

@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+%global debug_package %{nil}
+%global _basepass_payload %{_sourcedir}/basepass-payload
+
+Name:           basepass
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Post-quantum end-to-end encrypted password and passkey manager
+License:        Apache-2.0 OR MIT
+URL:            https://basepass.app
+ExclusiveArch:  x86_64 aarch64
+
+Requires:       dbus-libs
+Requires:       systemd-libs
+Requires:       libxkbcommon
+Recommends:     (gnome-keyring or kwallet)
+
+%description
+BasePass is a client-only, post-quantum end-to-end encrypted password,
+passkey, TOTP, and SSH key manager built on Private Base. BasePass ships
+no custom backend server; all vault encryption, sync, and access control
+happen locally on user devices using X-Wing key exchange and ML-DSA-65 +
+Ed25519 composite signatures.
+
+This package installs the BasePass desktop GUI (basepass-app), CLI
+(bp and basepass), WebExtension native messaging host
+(basepass-native-host) with system browser manifests, freedesktop desktop
+integration, AppStream metadata, and FIDO2 CTAP2 udev rules.
+
+%prep
+cp -p "%{_basepass_payload}/LICENSE-APACHE" "%{_builddir}/LICENSE-APACHE"
+cp -p "%{_basepass_payload}/LICENSE-MIT" "%{_builddir}/LICENSE-MIT"
+
+%build
+# Pre-built Rust binaries are staged into %{_basepass_payload}/bin by build-rpm.sh.
+
+%install
+install -d -m 0755 \
+  "%{buildroot}%{_bindir}" \
+  "%{buildroot}%{_datadir}/applications" \
+  "%{buildroot}%{_datadir}/metainfo" \
+  "%{buildroot}%{_udevrulesdir}"
+
+for bin in basepass-app bp basepass basepass-native-host; do
+  install -m 0755 "%{_basepass_payload}/bin/${bin}" "%{buildroot}%{_bindir}/${bin}"
+done
+
+install -m 0644 \
+  "%{_basepass_payload}/desktop/io.basepass.BasePass.desktop" \
+  "%{buildroot}%{_datadir}/applications/io.basepass.BasePass.desktop"
+
+install -m 0644 \
+  "%{_basepass_payload}/desktop/io.basepass.BasePass.metainfo.xml" \
+  "%{buildroot}%{_datadir}/metainfo/io.basepass.BasePass.metainfo.xml"
+
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+  install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/${size}/apps"
+  install -m 0644 \
+    "%{_basepass_payload}/icons/${size}/apps/basepass.png" \
+    "%{buildroot}%{_datadir}/icons/hicolor/${size}/apps/io.basepass.BasePass.png"
+done
+
+install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps"
+install -m 0644 \
+  "%{_basepass_payload}/icons/scalable/apps/basepass.svg" \
+  "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.basepass.BasePass.svg"
+
+install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/symbolic/apps"
+install -m 0644 \
+  "%{_basepass_payload}/icons/symbolic/apps/basepass-symbolic.svg" \
+  "%{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/io.basepass.BasePass-symbolic.svg"
+
+install -m 0644 \
+  "%{_basepass_payload}/udev/70-basepass-fido2.rules" \
+  "%{buildroot}%{_udevrulesdir}/70-basepass-fido2.rules"
+
+bash "%{_basepass_payload}/native-messaging/install-native-messaging.sh" \
+  --system \
+  --destdir "%{buildroot}" \
+  --binary-path "%{_bindir}/basepass-native-host" \
+  --chrome-ext-id "@CHROME_EXT_ID@" \
+  --libdir "%{_lib}"
+
+%post
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "%{_datadir}/icons/hicolor" ]; then
+  gtk-update-icon-cache -f -t "%{_datadir}/icons/hicolor" >/dev/null 2>&1 || :
+fi
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d "%{_datadir}/applications" ]; then
+  update-desktop-database -q "%{_datadir}/applications" >/dev/null 2>&1 || :
+fi
+if command -v udevadm >/dev/null 2>&1 && [ -S /run/udev/control ]; then
+  udevadm control --reload-rules >/dev/null 2>&1 || :
+  udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || :
+fi
+
+%postun
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "%{_datadir}/icons/hicolor" ]; then
+  gtk-update-icon-cache -f -t "%{_datadir}/icons/hicolor" >/dev/null 2>&1 || :
+fi
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d "%{_datadir}/applications" ]; then
+  update-desktop-database -q "%{_datadir}/applications" >/dev/null 2>&1 || :
+fi
+
+%files
+%license LICENSE-APACHE
+%license LICENSE-MIT
+%{_bindir}/basepass-app
+%{_bindir}/bp
+%{_bindir}/basepass
+%{_bindir}/basepass-native-host
+%{_datadir}/applications/io.basepass.BasePass.desktop
+%{_datadir}/metainfo/io.basepass.BasePass.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/io.basepass.BasePass.png
+%{_datadir}/icons/hicolor/scalable/apps/io.basepass.BasePass.svg
+%{_datadir}/icons/hicolor/symbolic/apps/io.basepass.BasePass-symbolic.svg
+%{_udevrulesdir}/70-basepass-fido2.rules
+%config(noreplace) /etc/opt/chrome/native-messaging-hosts/io.basepass.native_host.json
+%config(noreplace) /etc/chromium/native-messaging-hosts/io.basepass.native_host.json
+%config(noreplace) /etc/opt/edge/native-messaging-hosts/io.basepass.native_host.json
+%config(noreplace) /etc/BraveSoftware/Brave-Browser/native-messaging-hosts/io.basepass.native_host.json
+%{_libdir}/mozilla/native-messaging-hosts/io.basepass.native_host.json
+%if "%{_lib}" != "lib"
+/usr/lib/mozilla/native-messaging-hosts/io.basepass.native_host.json
+%endif
+
+%changelog
+* Thu Jan 01 2026 BaseDatum <security@basepass.app> - @VERSION@-1
+- Initial Linux RPM packaging specification for BasePass.

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<component type="desktop-application">
+  <id>io.basepass.BasePass</id>
+  <name>BasePass</name>
+  <summary>Post-quantum end-to-end encrypted password and passkey manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0 OR MIT</project_license>
+  <developer id="io.basepass">
+    <name>BaseDatum</name>
+  </developer>
+  <description>
+    <p>
+      BasePass is a client-only, post-quantum end-to-end encrypted password,
+      passkey, TOTP, and SSH key manager built on Private Base. BasePass ships
+      no custom backend server: all vault encryption, sync, sharing, and access
+      control happen on your devices.
+    </p>
+    <ul>
+      <li>Hybrid post-quantum key exchange (X-Wing: X25519 + ML-KEM-768) and signatures (ML-DSA-65 + Ed25519) across local IPC, shared vaults, Sends, and Requests</li>
+      <li>WebAuthn passkey authenticator preferring ML-DSA-65 and ML-DSA-44 with ES256 and EdDSA fallback</li>
+      <li>USB FIDO2 CTAP2 hardware security key unlock and Linux Secret Service integration</li>
+      <li>Browser WebExtension native messaging host for Chrome, Chromium, Brave, Edge, and Firefox</li>
+      <li>Built-in SSH agent, Git commit signing, and companion bp / basepass CLI</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.basepass.BasePass.desktop</launchable>
+  <provides>
+    <binary>basepass-app</binary>
+    <binary>bp</binary>
+    <binary>basepass</binary>
+    <binary>basepass-native-host</binary>
+  </provides>
+  <url type="homepage">https://basepass.app</url>
+  <url type="vcs-browser">https://github.com/BaseDatum/basepass</url>
+  <url type="bugtracker">https://github.com/BaseDatum/basepass/issues</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#0b5d63</color>
+    <color type="primary" scheme_preference="dark">#44c4c0</color>
+  </branding>
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </recommends>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <categories>
+    <category>Utility</category>
+    <category>Security</category>
+  </categories>
+  <keywords>
+    <keyword>password</keyword>
+    <keyword>passkey</keyword>
+    <keyword>vault</keyword>
+    <keyword>totp</keyword>
+    <keyword>ssh</keyword>
+    <keyword>post-quantum</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-01-01">
+      <description>
+        <p>Initial Linux desktop packaging manifests, desktop integration, udev FIDO2 rules, and WebExtension native messaging host configuration.</p>
+      </description>
+    </release>
+  </releases>
+</component>

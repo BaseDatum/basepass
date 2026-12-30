@@ -1,0 +1,19 @@
+Package: basepass
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: BaseDatum <security@basepass.app>
+Section: utils
+Priority: optional
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6, libdbus-1-3, libudev1, libxkbcommon0, libwayland-client0 | libx11-6
+Recommends: gnome-keyring | kwallet6
+Homepage: https://basepass.app
+Description: Post-quantum end-to-end encrypted password and passkey manager
+ BasePass is a client-only password, passkey, TOTP, and SSH key manager built
+ on Private Base with hybrid post-quantum cryptography (X-Wing key exchange and
+ ML-DSA-65 + Ed25519 composite signatures).
+ .
+ This package installs the BasePass desktop GUI (basepass-app), command-line
+ interface (bp and basepass), WebExtension native messaging host
+ (basepass-native-host) with system browser manifests, freedesktop desktop
+ integration, AppStream metadata, and FIDO2 CTAP2 udev rules.
