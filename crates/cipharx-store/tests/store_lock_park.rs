@@ -17,8 +17,8 @@ use cipharx_store::{
 };
 use privatebase::sync_engine::app_lock::PARK_ENTRY_FILE_EXT_V2;
 use privatebase::{
-    LockConfig, LockState, LockedSyncMode, Options, ParkState, PrivateBase, QuickstartKeystore,
-    error_code,
+    LockConfig, LockState, LockedSyncMode, Options, ParkState, PrivateBase, QueryRowExt as _,
+    QuickstartKeystore, error_code,
 };
 use tempfile::TempDir;
 
@@ -64,6 +64,52 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     assert!(pred(), "timed out waiting for {label}");
+}
+
+fn item_and_meta_synced(vault: &CipharxVault, item_id: ItemId) -> bool {
+    let pb = vault.privatebase();
+    let Some(vault_id_str) = pb
+        .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
+        .ok()
+        .and_then(|r| {
+            r.rows
+                .first()
+                .and_then(|row| row.as_str(0))
+                .map(str::to_owned)
+        })
+    else {
+        return false;
+    };
+    let has_meta_key = pb
+        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .ok()
+        .flatten()
+        .is_some_and(|h| {
+            let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+            h.close();
+            ok
+        });
+    if !has_meta_key {
+        return false;
+    }
+    let id_str = item_id.to_string();
+    let has_item = pb
+        .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
+        .is_ok_and(|r| !r.rows.is_empty());
+    if !has_item {
+        return false;
+    }
+    let has_secret = |col: &str| {
+        pb.get_secret("vault_items", (&id_str,), col)
+            .ok()
+            .flatten()
+            .is_some_and(|h| {
+                let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+                h.close();
+                ok
+            })
+    };
+    has_secret("wrapped_item_key") && has_secret("payload_secret")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -248,13 +294,7 @@ async fn receive_and_park_spools_ciphertexts_while_locked_and_applies_on_unlock(
         .expect("put seed on A");
 
     wait_until("seed item synced to B", Duration::from_secs(20), || {
-        vault_b
-            .privatebase()
-            .query(
-                "SELECT id FROM vault_items WHERE id = ?1",
-                (seed_id.to_string(),),
-            )
-            .is_ok_and(|r| !r.rows.is_empty())
+        item_and_meta_synced(&vault_b, seed_id)
     })
     .await;
 
@@ -328,13 +368,7 @@ async fn receive_and_park_spools_ciphertexts_while_locked_and_applies_on_unlock(
         .expect("unlock B");
 
     wait_until("parked item applied on B", Duration::from_secs(15), || {
-        vault_b
-            .privatebase()
-            .query(
-                "SELECT id FROM vault_items WHERE id = ?1",
-                (parked_id.to_string(),),
-            )
-            .is_ok_and(|r| !r.rows.is_empty())
+        item_and_meta_synced(&vault_b, parked_id)
     })
     .await;
 

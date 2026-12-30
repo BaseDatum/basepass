@@ -24,9 +24,8 @@ fn p2p_pb_options(key_slot: &str, listen_addr: std::net::SocketAddr) -> Options 
         .ephemeral(true)
 }
 
-fn pick_loopback_udp_addr() -> std::net::SocketAddr {
-    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral loopback UDP");
-    sock.local_addr().expect("local loopback UDP addr")
+fn loopback_any_addr() -> std::net::SocketAddr {
+    "127.0.0.1:0".parse().expect("loopback addr")
 }
 
 async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bool) {
@@ -43,26 +42,83 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
 fn item_and_secrets_synced(vault: &CipharxVault, item_id: ItemId) -> bool {
     let pb = vault.privatebase();
     let id_str = item_id.to_string();
-    let has_meta = pb
+    let Some(vault_id_str) = pb
         .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-        .is_ok_and(|r| !r.rows.is_empty());
+        .ok()
+        .and_then(|r| {
+            r.rows
+                .first()
+                .and_then(|row| row.as_str(0))
+                .map(str::to_owned)
+        })
+    else {
+        return false;
+    };
+    let has_meta_key = pb
+        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .ok()
+        .flatten()
+        .is_some_and(|h| {
+            let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+            h.close();
+            ok
+        });
     let has_item = pb
         .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
         .is_ok_and(|r| !r.rows.is_empty());
-    if !(has_meta && has_item) {
+    if !(has_meta_key && has_item) {
         return false;
     }
     let has_key = pb
         .get_secret("vault_items", (&id_str,), "wrapped_item_key")
         .ok()
         .flatten()
-        .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+        .is_some_and(|h| {
+            let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+            h.close();
+            ok
+        });
     let has_payload = pb
         .get_secret("vault_items", (&id_str,), "payload_secret")
         .ok()
         .flatten()
-        .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
-    has_key && has_payload
+        .is_some_and(|h| {
+            let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+            h.close();
+            ok
+        });
+    let has_password = pb
+        .get_secret("vault_items", (&id_str,), "password_secret")
+        .ok()
+        .flatten()
+        .is_some_and(|h| {
+            let ok = h.reveal_text().is_ok_and(|s| !s.is_empty());
+            h.close();
+            ok
+        });
+    has_key && has_payload && has_password
+}
+
+fn read_secret_bytes(vault: &CipharxVault, id_str: &str, col: &str) -> Option<Vec<u8>> {
+    let handle = vault
+        .privatebase()
+        .get_secret("vault_items", (id_str,), col)
+        .ok()
+        .flatten()?;
+    let bytes = handle.reveal_bytes().ok().map(|b| b.as_slice().to_vec());
+    handle.close();
+    bytes.filter(|b| !b.is_empty())
+}
+
+fn read_secret_text(vault: &CipharxVault, id_str: &str, col: &str) -> Option<String> {
+    let handle = vault
+        .privatebase()
+        .get_secret("vault_items", (id_str,), col)
+        .ok()
+        .flatten()?;
+    let text = handle.reveal_text().ok().map(|s| s.as_str().to_owned());
+    handle.close();
+    text.filter(|s| !s.is_empty())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -70,10 +126,10 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
     let dir_a = TempDir::new().expect("tempdir A");
     let dir_b = TempDir::new().expect("tempdir B");
 
-    // Pin Device A to a concrete loopback UDP address so `stop_sync()` + `start_sync()`
-    // rebinds the same port that Device B recorded in its invite bootstrap peers.
-    let addr_a = pick_loopback_udp_addr();
-    let addr_b = "127.0.0.1:0".parse().expect("loopback addr");
+    // Bind loopback ephemeral ports directly (Device A stays running while Device B reconnects,
+    // avoiding any bind-drop-rebind port race across concurrent tests).
+    let addr_a = loopback_any_addr();
+    let addr_b = loopback_any_addr();
 
     let vault_a = CipharxVault::open(
         dir_a.path().join("personal.db"),
@@ -177,8 +233,9 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
 
     let id_str = item_id.to_string();
     let expected_last = Some(i64::try_from(t0 + 3_000).unwrap_or(0));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let (mut last_a, mut last_b) = (None, None);
+    let mut secrets_converged = false;
     while tokio::time::Instant::now() < deadline {
         last_a = vault_a
             .privatebase()
@@ -207,14 +264,26 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
         if last_a.map(|(c, l, _)| (c, l)) == Some((Some(2), expected_last))
             && last_b.map(|(c, l, _)| (c, l)) == Some((Some(2), expected_last))
         {
-            break;
+            let payload_a = read_secret_bytes(&vault_a, &id_str, "payload_secret");
+            let payload_b = read_secret_bytes(&vault_b, &id_str, "payload_secret");
+            let pw_col_a = read_secret_text(&vault_a, &id_str, "password_secret");
+            let pw_col_b = read_secret_text(&vault_b, &id_str, "password_secret");
+            if payload_a.is_some()
+                && payload_a == payload_b
+                && pw_col_a.is_some()
+                && pw_col_a == pw_col_b
+            {
+                secrets_converged = true;
+                break;
+            }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(
         last_a.map(|(c, l, _)| (c, l)) == Some((Some(2), expected_last))
-            && last_b.map(|(c, l, _)| (c, l)) == Some((Some(2), expected_last)),
-        "timed out waiting for CRDT counter & history convergence: A={last_a:?}, B={last_b:?}, expected=(Some(2), {expected_last:?}), status_a={:?}, status_b={:?}",
+            && last_b.map(|(c, l, _)| (c, l)) == Some((Some(2), expected_last))
+            && secrets_converged,
+        "timed out waiting for CRDT counter & secret convergence: A={last_a:?}, B={last_b:?}, secrets_converged={secrets_converged}, expected=(Some(2), {expected_last:?}), status_a={:?}, status_b={:?}",
         vault_a.privatebase().status(),
         vault_b.privatebase().status(),
     );
@@ -249,7 +318,10 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
         winner_a == pw_a || winner_a == pw_b,
         "winner must be one of the two concurrent passwords, got {winner_a}"
     );
-    let loser = if winner_a == pw_a { pw_b } else { pw_a };
+    let col_winner =
+        read_secret_text(&vault_a, &id_str, "password_secret").expect("converged password_secret");
+    assert!(col_winner == pw_a || col_winner == pw_b);
+    let loser = if col_winner == pw_a { pw_b } else { pw_a };
 
     // Wait briefly if history table replication lags behind the row batch by one tick.
     wait_until(

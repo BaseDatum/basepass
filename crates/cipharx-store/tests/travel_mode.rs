@@ -25,7 +25,7 @@ use cipharx_store::{
     VaultStore as _,
 };
 use crdt_merge::ColumnMergeRule;
-use privatebase::{LockConfig, Options, PrivateBase, QuickstartKeystore};
+use privatebase::{LockConfig, Options, PrivateBase, QueryRowExt as _, QuickstartKeystore};
 use tempfile::TempDir;
 
 fn offline_options(name: &str, key_slot: &str) -> VaultOpenOptions {
@@ -50,9 +50,8 @@ fn p2p_pb_options(key_slot: &str, listen_addr: std::net::SocketAddr) -> Options 
         .ephemeral(true)
 }
 
-fn pick_loopback_udp_addr() -> std::net::SocketAddr {
-    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral loopback UDP");
-    sock.local_addr().expect("local loopback UDP addr")
+fn loopback_any_addr() -> std::net::SocketAddr {
+    "127.0.0.1:0".parse().expect("loopback addr")
 }
 
 async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bool) {
@@ -380,8 +379,8 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     let dir_a = TempDir::new().expect("tempdir A");
     let dir_b = TempDir::new().expect("tempdir B");
 
-    let addr_a = pick_loopback_udp_addr();
-    let addr_b = "127.0.0.1:0".parse().expect("loopback addr B");
+    let addr_a = loopback_any_addr();
+    let addr_b = loopback_any_addr();
 
     let work_a = CipharxVault::open(
         dir_a.path().join("work.db"),
@@ -427,25 +426,51 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     let item_synced = |vault: &CipharxVault| -> bool {
         let pb = vault.privatebase();
         let id_str = item_id.to_string();
-        let has_meta = pb
+        let Some(vault_id_str) = pb
             .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-            .is_ok_and(|r| !r.rows.is_empty());
+            .ok()
+            .and_then(|r| {
+                r.rows
+                    .first()
+                    .and_then(|row| row.as_str(0))
+                    .map(str::to_owned)
+            })
+        else {
+            return false;
+        };
+        let has_meta_key = pb
+            .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+            .ok()
+            .flatten()
+            .is_some_and(|h| {
+                let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+                h.close();
+                ok
+            });
         let has_item = pb
             .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
             .is_ok_and(|r| !r.rows.is_empty());
-        if !(has_meta && has_item) {
+        if !(has_meta_key && has_item) {
             return false;
         }
         let has_key = pb
             .get_secret("vault_items", (&id_str,), "wrapped_item_key")
             .ok()
             .flatten()
-            .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+            .is_some_and(|h| {
+                let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+                h.close();
+                ok
+            });
         let has_payload = pb
             .get_secret("vault_items", (&id_str,), "payload_secret")
             .ok()
             .flatten()
-            .is_some_and(|h| h.reveal_bytes().is_ok_and(|b| !b.is_empty()));
+            .is_some_and(|h| {
+                let ok = h.reveal_bytes().is_ok_and(|b| !b.is_empty());
+                h.close();
+                ok
+            });
         has_key && has_payload
     };
 

@@ -137,9 +137,8 @@ fn shared_pb_options(key_slot: &str, db_name: &str) -> Options {
         .ephemeral(true)
 }
 
-fn pick_loopback_udp_addr() -> std::net::SocketAddr {
-    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind loopback UDP");
-    sock.local_addr().expect("loopback addr")
+fn loopback_any_addr() -> std::net::SocketAddr {
+    "127.0.0.1:0".parse().expect("loopback addr")
 }
 
 fn suffixed(path: &Path, suffix: &str) -> PathBuf {
@@ -235,12 +234,45 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
     assert!(pred(), "timed out waiting for {label}");
 }
 
-fn item_secrets_synced(vault: &CipharxVault, id: ItemId) -> bool {
+fn item_and_meta_synced(vault: &CipharxVault, id: ItemId) -> bool {
+    let pb = vault.privatebase();
+    let Some(vault_id_str) = pb
+        .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
+        .ok()
+        .and_then(|r| {
+            r.rows
+                .first()
+                .and_then(|row| row.as_str(0))
+                .map(str::to_owned)
+        })
+    else {
+        return false;
+    };
+    let has_meta_key = pb
+        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .ok()
+        .flatten()
+        .is_some_and(|handle| {
+            let non_empty = handle
+                .reveal_bytes()
+                .is_ok_and(|bytes| !bytes.as_slice().is_empty());
+            handle.close();
+            non_empty
+        });
+    if !has_meta_key {
+        return false;
+    }
+
     let id_str = id.to_string();
+    let has_item_row = pb
+        .query("SELECT id FROM vault_items WHERE id = ?1", (&id_str,))
+        .is_ok_and(|r| !r.rows.is_empty());
+    if !has_item_row {
+        return false;
+    }
+
     let has_secret = |col: &str| {
-        vault
-            .privatebase()
-            .get_secret("vault_items", (&id_str,), col)
+        pb.get_secret("vault_items", (&id_str,), col)
             .ok()
             .flatten()
             .is_some_and(|handle| {
@@ -252,6 +284,28 @@ fn item_secrets_synced(vault: &CipharxVault, id: ItemId) -> bool {
             })
     };
     has_secret("wrapped_item_key") && has_secret("payload_secret")
+}
+
+fn read_secret_bytes(vault: &CipharxVault, id_str: &str, col: &str) -> Option<Vec<u8>> {
+    let handle = vault
+        .privatebase()
+        .get_secret("vault_items", (id_str,), col)
+        .ok()
+        .flatten()?;
+    let bytes = handle.reveal_bytes().ok().map(|b| b.as_slice().to_vec());
+    handle.close();
+    bytes.filter(|b| !b.is_empty())
+}
+
+fn read_secret_text(vault: &CipharxVault, id_str: &str, col: &str) -> Option<String> {
+    let handle = vault
+        .privatebase()
+        .get_secret("vault_items", (id_str,), col)
+        .ok()
+        .flatten()?;
+    let text = handle.reveal_text().ok().map(|s| s.as_str().to_owned());
+    handle.close();
+    text.filter(|s| !s.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -302,17 +356,8 @@ async fn e2e_lock_evicts_keys_e7201_and_receive_and_park_spools_ciphertext() {
         .expect("put seed on A");
 
     wait_until("seed synced to B", Duration::from_secs(20), || {
-        vault_b
-            .privatebase()
-            .query(
-                "SELECT id FROM vault_items WHERE id = ?1",
-                (seed_id.to_string(),),
-            )
-            .is_ok_and(|r| !r.rows.is_empty())
-            && vault_b
-                .privatebase()
-                .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                .is_ok_and(|r| !r.rows.is_empty())
+        item_and_meta_synced(&vault_b, seed_id)
+            && read_secret_text(&vault_b, &seed_id.to_string(), "password_secret").is_some()
     })
     .await;
 
@@ -426,7 +471,7 @@ async fn e2e_lock_evicts_keys_e7201_and_receive_and_park_spools_ciphertext() {
     assert_eq!(unlock_ev.state, LockState::Unlocked);
 
     wait_until("parked item applied on B", Duration::from_secs(15), || {
-        item_secrets_synced(&vault_b, parked_id)
+        item_and_meta_synced(&vault_b, parked_id)
     })
     .await;
 
@@ -454,8 +499,8 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
     let dir_a = TempDir::new().expect("tempdir A");
     let dir_b = TempDir::new().expect("tempdir B");
 
-    let addr_a = pick_loopback_udp_addr();
-    let addr_b = "127.0.0.1:0".parse().expect("loopback addr");
+    let addr_a = loopback_any_addr();
+    let addr_b = loopback_any_addr();
 
     let vault_a = CipharxVault::open(
         dir_a.path().join("personal.db"),
@@ -489,11 +534,8 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
         .expect("put seed");
 
     wait_until("initial item synced to B", Duration::from_secs(20), || {
-        vault_b
-            .privatebase()
-            .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-            .is_ok_and(|r| !r.rows.is_empty())
-            && item_secrets_synced(&vault_b, item_id)
+        item_and_meta_synced(&vault_b, item_id)
+            && read_secret_text(&vault_b, &item_id.to_string(), "password_secret").is_some()
     })
     .await;
 
@@ -532,8 +574,8 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
     let expected_last = Some(i64::try_from(TEST_NOW_MS + 3_000).unwrap_or(0));
 
     wait_until(
-        "CRDT counter & Max convergence",
-        Duration::from_secs(15),
+        "CRDT counter, Max, and secret-column convergence",
+        Duration::from_secs(20),
         || {
             let a = vault_a
                 .privatebase()
@@ -551,7 +593,17 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
                 )
                 .ok()
                 .and_then(|r| r.rows.first().map(|row| (row.as_i64(0), row.as_i64(1))));
-            a == Some((Some(2), expected_last)) && b == Some((Some(2), expected_last))
+            if a != Some((Some(2), expected_last)) || b != Some((Some(2), expected_last)) {
+                return false;
+            }
+            let payload_a = read_secret_bytes(&vault_a, &id_str, "payload_secret");
+            let payload_b = read_secret_bytes(&vault_b, &id_str, "payload_secret");
+            let pw_col_a = read_secret_text(&vault_a, &id_str, "password_secret");
+            let pw_col_b = read_secret_text(&vault_b, &id_str, "password_secret");
+            payload_a.is_some()
+                && payload_a == payload_b
+                && pw_col_a.is_some()
+                && pw_col_a == pw_col_b
         },
     )
     .await;
@@ -570,7 +622,10 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
     let winner_a = extract_pw(&final_a);
     let winner_b = extract_pw(&final_b);
     assert_eq!(winner_a, winner_b);
-    let loser = if winner_a == pw_a { pw_b } else { pw_a };
+    let col_winner =
+        read_secret_text(&vault_a, &id_str, "password_secret").expect("converged password_secret");
+    assert!(col_winner == pw_a || col_winner == pw_b);
+    let loser = if col_winner == pw_a { pw_b } else { pw_a };
 
     wait_until(
         "losing concurrent password in privatebase_col_history",
@@ -1635,8 +1690,8 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     let dir_a = TempDir::new().expect("tempdir A");
     let dir_b = TempDir::new().expect("tempdir B");
 
-    let addr_a = pick_loopback_udp_addr();
-    let addr_b = "127.0.0.1:0".parse().expect("loopback addr B");
+    let addr_a = loopback_any_addr();
+    let addr_b = loopback_any_addr();
 
     let work_a = CipharxVault::open(
         dir_a.path().join("work.db"),
@@ -1672,19 +1727,7 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     wait_until(
         "item synced to B before travel",
         Duration::from_secs(20),
-        || {
-            work_b
-                .privatebase()
-                .query(
-                    "SELECT id FROM vault_items WHERE id = ?1",
-                    (item_id.to_string(),),
-                )
-                .is_ok_and(|r| !r.rows.is_empty())
-                && work_b
-                    .privatebase()
-                    .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                    .is_ok_and(|r| !r.rows.is_empty())
-        },
+        || item_and_meta_synced(&work_b, item_id),
     )
     .await;
 
@@ -1775,17 +1818,7 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     let resynced_b = reopened.pop().expect("reopened work vault");
 
     wait_until("item re-synced back to B", Duration::from_secs(20), || {
-        resynced_b
-            .privatebase()
-            .query(
-                "SELECT id FROM vault_items WHERE id = ?1",
-                (item_id.to_string(),),
-            )
-            .is_ok_and(|r| !r.rows.is_empty())
-            && resynced_b
-                .privatebase()
-                .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
-                .is_ok_and(|r| !r.rows.is_empty())
+        item_and_meta_synced(&resynced_b, item_id)
     })
     .await;
 
