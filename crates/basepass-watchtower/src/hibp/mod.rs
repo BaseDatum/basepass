@@ -244,10 +244,32 @@ impl HibpClient {
             )));
         }
 
-        let body = response
-            .text()
+        let mut response = response;
+        const MAX_HIBP_RANGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+        if let Some(len) = response.content_length()
+            && len > MAX_HIBP_RANGE_RESPONSE_BYTES as u64
+        {
+            return Err(WatchtowerError::Http(format!(
+                "hibp range response exceeds maximum allowed size of {MAX_HIBP_RANGE_RESPONSE_BYTES} bytes"
+            )));
+        }
+
+        let mut buf = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|err| WatchtowerError::Http(format!("failed to read range body: {err}")))?;
+            .map_err(|err| WatchtowerError::Http(format!("failed to read range body: {err}")))?
+        {
+            if buf.len().saturating_add(chunk.len()) > MAX_HIBP_RANGE_RESPONSE_BYTES {
+                return Err(WatchtowerError::Http(format!(
+                    "hibp range response exceeds maximum allowed size of {MAX_HIBP_RANGE_RESPONSE_BYTES} bytes"
+                )));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+
+        let body = String::from_utf8(buf)
+            .map_err(|err| WatchtowerError::Http(format!("invalid UTF-8 in range body: {err}")))?;
 
         parse_range_response(&body)
     }

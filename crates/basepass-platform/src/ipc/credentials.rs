@@ -317,6 +317,10 @@ pub(crate) fn ensure_secure_config_dir(dir: &Path) -> Result<(), IpcTransportErr
                 "IPC credentials directory must be a real directory, not a symlink".into(),
             ));
         }
+        #[cfg(windows)]
+        {
+            tighten_windows_file_acl(dir)?;
+        }
     }
 
     Ok(())
@@ -347,7 +351,14 @@ pub(crate) fn verify_existing_secure_file(
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let expected_uid = nix::unistd::geteuid().as_raw();
+        if meta.uid() != expected_uid {
+            return Err(IpcTransportError::Credentials(
+                "refusing to load IPC file not owned by the current user".into(),
+            ));
+        }
 
         let mode = meta.permissions().mode() & 0o777;
         if (mode & 0o077) != 0 {
@@ -360,12 +371,51 @@ pub(crate) fn verify_existing_secure_file(
     Ok(())
 }
 
-/// Read a file into a [`Zeroizing`] buffer while enforcing an upper bound on bytes read.
+/// Read a file into a [`Zeroizing`] buffer while enforcing an upper bound on bytes read,
+/// refusing symlinks (`O_NOFOLLOW` on Unix) and re-checking open-FD ownership/permissions.
 pub(crate) fn read_file_bounded_zeroizing(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Zeroizing<Vec<u8>>, IpcTransportError> {
-    let file = fs::File::open(path)?;
+    let file = {
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW);
+        }
+        opts.open(path)?
+    };
+    let meta = file.metadata()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(IpcTransportError::Credentials(
+            "IPC file path must point to a regular non-symlink file".into(),
+        ));
+    }
+    if meta.len() > max_bytes {
+        return Err(IpcTransportError::Credentials(format!(
+            "IPC file exceeds maximum allowed size of {max_bytes} bytes"
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let expected_uid = nix::unistd::geteuid().as_raw();
+        if meta.uid() != expected_uid {
+            return Err(IpcTransportError::Credentials(
+                "refusing to read IPC file not owned by the current user".into(),
+            ));
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return Err(IpcTransportError::Credentials(format!(
+                "refusing to read IPC file with insecure permissions 0o{mode:03o} (expected 0o600)"
+            )));
+        }
+    }
+
     let mut buf = Zeroizing::new(Vec::new());
     let limit = max_bytes.saturating_add(1);
     file.take(limit).read_to_end(&mut buf)?;
@@ -407,6 +457,10 @@ pub(crate) fn write_secure_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), 
     let (tmp_path, mut tmp_file) = create_unique_secure_temp_file(parent, base_name)?;
 
     let write_res = (|| -> Result<(), IpcTransportError> {
+        // Tighten ACL before writing secret bytes on Windows so no window exists with inherited ACLs.
+        #[cfg(windows)]
+        tighten_file_permissions(&tmp_path)?;
+
         tmp_file.write_all(bytes)?;
         tmp_file.sync_all()?;
         drop(tmp_file);
@@ -505,25 +559,22 @@ fn tighten_file_permissions(path: &Path) -> Result<(), IpcTransportError> {
     }
 }
 
-/// Apply a protected user-only DACL via `icacls.exe` without `unsafe` Win32 calls.
+/// Apply a protected user-only DACL via `%SystemRoot%\System32\icacls.exe` pinned to the
+/// current process token user SID (never spoofable `USERNAME`/`USERDOMAIN` env vars or `PATH`).
 ///
-/// Fails closed if the current user principal cannot be resolved or `icacls.exe` exits
-/// non-zero.
+/// Fails closed if the current user SID cannot be queried or `icacls.exe` exits non-zero.
 #[cfg(windows)]
 fn tighten_windows_file_acl(path: &Path) -> Result<(), IpcTransportError> {
     use std::process::Command;
 
-    let domain = std::env::var("USERDOMAIN").ok();
-    let username = std::env::var("USERNAME").ok();
-    let principal = format_windows_acl_principal(domain.as_deref(), username.as_deref())
-        .ok_or_else(|| {
-            IpcTransportError::SecuritySetup(
-                "cannot resolve current Windows user principal (USERNAME) for icacls".into(),
-            )
-        })?;
+    let sid = crate::ipc::security::current_process_user_sid_string()?;
+    let icacls_path = PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
+    )
+    .join(r"System32\icacls.exe");
 
-    let grant = format!("{principal}:(F)");
-    let output = Command::new("icacls.exe")
+    let grant = format!("*{sid}:(F)");
+    let output = Command::new(&icacls_path)
         .arg(path)
         .arg("/inheritance:r")
         .arg("/grant:r")

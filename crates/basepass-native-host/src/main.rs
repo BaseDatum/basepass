@@ -78,6 +78,7 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    let _ = basepass_platform::hardening::harden_current_process();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

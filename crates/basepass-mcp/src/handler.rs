@@ -90,6 +90,7 @@ struct BasePassMcpState {
     vault: Option<Arc<BasePassVault>>,
     approver: Arc<dyn SecretDisclosureApprover>,
     secret_resolver: Arc<dyn SecretFieldResolver>,
+    secret_disclosure_lock: tokio::sync::Mutex<()>,
     metadata: SeatDisclosureMetadata,
     audit_log: McpAuditLog,
 }
@@ -227,6 +228,7 @@ impl BasePassMcpHandlerBuilder {
                 vault: self.vault,
                 approver: self.approver,
                 secret_resolver,
+                secret_disclosure_lock: tokio::sync::Mutex::new(()),
                 metadata: self.metadata,
                 audit_log: McpAuditLog::new(self.audit_capacity),
             }),
@@ -627,7 +629,11 @@ impl BasePassMcpHandler {
             .unwrap_or("")
             .to_owned();
 
-        // 2. Request explicit owner approval (fail-closed on any denial or error).
+        // 2. Serialize secret disclosure approval + single-use resolution so concurrent
+        //    `basepass_request_secret` calls never race on approval prompts or stashed secrets.
+        let _disclosure_guard = self.inner.secret_disclosure_lock.lock().await;
+
+        // Request explicit owner approval (fail-closed on any denial or error).
         let approval_req = SecretDisclosureRequest {
             grant_id: grant_id_hex.to_owned(),
             seat_label: meta.seat_label.clone(),
@@ -704,6 +710,7 @@ impl BasePassMcpHandler {
                 return Ok(tool_err.into_call_tool_result());
             }
         };
+        drop(_disclosure_guard);
 
         // 4. Record tamper-evident Private Base signed read receipt BEFORE releasing bytes.
         let receipt_target = format!("{VAULT_ITEMS_TABLE}/{item_id}/{field_kind}");

@@ -7,6 +7,7 @@
 //! unpaired, [`DenyAllApprover`] and [`IpcOwnerApprover`] deny every secret disclosure
 //! request and return zero secret bytes. There is no auto-approve flag.
 
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -190,11 +191,7 @@ impl SecretDisclosureApprover for CallbackApprover {
     }
 }
 
-struct StashedIpcSecret {
-    item_id: ItemId,
-    field: RequestedSecretField,
-    secret: DisclosedSecret,
-}
+type StashedSecretMap = HashMap<(ItemId, String), VecDeque<DisclosedSecret>>;
 
 /// Production desktop owner approver routing over post-quantum X-Wing `basepass-ipc`
 /// (`AuthenticatedClientChannel`) to `basepass-app`'s local IPC server.
@@ -207,7 +204,7 @@ pub struct IpcOwnerApprover {
     credentials: Option<ClientCredentials>,
     vault_id: Option<Uuid>,
     lease_ttl_secs: u64,
-    stashed_secret: Arc<Mutex<Option<StashedIpcSecret>>>,
+    stashed_secrets: Arc<Mutex<StashedSecretMap>>,
 }
 
 impl fmt::Debug for IpcOwnerApprover {
@@ -231,7 +228,7 @@ impl IpcOwnerApprover {
             credentials: Some(credentials),
             vault_id: None,
             lease_ttl_secs: DEFAULT_DISCLOSURE_TTL_SECS,
-            stashed_secret: Arc::new(Mutex::new(None)),
+            stashed_secrets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -244,7 +241,7 @@ impl IpcOwnerApprover {
             credentials,
             vault_id: None,
             lease_ttl_secs: DEFAULT_DISCLOSURE_TTL_SECS,
-            stashed_secret: Arc::new(Mutex::new(None)),
+            stashed_secrets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -268,28 +265,19 @@ impl IpcOwnerApprover {
     #[must_use]
     pub fn secret_resolver(&self) -> Arc<dyn SecretFieldResolver> {
         Arc::new(IpcStashedSecretResolver {
-            stashed_secret: Arc::clone(&self.stashed_secret),
+            stashed_secrets: Arc::clone(&self.stashed_secrets),
         })
     }
 
-    fn clear_stash(&self) {
+    fn store_stash(&self, item_id: ItemId, field: &RequestedSecretField, secret: DisclosedSecret) {
         let mut guard = self
-            .stashed_secret
+            .stashed_secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        *guard = None;
-    }
-
-    fn store_stash(&self, item_id: ItemId, field: RequestedSecretField, secret: DisclosedSecret) {
-        let mut guard = self
-            .stashed_secret
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *guard = Some(StashedIpcSecret {
-            item_id,
-            field,
-            secret,
-        });
+        guard
+            .entry((item_id, field.audit_label()))
+            .or_default()
+            .push_back(secret);
     }
 }
 
@@ -299,8 +287,6 @@ impl SecretDisclosureApprover for IpcOwnerApprover {
         &self,
         req: &SecretDisclosureRequest,
     ) -> Result<DisclosureDecision, McpError> {
-        self.clear_stash();
-
         let (Some(endpoint), Some(creds)) = (&self.endpoint, &self.credentials) else {
             return Ok(DisclosureDecision::Denied {
                 reason: "desktop IPC is not paired or unavailable on this platform; secret disclosure denied (fail-closed)"
@@ -389,7 +375,7 @@ impl SecretDisclosureApprover for IpcOwnerApprover {
                         (Some(rem), Some(period)) => DisclosedSecret::totp(value, rem, period),
                         _ => DisclosedSecret::new(value),
                     };
-                    self.store_stash(req.item_id, req.field.clone(), disclosed);
+                    self.store_stash(req.item_id, &req.field, disclosed);
                     DisclosureDecision::Approved {
                         ttl_secs: lease_ttl_secs.min(self.lease_ttl_secs).max(1),
                     }
@@ -438,7 +424,7 @@ fn to_ipc_disclosure_field(field: &RequestedSecretField) -> AgentDisclosureField
 }
 
 struct IpcStashedSecretResolver {
-    stashed_secret: Arc<Mutex<Option<StashedIpcSecret>>>,
+    stashed_secrets: Arc<Mutex<StashedSecretMap>>,
 }
 
 #[async_trait::async_trait]
@@ -449,21 +435,23 @@ impl SecretFieldResolver for IpcStashedSecretResolver {
         field: &RequestedSecretField,
         _now_unix_secs: u64,
     ) -> Result<DisclosedSecret, McpError> {
+        let key = (item_id, field.audit_label());
         let taken = {
             let mut guard = self
-                .stashed_secret
+                .stashed_secrets
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            guard.take()
-        };
-        match taken {
-            Some(stashed) if stashed.item_id == item_id && stashed.field == *field => {
-                Ok(stashed.secret)
+            let popped = guard.get_mut(&key).and_then(VecDeque::pop_front);
+            if guard.get(&key).is_some_and(VecDeque::is_empty) {
+                guard.remove(&key);
             }
-            _ => Err(McpError::SecretUnavailable(
+            popped
+        };
+        taken.ok_or_else(|| {
+            McpError::SecretUnavailable(
                 "no approved desktop IPC secret available for this request".to_owned(),
-            )),
-        }
+            )
+        })
     }
 }
 
@@ -575,5 +563,48 @@ mod tests {
             let err = load_ipc_credentials(&path).unwrap_err();
             assert!(matches!(err, McpError::InvalidConfiguration(_)));
         }
+    }
+
+    #[tokio::test]
+    async fn stashed_secrets_isolate_concurrent_requests_per_item_and_field() {
+        use basepass_crypto::secret::{ExposeSecret, secret_string};
+
+        let approver = IpcOwnerApprover::with_default_endpoint(None);
+        let resolver = approver.secret_resolver();
+
+        let item_a = ItemId::new_v7(1_767_052_800_000, [1; 10]);
+        let item_b = ItemId::new_v7(1_767_052_800_001, [2; 10]);
+
+        approver.store_stash(
+            item_a,
+            &RequestedSecretField::Password,
+            DisclosedSecret::new(secret_string("secret-a".to_owned())),
+        );
+        approver.store_stash(
+            item_b,
+            &RequestedSecretField::Password,
+            DisclosedSecret::new(secret_string("secret-b".to_owned())),
+        );
+
+        // Resolving item B must not clobber or consume item A's stashed secret.
+        let resolved_b = resolver
+            .resolve_field(item_b, &RequestedSecretField::Password, 0)
+            .await
+            .expect("resolve item B");
+        assert_eq!(resolved_b.value.expose_secret(), "secret-b");
+
+        let resolved_a = resolver
+            .resolve_field(item_a, &RequestedSecretField::Password, 0)
+            .await
+            .expect("resolve item A");
+        assert_eq!(resolved_a.value.expose_secret(), "secret-a");
+
+        // Second consume of item A must fail (single-use).
+        assert!(
+            resolver
+                .resolve_field(item_a, &RequestedSecretField::Password, 0)
+                .await
+                .is_err()
+        );
     }
 }
