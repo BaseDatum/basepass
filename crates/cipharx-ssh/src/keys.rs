@@ -9,16 +9,114 @@
 //! buffers on drop). No private key bytes or passphrases are ever cached or logged.
 
 use cipharx_core::ids::ItemId;
-use cipharx_core::item::SshKeyItem;
-use cipharx_crypto::secret::ExposeSecret;
+use cipharx_core::item::{SshKeyItem, SshKeyType};
+use cipharx_crypto::secret::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use ssh_agent_lib::proto::signature as agent_sig_flags;
 use ssh_agent_lib::ssh_encoding::Encode as _;
 use ssh_key::private::{KeypairData, RsaKeypair};
-use ssh_key::{Algorithm, HashAlg, PrivateKey, PublicKey, Signature};
+use ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey, Signature};
 
 use crate::error::SshAgentError;
 use crate::{GIT_SSHSIG_NAMESPACE, SSHSIG_MAGIC_PREAMBLE};
+
+/// Seam-aligned error alias for SSH key generation and signing operations (`Seam W10-S3`).
+pub type SshError = SshAgentError;
+
+/// Supported algorithms for generating new SSH keypairs inside CiphArx (`Seam W10-S3` / `G26`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshKeygenAlgorithm {
+    Ed25519,
+    EcdsaP256,
+}
+
+/// OS CSPRNG adapter backed by [`cipharx_crypto::VaultKey::try_generate`] (`getrandom`) so
+/// `ssh_key::PrivateKey::random` draws audited OS entropy without extra crate dependencies.
+struct CipharxCsprng;
+
+impl ssh_key::rand_core::TryRng for CipharxCsprng {
+    type Error = cipharx_crypto::CryptoError;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let mut buf = [0u8; 4];
+        self.try_fill_bytes(&mut buf)?;
+        Ok(u32::from_le_bytes(buf))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut buf = [0u8; 8];
+        self.try_fill_bytes(&mut buf)?;
+        Ok(u64::from_le_bytes(buf))
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        for chunk in dst.chunks_mut(cipharx_crypto::SYMMETRIC_KEY_LEN) {
+            let block = cipharx_crypto::VaultKey::try_generate()?;
+            chunk.copy_from_slice(&block.as_bytes()[..chunk.len()]);
+        }
+        Ok(())
+    }
+}
+
+impl ssh_key::rand_core::TryCryptoRng for CipharxCsprng {}
+
+/// Generate a fresh Ed25519 or ECDSA NIST P-256 SSH keypair using audited `ssh-key` primitives
+/// and OS CSPRNG entropy, returning a ready-to-save [`SshKeyItem`] (`Seam W10-S3` / `G26`).
+pub fn generate_ssh_keypair(
+    algorithm: SshKeygenAlgorithm,
+    comment: Option<&str>,
+) -> Result<SshKeyItem, SshError> {
+    // Probe OS CSPRNG availability upfront so entropy failures return a typed error cleanly.
+    let _probe = cipharx_crypto::VaultKey::try_generate()
+        .map_err(|err| SshAgentError::SigningFailed(format!("OS CSPRNG unavailable: {err}")))?;
+
+    let (ssh_alg, key_type) = match algorithm {
+        SshKeygenAlgorithm::Ed25519 => (Algorithm::Ed25519, SshKeyType::Ed25519),
+        SshKeygenAlgorithm::EcdsaP256 => (
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+            SshKeyType::EcdsaP256,
+        ),
+    };
+
+    let mut rng = ssh_key::rand_core::UnwrapErr(CipharxCsprng);
+    let mut private_key = PrivateKey::random(&mut rng, ssh_alg).map_err(|err| {
+        SshAgentError::SigningFailed(format!("failed to generate SSH keypair: {err}"))
+    })?;
+
+    let normalized_comment = comment
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    if let Some(ref c) = normalized_comment {
+        private_key.set_comment(c.as_str());
+    }
+
+    let mut pem = private_key.to_openssh(LineEnding::LF).map_err(|err| {
+        SshAgentError::SigningFailed(format!("failed to encode OpenSSH private key: {err}"))
+    })?;
+    let public_key = private_key.public_key().to_openssh().map_err(|err| {
+        SshAgentError::SigningFailed(format!("failed to encode OpenSSH public key: {err}"))
+    })?;
+    let fingerprint = private_key
+        .public_key()
+        .fingerprint(HashAlg::Sha256)
+        .to_string();
+
+    let private_key_secret = SecretString::from(std::mem::take(&mut *pem));
+    drop(pem);
+    drop(private_key);
+
+    Ok(SshKeyItem {
+        private_key: private_key_secret,
+        public_key,
+        fingerprint,
+        key_type: Some(key_type),
+        passphrase: None,
+        comment: normalized_comment,
+    })
+}
 
 /// Minimum allowed RSA modulus bit length for SSH signing.
 const MIN_RSA_KEY_BITS: usize = 2048;
@@ -415,4 +513,53 @@ pub fn sign_ssh_payload(
         signature_bytes: signature.as_bytes().to_vec(),
         wire_signature,
     })
+}
+
+#[cfg(test)]
+mod keygen_tests {
+    use super::*;
+
+    #[test]
+    fn generate_ed25519_keypair_roundtrips_with_parser_and_signer() {
+        let item = generate_ssh_keypair(SshKeygenAlgorithm::Ed25519, Some("alice@cipharx.test"))
+            .expect("ed25519 keygen succeeds");
+        assert_eq!(item.key_type, Some(SshKeyType::Ed25519));
+        assert!(item.public_key.starts_with("ssh-ed25519 "));
+        assert!(item.public_key.ends_with("alice@cipharx.test"));
+        assert!(item.fingerprint.starts_with("SHA256:"));
+        assert!(
+            item.private_key
+                .expose_secret()
+                .contains("BEGIN OPENSSH PRIVATE KEY")
+        );
+
+        let entry = parse_vault_ssh_public_key(
+            ItemId::new_v7(1_798_588_800_000, [1; 10]),
+            "Test Ed25519",
+            &item,
+        )
+        .expect("generated public key parses cleanly");
+        assert_eq!(entry.algorithm, "ssh-ed25519");
+        assert_eq!(entry.fingerprint, item.fingerprint);
+
+        let signed = sign_ssh_payload(&item, b"cipharx-test-payload", 0)
+            .expect("generated key signs payloads");
+        assert_eq!(signed.algorithm, "ssh-ed25519");
+        assert!(!signed.signature_bytes.is_empty());
+    }
+
+    #[test]
+    fn generate_ecdsa_p256_keypair_roundtrips_with_parser_and_signer() {
+        let item = generate_ssh_keypair(SshKeygenAlgorithm::EcdsaP256, None)
+            .expect("ecdsa p256 keygen succeeds");
+        assert_eq!(item.key_type, Some(SshKeyType::EcdsaP256));
+        assert!(item.public_key.starts_with("ecdsa-sha2-nistp256 "));
+        assert!(item.fingerprint.starts_with("SHA256:"));
+        assert_eq!(item.comment, None);
+
+        let signed = sign_ssh_payload(&item, b"cipharx-ecdsa-payload", 0)
+            .expect("generated ecdsa key signs payloads");
+        assert_eq!(signed.algorithm, "ecdsa-sha2-nistp256");
+        assert!(!signed.wire_signature.is_empty());
+    }
 }

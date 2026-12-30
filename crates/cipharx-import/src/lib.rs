@@ -19,6 +19,7 @@ pub mod csv_generic;
 pub mod cxf;
 pub mod dashlane;
 pub mod error;
+pub mod export;
 pub mod keepass;
 pub mod limits;
 pub mod model;

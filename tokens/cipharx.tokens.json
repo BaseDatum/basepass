@@ -40,7 +40,19 @@
     "plum-light": "#783366",
     "plum-light-contrast": "#5b214d",
     "plum-dark": "#d684be",
-    "plum-dark-contrast": "#e39dce"
+    "plum-dark-contrast": "#e39dce",
+    "avatar-slate": "#2f4052",
+    "avatar-teal": "#0b5d63",
+    "avatar-teal-contrast": "#064449",
+    "avatar-charcoal": "#2c2620",
+    "avatar-crimson": "#8c2429",
+    "avatar-crimson-contrast": "#6e171b",
+    "avatar-amber": "#7a4c0a",
+    "avatar-amber-contrast": "#583500",
+    "avatar-indigo": "#3f3575",
+    "avatar-obsidian": "#24292e",
+    "avatar-bronze": "#6b4426",
+    "avatar-bronze-contrast": "#523219"
   },
   "light": {
     "bg": "bone",
@@ -74,7 +86,16 @@
     "rim-specular": "#f2eadb99",
     "scrim": "#1a161273",
     "hover": "#1a16120d",
-    "pressed": "#1a161217"
+    "pressed": "#1a161217",
+    "avatar-fg": "parchment",
+    "avatar-slate": "avatar-slate",
+    "avatar-teal": "avatar-teal",
+    "avatar-charcoal": "avatar-charcoal",
+    "avatar-crimson": "avatar-crimson",
+    "avatar-amber": "avatar-amber",
+    "avatar-indigo": "avatar-indigo",
+    "avatar-obsidian": "avatar-obsidian",
+    "avatar-bronze": "avatar-bronze"
   },
   "dark": {
     "bg": "dark-ink",
@@ -108,7 +129,16 @@
     "rim-specular": "#e8dcc826",
     "scrim": "#12100ea6",
     "hover": "#e8dcc80f",
-    "pressed": "#e8dcc81a"
+    "pressed": "#e8dcc81a",
+    "avatar-fg": "parchment",
+    "avatar-slate": "avatar-slate",
+    "avatar-teal": "avatar-teal",
+    "avatar-charcoal": "avatar-charcoal",
+    "avatar-crimson": "avatar-crimson",
+    "avatar-amber": "avatar-amber",
+    "avatar-indigo": "avatar-indigo",
+    "avatar-obsidian": "avatar-obsidian",
+    "avatar-bronze": "avatar-bronze"
   },
   "light-contrast": {
     "bg": "bone",
@@ -142,7 +172,16 @@
     "rim-specular": "#f2eadbcc",
     "scrim": "#1a161299",
     "hover": "#1a161214",
-    "pressed": "#1a161221"
+    "pressed": "#1a161221",
+    "avatar-fg": "parchment",
+    "avatar-slate": "avatar-slate",
+    "avatar-teal": "avatar-teal-contrast",
+    "avatar-charcoal": "avatar-charcoal",
+    "avatar-crimson": "avatar-crimson-contrast",
+    "avatar-amber": "avatar-amber-contrast",
+    "avatar-indigo": "avatar-indigo",
+    "avatar-obsidian": "avatar-obsidian",
+    "avatar-bronze": "avatar-bronze-contrast"
   },
   "dark-contrast": {
     "bg": "dark-ink",
@@ -176,7 +215,16 @@
     "rim-specular": "#e8dcc840",
     "scrim": "#12100ecc",
     "hover": "#e8dcc817",
-    "pressed": "#e8dcc826"
+    "pressed": "#e8dcc826",
+    "avatar-fg": "parchment",
+    "avatar-slate": "avatar-slate",
+    "avatar-teal": "avatar-teal-contrast",
+    "avatar-charcoal": "avatar-charcoal",
+    "avatar-crimson": "avatar-crimson-contrast",
+    "avatar-amber": "avatar-amber-contrast",
+    "avatar-indigo": "avatar-indigo",
+    "avatar-obsidian": "avatar-obsidian",
+    "avatar-bronze": "avatar-bronze-contrast"
   },
   "numbers": {
     "radius-xs": 4,

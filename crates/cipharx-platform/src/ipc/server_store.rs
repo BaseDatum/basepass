@@ -68,10 +68,14 @@ const MIN_CIPHERTEXT_LEN: usize = HEADER_LEN + TAG_LEN;
 /// Maximum encrypted store file size read into memory (4 MiB).
 const MAX_SERVER_STORE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Fallback local wrap-key filename used only on headless Linux when Secret Service is
-/// unavailable.
-#[cfg(target_os = "linux")]
-const HEADLESS_LINUX_WRAP_KEY_FILENAME: &str = "desktop-ipc-wrap.key";
+/// Optional Unix file descriptor supplying a 32-byte raw (or 64-byte hex) IPC store wrapping
+/// key on headless systems where D-Bus Secret Service is unavailable (`G20`).
+#[cfg(unix)]
+pub const ENV_IPC_WRAP_KEY_FD: &str = "CIPHARX_IPC_WRAP_KEY_FD";
+
+/// Explicit opt-in for ephemeral in-RAM IPC server identity when no OS keystore is available
+/// (never writes a plaintext wrap key beside `desktop-ipc-store.enc`).
+pub const ENV_IPC_EPHEMERAL: &str = "CIPHARX_IPC_EPHEMERAL";
 
 /// Non-secret summary of a paired local IPC client (for Settings UI and audit).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,13 +91,13 @@ pub struct PairedClientSummary {
 /// Ciphertext layout on disk (`0o600` atomic write inside `0o700` dir):
 /// `version (u16 BE = 1) || nonce (24 B) || XChaCha20-Poly1305(json_state, AAD = DESKTOP_IPC_STORE_AAD)`
 /// sealed under a 256-bit key obtained from `Keystore::get_or_create_device_bound_secret`.
-/// On headless Linux without Secret Service, degrades cleanly with a `0o600` local wrap-key
-/// file (`desktop-ipc-wrap.key`) in the `0o700` config dir so CI/headless desktops never crash.
+/// Never writes a plaintext wrap key file beside `desktop-ipc-store.enc` (`G20`).
 pub struct PersistentIpcServerStore {
     path: PathBuf,
     wrap_key: Zeroizing<[u8; 32]>,
     server_seed: Zeroizing<[u8; 32]>,
     clients: BTreeMap<Uuid, PairedClientRecord>,
+    ephemeral_in_ram: bool,
 }
 
 impl fmt::Debug for PersistentIpcServerStore {
@@ -114,12 +118,32 @@ impl fmt::Debug for PersistentIpcServerStore {
 
 impl PersistentIpcServerStore {
     /// Load or initialize the store at the default OS config path backed by `OsKeystore`
-    /// (with clean headless Linux fallback).
+    /// (honoring `CIPHARX_KEYSTORE`, `CIPHARX_IPC_WRAP_KEY_FD`, and `CIPHARX_IPC_EPHEMERAL`,
+    /// and never writing a plaintext wrap key file beside `desktop-ipc-store.enc`).
     pub fn load_or_create_default() -> Result<Self, IpcTransportError> {
         let path = default_client_credentials_path(DEFAULT_IPC_SERVER_STORE_FILENAME)?;
 
         #[cfg(not(target_arch = "wasm32"))]
         {
+            match crate::unlock::adapters::keystore_selection_from_env() {
+                crate::unlock::adapters::KeystoreSelection::Memory => {
+                    return Self::create_ephemeral_in_memory(path);
+                }
+                crate::unlock::adapters::KeystoreSelection::ThrowawayFile(_) => {
+                    let ks = crate::unlock::adapters::resolve_override_keystore(
+                        DESKTOP_IPC_STORE_KEYSTORE_SERVICE,
+                    )
+                    .map_err(IpcTransportError::SecuritySetup)?
+                    .ok_or_else(|| {
+                        IpcTransportError::SecuritySetup(
+                            "throwaway keystore override unexpectedly returned None".into(),
+                        )
+                    })?;
+                    return Self::load_or_create_with_keystore(path, ks);
+                }
+                crate::unlock::adapters::KeystoreSelection::OsDefault => {}
+            }
+
             let keystore = encrypted_sqlite::OsKeystore::new(DESKTOP_IPC_STORE_KEYSTORE_SERVICE);
             match keystore.get_or_create_device_bound_secret(DESKTOP_IPC_STORE_KEYSTORE_SLOT) {
                 Ok(local_key) => {
@@ -127,30 +151,29 @@ impl PersistentIpcServerStore {
                     Self::load_or_create_with_wrap_key(path, wrap_key)
                 }
                 Err(err) => {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(unix)]
+                    if let Some(fd_raw) = std::env::var(ENV_IPC_WRAP_KEY_FD)
+                        .ok()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
                     {
-                        if matches!(
-                            err,
-                            encrypted_sqlite::EncryptedSqliteError::NonMigratingKeystoreUnavailable(
-                                _
-                            ) | encrypted_sqlite::EncryptedSqliteError::Keystore(_)
-                        ) {
-                            let fallback_path = path
-                                .parent()
-                                .map(|dir| dir.join(HEADLESS_LINUX_WRAP_KEY_FILENAME))
-                                .ok_or_else(|| {
-                                    IpcTransportError::SecuritySetup(
-                                        "IPC server store path has no parent directory for headless Linux wrap key"
-                                            .into(),
-                                    )
-                                })?;
-                            let wrap_key = load_or_create_local_wrap_key(&fallback_path)?;
-                            return Self::load_or_create_with_wrap_key(path, wrap_key);
+                        let wrap_key = load_wrap_key_from_fd_env(&fd_raw)?;
+                        return Self::load_or_create_with_wrap_key(path, wrap_key);
+                    }
+
+                    if is_truthy_env(ENV_IPC_EPHEMERAL) {
+                        if path.exists() {
+                            return Err(IpcTransportError::SecuritySetup(format!(
+                                "OS keystore unavailable ({err}) and '{}' already exists; refusing to overwrite existing encrypted IPC store with an ephemeral key",
+                                path.display()
+                            )));
                         }
+                        return Self::create_ephemeral_in_memory(path);
                     }
 
                     Err(IpcTransportError::SecuritySetup(format!(
-                        "OS keystore unavailable for desktop IPC store: {err}"
+                        "OS keystore unavailable for desktop IPC store ({err}). Unlock your OS secret service, supply a 32-byte key via {ephemeral_hint}, or set CIPHARX_KEYSTORE=memory for ephemeral testing.",
+                        ephemeral_hint = "CIPHARX_IPC_WRAP_KEY_FD / CIPHARX_IPC_EPHEMERAL=1"
                     )))
                 }
             }
@@ -161,6 +184,27 @@ impl PersistentIpcServerStore {
             let _ = path;
             Err(IpcTransportError::UnsupportedPlatform)
         }
+    }
+
+    /// Create an ephemeral RAM-only desktop IPC server store that never touches disk or the OS
+    /// keystore (used for `CIPHARX_KEYSTORE=memory` and explicit `CIPHARX_IPC_EPHEMERAL=1`).
+    fn create_ephemeral_in_memory(path: PathBuf) -> Result<Self, IpcTransportError> {
+        let mut wrap_key = Zeroizing::new([0u8; 32]);
+        getrandom::fill(wrap_key.as_mut()).map_err(|err| {
+            IpcTransportError::SecuritySetup(format!(
+                "CSPRNG failed while generating ephemeral IPC wrap key: {err}"
+            ))
+        })?;
+        let keypair = XWingKeypair::generate()?;
+        let exported = keypair.export_seed();
+        let server_seed = Zeroizing::new(*exported.expose_secret());
+        Ok(Self {
+            path,
+            wrap_key,
+            server_seed,
+            clients: BTreeMap::new(),
+            ephemeral_in_ram: true,
+        })
     }
 
     /// Load or initialize the store at an explicit `path` backed by a caller-supplied
@@ -275,6 +319,7 @@ impl PersistentIpcServerStore {
                     wrap_key,
                     server_seed,
                     clients: BTreeMap::new(),
+                    ephemeral_in_ram: false,
                 };
                 store.persist()?;
                 Ok(store)
@@ -303,10 +348,14 @@ impl PersistentIpcServerStore {
             wrap_key,
             server_seed,
             clients,
+            ephemeral_in_ram: false,
         })
     }
 
     fn persist(&self) -> Result<(), IpcTransportError> {
+        if self.ephemeral_in_ram {
+            return Ok(());
+        }
         let stored = StoredServerState::from_parts(&self.server_seed, &self.clients);
         let plaintext = Zeroizing::new(serde_json::to_vec(&stored).map_err(|err| {
             IpcTransportError::Credentials(format!(
@@ -404,35 +453,85 @@ fn open_store_ciphertext(
     Ok(Zeroizing::new(plaintext))
 }
 
-/// Load or create a `0o600` local 256-bit wrap key on headless Linux systems without
-/// D-Bus Secret Service.
-#[cfg(target_os = "linux")]
-fn load_or_create_local_wrap_key(path: &Path) -> Result<Zeroizing<[u8; 32]>, IpcTransportError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => {
-            verify_existing_secure_file(path, 32)?;
-            let raw = read_file_bounded_zeroizing(path, 32)?;
-            if raw.len() != 32 {
-                return Err(IpcTransportError::Credentials(format!(
-                    "headless Linux IPC wrap key must be 32 bytes, got {}",
-                    raw.len()
-                )));
-            }
-            let mut key = Zeroizing::new([0u8; 32]);
-            key.copy_from_slice(raw.as_slice());
-            Ok(key)
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let mut key = Zeroizing::new([0u8; 32]);
-            getrandom::fill(key.as_mut()).map_err(|err| {
-                IpcTransportError::SecuritySetup(format!(
-                    "CSPRNG failed while generating headless Linux IPC wrap key: {err}"
-                ))
-            })?;
-            write_secure_file_atomic(path, key.as_slice())?;
-            Ok(key)
-        }
-        Err(err) => Err(IpcTransportError::Io(err)),
+fn is_truthy_env(var: &str) -> bool {
+    std::env::var(var)
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// Read a 256-bit wrap key from an inherited Unix file descriptor (`/proc/self/fd/<fd>` on Linux,
+/// `/dev/fd/<fd>` on macOS/BSD) without `unsafe` and without writing any key material to disk.
+#[cfg(unix)]
+fn load_wrap_key_from_fd_env(fd_raw: &str) -> Result<Zeroizing<[u8; 32]>, IpcTransportError> {
+    use std::io::Read;
+
+    let fd: u32 = fd_raw.parse().map_err(|_| {
+        IpcTransportError::SecuritySetup(format!(
+            "{ENV_IPC_WRAP_KEY_FD} must be a non-negative integer file descriptor"
+        ))
+    })?;
+    if fd < 3 {
+        return Err(IpcTransportError::SecuritySetup(format!(
+            "{ENV_IPC_WRAP_KEY_FD} refuses standard streams (0, 1, 2)"
+        )));
+    }
+
+    #[cfg(target_os = "linux")]
+    let fd_path = PathBuf::from(format!("/proc/self/fd/{fd}"));
+    #[cfg(not(target_os = "linux"))]
+    let fd_path = PathBuf::from(format!("/dev/fd/{fd}"));
+
+    let file = fs::File::open(&fd_path).map_err(|err| {
+        IpcTransportError::SecuritySetup(format!(
+            "failed to open {ENV_IPC_WRAP_KEY_FD}={fd}: {err}"
+        ))
+    })?;
+
+    let mut buf = Zeroizing::new(Vec::with_capacity(66));
+    file.take(128).read_to_end(&mut buf)?;
+    decode_wrap_key_material(&buf)
+}
+
+/// Parse 32 raw bytes or 64 ASCII hex characters (with optional trailing newline/whitespace)
+/// into a 256-bit wrap key.
+fn decode_wrap_key_material(raw: &[u8]) -> Result<Zeroizing<[u8; 32]>, IpcTransportError> {
+    if raw.len() == 32 {
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(raw);
+        return Ok(key);
+    }
+
+    let trimmed = std::str::from_utf8(raw).map(str::trim).map_err(|_| {
+        IpcTransportError::SecuritySetup(format!(
+            "IPC wrap key must be 32 raw bytes or 64 hex chars, got {} bytes",
+            raw.len()
+        ))
+    })?;
+    if trimmed.len() != 64 {
+        return Err(IpcTransportError::SecuritySetup(format!(
+            "IPC wrap key must be 32 raw bytes or 64 hex chars, got {} bytes",
+            trimmed.len()
+        )));
+    }
+
+    let mut key = Zeroizing::new([0u8; 32]);
+    let bytes = trimmed.as_bytes();
+    for i in 0..32 {
+        let hi = decode_hex_nibble(bytes[i * 2])?;
+        let lo = decode_hex_nibble(bytes[i * 2 + 1])?;
+        key[i] = (hi << 4) | lo;
+    }
+    Ok(key)
+}
+
+fn decode_hex_nibble(byte: u8) -> Result<u8, IpcTransportError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(IpcTransportError::SecuritySetup(
+            "IPC wrap key hex contains non-hexadecimal character".into(),
+        )),
     }
 }
 

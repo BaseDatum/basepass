@@ -395,6 +395,18 @@ impl InMemoryPairedClientStore {
         self.clients.remove(&client_id).is_some()
     }
 
+    /// Return all paired client records in deterministic order (`label`, then `client_id`).
+    #[must_use]
+    pub fn list_clients(&self) -> Vec<PairedClientRecord> {
+        let mut records: Vec<PairedClientRecord> = self.clients.values().cloned().collect();
+        records.sort_by(|a, b| {
+            a.label
+                .cmp(&b.label)
+                .then_with(|| a.client_id.cmp(&b.client_id))
+        });
+        records
+    }
+
     /// Number of currently paired clients.
     #[must_use]
     pub fn len(&self) -> usize {

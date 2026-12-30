@@ -226,18 +226,32 @@ fn offline_audit_empty_and_healthy_vaults_score_100() {
     assert_eq!(empty.summary.health_score, 100);
     assert!(empty.findings.is_empty());
 
-    let healthy = vec![
-        login_item(
-            20,
-            "Healthy Login",
-            Some("alice"),
-            Some("X3#rP9!nV5$kL8@mW2&qZ7"),
-            vec!["https://stripe.com/login"],
-            NOW_2026_12_30_MS,
-            true,
-        ),
-        card_item(21, "Healthy Card", 12, 2030),
-    ];
+    let mut healthy_login = login_item(
+        20,
+        "Healthy Login",
+        Some("alice"),
+        Some("X3#rP9!nV5$kL8@mW2&qZ7"),
+        vec!["https://stripe.com/login"],
+        NOW_2026_12_30_MS,
+        true,
+    );
+    if let ItemContent::Login(login) = &mut healthy_login.payload.content {
+        login.passkeys.push(StoredPasskey {
+            credential_id: vec![5, 6, 7, 8],
+            rp_id: "stripe.com".to_owned(),
+            rp_name: Some("Stripe".to_owned()),
+            user_handle: Some(vec![1, 2, 3]),
+            user_name: Some("alice".to_owned()),
+            display_name: Some("Alice".to_owned()),
+            algorithm: PasskeyAlgorithm::MlDsa65,
+            private_key: secret_bytes(vec![0xbb; 32]),
+            sign_count: 1,
+            backup_flags: BackupFlags::default(),
+            created_at_ms: NOW_2026_12_30_MS as i64,
+            prf_seeds: None,
+        });
+    }
+    let healthy = vec![healthy_login, card_item(21, "Healthy Card", 12, 2030)];
     let report = engine.audit_offline(&healthy, NOW_2026_12_30_MS, &WatchtowerConfig::default());
     assert_eq!(report.summary.total_items_scanned, 2);
     assert!(report.findings.is_empty());

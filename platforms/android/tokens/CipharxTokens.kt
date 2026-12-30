@@ -6,6 +6,15 @@ package com.basedatum.cipharx.tokens
 
 /** Complete CiphArx semantic color palette packed as `0xAARRGGBB` ARGB longs (compatible with Jetpack Compose `Color(value)` and Android `ColorInt`). */
 data class CipharxPalette(
+    val avatarAmber: Long,
+    val avatarBronze: Long,
+    val avatarCharcoal: Long,
+    val avatarCrimson: Long,
+    val avatarFg: Long,
+    val avatarIndigo: Long,
+    val avatarObsidian: Long,
+    val avatarSlate: Long,
+    val avatarTeal: Long,
     val bg: Long,
     val border: Long,
     val borderControl: Long,
@@ -43,6 +52,15 @@ data class CipharxPalette(
 /** Canonical CiphArx Faience turquoise, Dark Ink, and Bone design tokens. */
 object CipharxTokens {
     val light: CipharxPalette = CipharxPalette(
+        avatarAmber = 0xFF7A4C0AL,
+        avatarBronze = 0xFF6B4426L,
+        avatarCharcoal = 0xFF2C2620L,
+        avatarCrimson = 0xFF8C2429L,
+        avatarFg = 0xFFF2EADBL,
+        avatarIndigo = 0xFF3F3575L,
+        avatarObsidian = 0xFF24292EL,
+        avatarSlate = 0xFF2F4052L,
+        avatarTeal = 0xFF0B5D63L,
         bg = 0xFFE8DCC8L,
         border = 0xFFCBBBA0L,
         borderControl = 0xFF7D6E5AL,
@@ -78,6 +96,15 @@ object CipharxTokens {
     )
 
     val dark: CipharxPalette = CipharxPalette(
+        avatarAmber = 0xFF7A4C0AL,
+        avatarBronze = 0xFF6B4426L,
+        avatarCharcoal = 0xFF2C2620L,
+        avatarCrimson = 0xFF8C2429L,
+        avatarFg = 0xFFF2EADBL,
+        avatarIndigo = 0xFF3F3575L,
+        avatarObsidian = 0xFF24292EL,
+        avatarSlate = 0xFF2F4052L,
+        avatarTeal = 0xFF0B5D63L,
         bg = 0xFF12100EL,
         border = 0xFF332B24L,
         borderControl = 0xFF7A6B5CL,
@@ -113,6 +140,15 @@ object CipharxTokens {
     )
 
     val lightContrast: CipharxPalette = CipharxPalette(
+        avatarAmber = 0xFF583500L,
+        avatarBronze = 0xFF523219L,
+        avatarCharcoal = 0xFF2C2620L,
+        avatarCrimson = 0xFF6E171BL,
+        avatarFg = 0xFFF2EADBL,
+        avatarIndigo = 0xFF3F3575L,
+        avatarObsidian = 0xFF24292EL,
+        avatarSlate = 0xFF2F4052L,
+        avatarTeal = 0xFF064449L,
         bg = 0xFFE8DCC8L,
         border = 0xFF7D6E5AL,
         borderControl = 0xFF544A3EL,
@@ -148,6 +184,15 @@ object CipharxTokens {
     )
 
     val darkContrast: CipharxPalette = CipharxPalette(
+        avatarAmber = 0xFF583500L,
+        avatarBronze = 0xFF523219L,
+        avatarCharcoal = 0xFF2C2620L,
+        avatarCrimson = 0xFF6E171BL,
+        avatarFg = 0xFFF2EADBL,
+        avatarIndigo = 0xFF3F3575L,
+        avatarObsidian = 0xFF24292EL,
+        avatarSlate = 0xFF2F4052L,
+        avatarTeal = 0xFF064449L,
         bg = 0xFF12100EL,
         border = 0xFF7A6B5CL,
         borderControl = 0xFF9C8D77L,

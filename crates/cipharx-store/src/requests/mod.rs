@@ -13,6 +13,12 @@
 //! approved submissions into typed `vault_items`, and auto-revokes fulfilled links when configured.
 
 pub mod codec;
+pub mod responder;
+
+pub use responder::{
+    OpenedRequestPrompt, delete_request_submission_record, inspect_external_request_link,
+    submit_external_request_link,
+};
 
 use std::fmt;
 use std::io::Read as _;

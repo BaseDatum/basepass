@@ -22,7 +22,11 @@ use privatebase::tenant::{CreateTenantOptions, TenantSummary};
 use crate::{CipharxVault, StoreError};
 
 pub use evidence::{EvidenceExportReport, verify_evidence_pack_offline};
-pub use rbac::{SharedMemberInfo, SharedVaultSummary, VaultRole};
+pub use rbac::{
+    SharedMemberInfo, SharedVaultSummary, VaultRole, create_shared_vault_with_id,
+    leave_shared_vault, list_pending_share_offers, list_rejected_writes,
+    rotate_shares_after_device_removal,
+};
 pub use rotation::{
     EvictionRotationReport, PqVaultKeyEnvelope, open_vault_key_envelope, seal_vault_key_envelope,
 };
@@ -193,5 +197,38 @@ impl<'a> SharedVaultManager<'a> {
         period: Period,
     ) -> Result<EvidenceExportReport, StoreError> {
         evidence::export_and_verify_evidence(self.vault, share_id, period).await
+    }
+
+    /// Share all synced tables and return both the share ID and the single-use invite URI.
+    pub async fn create_shared_vault_with_id(
+        &self,
+        options: ShareOptions,
+    ) -> Result<(String, cipharx_crypto::secret::SecretString), StoreError> {
+        rbac::create_shared_vault_with_id(self.vault, options).await
+    }
+
+    /// Leave a shared vault as a non-owner member.
+    pub async fn leave_shared_vault(&self, share_id: &str) -> Result<(), StoreError> {
+        rbac::leave_shared_vault(self.vault, share_id).await
+    }
+
+    /// List pending incoming share offers not yet accepted.
+    pub fn list_pending_share_offers(
+        &self,
+    ) -> Result<Vec<privatebase::shares::PendingShareOffer>, StoreError> {
+        rbac::list_pending_share_offers(self.vault)
+    }
+
+    /// List writes rejected by RBAC enforcement for `share_id`.
+    pub fn list_rejected_writes(
+        &self,
+        share_id: &str,
+    ) -> Result<Vec<privatebase::roles::RejectedWrite>, StoreError> {
+        rbac::list_rejected_writes(self.vault, share_id)
+    }
+
+    /// Rotate share keys across all shared vaults after removing a lost or compromised device.
+    pub async fn rotate_shares_after_device_removal(&self) -> Result<Vec<String>, StoreError> {
+        rbac::rotate_shares_after_device_removal(self.vault).await
     }
 }

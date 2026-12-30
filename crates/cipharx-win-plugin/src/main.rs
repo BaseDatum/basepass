@@ -38,18 +38,50 @@ async fn run() -> Result<(), WinPluginError> {
         }
         Some("--register") => {
             let pubkey = register_plugin_authenticator(&AddAuthenticatorConfig::default())?;
+            #[cfg(windows)]
+            {
+                if pubkey.is_empty() {
+                    return Err(WinPluginError::InvalidRequestSignature(
+                        "WebAuthNPluginAddAuthenticator returned empty pbOpSigningPubKey"
+                            .to_owned(),
+                    ));
+                }
+                cipharx_win_plugin::webauthn_dll::persist_op_signing_pubkey(&pubkey)?;
+            }
             println!(
-                "Registered {CIPHARX_PLUGIN_DISPLAY_NAME} passkey plugin (CLSID {{{CIPHARX_PLUGIN_CLSID_STR}}}, opSigningPubKey={} bytes).",
+                "Registered {CIPHARX_PLUGIN_DISPLAY_NAME} passkey plugin (CLSID {{{CIPHARX_PLUGIN_CLSID_STR}}}, opSigningPubKey={} bytes persisted).",
                 pubkey.len()
             );
             Ok(())
         }
         Some("--unregister") => {
+            #[cfg(windows)]
+            {
+                let _ = cipharx_win_plugin::com_server::clear_plugin_credentials();
+            }
             unregister_plugin_authenticator()?;
+            #[cfg(windows)]
+            {
+                cipharx_win_plugin::webauthn_dll::delete_persisted_op_signing_pubkey()?;
+            }
             println!(
                 "Unregistered {CIPHARX_PLUGIN_DISPLAY_NAME} passkey plugin (CLSID {{{CIPHARX_PLUGIN_CLSID_STR}}})."
             );
             Ok(())
+        }
+        Some("--clear-credentials") => {
+            #[cfg(windows)]
+            {
+                cipharx_win_plugin::com_server::clear_plugin_credentials()?;
+                println!(
+                    "Cleared Windows CredUI passkey metadata cache for {CIPHARX_PLUGIN_DISPLAY_NAME}."
+                );
+                Ok(())
+            }
+            #[cfg(not(windows))]
+            {
+                Err(WinPluginError::UnsupportedPlatform)
+            }
         }
         Some("--status") => {
             let bridge = IpcDesktopPasskeyBridge::with_defaults()?;
@@ -91,9 +123,19 @@ async fn serve_com() -> Result<(), WinPluginError> {
 
     use cipharx_win_plugin::PluginAuthenticatorHandler;
     use cipharx_win_plugin::com_server::ComServerRegistration;
+    use cipharx_win_plugin::webauthn_dll::{
+        CngP256SignatureVerifier, load_persisted_op_signing_pubkey,
+    };
+
+    // Fail closed if pbOpSigningPubKey is missing or invalid; never serve unverified requests.
+    let pubkey = load_persisted_op_signing_pubkey()?;
+    let verifier = Arc::new(CngP256SignatureVerifier::from_spki_bytes(&pubkey)?);
 
     let bridge = Arc::new(IpcDesktopPasskeyBridge::with_defaults()?);
-    let handler = Arc::new(PluginAuthenticatorHandler::new(Arc::clone(&bridge)));
+    let handler = Arc::new(
+        PluginAuthenticatorHandler::new_fail_closed(Arc::clone(&bridge))
+            .with_signature_verifier(verifier),
+    );
     let registration = ComServerRegistration::register(handler, tokio::runtime::Handle::current())?;
 
     let _ = tokio::signal::ctrl_c().await;

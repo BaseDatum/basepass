@@ -40,8 +40,9 @@ pub use git::{
     render_allowed_signers, render_git_ssh_signing_config, sign_git_sshsig, verify_git_sshsig,
 };
 pub use keys::{
-    SshPublicKeyEntry, SshSignPurpose, SshSignedBlob, classify_ssh_sign_payload,
-    compute_ssh_fingerprint, parse_vault_ssh_public_key, sign_ssh_payload,
+    SshError, SshKeygenAlgorithm, SshPublicKeyEntry, SshSignPurpose, SshSignedBlob,
+    classify_ssh_sign_payload, compute_ssh_fingerprint, generate_ssh_keypair,
+    parse_vault_ssh_public_key, sign_ssh_payload,
 };
 pub use ssh_agent_lib;
 pub use ssh_key;

@@ -36,5 +36,5 @@ pub use hibp::{
 };
 pub use offline::{
     IssueSeverity, WatchtowerConfig, WatchtowerEngine, WatchtowerFinding, WatchtowerIssueKind,
-    WatchtowerReport, WatchtowerSummary,
+    WatchtowerReport, WatchtowerSummary, check_passkey_adoption, collect_passkey_domains,
 };

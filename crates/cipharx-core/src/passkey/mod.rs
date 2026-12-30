@@ -17,9 +17,9 @@
 //!   registration or assertion ceremony executes.
 //! - Synced CiphArx passkeys advertise backup eligibility and backup state (`BE = 1`,
 //!   `BS = 1`) and enforce monotone `sign_count` updates.
-//! - Website passkeys default to classical ES256 (`-7`) and Ed25519 (`-8` / `-19`) for
-//!   Relying Party compatibility. Enabling the `pq-passkeys` crate feature additionally
-//!   accepts NIST FIPS 204 ML-DSA-44 (`-48`) and ML-DSA-65 (`-49`).
+//! - The `pq-passkeys` crate feature is enabled by default, supporting NIST FIPS 204
+//!   ML-DSA-44 (`-48`) and ML-DSA-65 (`-49`) alongside classical ES256 (`-7`) and
+//!   Ed25519 (`-8` / `-19`) for Relying Party compatibility.
 
 mod authenticator;
 mod store;

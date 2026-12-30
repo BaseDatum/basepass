@@ -9,19 +9,34 @@
 //! gracefully with [`WinPluginError::UnsupportedWindowsBuild`] on pre-24H2 Windows builds
 //! instead of failing process startup at load time.
 
+use std::ffi::c_void;
 use std::ptr;
 
 use uuid::Uuid;
-use windows::Win32::Foundation::{ERROR_CANCELLED, FreeLibrary, HMODULE, HWND};
+use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_NOT_FOUND, FreeLibrary, HMODULE, HWND};
+use windows::Win32::Security::Credentials::{
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows_core::{BOOL, GUID, HRESULT, PCWSTR, s, w};
+use windows_core::{BOOL, GUID, HRESULT, PCWSTR, PWSTR, s, w};
 
 use crate::ctap::encode_authenticator_get_info_cbor;
-use crate::handler::{AddAuthenticatorConfig, CredentialMetadataEntry};
+use crate::handler::{
+    AddAuthenticatorConfig, CredentialMetadataEntry, RequestSignatureVerifier,
+    normalize_ecdsa_p256_signature, parse_spki_p256_uncompressed,
+};
 use crate::{PluginAuthenticatorState, WinPluginError};
+
+/// Windows Credential Manager target storing the `pbOpSigningPubKey` returned by
+/// `WebAuthNPluginAddAuthenticator` (`G19`).
+pub const OP_SIGNING_PUBKEY_CRED_TARGET: &str = "CiphArx:WinPasskeyPlugin:OpSigningPubKey:v1";
+
+/// Maximum credential blob size accepted by Windows Credential Manager Generic credentials.
+const MAX_CRED_BLOB_BYTES: usize = 512;
 
 /// Maximum operation signing public key size accepted from `webauthn.dll` (16 KiB guard).
 const MAX_OP_SIGNING_PUBKEY_BYTES: usize = 16 * 1024;
@@ -567,6 +582,406 @@ impl OwnedCredentialBatch {
             _wide_buffers: wide_buffers,
             ffi_items,
         })
+    }
+}
+
+/// Persist the DER SPKI `pbOpSigningPubKey` returned by `WebAuthNPluginAddAuthenticator` in
+/// Windows Credential Manager (`CredWriteW`, `CRED_PERSIST_LOCAL_MACHINE`) so `serve_com()`
+/// verifies every incoming `WEBAUTHN_PLUGIN_OPERATION_REQUEST` via Windows CNG (`G19`).
+#[allow(unsafe_code)]
+pub fn persist_op_signing_pubkey(pubkey: &[u8]) -> Result<(), WinPluginError> {
+    // Validate key format before persisting so corrupt keys never overwrite good state.
+    let _ = parse_spki_p256_uncompressed(pubkey)?;
+    if pubkey.len() > MAX_CRED_BLOB_BYTES {
+        return Err(WinPluginError::InvalidRequestSignature(format!(
+            "pbOpSigningPubKey ({} bytes) exceeds Windows Credential Manager limit ({MAX_CRED_BLOB_BYTES} bytes)",
+            pubkey.len()
+        )));
+    }
+
+    let mut target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
+    let mut user_wide = to_wide_null("CiphArx")?;
+    let mut key_buf = pubkey.to_vec();
+    let cb = u32::try_from(key_buf.len()).map_err(|_| WinPluginError::Win32 {
+        hresult: 0x8007_0057,
+        detail: "pbOpSigningPubKey length overflow".to_owned(),
+    })?;
+
+    let mut cred = CREDENTIALW {
+        Flags: 0,
+        Type: CRED_TYPE_GENERIC,
+        TargetName: PWSTR::from_raw(target_wide.as_mut_ptr()),
+        Comment: PWSTR::null(),
+        LastWritten: Default::default(),
+        CredentialBlobSize: cb,
+        CredentialBlob: key_buf.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        AttributeCount: 0,
+        Attributes: ptr::null_mut(),
+        TargetAlias: PWSTR::null(),
+        UserName: PWSTR::from_raw(user_wide.as_mut_ptr()),
+    };
+
+    // SAFETY: All pointers inside `cred` borrow live local buffers for the synchronous call.
+    unsafe { CredWriteW(&cred, 0) }.map_err(|err| WinPluginError::Win32 {
+        hresult: err.code().0 as u32,
+        detail: format!("CredWriteW(pbOpSigningPubKey) failed: {}", err.message()),
+    })
+}
+
+/// Load the previously persisted `pbOpSigningPubKey` from Windows Credential Manager (`CredReadW`).
+///
+/// Fails closed with [`WinPluginError::InvalidRequestSignature`] when no key has been registered.
+#[allow(unsafe_code)]
+pub fn load_persisted_op_signing_pubkey() -> Result<Vec<u8>, WinPluginError> {
+    let target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
+    let mut cred_ptr: *mut CREDENTIALW = ptr::null_mut();
+    // SAFETY: `target_wide` is NUL-terminated UTF-16 and `cred_ptr` is a valid writable out-pointer.
+    let read_res = unsafe {
+        CredReadW(
+            PCWSTR::from_raw(target_wide.as_ptr()),
+            CRED_TYPE_GENERIC,
+            Some(0),
+            &mut cred_ptr,
+        )
+    };
+    if let Err(err) = read_res {
+        if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "no persisted pbOpSigningPubKey found in Windows Credential Manager; run cipharx-win-plugin --register"
+                    .to_owned(),
+            ));
+        }
+        return Err(WinPluginError::Win32 {
+            hresult: err.code().0 as u32,
+            detail: format!("CredReadW(pbOpSigningPubKey) failed: {}", err.message()),
+        });
+    }
+
+    struct CredGuard(*mut CREDENTIALW);
+    impl Drop for CredGuard {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was allocated by `CredReadW` and is freed exactly once.
+                unsafe { CredFree(self.0.cast()) };
+            }
+        }
+    }
+    let guard = CredGuard(cred_ptr);
+    if guard.0.is_null() {
+        return Err(WinPluginError::InvalidRequestSignature(
+            "CredReadW returned null credential pointer".to_owned(),
+        ));
+    }
+
+    // SAFETY: `guard.0` is a valid `CREDENTIALW` allocated by `CredReadW` and stays live until drop.
+    let cred = unsafe { &*guard.0 };
+    let len = usize::try_from(cred.CredentialBlobSize).map_err(|_| {
+        WinPluginError::InvalidRequestSignature("persisted pubkey size overflow".to_owned())
+    })?;
+    if len == 0 || cred.CredentialBlob.is_null() || len > MAX_OP_SIGNING_PUBKEY_BYTES {
+        return Err(WinPluginError::InvalidRequestSignature(
+            "persisted pbOpSigningPubKey blob is empty or invalid".to_owned(),
+        ));
+    }
+
+    // SAFETY: `cred.CredentialBlob` is valid for `len` bytes while `guard` is alive.
+    let bytes = unsafe { core::slice::from_raw_parts(cred.CredentialBlob, len) }.to_vec();
+    let _ = parse_spki_p256_uncompressed(&bytes)?;
+    Ok(bytes)
+}
+
+/// Remove the persisted `pbOpSigningPubKey` from Windows Credential Manager (`CredDeleteW`).
+/// Idempotent when the entry is already absent.
+#[allow(unsafe_code)]
+pub fn delete_persisted_op_signing_pubkey() -> Result<(), WinPluginError> {
+    let target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
+    // SAFETY: `target_wide` is NUL-terminated UTF-16.
+    match unsafe {
+        CredDeleteW(
+            PCWSTR::from_raw(target_wide.as_ptr()),
+            CRED_TYPE_GENERIC,
+            Some(0),
+        )
+    } {
+        Ok(()) => Ok(()),
+        Err(err) if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) => Ok(()),
+        Err(err) => Err(WinPluginError::Win32 {
+            hresult: err.code().0 as u32,
+            detail: format!("CredDeleteW(pbOpSigningPubKey) failed: {}", err.message()),
+        }),
+    }
+}
+
+/// Windows CNG (`System32\bcrypt.dll`) ECDSA P-256 [`RequestSignatureVerifier`] validating
+/// `pbRequestSignature` against the `pbOpSigningPubKey` issued by `WebAuthNPluginAddAuthenticator`
+/// (`G19`).
+#[derive(Clone)]
+pub struct CngP256SignatureVerifier {
+    ecc_public_blob: [u8; 72],
+}
+
+impl core::fmt::Debug for CngP256SignatureVerifier {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CngP256SignatureVerifier")
+            .field("algorithm", &"ECDSA_P256")
+            .finish_non_exhaustive()
+    }
+}
+
+impl CngP256SignatureVerifier {
+    /// Construct a CNG ECDSA P-256 verifier from the `pbOpSigningPubKey` bytes returned by
+    /// `WebAuthNPluginAddAuthenticator`.
+    pub fn from_spki_bytes(pubkey: &[u8]) -> Result<Self, WinPluginError> {
+        let (x, y) = parse_spki_p256_uncompressed(pubkey)?;
+        let mut blob = [0u8; 72];
+        // `BCRYPT_ECCKEY_BLOB { dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC ("ECS1"), cbKey = 32 }`
+        blob[0..4].copy_from_slice(b"ECS1");
+        blob[4..8].copy_from_slice(&32u32.to_le_bytes());
+        blob[8..40].copy_from_slice(&x);
+        blob[40..72].copy_from_slice(&y);
+        Ok(Self {
+            ecc_public_blob: blob,
+        })
+    }
+
+    #[allow(unsafe_code)]
+    fn verify_cng_sha256_ecdsa(
+        &self,
+        message: &[u8],
+        sig_p1363: &[u8; 64],
+    ) -> Result<(), WinPluginError> {
+        type NtStatus = i32;
+        type BCryptAlgHandle = *mut c_void;
+        type BCryptKeyHandle = *mut c_void;
+
+        type BCryptOpenAlgorithmProviderFn = unsafe extern "system" fn(
+            ph_algorithm: *mut BCryptAlgHandle,
+            psz_alg_id: PCWSTR,
+            psz_implementation: PCWSTR,
+            dw_flags: u32,
+        ) -> NtStatus;
+        type BCryptCloseAlgorithmProviderFn =
+            unsafe extern "system" fn(h_algorithm: BCryptAlgHandle, dw_flags: u32) -> NtStatus;
+        type BCryptHashFn = unsafe extern "system" fn(
+            h_algorithm: BCryptAlgHandle,
+            pb_secret: *mut u8,
+            cb_secret: u32,
+            pb_input: *mut u8,
+            cb_input: u32,
+            pb_output: *mut u8,
+            cb_output: u32,
+        ) -> NtStatus;
+        type BCryptImportKeyPairFn = unsafe extern "system" fn(
+            h_algorithm: BCryptAlgHandle,
+            h_import_key: BCryptKeyHandle,
+            psz_blob_type: PCWSTR,
+            ph_key: *mut BCryptKeyHandle,
+            pb_input: *mut u8,
+            cb_input: u32,
+            dw_flags: u32,
+        ) -> NtStatus;
+        type BCryptDestroyKeyFn = unsafe extern "system" fn(h_key: BCryptKeyHandle) -> NtStatus;
+        type BCryptVerifySignatureFn = unsafe extern "system" fn(
+            h_key: BCryptKeyHandle,
+            p_padding_info: *const c_void,
+            pb_hash: *mut u8,
+            cb_hash: u32,
+            pb_signature: *mut u8,
+            cb_signature: u32,
+            dw_flags: u32,
+        ) -> NtStatus;
+
+        // SAFETY: Restrict DLL loading strictly to `System32\bcrypt.dll`.
+        let module =
+            unsafe { LoadLibraryExW(w!("bcrypt.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
+                .map_err(|err| {
+                    WinPluginError::InvalidRequestSignature(format!(
+                        "failed to load System32\\bcrypt.dll: {}",
+                        err.message()
+                    ))
+                })?;
+
+        struct ModuleGuard(HMODULE);
+        impl Drop for ModuleGuard {
+            #[allow(unsafe_code)]
+            fn drop(&mut self) {
+                if !self.0.is_invalid() {
+                    // SAFETY: `self.0` was returned by `LoadLibraryExW` and is freed once.
+                    unsafe {
+                        let _ = FreeLibrary(self.0);
+                    }
+                }
+            }
+        }
+        let _mod_guard = ModuleGuard(module);
+
+        let p_open = get_proc_raw(module, s!("BCryptOpenAlgorithmProvider"))?;
+        let p_close = get_proc_raw(module, s!("BCryptCloseAlgorithmProvider"))?;
+        let p_hash = get_proc_raw(module, s!("BCryptHash"))?;
+        let p_import = get_proc_raw(module, s!("BCryptImportKeyPair"))?;
+        let p_destroy = get_proc_raw(module, s!("BCryptDestroyKey"))?;
+        let p_verify = get_proc_raw(module, s!("BCryptVerifySignature"))?;
+
+        // SAFETY: Export names and calling conventions match Microsoft CNG `bcrypt.h`.
+        let (open_alg, close_alg, hash_fn, import_key, destroy_key, verify_sig) = unsafe {
+            (
+                core::mem::transmute::<_, BCryptOpenAlgorithmProviderFn>(p_open),
+                core::mem::transmute::<_, BCryptCloseAlgorithmProviderFn>(p_close),
+                core::mem::transmute::<_, BCryptHashFn>(p_hash),
+                core::mem::transmute::<_, BCryptImportKeyPairFn>(p_import),
+                core::mem::transmute::<_, BCryptDestroyKeyFn>(p_destroy),
+                core::mem::transmute::<_, BCryptVerifySignatureFn>(p_verify),
+            )
+        };
+
+        struct AlgGuard(BCryptAlgHandle, BCryptCloseAlgorithmProviderFn);
+        impl Drop for AlgGuard {
+            #[allow(unsafe_code)]
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    // SAFETY: Handle obtained from `BCryptOpenAlgorithmProvider`.
+                    unsafe {
+                        let _ = (self.1)(self.0, 0);
+                    }
+                }
+            }
+        }
+
+        struct KeyGuard(BCryptKeyHandle, BCryptDestroyKeyFn);
+        impl Drop for KeyGuard {
+            #[allow(unsafe_code)]
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    // SAFETY: Handle obtained from `BCryptImportKeyPair`.
+                    unsafe {
+                        let _ = (self.1)(self.0);
+                    }
+                }
+            }
+        }
+
+        // 1. Compute SHA-256 digest of `message` via Windows CNG.
+        let mut sha_alg: BCryptAlgHandle = ptr::null_mut();
+        // SAFETY: Static UTF-16 algorithm ID `"SHA256"` and valid out-pointer.
+        let st = unsafe { open_alg(&mut sha_alg, w!("SHA256"), PCWSTR::null(), 0) };
+        if st != 0 || sha_alg.is_null() {
+            return Err(WinPluginError::InvalidRequestSignature(format!(
+                "BCryptOpenAlgorithmProvider(SHA256) failed (NTSTATUS 0x{:08x})",
+                st as u32
+            )));
+        }
+        let _sha_guard = AlgGuard(sha_alg, close_alg);
+
+        let mut msg_copy = message.to_vec();
+        let msg_len = u32::try_from(msg_copy.len()).map_err(|_| {
+            WinPluginError::InvalidRequestSignature("request payload exceeds u32::MAX".to_owned())
+        })?;
+        let mut digest = [0u8; 32];
+        // SAFETY: `sha_alg` is live; `msg_copy` and `digest` are valid buffers of exact lengths.
+        let st = unsafe {
+            hash_fn(
+                sha_alg,
+                ptr::null_mut(),
+                0,
+                msg_copy.as_mut_ptr(),
+                msg_len,
+                digest.as_mut_ptr(),
+                32,
+            )
+        };
+        if st != 0 {
+            return Err(WinPluginError::InvalidRequestSignature(format!(
+                "BCryptHash(SHA256) failed (NTSTATUS 0x{:08x})",
+                st as u32
+            )));
+        }
+
+        // 2. Import the P-256 public key blob into `ECDSA_P256`.
+        let mut ecdsa_alg: BCryptAlgHandle = ptr::null_mut();
+        // SAFETY: Static UTF-16 algorithm ID `"ECDSA_P256"` and valid out-pointer.
+        let st = unsafe { open_alg(&mut ecdsa_alg, w!("ECDSA_P256"), PCWSTR::null(), 0) };
+        if st != 0 || ecdsa_alg.is_null() {
+            return Err(WinPluginError::InvalidRequestSignature(format!(
+                "BCryptOpenAlgorithmProvider(ECDSA_P256) failed (NTSTATUS 0x{:08x})",
+                st as u32
+            )));
+        }
+        let _ecdsa_guard = AlgGuard(ecdsa_alg, close_alg);
+
+        let mut key_handle: BCryptKeyHandle = ptr::null_mut();
+        let mut blob_copy = self.ecc_public_blob;
+        // SAFETY: `blob_copy` is a valid 72-byte `BCRYPT_ECCPUBLIC_BLOB` for ECDSA P-256.
+        let st = unsafe {
+            import_key(
+                ecdsa_alg,
+                ptr::null_mut(),
+                w!("ECCPUBLICBLOB"),
+                &mut key_handle,
+                blob_copy.as_mut_ptr(),
+                blob_copy.len() as u32,
+                0,
+            )
+        };
+        if st != 0 || key_handle.is_null() {
+            return Err(WinPluginError::InvalidRequestSignature(format!(
+                "BCryptImportKeyPair(ECCPUBLICBLOB) failed (NTSTATUS 0x{:08x})",
+                st as u32
+            )));
+        }
+        let _key_guard = KeyGuard(key_handle, destroy_key);
+
+        // 3. Verify the ECDSA P-256 signature over `digest`.
+        let mut sig_copy = *sig_p1363;
+        // SAFETY: `key_handle` is a valid P-256 key, `digest` is 32 bytes, `sig_copy` is 64 bytes.
+        let st = unsafe {
+            verify_sig(
+                key_handle,
+                ptr::null(),
+                digest.as_mut_ptr(),
+                32,
+                sig_copy.as_mut_ptr(),
+                64,
+                0,
+            )
+        };
+        if st == 0 {
+            Ok(())
+        } else {
+            Err(WinPluginError::InvalidRequestSignature(format!(
+                "CNG BCryptVerifySignature rejected plugin request signature (NTSTATUS 0x{:08x})",
+                st as u32
+            )))
+        }
+    }
+}
+
+impl RequestSignatureVerifier for CngP256SignatureVerifier {
+    fn verify(
+        &self,
+        transaction_id: Uuid,
+        encoded_request: &[u8],
+        signature: &[u8],
+    ) -> Result<(), WinPluginError> {
+        if encoded_request.is_empty() {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "cannot verify signature over empty request".to_owned(),
+            ));
+        }
+        let sig_p1363 = normalize_ecdsa_p256_signature(signature)?;
+        // Windows 11 `webauthn.dll` signs `pbEncodedRequest` directly; if verification fails,
+        // also check `transaction_id (GUID LE bytes) || pbEncodedRequest` for forward compatibility.
+        if self
+            .verify_cng_sha256_ecdsa(encoded_request, &sig_p1363)
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let mut bound = Vec::with_capacity(16 + encoded_request.len());
+        bound.extend_from_slice(&transaction_id.to_bytes_le());
+        bound.extend_from_slice(encoded_request);
+        self.verify_cng_sha256_ecdsa(&bound, &sig_p1363)
     }
 }
 

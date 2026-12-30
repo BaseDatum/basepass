@@ -25,13 +25,6 @@ pub const DEFAULT_PRIVATEBASE_REGION: &str = "eu-central";
 /// Canonical Private Base deployment environment for CiphArx.
 pub const DEFAULT_PRIVATEBASE_ENVIRONMENT: &str = "production";
 
-/// Canonical Private Base hosted-auth issuer URL for CiphArx.
-pub const DEFAULT_PRIVATEBASE_AUTH_ISSUER: &str =
-    "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2";
-
-/// Canonical Private Base hosted-auth JWKS endpoint URL for CiphArx.
-pub const DEFAULT_PRIVATEBASE_JWKS_URL: &str = "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2/.well-known/jwks.json";
-
 /// Canonical default Send and Request link hostname for CiphArx (`https://link.cipharx.com`).
 ///
 /// `cipharx.com` is the separate marketing website; all Send and Request links resolve through
@@ -59,8 +52,8 @@ pub const ENV_PRIVATEBASE_REGION: &str = "CIPHARX_PRIVATEBASE_REGION";
 /// Environment variable overriding [`DEFAULT_PRIVATEBASE_ENVIRONMENT`].
 pub const ENV_PRIVATEBASE_ENVIRONMENT: &str = "CIPHARX_PRIVATEBASE_ENVIRONMENT";
 
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_AUTH_ISSUER`].
-pub const ENV_PRIVATEBASE_AUTH_ISSUER: &str = "CIPHARX_PRIVATEBASE_AUTH_ISSUER";
+/// Environment variable overriding the Private Base relay endpoint URL.
+pub const ENV_PRIVATEBASE_RELAY_URL: &str = "CIPHARX_PRIVATEBASE_RELAY_URL";
 
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_JWKS_URL`].
-pub const ENV_PRIVATEBASE_JWKS_URL: &str = "CIPHARX_PRIVATEBASE_JWKS_URL";
+/// Environment variable overriding the Private Base Virtual Device endpoint address.
+pub const ENV_PRIVATEBASE_VD_ADDR: &str = "CIPHARX_PRIVATEBASE_VD_ADDR";

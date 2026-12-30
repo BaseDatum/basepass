@@ -29,12 +29,63 @@ use windows_core::{BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
 use crate::ctap::{
     extract_origin_from_ctap_get_assertion, extract_origin_from_ctap_make_credential,
 };
-use crate::handler::{PluginAuthenticatorHandler, PluginOperationRequest};
+use crate::handler::{CredentialMetadataEntry, PluginAuthenticatorHandler, PluginOperationRequest};
 use crate::webauthn_dll::{
-    WebAuthnPluginCancelOperationRequest, WebAuthnPluginOperationRequest,
+    WebAuthnPluginCancelOperationRequest, WebAuthnPluginLibrary, WebAuthnPluginOperationRequest,
     WebAuthnPluginOperationResponse, guid_to_uuid,
 };
-use crate::{DesktopPasskeyBridge, MAX_CTAP_CBOR_BYTES, WinPluginError};
+use crate::{CIPHARX_PLUGIN_RP_ID, DesktopPasskeyBridge, MAX_CTAP_CBOR_BYTES, WinPluginError};
+
+/// Publish non-secret passkey metadata entries to Windows CredUI
+/// (`WebAuthNPluginAuthenticatorAddCredentials`; `G19`).
+pub fn sync_plugin_credentials(entries: &[CredentialMetadataEntry]) -> Result<(), WinPluginError> {
+    let lib = WebAuthnPluginLibrary::load()?;
+    lib.add_credentials(CLSID_CIPHARX_PLUGIN, entries)
+}
+
+/// Remove specific passkey metadata entries from Windows CredUI
+/// (`WebAuthNPluginAuthenticatorRemoveCredentials`; `G19`).
+pub fn remove_plugin_credentials(
+    entries: &[CredentialMetadataEntry],
+) -> Result<(), WinPluginError> {
+    let lib = WebAuthnPluginLibrary::load()?;
+    lib.remove_credentials(CLSID_CIPHARX_PLUGIN, entries)
+}
+
+/// Remove all cached CiphArx passkey metadata entries from Windows CredUI
+/// (`WebAuthNPluginAuthenticatorRemoveAllCredentials`; `G19`).
+pub fn clear_plugin_credentials() -> Result<(), WinPluginError> {
+    let lib = WebAuthnPluginLibrary::load()?;
+    lib.remove_all_credentials(CLSID_CIPHARX_PLUGIN)
+}
+
+fn rp_id_from_origin(origin: &str) -> &str {
+    let without_scheme = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+        .unwrap_or(origin);
+    let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
+    let host = host_port.split(':').next().unwrap_or(host_port);
+    if host.is_empty() {
+        CIPHARX_PLUGIN_RP_ID
+    } else {
+        host
+    }
+}
+
+fn perform_windows_hello_uv_if_hwnd(
+    hwnd: windows::Win32::Foundation::HWND,
+    transaction_id: uuid::Uuid,
+    origin: &str,
+) -> Result<(), WinPluginError> {
+    if hwnd.0.is_null() {
+        return Ok(());
+    }
+    let lib = WebAuthnPluginLibrary::load()?;
+    let rp_id = rp_id_from_origin(origin);
+    let _uv_response = lib.perform_user_verification(hwnd, transaction_id, rp_id, "")?;
+    Ok(())
+}
 
 /// CiphArx Windows 11 Passkey Plugin COM CLSID (`6e8b9c42-4f1a-4b7d-9a2e-3c5d7e9f1b04`).
 pub const CLSID_CIPHARX_PLUGIN: GUID = GUID::from_values(
@@ -285,12 +336,15 @@ impl<B: DesktopPasskeyBridge + 'static> ComPluginAuthenticator<B> {
 
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: `this` is a valid `ComPluginAuthenticator<B>` and `request` is non-null.
-            let (me, op_req) = unsafe {
+            let (me, hwnd, op_req) = unsafe {
                 let me = &*this.cast::<Self>();
+                let raw_req = &*request;
                 let op_req =
-                    decode_operation_request(&*request, extract_origin_from_ctap_make_credential)?;
-                (me, op_req)
+                    decode_operation_request(raw_req, extract_origin_from_ctap_make_credential)?;
+                (me, raw_req.h_wnd, op_req)
             };
+            me.handler.verify_signature(&op_req)?;
+            perform_windows_hello_uv_if_hwnd(hwnd, op_req.transaction_id, &op_req.origin)?;
             let op_resp = me.runtime.block_on(me.handler.make_credential(op_req))?;
             // SAFETY: `response` was checked non-null above and is writable per COM contract.
             unsafe { write_operation_response(&op_resp.encoded_response, response) }
@@ -322,12 +376,15 @@ impl<B: DesktopPasskeyBridge + 'static> ComPluginAuthenticator<B> {
 
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: `this` is a valid `ComPluginAuthenticator<B>` and `request` is non-null.
-            let (me, op_req) = unsafe {
+            let (me, hwnd, op_req) = unsafe {
                 let me = &*this.cast::<Self>();
+                let raw_req = &*request;
                 let op_req =
-                    decode_operation_request(&*request, extract_origin_from_ctap_get_assertion)?;
-                (me, op_req)
+                    decode_operation_request(raw_req, extract_origin_from_ctap_get_assertion)?;
+                (me, raw_req.h_wnd, op_req)
             };
+            me.handler.verify_signature(&op_req)?;
+            perform_windows_hello_uv_if_hwnd(hwnd, op_req.transaction_id, &op_req.origin)?;
             let op_resp = me.runtime.block_on(me.handler.get_assertion(op_req))?;
             // SAFETY: `response` was checked non-null above and is writable per COM contract.
             unsafe { write_operation_response(&op_resp.encoded_response, response) }

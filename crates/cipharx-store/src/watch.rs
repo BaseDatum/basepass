@@ -23,7 +23,7 @@ pub(crate) const CHANGE_CHANNEL_CAPACITY: usize = 256;
 /// Deliberately excludes all declared secret columns so Private Base's live-query engine
 /// accepts the query without `E1000` (`refuse_secret_column_reads`).
 pub const WATCH_ITEMS_SQL: &str = "SELECT id, item_type, folder_id, title, subtitle, icon_hint, \
-     favorite, reprompt, key_version, rev, use_count, last_used_at_ms, \
+     favorite, reprompt, has_totp, key_version, rev, use_count, last_used_at_ms, \
      password_changed_at_ms, created_at_ms, updated_at_ms, trashed_at_ms \
      FROM vault_items \
      ORDER BY updated_at_ms DESC, id ASC";

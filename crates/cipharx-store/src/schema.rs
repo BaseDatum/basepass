@@ -113,6 +113,7 @@ pub const SCHEMA_DDL: &[&str] = &[
         icon_hint TEXT NOT NULL DEFAULT '',
         favorite INTEGER NOT NULL DEFAULT 0,
         reprompt INTEGER NOT NULL DEFAULT 0,
+        has_totp INTEGER NOT NULL DEFAULT 0,
         wrapped_item_key BLOB NOT NULL DEFAULT X'',
         key_version INTEGER NOT NULL DEFAULT 1,
         rev INTEGER NOT NULL DEFAULT 1,

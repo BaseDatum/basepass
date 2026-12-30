@@ -6,7 +6,7 @@
 
 use std::fmt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use cipharx_core::ItemType;
@@ -53,11 +53,10 @@ const CRYPTO_BLOB_VERSION_V1: u8 = 0x01;
 
 pub use cipharx_core::project::{
     DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN, DEFAULT_PRIVATEBASE_APP_ID,
-    DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_AUTH_ISSUER,
-    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
+    DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_ENVIRONMENT,
     DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_LINK_HOST,
-    ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT,
-    ENV_PRIVATEBASE_JWKS_URL, ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION,
+    ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY,
+    ENV_PRIVATEBASE_REGION, ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR,
 };
 
 /// Public client-side Private Base project configuration for CiphArx.
@@ -66,8 +65,8 @@ pub use cipharx_core::project::{
 /// canonical CiphArx production project and `https://link.cipharx.com` link host, and can be
 /// overridden via environment variables (`CIPHARX_PRIVATEBASE_APP_ID`,
 /// `CIPHARX_PRIVATEBASE_PUBLISHABLE_KEY`, `CIPHARX_PRIVATEBASE_REGION`,
-/// `CIPHARX_PRIVATEBASE_ENVIRONMENT`, `CIPHARX_PRIVATEBASE_AUTH_ISSUER`,
-/// `CIPHARX_PRIVATEBASE_JWKS_URL`, `CIPHARX_LINK_HOST`) or explicit field assignment.
+/// `CIPHARX_PRIVATEBASE_ENVIRONMENT`, `CIPHARX_PRIVATEBASE_RELAY_URL`,
+/// `CIPHARX_PRIVATEBASE_VD_ADDR`, `CIPHARX_LINK_HOST`) or explicit field assignment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateBaseProjectConfig {
     /// 32-char lowercase hex Private Base project ID.
@@ -78,13 +77,15 @@ pub struct PrivateBaseProjectConfig {
     pub region: String,
     /// Deployment environment (e.g. `"production"`).
     pub environment: String,
-    /// Hosted authentication issuer URL.
-    pub auth_issuer: String,
-    /// Hosted authentication JWKS URL.
-    pub jwks_url: String,
     /// Bare hostname serving CiphArx Send and Request links (default `"link.cipharx.com"`).
     #[serde(default = "default_link_host_string")]
     pub link_host: String,
+    /// Optional explicit Private Base relay endpoint URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_endpoint: Option<String>,
+    /// Optional explicit Private Base Virtual Device endpoint address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_device: Option<String>,
 }
 
 fn default_link_host_string() -> String {
@@ -98,9 +99,9 @@ impl Default for PrivateBaseProjectConfig {
             publishable_key: DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY.to_owned(),
             region: DEFAULT_PRIVATEBASE_REGION.to_owned(),
             environment: DEFAULT_PRIVATEBASE_ENVIRONMENT.to_owned(),
-            auth_issuer: DEFAULT_PRIVATEBASE_AUTH_ISSUER.to_owned(),
-            jwks_url: DEFAULT_PRIVATEBASE_JWKS_URL.to_owned(),
             link_host: DEFAULT_LINK_HOST.to_owned(),
+            relay_endpoint: None,
+            virtual_device: None,
         }
     }
 }
@@ -127,12 +128,9 @@ impl PrivateBaseProjectConfig {
         };
 
         let mut cfg = Self::default();
-        let app_id_overridden = if let Some(v) = read(ENV_PRIVATEBASE_APP_ID) {
+        if let Some(v) = read(ENV_PRIVATEBASE_APP_ID) {
             cfg.app_id = v;
-            true
-        } else {
-            false
-        };
+        }
         if let Some(v) = read(ENV_PRIVATEBASE_PUBLISHABLE_KEY) {
             cfg.publishable_key = v;
         }
@@ -142,23 +140,44 @@ impl PrivateBaseProjectConfig {
         if let Some(v) = read(ENV_PRIVATEBASE_ENVIRONMENT) {
             cfg.environment = v;
         }
-        if let Some(v) = read(ENV_PRIVATEBASE_AUTH_ISSUER) {
-            let trimmed = v.trim_end_matches('/').to_owned();
-            cfg.jwks_url = format!("{trimmed}/.well-known/jwks.json");
-            cfg.auth_issuer = trimmed;
-        } else if app_id_overridden {
-            cfg.auth_issuer = format!("https://api.privatebase.io/v1/auth/apps/{}", cfg.app_id);
-            cfg.jwks_url = format!("{}/.well-known/jwks.json", cfg.auth_issuer);
-        }
-        if let Some(v) = read(ENV_PRIVATEBASE_JWKS_URL) {
-            cfg.jwks_url = v;
-        }
         if let Some(v) = read(ENV_LINK_HOST)
             .or_else(|| read(crate::viewer_branding::ENV_PRIVATEBASE_VIEWER_HOST))
         {
             cfg.link_host = v;
         }
+        if let Some(v) = read(ENV_PRIVATEBASE_RELAY_URL) {
+            cfg.relay_endpoint = Some(v);
+        }
+        if let Some(v) = read(ENV_PRIVATEBASE_VD_ADDR) {
+            cfg.virtual_device = Some(v);
+        }
         cfg
+    }
+
+    /// Apply `relay_endpoint`, `virtual_device`, `lan_discovery`, and `relay_presence_discovery`
+    /// onto [`privatebase::Options`] (`QuickstartOptions`).
+    #[must_use]
+    pub fn apply_to_privatebase_options(
+        &self,
+        mut opts: privatebase::Options,
+    ) -> privatebase::Options {
+        if let Some(relay) = self
+            .relay_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            opts = opts.relay(relay);
+        }
+        if let Some(vd) = self
+            .virtual_device
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            opts = opts.virtual_device(vd);
+        }
+        opts.lan_discovery(true).relay_presence_discovery(true)
     }
 
     /// Resolve the canonical Send/Request viewer base URL (`https://<link_host>/s/`).
@@ -289,6 +308,7 @@ pub struct CipharxVault {
     search_index: Arc<RwLock<InMemorySearchIndex>>,
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
+    blob_bridge_active: Arc<AtomicBool>,
     _lock_sub: Option<LockStateSubscription>,
     _items_watch: Option<WatchGuard>,
 }
@@ -343,7 +363,7 @@ impl CipharxVault {
         Self::build_from_privatebase(pb, profile, vault_name, default_lock, false)
     }
 
-    fn build_from_privatebase(
+    pub(crate) fn build_from_privatebase(
         pb: Arc<PrivateBase>,
         profile: VaultProfile,
         vault_name: String,
@@ -370,6 +390,7 @@ impl CipharxVault {
             search_index,
             changes_tx,
             revision,
+            blob_bridge_active: Arc::new(AtomicBool::new(false)),
             _lock_sub: Some(lock_sub),
             _items_watch: None,
         };
@@ -403,6 +424,10 @@ impl CipharxVault {
     #[must_use]
     pub fn lock_controller(&self) -> Arc<LockController> {
         self.pb.lock_controller()
+    }
+
+    pub(crate) fn blob_bridge_active(&self) -> &Arc<AtomicBool> {
+        &self.blob_bridge_active
     }
 
     /// Return this vault's configured [`VaultProfile`].
@@ -481,6 +506,10 @@ impl CipharxVault {
     /// Emit a [`ItemChangeEvent`] to all subscribers (used internally and by Sends/Requests).
     pub fn notify_change(&self, event: ItemChangeEvent) {
         let _ = self.changes_tx.send(event);
+    }
+
+    pub(crate) fn changes_sender(&self) -> broadcast::Sender<ItemChangeEvent> {
+        self.changes_tx.clone()
     }
 
     /// Number of items currently resident in the unlocked RAM search index (always `0` when
@@ -1157,53 +1186,54 @@ mod tests {
         );
         assert_eq!(cfg.region, "eu-central");
         assert_eq!(cfg.environment, "production");
-        assert_eq!(
-            cfg.auth_issuer,
-            "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2"
-        );
-        assert_eq!(
-            cfg.jwks_url,
-            "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2/.well-known/jwks.json"
-        );
+        assert_eq!(cfg.link_host, DEFAULT_LINK_HOST);
+        assert_eq!(cfg.relay_endpoint, None);
+        assert_eq!(cfg.virtual_device, None);
     }
 
     #[test]
-    fn project_config_from_env_with_overrides_and_derives_issuer_and_jwks() {
-        let app_only = PrivateBaseProjectConfig::from_env_with(|key| match key {
-            ENV_PRIVATEBASE_APP_ID => Some("00112233445566778899aabbccddeeff".to_owned()),
-            _ => None,
-        });
-        assert_eq!(app_only.app_id, "00112233445566778899aabbccddeeff");
-        assert_eq!(
-            app_only.app_id_bytes().expect("valid hex"),
-            [
-                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
-                0xee, 0xff
-            ]
-        );
-        assert_eq!(
-            app_only.auth_issuer,
-            "https://api.privatebase.io/v1/auth/apps/00112233445566778899aabbccddeeff"
-        );
-        assert_eq!(
-            app_only.jwks_url,
-            "https://api.privatebase.io/v1/auth/apps/00112233445566778899aabbccddeeff/.well-known/jwks.json"
-        );
-
+    fn project_config_from_env_with_overrides_and_applies_privatebase_options() {
         let full = PrivateBaseProjectConfig::from_env_with(|key| match key {
             ENV_PRIVATEBASE_APP_ID => Some("0123456789abcdef0123456789abcdef".to_owned()),
             ENV_PRIVATEBASE_PUBLISHABLE_KEY => Some("pb_pub_test_override".to_owned()),
             ENV_PRIVATEBASE_REGION => Some("us-east".to_owned()),
             ENV_PRIVATEBASE_ENVIRONMENT => Some("staging".to_owned()),
-            ENV_PRIVATEBASE_AUTH_ISSUER => Some("https://staging.example.test/auth/".to_owned()),
-            ENV_PRIVATEBASE_JWKS_URL => Some("https://staging.example.test/custom-jwks".to_owned()),
+            ENV_PRIVATEBASE_RELAY_URL => Some("https://relay.example.test".to_owned()),
+            ENV_PRIVATEBASE_VD_ADDR => Some("https://vd.example.test".to_owned()),
+            ENV_LINK_HOST => Some("links.example.test".to_owned()),
             _ => None,
         });
         assert_eq!(full.app_id, "0123456789abcdef0123456789abcdef");
+        assert_eq!(
+            full.app_id_bytes().expect("valid hex"),
+            [
+                0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+                0xcd, 0xef
+            ]
+        );
         assert_eq!(full.publishable_key, "pb_pub_test_override");
         assert_eq!(full.region, "us-east");
         assert_eq!(full.environment, "staging");
-        assert_eq!(full.auth_issuer, "https://staging.example.test/auth");
-        assert_eq!(full.jwks_url, "https://staging.example.test/custom-jwks");
+        assert_eq!(full.link_host, "links.example.test");
+        assert_eq!(
+            full.relay_endpoint.as_deref(),
+            Some("https://relay.example.test")
+        );
+        assert_eq!(
+            full.virtual_device.as_deref(),
+            Some("https://vd.example.test")
+        );
+
+        let opts = full.apply_to_privatebase_options(Options::default());
+        assert_eq!(
+            opts.relay_endpoint.as_deref(),
+            Some("https://relay.example.test")
+        );
+        assert_eq!(
+            opts.virtual_device.as_deref(),
+            Some("https://vd.example.test")
+        );
+        assert!(opts.lan_discovery);
+        assert!(opts.relay_presence_discovery);
     }
 }

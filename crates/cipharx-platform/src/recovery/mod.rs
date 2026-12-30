@@ -4,7 +4,14 @@
 //! Private Base Recovery Kit onboarding, 3-word confirmation, offline lock reset,
 //! and 72-hour delayed device removal (Seam W2-S2).
 
+pub mod center;
+
 use std::fmt;
+
+pub use center::{
+    RecoveryFactor, export_recovery_backup, list_recovery_devices, list_recovery_factors,
+    recovery_status, replace_recovery_kit,
+};
 
 use cipharx_crypto::{ExposeSecret, REDACTED, SecretString, secret_string};
 use privatebase::{DeviceRemovalOutcome, PrivateBase, RecoveryKit};

@@ -328,6 +328,12 @@ pub struct ItemMetadata {
     /// Whether viewing or autofilling secrets requires master-password / biometric re-prompt.
     #[serde(default)]
     pub reprompt: bool,
+    /// Non-secret indicator that this login item has a TOTP authenticator configured.
+    #[serde(default)]
+    pub has_totp: bool,
+    /// Non-secret indicator that this item is or holds one or more WebAuthn passkeys.
+    #[serde(default)]
+    pub has_passkey: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Normalized registrable domain (eTLD+1) derived from the primary URI for fast lookup.
@@ -373,6 +379,8 @@ impl ItemMetadata {
             folder_id: None,
             favorite: false,
             reprompt: false,
+            has_totp: false,
+            has_passkey: false,
             tags: Vec::new(),
             primary_domain: None,
             uris: Vec::new(),

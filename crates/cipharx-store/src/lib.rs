@@ -26,6 +26,7 @@ pub mod search;
 pub mod sends;
 #[cfg(feature = "full")]
 pub mod shared;
+pub mod sync_control;
 pub mod tags;
 pub mod traits;
 pub mod trash;
@@ -56,8 +57,10 @@ pub use search::{SearchHit, SearchQuery};
 pub use shared::{
     EvictionRotationReport, EvidenceExportReport, MAX_SHARED_VAULT_MEMBERS, PERSONAL_VAULT_DB_NAME,
     SharedMemberInfo, SharedVaultManager, SharedVaultSummary, TenantAnchorOptions, VaultGroup,
-    VaultGroupLockReport, VaultRole,
+    VaultGroupLockReport, VaultRole, create_shared_vault_with_id, leave_shared_vault,
+    list_pending_share_offers, list_rejected_writes, rotate_shares_after_device_removal,
 };
+pub use sync_control::{SyncBadgeState, VaultSyncSummary};
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};
@@ -69,11 +72,10 @@ pub use travel::{
 };
 pub use vault::{
     CipharxVault, DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN,
-    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_AUTH_ISSUER,
-    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
+    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_ENVIRONMENT,
     DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_LINK_HOST,
-    ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT,
-    ENV_PRIVATEBASE_JWKS_URL, ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION,
+    ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY,
+    ENV_PRIVATEBASE_REGION, ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR,
     PrivateBaseProjectConfig, VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
 };
 pub use viewer_branding::{

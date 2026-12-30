@@ -49,6 +49,22 @@ impl UnlockController {
             .map_err(UnlockError::from_privatebase)
     }
 
+    /// Change the configured master password after verifying `current_password`, applying the
+    /// selected Argon2id [`KdfTargetProfile`] while preserving all other enrolled unlock gates.
+    pub fn change_master_password(
+        pb: &PrivateBase,
+        current_password: &SecretString,
+        new_password: &SecretString,
+        profile: KdfTargetProfile,
+    ) -> Result<(), UnlockError> {
+        pb.change_master_password_with(
+            current_password.expose_secret(),
+            new_password.expose_secret(),
+            profile.to_privatebase(),
+        )
+        .map_err(UnlockError::from_privatebase)
+    }
+
     /// Unlock a locked [`PrivateBase`] handle using the master password.
     pub fn unlock_with_password(
         pb: &PrivateBase,
@@ -66,6 +82,15 @@ impl UnlockController {
         provider: &dyn BiometricProvider,
     ) -> Result<(), UnlockError> {
         pb.configure_biometric_unlock(current_password.expose_secret(), prompt, provider)
+            .map_err(UnlockError::from_privatebase)
+    }
+
+    /// Remove the configured platform biometric unlock slot.
+    pub fn remove_biometric(
+        pb: &PrivateBase,
+        provider: &dyn BiometricProvider,
+    ) -> Result<(), UnlockError> {
+        pb.remove_biometric_unlock(provider)
             .map_err(UnlockError::from_privatebase)
     }
 

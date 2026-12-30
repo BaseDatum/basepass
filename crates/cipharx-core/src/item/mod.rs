@@ -261,6 +261,15 @@ impl VaultItem {
     /// Never copies any secret field into [`Self::metadata`].
     pub fn sync_metadata_from_payload(&mut self) {
         self.metadata.item_type = self.payload.item_type();
+        self.metadata.has_totp = matches!(
+            &self.payload.content,
+            ItemContent::Login(login) if login.totp.is_some()
+        );
+        self.metadata.has_passkey = match &self.payload.content {
+            ItemContent::Passkey(_) => true,
+            ItemContent::Login(login) => !login.passkeys.is_empty(),
+            _ => false,
+        };
 
         let uris: &[LoginUri] = match &self.payload.content {
             ItemContent::Login(login) => &login.uris,

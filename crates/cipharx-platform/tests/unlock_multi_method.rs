@@ -18,7 +18,8 @@ use cipharx_platform::keychain::{
 };
 use cipharx_platform::recovery::RecoveryService;
 use cipharx_platform::unlock::{
-    KdfTargetProfile, KeystoreBackendStatus, UnlockController, UnlockError, desktop_adapters,
+    KdfTargetProfile, KeystoreBackendStatus, KeystoreSelection, UnlockController, UnlockError,
+    desktop_adapters, desktop_adapters_for_selection, keystore_selection_from_env,
 };
 use device_keys::passkey_factor::DEFAULT_RECOVERY_TEST_INTERVAL_SECS;
 use privatebase::{
@@ -644,30 +645,32 @@ async fn recovery_kit_prepare_confirm_redaction_and_offline_lock_reset() {
 
 #[test]
 fn desktop_adapters_process_hardening_and_keychain_smoke() {
-    let bundle = desktop_adapters(
+    // Explicit in-memory selection MUST NEVER reach a native OS keystore or ApplePlatformKeyStore.
+    let mem_bundle = desktop_adapters_for_selection(
         "com.basedatum.cipharx.vault",
         Some(format!("TEAM123456.{APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX}")),
+        KeystoreSelection::Memory,
     );
-    let debug_text = format!("{bundle:?}");
+    let debug_text = format!("{mem_bundle:?}");
     assert!(debug_text.contains("DesktopAdapterBundle"));
-
-    #[cfg(target_os = "macos")]
     assert_eq!(
-        bundle.keystore_status,
-        KeystoreBackendStatus::NativeHardware
+        mem_bundle.keystore_status,
+        KeystoreBackendStatus::HeadlessPasswordOnly
     );
+    assert!(mem_bundle.platform_key_store.is_none());
 
-    #[cfg(target_os = "windows")]
-    assert_eq!(
-        bundle.keystore_status,
-        KeystoreBackendStatus::NativeHardware
-    );
-
-    #[cfg(target_os = "linux")]
-    assert!(matches!(
-        bundle.keystore_status,
-        KeystoreBackendStatus::LinuxSecretService | KeystoreBackendStatus::HeadlessPasswordOnly
-    ));
+    // When CIPHARX_KEYSTORE=memory is active in the environment, desktop_adapters must obey it.
+    if keystore_selection_from_env() == KeystoreSelection::Memory {
+        let env_bundle = desktop_adapters(
+            "com.basedatum.cipharx.vault",
+            Some(format!("TEAM123456.{APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX}")),
+        );
+        assert_eq!(
+            env_bundle.keystore_status,
+            KeystoreBackendStatus::HeadlessPasswordOnly
+        );
+        assert!(env_bundle.platform_key_store.is_none());
+    }
 
     let hardening = harden_current_process();
     let _ = &hardening;

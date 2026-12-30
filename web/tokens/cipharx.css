@@ -4,6 +4,15 @@
 
 :root {
   color-scheme: light;
+  --cx-avatar-amber: #7a4c0a;
+  --cx-avatar-bronze: #6b4426;
+  --cx-avatar-charcoal: #2c2620;
+  --cx-avatar-crimson: #8c2429;
+  --cx-avatar-fg: #f2eadb;
+  --cx-avatar-indigo: #3f3575;
+  --cx-avatar-obsidian: #24292e;
+  --cx-avatar-slate: #2f4052;
+  --cx-avatar-teal: #0b5d63;
   --cx-bg: #e8dcc8;
   --cx-border: #cbbba0;
   --cx-border-control: #7d6e5a;
@@ -53,6 +62,15 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --cx-avatar-amber: #7a4c0a;
+  --cx-avatar-bronze: #6b4426;
+  --cx-avatar-charcoal: #2c2620;
+  --cx-avatar-crimson: #8c2429;
+  --cx-avatar-fg: #f2eadb;
+  --cx-avatar-indigo: #3f3575;
+  --cx-avatar-obsidian: #24292e;
+  --cx-avatar-slate: #2f4052;
+  --cx-avatar-teal: #0b5d63;
   --cx-bg: #e8dcc8;
   --cx-border: #cbbba0;
   --cx-border-control: #7d6e5a;
@@ -90,6 +108,15 @@
 :root[data-theme="dark"],
 .dark {
   color-scheme: dark;
+  --cx-avatar-amber: #7a4c0a;
+  --cx-avatar-bronze: #6b4426;
+  --cx-avatar-charcoal: #2c2620;
+  --cx-avatar-crimson: #8c2429;
+  --cx-avatar-fg: #f2eadb;
+  --cx-avatar-indigo: #3f3575;
+  --cx-avatar-obsidian: #24292e;
+  --cx-avatar-slate: #2f4052;
+  --cx-avatar-teal: #0b5d63;
   --cx-bg: #12100e;
   --cx-border: #332b24;
   --cx-border-control: #7a6b5c;
@@ -127,6 +154,15 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --cx-avatar-amber: #7a4c0a;
+    --cx-avatar-bronze: #6b4426;
+    --cx-avatar-charcoal: #2c2620;
+    --cx-avatar-crimson: #8c2429;
+    --cx-avatar-fg: #f2eadb;
+    --cx-avatar-indigo: #3f3575;
+    --cx-avatar-obsidian: #24292e;
+    --cx-avatar-slate: #2f4052;
+    --cx-avatar-teal: #0b5d63;
     --cx-bg: #12100e;
     --cx-border: #332b24;
     --cx-border-control: #7a6b5c;
@@ -163,6 +199,15 @@
 }
 
 :root[data-contrast="more"] {
+  --cx-avatar-amber: #583500;
+  --cx-avatar-bronze: #523219;
+  --cx-avatar-charcoal: #2c2620;
+  --cx-avatar-crimson: #6e171b;
+  --cx-avatar-fg: #f2eadb;
+  --cx-avatar-indigo: #3f3575;
+  --cx-avatar-obsidian: #24292e;
+  --cx-avatar-slate: #2f4052;
+  --cx-avatar-teal: #064449;
   --cx-bg: #e8dcc8;
   --cx-border: #7d6e5a;
   --cx-border-control: #544a3e;
@@ -199,6 +244,15 @@
 
 :root[data-theme="dark"][data-contrast="more"],
 .dark[data-contrast="more"] {
+  --cx-avatar-amber: #583500;
+  --cx-avatar-bronze: #523219;
+  --cx-avatar-charcoal: #2c2620;
+  --cx-avatar-crimson: #6e171b;
+  --cx-avatar-fg: #f2eadb;
+  --cx-avatar-indigo: #3f3575;
+  --cx-avatar-obsidian: #24292e;
+  --cx-avatar-slate: #2f4052;
+  --cx-avatar-teal: #064449;
   --cx-bg: #12100e;
   --cx-border: #7a6b5c;
   --cx-border-control: #9c8d77;
@@ -235,6 +289,15 @@
 
 @media (prefers-contrast: more) {
   :root:not([data-theme="dark"]) {
+    --cx-avatar-amber: #583500;
+    --cx-avatar-bronze: #523219;
+    --cx-avatar-charcoal: #2c2620;
+    --cx-avatar-crimson: #6e171b;
+    --cx-avatar-fg: #f2eadb;
+    --cx-avatar-indigo: #3f3575;
+    --cx-avatar-obsidian: #24292e;
+    --cx-avatar-slate: #2f4052;
+    --cx-avatar-teal: #064449;
     --cx-bg: #e8dcc8;
     --cx-border: #7d6e5a;
     --cx-border-control: #544a3e;
@@ -270,6 +333,15 @@
   }
   :root[data-theme="dark"],
   .dark {
+    --cx-avatar-amber: #583500;
+    --cx-avatar-bronze: #523219;
+    --cx-avatar-charcoal: #2c2620;
+    --cx-avatar-crimson: #6e171b;
+    --cx-avatar-fg: #f2eadb;
+    --cx-avatar-indigo: #3f3575;
+    --cx-avatar-obsidian: #24292e;
+    --cx-avatar-slate: #2f4052;
+    --cx-avatar-teal: #064449;
     --cx-bg: #12100e;
     --cx-border: #7a6b5c;
     --cx-border-control: #9c8d77;
@@ -307,6 +379,15 @@
 
 @media (prefers-color-scheme: dark) and (prefers-contrast: more) {
   :root:not([data-theme="light"]) {
+    --cx-avatar-amber: #583500;
+    --cx-avatar-bronze: #523219;
+    --cx-avatar-charcoal: #2c2620;
+    --cx-avatar-crimson: #6e171b;
+    --cx-avatar-fg: #f2eadb;
+    --cx-avatar-indigo: #3f3575;
+    --cx-avatar-obsidian: #24292e;
+    --cx-avatar-slate: #2f4052;
+    --cx-avatar-teal: #064449;
     --cx-bg: #12100e;
     --cx-border: #7a6b5c;
     --cx-border-control: #9c8d77;

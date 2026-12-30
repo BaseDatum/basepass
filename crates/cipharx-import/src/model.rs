@@ -90,6 +90,9 @@ pub enum ExportFormat {
     KeePassKdbx4,
     FidoCxf,
     PrivateBaseBackup,
+    BitwardenJson,
+    BitwardenCsv,
+    GenericCsv,
 }
 
 /// Folder descriptor parsed from an external vault export.

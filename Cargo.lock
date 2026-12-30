@@ -1234,6 +1234,7 @@ dependencies = [
  "cipharx-ipc",
  "cipharx-native-host",
  "cipharx-platform",
+ "cipharx-ssh",
  "cipharx-store",
  "cipharx-watchtower",
  "clap",
@@ -1310,6 +1311,7 @@ dependencies = [
  "cipharx-store",
  "device-keys",
  "encrypted-sqlite",
+ "ffi-bindings",
  "getrandom 0.4.4",
  "jni 0.21.1",
  "passkey-crypto",
@@ -1533,6 +1535,7 @@ dependencies = [
  "hex",
  "js-sys",
  "link-core",
+ "link-web",
  "passkey-crypto",
  "passkey-types",
  "postcard",
@@ -1543,6 +1546,7 @@ dependencies = [
  "url",
  "uuid",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "zeroize",
 ]
@@ -2726,6 +2730,43 @@ checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
 dependencies = [
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "ffi-bindings"
+version = "0.1.0"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=54a8e1760a6bbf5fcc82262ca3133fd2395bd165#54a8e1760a6bbf5fcc82262ca3133fd2395bd165"
+dependencies = [
+ "agent-seat",
+ "async-trait",
+ "blind-token",
+ "blob-chunks",
+ "collab-merge",
+ "device-keys",
+ "encrypted-sqlite",
+ "evidence-verify",
+ "hex",
+ "insight-query",
+ "jni 0.21.1",
+ "link-core",
+ "peer-transport",
+ "privatebase-auth",
+ "privatebase-crdt-merge",
+ "privatebase-native",
+ "privatebase-sync-engine",
+ "push-wake",
+ "rusqlite",
+ "sealed-envelope",
+ "serde",
+ "serde_json",
+ "sqlite-change-capture",
+ "thiserror 2.0.27",
+ "tokio",
+ "tracing",
+ "uniffi",
+ "virtual-device-protocol",
+ "webhook-inbox",
+ "zeroize",
 ]
 
 [[package]]

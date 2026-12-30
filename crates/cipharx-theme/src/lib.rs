@@ -34,7 +34,7 @@ pub use fonts::{
 pub use tokens::{Palette, THEME_JSON, ThemeMode, palette, theme, try_theme};
 pub use typography::{
     BRAND_WORDMARK, BRAND_WORDMARK_SM, GENERATOR_MONO, ITEM_SUBTITLE, ITEM_TITLE, PHONE_TITLE,
-    SECTION_LABEL, WATCHTOWER_STAT,
+    SECTION_LABEL, UI_TABULAR, WATCHTOWER_STAT,
 };
 
 /// Canonical Wave 8 layout metrics matching `design/ui-mock/basepass-ui-mock.html`
@@ -47,7 +47,7 @@ pub mod metrics {
     pub const TITLEBAR_H: f32 = 38.0;
     pub const FIELD_LABEL_W: f32 = 92.0;
     pub const ROW_H: f32 = 56.0;
-    pub const AVATAR_SM: f32 = 32.0;
+    pub const AVATAR_SM: f32 = 30.0;
     pub const AVATAR_LG: f32 = 44.0;
     pub const LOCK_INPUT_W: f32 = 280.0;
     pub const LOCK_INPUT_H: f32 = 40.0;
@@ -140,13 +140,19 @@ pub mod typography {
         .family(MONO)
         .features(SECRET_FEATURES);
 
-    /// Hero TOTP 6-digit code readout: JetBrains Mono Medium (500) 24 / 30, tracking +1.9 pt,
-    /// slashed zero & tabular numerals.
+    /// Hero TOTP 6-digit code readout: JetBrains Mono Medium (500) 24 / 30, tracking +1.44 pt
+    /// (`0.06em` at `24 pt`), slashed zero & tabular numerals.
     pub const TOTP_HERO: TextStyle = TextStyle::new(24.0, 500.0)
         .lh(30.0)
-        .tracking(1.9)
+        .tracking(1.44)
         .family(MONO)
         .features(SECRET_FEATURES);
+
+    /// Tabular UI metadata / countdowns / counts: Inter Regular (400) 12 / 16 with `'tnum' 1`.
+    pub const UI_TABULAR: TextStyle = TextStyle::new(12.0, 400.0)
+        .lh(16.0)
+        .family(SANS)
+        .features("'tnum' 1");
 
     /// Uppercase badge / micro-label style: Inter Medium (500) 11 / 14, tracking +0.22 pt.
     pub const BADGE_CAPS: TextStyle = CAPTION;
@@ -253,6 +259,36 @@ pub struct CipharxExt {
     pub eclipse_unlock_secs: f32,
     /// Invalid master-password horizontal shake duration in seconds.
     pub auth_reject_secs: f32,
+    /// Active theme polarity (`true` for Dark Ink, `false` for Bone light).
+    pub is_dark: bool,
+    /// Tabular UI metadata & countdown style (`12/16`, Inter 400, `'tnum' 1`, scaled).
+    pub ui_tabular: TextStyle,
+    /// 8 curated WCAG-AA monogram avatar fills sourced from `tokens/cipharx.tokens.json`.
+    pub avatar_palette: [Color; 8],
+    /// Crisp Parchment/Bone ink color rendered over [`Self::avatar_palette`].
+    pub avatar_fg: Color,
+}
+
+const AVATAR_TOKEN_NAMES: [&str; 8] = [
+    "avatar-slate",
+    "avatar-teal",
+    "avatar-charcoal",
+    "avatar-crimson",
+    "avatar-amber",
+    "avatar-indigo",
+    "avatar-obsidian",
+    "avatar-bronze",
+];
+
+fn resolve_avatar_palette(
+    section: &str,
+    blend_bg: Option<Color>,
+    fallback: Color,
+) -> ([Color; 8], Color) {
+    let palette = AVATAR_TOKEN_NAMES
+        .map(|name| tokens::section_color(section, name, blend_bg).unwrap_or(fallback));
+    let fg = tokens::section_color(section, "avatar-fg", blend_bg).unwrap_or(fallback);
+    (palette, fg)
 }
 
 impl KitExt for CipharxExt {
@@ -260,6 +296,8 @@ impl KitExt for CipharxExt {
         let section = tokens::section_name(kit.dark, kit.is_increased_contrast());
         let secret_symbol = tokens::section_color(section, "secret-symbol", kit.blend_over)
             .unwrap_or(kit.c.info.fg);
+        let (avatar_palette, avatar_fg) =
+            resolve_avatar_palette(section, kit.blend_over, kit.c.layer_02);
         Self {
             secret_alpha: kit.c.text_base,
             secret_digit: kit.c.text_accent,
@@ -288,6 +326,10 @@ impl KitExt for CipharxExt {
             watchtower_stat: kit.text(typography::WATCHTOWER_STAT),
             eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
             auth_reject_secs: motion::AUTH_REJECT_SECS,
+            is_dark: kit.dark,
+            ui_tabular: kit.text(typography::UI_TABULAR),
+            avatar_palette,
+            avatar_fg,
         }
     }
 }
@@ -318,34 +360,48 @@ fn build_kit(env: &KitEnv) -> Kit {
     };
 
     let mut k = Kit::neutral(env.dark);
-    let bg = color_or(&t, "bg", k.c.bg_base);
-    let surface = color_or(&t, "surface", k.c.layer_01);
-    let surface_muted = color_or(&t, "surface-muted", k.c.layer_02);
-    let surface_well = color_or(&t, "surface-well", k.c.layer_03);
-    let text = color_or(&t, "text", k.c.text_base);
-    let secondary = color_or(&t, "secondary", k.c.text_muted);
-    let text_muted = color_or(&t, "text-muted", k.c.text_faint);
-    let text_inverse = color_or(&t, "text-inverse", k.c.text_inverse);
-    let border = color_or(&t, "border", k.c.border_base);
-    let border_control = color_or(&t, "border-control", k.c.border_strong);
-    let primary = color_or(&t, "primary", k.c.bg_accent);
-    let primary_hover = color_or(&t, "primary-hover", primary);
-    let primary_fg = color_or(&t, "primary-fg", k.c.text_contrast);
-    let primary_soft = color_or(&t, "primary-soft", k.c.hover);
-    let primary_glow = color_or(&t, "primary-glow", primary_soft);
-    let hover = color_or(&t, "hover", k.c.hover);
-    let pressed = color_or(&t, "pressed", k.c.pressed);
-    let scrim = color_or(&t, "scrim", k.c.scrim);
-    let rim_specular = color_or(&t, "rim-specular", border);
+    if env.increased_contrast {
+        // Set Rune's increased-contrast flag first, then populate our hand-authored
+        // `light-contrast` / `dark-contrast` section tokens so `legible_text()` preserves
+        // our calibrated WCAG AAA palette without arbitrary linear mixing drift.
+        k = k.increased_contrast();
+    }
 
-    let success_fg = color_or(&t, "success", k.c.success.fg);
-    let success_bg = color_or(&t, "success-bg", k.c.success.bg);
-    let warning_fg = color_or(&t, "warning", k.c.warning.fg);
-    let warning_bg = color_or(&t, "warning-bg", k.c.warning.bg);
-    let danger_fg = color_or(&t, "danger", k.c.danger.fg);
-    let danger_bg = color_or(&t, "danger-bg", k.c.danger.bg);
-    let info_fg = color_or(&t, "info", k.c.info.fg);
-    let info_bg = color_or(&t, "info-bg", k.c.info.bg);
+    let section = tokens::section_name(env.dark, env.increased_contrast);
+    let bg = tokens::section_color(section, "bg", None)
+        .unwrap_or_else(|| color_or(&t, "bg", k.c.bg_base));
+    let tok = |name: &str, fallback: Color| -> Color {
+        tokens::section_color(section, name, Some(bg))
+            .unwrap_or_else(|| color_or(&t, name, fallback))
+    };
+
+    let surface = tok("surface", k.c.layer_01);
+    let surface_muted = tok("surface-muted", k.c.layer_02);
+    let surface_well = tok("surface-well", k.c.layer_03);
+    let text = tok("text", k.c.text_base);
+    let secondary = tok("secondary", k.c.text_muted);
+    let text_muted = tok("text-muted", k.c.text_faint);
+    let text_inverse = tok("text-inverse", k.c.text_inverse);
+    let border = tok("border", k.c.border_base);
+    let border_control = tok("border-control", k.c.border_strong);
+    let primary = tok("primary", k.c.bg_accent);
+    let primary_hover = tok("primary-hover", primary);
+    let primary_fg = tok("primary-fg", k.c.text_contrast);
+    let primary_soft = tok("primary-soft", k.c.hover);
+    let primary_glow = tok("primary-glow", primary_soft);
+    let hover = tok("hover", k.c.hover);
+    let pressed = tok("pressed", k.c.pressed);
+    let scrim = tok("scrim", k.c.scrim);
+    let rim_specular = tok("rim-specular", border);
+
+    let success_fg = tok("success", k.c.success.fg);
+    let success_bg = tok("success-bg", k.c.success.bg);
+    let warning_fg = tok("warning", k.c.warning.fg);
+    let warning_bg = tok("warning-bg", k.c.warning.bg);
+    let danger_fg = tok("danger", k.c.danger.fg);
+    let danger_bg = tok("danger-bg", k.c.danger.bg);
+    let info_fg = tok("info", k.c.info.fg);
+    let info_bg = tok("info-bg", k.c.info.bg);
 
     // Surfaces
     k.c.page = bg;
@@ -459,14 +515,8 @@ fn build_kit(env: &KitEnv) -> Kit {
     k.blend_over = Some(bg);
     let k = k
         .with_hour_cycle(env.hour_cycle)
-        .with_touch_controls(env.touch_controls);
-
-    let k = if env.increased_contrast {
-        k.increased_contrast()
-    } else {
-        k
-    };
-    let k = k.legible_text();
+        .with_touch_controls(env.touch_controls)
+        .legible_text();
     let k = if (env.text_scale - 1.0).abs() > f32::EPSILON {
         k.with_text_scale(env.text_scale)
     } else {
@@ -475,23 +525,19 @@ fn build_kit(env: &KitEnv) -> Kit {
 
     // Attach CipharxExt after text scaling so every TextStyle field honors `Kit::text_scale()`,
     // using curated AAA contrast section tokens when `increased_contrast` is enabled.
-    let ext_section = tokens::section_name(env.dark, env.increased_contrast);
-    let ext_color = |name: &str, fallback: Color| -> Color {
-        tokens::section_color(ext_section, name, Some(bg))
-            .unwrap_or_else(|| color_or(&t, name, fallback))
-    };
+    let (avatar_palette, avatar_fg) = resolve_avatar_palette(section, Some(bg), surface_muted);
     let ext = CipharxExt {
-        secret_alpha: ext_color("secret-alpha", text),
-        secret_digit: ext_color("secret-digit", primary),
-        secret_symbol: ext_color("secret-symbol", info_fg),
-        totp_urgent: ext_color("totp-urgent", danger_fg),
-        primary_hover: ext_color("primary-hover", primary_hover),
-        primary_soft: ext_color("primary-soft", primary_soft),
-        primary_glow: ext_color("primary-glow", primary_glow),
-        rim_specular: ext_color("rim-specular", rim_specular),
-        surface_well: ext_color("surface-well", surface_well),
-        surface_muted: ext_color("surface-muted", surface_muted),
-        border_control: ext_color("border-control", border_control),
+        secret_alpha: tok("secret-alpha", text),
+        secret_digit: tok("secret-digit", primary),
+        secret_symbol: tok("secret-symbol", info_fg),
+        totp_urgent: tok("totp-urgent", danger_fg),
+        primary_hover,
+        primary_soft,
+        primary_glow,
+        rim_specular,
+        surface_well,
+        surface_muted,
+        border_control,
         display_h1: k.text(typography::DISPLAY_H1),
         display_h2: k.text(typography::DISPLAY_H2),
         secret_mono: k.text(typography::SECRET_MONO),
@@ -508,6 +554,10 @@ fn build_kit(env: &KitEnv) -> Kit {
         watchtower_stat: k.text(typography::WATCHTOWER_STAT),
         eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
         auth_reject_secs: motion::AUTH_REJECT_SECS,
+        is_dark: env.dark,
+        ui_tabular: k.text(typography::UI_TABULAR),
+        avatar_palette,
+        avatar_fg,
     };
 
     k.with_ext(ext)

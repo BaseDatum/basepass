@@ -12,6 +12,7 @@ pub mod passphrase;
 pub mod password;
 pub mod pin;
 mod rng;
+pub mod username;
 
 use core::fmt;
 
@@ -27,6 +28,7 @@ pub use password::{
     UPPERCASE, generate_password,
 };
 pub use pin::{MAX_PIN_LENGTH, PinConfig, generate_pin};
+pub use username::{MAX_USERNAME_WORDS, UsernameConfig, UsernameStrategy, generate_username};
 
 /// Errors produced by password, passphrase, or PIN generation.
 ///

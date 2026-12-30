@@ -160,3 +160,35 @@ pub(crate) fn set_item_tags(
     vault.notify_change(ItemChangeEvent::TagsChanged);
     Ok(())
 }
+
+impl CipharxVault {
+    /// Delete a tag and all of its item-tag associations in an atomic transaction (`Seam W10-S2` / `G13`).
+    pub fn delete_tag(&self, tag_id: Uuid) -> Result<(), StoreError> {
+        self.ensure_unlocked()?;
+        let id_str = tag_id.to_string();
+        let pb = self.privatebase();
+
+        let deleted = pb
+            .transaction(|tx| {
+                let exists = tx.query("SELECT id FROM tags WHERE id = ?1", (&id_str,))?;
+                if exists.rows.is_empty() {
+                    return Ok(false);
+                }
+                tx.execute("DELETE FROM item_tags WHERE tag_id = ?1", (&id_str,))?;
+                tx.execute("DELETE FROM tags WHERE id = ?1", (&id_str,))?;
+                Ok(true)
+            })
+            .map_err(StoreError::from_privatebase)?;
+
+        if !deleted {
+            return Err(StoreError::NotFound {
+                kind: "tag",
+                id: id_str,
+            });
+        }
+
+        self.mark_search_dirty();
+        self.notify_change(ItemChangeEvent::TagsChanged);
+        Ok(())
+    }
+}

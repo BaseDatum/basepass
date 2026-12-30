@@ -4,6 +4,7 @@
 //! Command-line interface and lifecycle runner for the `cipharx-mcp` binary (Seam W3-S6).
 //!
 //! Supported modes:
+//! - `cipharx-mcp --pair-ipc [--ipc-credentials <PATH>]`
 //! - `cipharx-mcp --seat-dir <PATH> --print-public-key`
 //! - `cipharx-mcp --seat-dir <PATH> --claim <INVITE_URL>`
 //! - `cipharx-mcp --seat-dir <PATH> --accept-welcome`
@@ -25,6 +26,11 @@ use agent_seat::mcp::{
     ensure_loopback_bind, validate_token_syntax,
 };
 use cipharx_agent::{CipharxAgentRuntime, SeatKeystoreMode, SeatOptions};
+use cipharx_ipc::ClientCredentials;
+use cipharx_platform::ipc::{
+    IpcConnection, MCP_PAIRING_FILENAME, PairedCredentialFile, default_client_credentials_path,
+    default_ipc_endpoint, pair_client_over_connection,
+};
 use clap::{Parser, ValueEnum};
 use rmcp::model::ProtocolVersion;
 use zeroize::Zeroizing;
@@ -38,8 +44,14 @@ use crate::tools::CIPHARX_MCP_SERVER_NAME;
 /// Default environment variable holding the `pbseat_...` bearer token for loopback HTTP mode.
 pub const DEFAULT_TOKEN_ENV_VAR: &str = "CIPHARX_MCP_TOKEN";
 
-/// Default filename under `--seat-dir` storing optional X-Wing desktop IPC pairing credentials.
-pub const DEFAULT_IPC_PAIRING_FILENAME: &str = "ipc-pairing.json";
+/// Canonical filename for X-Wing desktop IPC pairing credentials (`mcp-pairing.json`).
+pub const DEFAULT_IPC_PAIRING_FILENAME: &str = MCP_PAIRING_FILENAME;
+
+/// Default human-readable client label shown in the desktop IPC pairing confirmation modal.
+pub const DEFAULT_MCP_IPC_CLIENT_LABEL: &str = "CiphArx MCP Server (cipharx-mcp)";
+
+/// Honest notice explaining current upstream Private Base `agent-seat` cross-process limitation.
+const CROSS_PROCESS_SEAT_NOTE: &str = "cipharx-mcp: note — cross-process AgentSeat persistence (`AgentSeat::open`) is not available yet upstream in Private Base `agent-seat`. Claiming and serving in a single process works; re-opening a previously claimed seat in a new process will be enabled once upstream lands.";
 
 /// Supported MCP transport modes for `cipharx-mcp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -53,14 +65,19 @@ pub enum TransportArg {
 /// Command-line arguments for `cipharx-mcp`.
 #[derive(Debug, Clone, Parser)]
 #[command(
-    name = "cipharx",
+    name = "cipharx-mcp",
     version,
     about = "Built-in CiphArx MCP server powered by Private Base agent-seat and rmcp"
 )]
 pub struct McpCli {
-    /// Directory storing the agent seat keystore and local state.
+    /// Directory storing the agent seat keystore and local state (required unless running `--pair-ipc` alone).
     #[arg(long)]
-    pub seat_dir: PathBuf,
+    pub seat_dir: Option<PathBuf>,
+
+    /// Pair `cipharx-mcp` with the running CiphArx desktop app over post-quantum X-Wing IPC and
+    /// persist credentials to the canonical OS pairing path (or `--ipc-credentials`).
+    #[arg(long)]
+    pub pair_ipc: bool,
 
     /// Create or load this seat's post-quantum hybrid identity and print its `pbseatpk1_...` public key.
     #[arg(long)]
@@ -95,28 +112,75 @@ pub struct McpCli {
     #[arg(long)]
     pub seat_label: Option<String>,
 
-    /// Optional path to X-Wing desktop IPC pairing credentials JSON (`ipc-pairing.json`).
+    /// Optional path to X-Wing desktop IPC pairing credentials JSON (`mcp-pairing.json`).
+    /// Defaults to the canonical OS path (`default_client_credentials_path("mcp-pairing.json")`).
     /// When absent or unreachable, secret disclosure remains strictly fail-closed.
-    #[arg(long)]
+    #[arg(long, alias = "ipc-pairing")]
     pub ipc_credentials: Option<PathBuf>,
 }
 
 impl McpCli {
     /// Determine the effective transport mode to serve, if any.
     ///
-    /// When no lifecycle-only flag (`--print-public-key`, `--claim`, `--accept-welcome`) is
-    /// specified and `--transport` is omitted, defaults to [`TransportArg::Stdio`].
+    /// When no lifecycle-only flag (`--pair-ipc`, `--print-public-key`, `--claim`,
+    /// `--accept-welcome`) is specified and `--transport` is omitted, defaults to
+    /// [`TransportArg::Stdio`].
     #[must_use]
     pub const fn effective_transport(&self) -> Option<TransportArg> {
         if let Some(t) = self.transport {
             return Some(t);
         }
-        if self.print_public_key || self.claim.is_some() || self.accept_welcome {
+        if self.pair_ipc || self.print_public_key || self.claim.is_some() || self.accept_welcome {
             None
         } else {
             Some(TransportArg::Stdio)
         }
     }
+}
+
+/// Resolve the X-Wing desktop IPC pairing credentials path for `cipharx-mcp`.
+///
+/// Uses an explicit `--ipc-credentials` / `--ipc-pairing` override when provided, or the
+/// canonical OS path (`default_client_credentials_path(MCP_PAIRING_FILENAME)`).
+pub fn resolve_ipc_credentials_path(explicit: Option<&Path>) -> Result<PathBuf, McpError> {
+    if let Some(path) = explicit {
+        if path.as_os_str().is_empty() {
+            return Err(McpError::InvalidConfiguration(
+                "--ipc-credentials path must not be empty".to_owned(),
+            ));
+        }
+        return Ok(path.to_path_buf());
+    }
+    default_client_credentials_path(MCP_PAIRING_FILENAME).map_err(McpError::IpcTransport)
+}
+
+/// Run the interactive post-quantum X-Wing desktop IPC pairing ceremony and save credentials
+/// atomically (`0600` on Unix) to `creds_path`.
+pub async fn pair_mcp_with_desktop_ipc(
+    creds_path: &Path,
+    client_label: Option<&str>,
+) -> Result<ClientCredentials, McpError> {
+    let endpoint = default_ipc_endpoint().map_err(McpError::IpcTransport)?;
+    let mut conn = IpcConnection::connect(&endpoint)
+        .await
+        .map_err(McpError::IpcTransport)?;
+    let label = client_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_MCP_IPC_CLIENT_LABEL)
+        .to_owned();
+    let creds = pair_client_over_connection(&mut conn, label, |code| {
+        eprintln!(
+            "{CIPHARX_MCP_SERVER_NAME}: confirm pairing code {} in CiphArx desktop...",
+            code.formatted()
+        );
+    })
+    .await
+    .map_err(McpError::IpcTransport)?;
+    PairedCredentialFile::new(creds_path)
+        .save(&creds)
+        .map_err(McpError::IpcTransport)?;
+    Ok(creds)
 }
 
 /// Validate and load a `pbseat_...` bearer token from the environment variable `env_var_name`.
@@ -176,18 +240,41 @@ pub async fn run_cli(cli: McpCli) -> Result<(), McpError> {
         None
     };
 
-    ensure_seat_dir(&cli.seat_dir)?;
+    if cli.pair_ipc {
+        let creds_path = resolve_ipc_credentials_path(cli.ipc_credentials.as_deref())?;
+        let creds = pair_mcp_with_desktop_ipc(&creds_path, cli.seat_label.as_deref()).await?;
+        println!(
+            "Paired {CIPHARX_MCP_SERVER_NAME} with CiphArx desktop IPC (client_id={}, credentials={}).",
+            creds.client_id,
+            creds_path.display()
+        );
+        if !cli.print_public_key
+            && cli.claim.is_none()
+            && !cli.accept_welcome
+            && transport.is_none()
+        {
+            return Ok(());
+        }
+    }
+
+    let seat_dir = cli.seat_dir.as_ref().ok_or_else(|| {
+        McpError::InvalidConfiguration(
+            "--seat-dir <PATH> is required unless running `--pair-ipc` alone".to_owned(),
+        )
+    })?;
+    ensure_seat_dir(seat_dir)?;
 
     let options = SeatOptions {
-        data_dir: Some(cli.seat_dir.clone()),
-        keystore: SeatKeystoreMode::File(cli.seat_dir.join("keystore")),
+        data_dir: Some(seat_dir.clone()),
+        keystore: SeatKeystoreMode::File(seat_dir.join("keystore")),
         ..SeatOptions::default()
     };
     let runtime = Arc::new(CipharxAgentRuntime::create(options).await?);
 
     if cli.print_public_key {
         let pk = runtime.public_key()?;
-        write_public_key_marker(&cli.seat_dir, &pk)?;
+        write_public_key_marker(seat_dir, &pk)?;
+        eprintln!("{CROSS_PROCESS_SEAT_NOTE}");
         println!("{pk}");
         if cli.claim.is_none() && !cli.accept_welcome && transport.is_none() {
             close_runtime(runtime).await;
@@ -197,6 +284,7 @@ pub async fn run_cli(cli: McpCli) -> Result<(), McpError> {
 
     if let Some(ref invite_url) = cli.claim {
         let claim = runtime.claim_with_safety_code(invite_url.trim()).await?;
+        eprintln!("{CROSS_PROCESS_SEAT_NOTE}");
         println!("grant_id={}", hex::encode(claim.grant_id));
         println!("safety_code={}", claim.safety_code);
         println!("expires_at_unix_secs={}", claim.expires_at_unix_secs);
@@ -295,14 +383,30 @@ fn build_cli_handler(
         builder = builder.with_seat_label(label.clone());
     }
 
-    // Attach desktop X-Wing IPC approver if pairing credentials exist; otherwise remain
-    // strictly fail-closed (`DenyAllApprover`). Never auto-approve.
+    // Attach desktop X-Wing IPC approver if pairing credentials exist at `--ipc-credentials`
+    // or the canonical OS path (`default_client_credentials_path(MCP_PAIRING_FILENAME)`).
+    // Otherwise remain strictly fail-closed (`DenyAllApprover`) with a clear stderr hint.
     let creds_path = match &cli.ipc_credentials {
-        Some(explicit) => Some(explicit.clone()),
-        None => {
-            let default_path = cli.seat_dir.join(DEFAULT_IPC_PAIRING_FILENAME);
-            default_path.is_file().then_some(default_path)
-        }
+        Some(explicit) => Some(resolve_ipc_credentials_path(Some(explicit))?),
+        None => match resolve_ipc_credentials_path(None) {
+            Ok(canonical) if canonical.is_file() => Some(canonical),
+            Ok(canonical) => {
+                eprintln!(
+                    "{CIPHARX_MCP_SERVER_NAME}: desktop IPC is not paired (expected {}); \
+                     secret disclosure is fail-closed. Run `cipharx-mcp --pair-ipc` or \
+                     `cx seats pair-mcp` while CiphArx desktop is running.",
+                    canonical.display()
+                );
+                None
+            }
+            Err(_) => {
+                eprintln!(
+                    "{CIPHARX_MCP_SERVER_NAME}: desktop IPC pairing path is unavailable on this \
+                     platform; secret disclosure is fail-closed."
+                );
+                None
+            }
+        },
     };
 
     if let Some(path) = creds_path {
@@ -347,15 +451,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clap_parses_all_five_contract_cli_modes() {
-        let pk =
-            McpCli::try_parse_from(["cipharx", "--seat-dir", "/tmp/seat", "--print-public-key"])
-                .expect("parse --print-public-key");
+    fn clap_parses_all_contract_cli_modes_and_binary_name() {
+        use clap::CommandFactory as _;
+        assert_eq!(McpCli::command().get_name(), "cipharx-mcp");
+
+        let pair = McpCli::try_parse_from(["cipharx-mcp", "--pair-ipc"]).expect("parse --pair-ipc");
+        assert!(pair.pair_ipc);
+        assert!(pair.seat_dir.is_none());
+        assert_eq!(pair.effective_transport(), None);
+
+        let pair_alias = McpCli::try_parse_from([
+            "cipharx-mcp",
+            "--pair-ipc",
+            "--ipc-pairing",
+            "/tmp/custom-mcp.json",
+        ])
+        .expect("parse --ipc-pairing alias");
+        assert_eq!(
+            pair_alias.ipc_credentials,
+            Some(PathBuf::from("/tmp/custom-mcp.json"))
+        );
+
+        let pk = McpCli::try_parse_from([
+            "cipharx-mcp",
+            "--seat-dir",
+            "/tmp/seat",
+            "--print-public-key",
+        ])
+        .expect("parse --print-public-key");
         assert!(pk.print_public_key);
         assert_eq!(pk.effective_transport(), None);
 
         let claim = McpCli::try_parse_from([
-            "cipharx",
+            "cipharx-mcp",
             "--seat-dir",
             "/tmp/seat",
             "--claim",
@@ -369,18 +497,23 @@ mod tests {
         assert_eq!(claim.effective_transport(), None);
 
         let welcome =
-            McpCli::try_parse_from(["cipharx", "--seat-dir", "/tmp/seat", "--accept-welcome"])
+            McpCli::try_parse_from(["cipharx-mcp", "--seat-dir", "/tmp/seat", "--accept-welcome"])
                 .expect("parse --accept-welcome");
         assert!(welcome.accept_welcome);
         assert_eq!(welcome.effective_transport(), None);
 
-        let stdio =
-            McpCli::try_parse_from(["cipharx", "--seat-dir", "/tmp/seat", "--transport", "stdio"])
-                .expect("parse --transport stdio");
+        let stdio = McpCli::try_parse_from([
+            "cipharx-mcp",
+            "--seat-dir",
+            "/tmp/seat",
+            "--transport",
+            "stdio",
+        ])
+        .expect("parse --transport stdio");
         assert_eq!(stdio.effective_transport(), Some(TransportArg::Stdio));
 
         let http = McpCli::try_parse_from([
-            "cipharx",
+            "cipharx-mcp",
             "--seat-dir",
             "/tmp/seat",
             "--transport",
@@ -397,6 +530,19 @@ mod tests {
     }
 
     #[test]
+    fn resolve_ipc_credentials_path_uses_canonical_mcp_filename_or_override() {
+        let explicit =
+            resolve_ipc_credentials_path(Some(Path::new("/tmp/my-mcp.json"))).expect("explicit");
+        assert_eq!(explicit, PathBuf::from("/tmp/my-mcp.json"));
+
+        let canonical = resolve_ipc_credentials_path(None).expect("canonical path");
+        assert_eq!(
+            canonical.file_name().and_then(|n| n.to_str()),
+            Some(MCP_PAIRING_FILENAME)
+        );
+    }
+
+    #[test]
     fn clap_rejects_any_auto_approve_flag() {
         for forbidden in [
             "--auto-approve",
@@ -404,7 +550,7 @@ mod tests {
             "--allow-non-loopback",
             "--token",
         ] {
-            let res = McpCli::try_parse_from(["cipharx", "--seat-dir", "/tmp/seat", forbidden]);
+            let res = McpCli::try_parse_from(["cipharx-mcp", "--seat-dir", "/tmp/seat", forbidden]);
             assert!(
                 res.is_err(),
                 "flag '{forbidden}' must NOT exist on cipharx-mcp CLI"
@@ -434,7 +580,7 @@ mod tests {
     async fn run_cli_refuses_non_loopback_http_bind() {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let cli = McpCli::try_parse_from([
-            "cipharx",
+            "cipharx-mcp",
             "--seat-dir",
             tmp.path().to_str().expect("utf8 path"),
             "--transport",

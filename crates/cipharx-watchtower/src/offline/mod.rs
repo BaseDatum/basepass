@@ -12,6 +12,10 @@
 //! 5. Expiring and expired payment cards (end-of-month proleptic Gregorian boundary)
 //! 6. Missing 2FA on logins whose domains are in the bundled [`TwoFactorDirectory`]
 
+pub mod passkeys;
+
+pub use passkeys::{check_passkey_adoption, collect_passkey_domains};
+
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
 
@@ -72,6 +76,10 @@ pub enum WatchtowerIssueKind {
     BreachedPassword {
         prevalence: u64,
     },
+    PasskeyAvailable {
+        domain: String,
+        docs_url: Option<String>,
+    },
 }
 
 /// A single actionable Watchtower finding linked to a vault item.
@@ -94,6 +102,8 @@ pub struct WatchtowerSummary {
     pub expiring_card_count: usize,
     pub missing_2fa_count: usize,
     pub breached_count: usize,
+    #[serde(default)]
+    pub passkey_available_count: usize,
     pub health_score: u8,
 }
 
@@ -192,6 +202,7 @@ impl WatchtowerEngine {
             reuse_salt.copy_from_slice(&fallback);
         }
 
+        let passkey_domains = passkeys::collect_passkey_domains(items);
         let mut reuse_groups: BTreeMap<[u8; 32], Vec<(ItemId, String)>> = BTreeMap::new();
 
         for item in items {
@@ -208,6 +219,7 @@ impl WatchtowerEngine {
                         now_ms,
                         config,
                         &reuse_salt,
+                        &passkey_domains,
                         &mut reuse_groups,
                         &mut findings,
                     );
@@ -260,6 +272,7 @@ impl WatchtowerEngine {
         now_ms: u64,
         config: &WatchtowerConfig,
         reuse_salt: &[u8; 32],
+        passkey_domains: &HashSet<String>,
         reuse_groups: &mut BTreeMap<[u8; 32], Vec<(ItemId, String)>>,
         findings: &mut Vec<WatchtowerFinding>,
     ) {
@@ -395,8 +408,39 @@ impl WatchtowerEngine {
             }
         }
 
-        // 6. Missing 2FA on 2FA-capable domains (skipped if TOTP or a passkey is configured).
-        if login.totp.is_none() && login.passkeys.is_empty() {
+        // 6. Missing 2FA on 2FA-capable domains (skipped if TOTP, attached passkey, or standalone
+        // passkey for the domain is configured).
+        let covered_by_standalone_passkey = {
+            let mut covered = false;
+            for entry in uris {
+                if matches!(
+                    entry.match_mode,
+                    Some(MatchMode::Never | MatchMode::RegularExpression)
+                ) {
+                    continue;
+                }
+                if let Some(host) = extract_host_for_directory(&entry.uri)
+                    && (passkey_domains.contains(&host)
+                        || cipharx_core::uri::registrable_domain(&host)
+                            .is_some_and(|reg| passkey_domains.contains(&reg)))
+                {
+                    covered = true;
+                    break;
+                }
+            }
+            if !covered && let Some(primary) = item.metadata.primary_domain.as_deref() {
+                let norm = primary.trim().trim_end_matches('.').to_ascii_lowercase();
+                if passkey_domains.contains(&norm)
+                    || cipharx_core::uri::registrable_domain(&norm)
+                        .is_some_and(|reg| passkey_domains.contains(&reg))
+                {
+                    covered = true;
+                }
+            }
+            covered
+        };
+
+        if login.totp.is_none() && login.passkeys.is_empty() && !covered_by_standalone_passkey {
             let matched_entry = uris
                 .iter()
                 .filter(|entry| {
@@ -416,7 +460,9 @@ impl WatchtowerEngine {
                         .and_then(|domain| self.directory.lookup(domain))
                 });
 
-            if let Some(entry) = matched_entry {
+            if let Some(entry) = matched_entry
+                && !passkey_domains.contains(&entry.domain)
+            {
                 findings.push(WatchtowerFinding {
                     item_id: item.metadata.id,
                     item_title: item.metadata.title.clone(),
@@ -427,6 +473,13 @@ impl WatchtowerEngine {
                     },
                 });
             }
+        }
+
+        // 7. Passkey adoption opportunity on passkey-capable domains.
+        if let Some(passkey_finding) =
+            passkeys::check_passkey_adoption(item, login, passkey_domains)
+        {
+            findings.push(passkey_finding);
         }
     }
 }
@@ -574,6 +627,7 @@ const fn issue_sort_rank(issue: &WatchtowerIssueKind) -> u8 {
         WatchtowerIssueKind::ExpiringCard { .. } => 4,
         WatchtowerIssueKind::AgedPassword { .. } => 5,
         WatchtowerIssueKind::MissingTwoFactor { .. } => 6,
+        WatchtowerIssueKind::PasskeyAvailable { .. } => 7,
     }
 }
 
@@ -618,10 +672,13 @@ pub(crate) fn compute_summary(
                 summary.breached_count += 1;
                 raw_penalty = raw_penalty.saturating_add(25);
             }
+            WatchtowerIssueKind::PasskeyAvailable { .. } => {
+                summary.passkey_available_count += 1;
+            }
         }
     }
 
-    summary.health_score = if total_items_scanned == 0 || findings.is_empty() {
+    summary.health_score = if total_items_scanned == 0 || raw_penalty == 0 {
         100
     } else {
         let denom = (total_items_scanned as u64).saturating_mul(25).max(100);

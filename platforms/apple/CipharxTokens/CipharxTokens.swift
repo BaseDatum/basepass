@@ -31,6 +31,15 @@ public struct CipharxRgba: Sendable, Equatable, Hashable {
 
 /// Complete CiphArx semantic color palette for a single appearance.
 public struct CipharxPalette: Sendable, Equatable {
+    public let avatarAmber: CipharxRgba
+    public let avatarBronze: CipharxRgba
+    public let avatarCharcoal: CipharxRgba
+    public let avatarCrimson: CipharxRgba
+    public let avatarFg: CipharxRgba
+    public let avatarIndigo: CipharxRgba
+    public let avatarObsidian: CipharxRgba
+    public let avatarSlate: CipharxRgba
+    public let avatarTeal: CipharxRgba
     public let bg: CipharxRgba
     public let border: CipharxRgba
     public let borderControl: CipharxRgba
@@ -68,6 +77,15 @@ public struct CipharxPalette: Sendable, Equatable {
 /// Canonical CiphArx Faience turquoise, Dark Ink, and Bone design tokens.
 public enum CipharxTokens: Sendable {
     public static let light = CipharxPalette(
+        avatarAmber: CipharxRgba(red: 0.478431, green: 0.298039, blue: 0.039216, alpha: 1.000000, hex: "#7a4c0a"),
+        avatarBronze: CipharxRgba(red: 0.419608, green: 0.266667, blue: 0.149020, alpha: 1.000000, hex: "#6b4426"),
+        avatarCharcoal: CipharxRgba(red: 0.172549, green: 0.149020, blue: 0.125490, alpha: 1.000000, hex: "#2c2620"),
+        avatarCrimson: CipharxRgba(red: 0.549020, green: 0.141176, blue: 0.160784, alpha: 1.000000, hex: "#8c2429"),
+        avatarFg: CipharxRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        avatarIndigo: CipharxRgba(red: 0.247059, green: 0.207843, blue: 0.458824, alpha: 1.000000, hex: "#3f3575"),
+        avatarObsidian: CipharxRgba(red: 0.141176, green: 0.160784, blue: 0.180392, alpha: 1.000000, hex: "#24292e"),
+        avatarSlate: CipharxRgba(red: 0.184314, green: 0.250980, blue: 0.321569, alpha: 1.000000, hex: "#2f4052"),
+        avatarTeal: CipharxRgba(red: 0.043137, green: 0.364706, blue: 0.388235, alpha: 1.000000, hex: "#0b5d63"),
         bg: CipharxRgba(red: 0.909804, green: 0.862745, blue: 0.784314, alpha: 1.000000, hex: "#e8dcc8"),
         border: CipharxRgba(red: 0.796078, green: 0.733333, blue: 0.627451, alpha: 1.000000, hex: "#cbbba0"),
         borderControl: CipharxRgba(red: 0.490196, green: 0.431373, blue: 0.352941, alpha: 1.000000, hex: "#7d6e5a"),
@@ -103,6 +121,15 @@ public enum CipharxTokens: Sendable {
     )
 
     public static let dark = CipharxPalette(
+        avatarAmber: CipharxRgba(red: 0.478431, green: 0.298039, blue: 0.039216, alpha: 1.000000, hex: "#7a4c0a"),
+        avatarBronze: CipharxRgba(red: 0.419608, green: 0.266667, blue: 0.149020, alpha: 1.000000, hex: "#6b4426"),
+        avatarCharcoal: CipharxRgba(red: 0.172549, green: 0.149020, blue: 0.125490, alpha: 1.000000, hex: "#2c2620"),
+        avatarCrimson: CipharxRgba(red: 0.549020, green: 0.141176, blue: 0.160784, alpha: 1.000000, hex: "#8c2429"),
+        avatarFg: CipharxRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        avatarIndigo: CipharxRgba(red: 0.247059, green: 0.207843, blue: 0.458824, alpha: 1.000000, hex: "#3f3575"),
+        avatarObsidian: CipharxRgba(red: 0.141176, green: 0.160784, blue: 0.180392, alpha: 1.000000, hex: "#24292e"),
+        avatarSlate: CipharxRgba(red: 0.184314, green: 0.250980, blue: 0.321569, alpha: 1.000000, hex: "#2f4052"),
+        avatarTeal: CipharxRgba(red: 0.043137, green: 0.364706, blue: 0.388235, alpha: 1.000000, hex: "#0b5d63"),
         bg: CipharxRgba(red: 0.070588, green: 0.062745, blue: 0.054902, alpha: 1.000000, hex: "#12100e"),
         border: CipharxRgba(red: 0.200000, green: 0.168627, blue: 0.141176, alpha: 1.000000, hex: "#332b24"),
         borderControl: CipharxRgba(red: 0.478431, green: 0.419608, blue: 0.360784, alpha: 1.000000, hex: "#7a6b5c"),
@@ -138,6 +165,15 @@ public enum CipharxTokens: Sendable {
     )
 
     public static let lightContrast = CipharxPalette(
+        avatarAmber: CipharxRgba(red: 0.345098, green: 0.207843, blue: 0.000000, alpha: 1.000000, hex: "#583500"),
+        avatarBronze: CipharxRgba(red: 0.321569, green: 0.196078, blue: 0.098039, alpha: 1.000000, hex: "#523219"),
+        avatarCharcoal: CipharxRgba(red: 0.172549, green: 0.149020, blue: 0.125490, alpha: 1.000000, hex: "#2c2620"),
+        avatarCrimson: CipharxRgba(red: 0.431373, green: 0.090196, blue: 0.105882, alpha: 1.000000, hex: "#6e171b"),
+        avatarFg: CipharxRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        avatarIndigo: CipharxRgba(red: 0.247059, green: 0.207843, blue: 0.458824, alpha: 1.000000, hex: "#3f3575"),
+        avatarObsidian: CipharxRgba(red: 0.141176, green: 0.160784, blue: 0.180392, alpha: 1.000000, hex: "#24292e"),
+        avatarSlate: CipharxRgba(red: 0.184314, green: 0.250980, blue: 0.321569, alpha: 1.000000, hex: "#2f4052"),
+        avatarTeal: CipharxRgba(red: 0.023529, green: 0.266667, blue: 0.286275, alpha: 1.000000, hex: "#064449"),
         bg: CipharxRgba(red: 0.909804, green: 0.862745, blue: 0.784314, alpha: 1.000000, hex: "#e8dcc8"),
         border: CipharxRgba(red: 0.490196, green: 0.431373, blue: 0.352941, alpha: 1.000000, hex: "#7d6e5a"),
         borderControl: CipharxRgba(red: 0.329412, green: 0.290196, blue: 0.243137, alpha: 1.000000, hex: "#544a3e"),
@@ -173,6 +209,15 @@ public enum CipharxTokens: Sendable {
     )
 
     public static let darkContrast = CipharxPalette(
+        avatarAmber: CipharxRgba(red: 0.345098, green: 0.207843, blue: 0.000000, alpha: 1.000000, hex: "#583500"),
+        avatarBronze: CipharxRgba(red: 0.321569, green: 0.196078, blue: 0.098039, alpha: 1.000000, hex: "#523219"),
+        avatarCharcoal: CipharxRgba(red: 0.172549, green: 0.149020, blue: 0.125490, alpha: 1.000000, hex: "#2c2620"),
+        avatarCrimson: CipharxRgba(red: 0.431373, green: 0.090196, blue: 0.105882, alpha: 1.000000, hex: "#6e171b"),
+        avatarFg: CipharxRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        avatarIndigo: CipharxRgba(red: 0.247059, green: 0.207843, blue: 0.458824, alpha: 1.000000, hex: "#3f3575"),
+        avatarObsidian: CipharxRgba(red: 0.141176, green: 0.160784, blue: 0.180392, alpha: 1.000000, hex: "#24292e"),
+        avatarSlate: CipharxRgba(red: 0.184314, green: 0.250980, blue: 0.321569, alpha: 1.000000, hex: "#2f4052"),
+        avatarTeal: CipharxRgba(red: 0.023529, green: 0.266667, blue: 0.286275, alpha: 1.000000, hex: "#064449"),
         bg: CipharxRgba(red: 0.070588, green: 0.062745, blue: 0.054902, alpha: 1.000000, hex: "#12100e"),
         border: CipharxRgba(red: 0.478431, green: 0.419608, blue: 0.360784, alpha: 1.000000, hex: "#7a6b5c"),
         borderControl: CipharxRgba(red: 0.611765, green: 0.552941, blue: 0.466667, alpha: 1.000000, hex: "#9c8d77"),

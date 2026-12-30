@@ -14,7 +14,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/BaseDatum/basepass"
+repository = "https://github.com/BaseDatum/cipharx"
 homepage = "https://cipharx.com"
 
 [workspace.lints.rust]
@@ -51,6 +51,8 @@ sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", 
 link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
 encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165", default-features = false }
 evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
+ffi-bindings = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
+link-web = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
 privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "54a8e1760a6bbf5fcc82262ca3133fd2395bd165" }
 
 # Pinned Rune GUI crate (single exact rev from anomalyco/rune dev HEAD)

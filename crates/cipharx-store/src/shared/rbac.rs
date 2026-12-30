@@ -4,11 +4,13 @@
 //! Role-Based Access Control (RBAC) for CiphArx Shared Vaults backed by Private Base `roles-v1`.
 
 use cipharx_core::ids::VaultId;
+use cipharx_crypto::secret::SecretString;
 use privatebase::roles::{
-    Action, InviteOptions, Member, Permissions, PermissionsChange, Role, Writers,
+    Action, InviteOptions, Member, Permissions, PermissionsChange, RejectedWrite, Role, Writers,
 };
 use privatebase::shares::{
-    AcceptShareDestination, ShareInfo, ShareOptions, ShareTarget, ShareTargetExt as _,
+    AcceptShareDestination, PendingShareOffer, ShareInfo, ShareOptions, ShareTarget,
+    ShareTargetExt as _,
 };
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +135,78 @@ pub(crate) async fn create_shared_vault_invite(
     pb.share(target, options)
         .await
         .map_err(StoreError::from_privatebase)
+}
+
+/// Share all synced tables of `vault` in Private Base `roles-v1` mode and return both the
+/// 64-character hex `share_id` and the sealed invite URI (`Seam W10-S2` / `G05`).
+pub async fn create_shared_vault_with_id(
+    vault: &CipharxVault,
+    mut options: ShareOptions,
+) -> Result<(String, SecretString), StoreError> {
+    vault.ensure_unlocked()?;
+    options
+        .writers
+        .entry("vault_meta".to_owned())
+        .or_insert(Writers::Admin);
+
+    let pb = vault.privatebase();
+    let target = ShareTarget::all_tables(pb.database_name());
+    let (share_id, invite_uri) = pb
+        .share_with_id(target, options)
+        .await
+        .map_err(StoreError::from_privatebase)?;
+    Ok((share_id, SecretString::from(invite_uri)))
+}
+
+/// Voluntarily leave a shared vault (`Seam W10-S2` / `G05`).
+///
+/// Private Base refuses with `E7908` if the local account is the last remaining owner.
+pub async fn leave_shared_vault(vault: &CipharxVault, share_id: &str) -> Result<(), StoreError> {
+    vault.ensure_unlocked()?;
+    let share_id = validate_non_empty(share_id, "share_id")?;
+    vault
+        .privatebase()
+        .leave_share(share_id)
+        .await
+        .map_err(StoreError::from_privatebase)
+}
+
+/// List incoming addressed share offers awaiting acceptance (`Seam W10-S2`).
+pub fn list_pending_share_offers(
+    vault: &CipharxVault,
+) -> Result<Vec<PendingShareOffer>, StoreError> {
+    vault.ensure_unlocked()?;
+    vault
+        .privatebase()
+        .pending_shares()
+        .map_err(StoreError::from_privatebase)
+}
+
+/// List local rejected or unwound writes recorded by Private Base RBAC for `share_id` (`Seam W10-S2`).
+pub fn list_rejected_writes(
+    vault: &CipharxVault,
+    share_id: &str,
+) -> Result<Vec<RejectedWrite>, StoreError> {
+    vault.ensure_unlocked()?;
+    let share_id = validate_non_empty(share_id, "share_id")?;
+    vault
+        .privatebase()
+        .rejected_writes(share_id)
+        .map_err(StoreError::from_privatebase)
+}
+
+/// Rotate this account's share member keys (and epoch keys for owned shares) after removing a
+/// compromised or lost device, returning the rotated share IDs as hex strings (`Seam W10-S2`).
+pub async fn rotate_shares_after_device_removal(
+    vault: &CipharxVault,
+) -> Result<Vec<String>, StoreError> {
+    vault.ensure_unlocked()?;
+    let rotated = vault
+        .privatebase()
+        .rotate_shares_after_device_removal()
+        .await
+        .map_err(StoreError::from_privatebase)?;
+    Ok(rotated.into_iter().map(|id| id.to_hex()).collect())
 }
 
 /// Accept a shared-vault invite URI into `destination`.

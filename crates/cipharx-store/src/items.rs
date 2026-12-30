@@ -4,7 +4,7 @@
 //! Vault item CRUD, hybrid AEAD + secret-column persistence, URI matching, custom field
 //! projection, and stored WebAuthn passkey management.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cipharx_core::ItemType;
 use cipharx_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
@@ -38,7 +38,7 @@ pub(crate) fn load_all_metadata(vault: &CipharxVault) -> Result<Vec<ItemMetadata
 
     let rows = pb
         .query(
-            "SELECT id, item_type, folder_id, title, subtitle, favorite, reprompt, \
+            "SELECT id, item_type, folder_id, title, subtitle, favorite, reprompt, has_totp, \
                     key_version, rev, created_at_ms, updated_at_ms, trashed_at_ms \
              FROM vault_items \
              ORDER BY updated_at_ms DESC, id ASC",
@@ -53,6 +53,7 @@ pub(crate) fn load_all_metadata(vault: &CipharxVault) -> Result<Vec<ItemMetadata
     let mut uris_by_item = load_all_uris(vault)?;
     let mut attachments_by_item = load_all_attachments(vault)?;
     let mut tags_by_item = load_all_item_tag_names(vault)?;
+    let passkey_item_ids = load_all_passkey_item_ids(vault)?;
 
     let mut out = Vec::with_capacity(rows.rows.len());
     for row in &rows.rows {
@@ -70,6 +71,9 @@ pub(crate) fn load_all_metadata(vault: &CipharxVault) -> Result<Vec<ItemMetadata
         if let Some(tag_names) = tags_by_item.remove(&id_str) {
             meta.tags = tag_names;
         }
+        if passkey_item_ids.contains(&id_str) {
+            meta.has_passkey = true;
+        }
         out.push(meta);
     }
     Ok(out)
@@ -85,7 +89,7 @@ pub(crate) fn load_item_metadata(
     let id_str = id.to_string();
     let res = pb
         .query(
-            "SELECT id, item_type, folder_id, title, subtitle, favorite, reprompt, \
+            "SELECT id, item_type, folder_id, title, subtitle, favorite, reprompt, has_totp, \
                     key_version, rev, created_at_ms, updated_at_ms, trashed_at_ms \
              FROM vault_items WHERE id = ?1",
             (&id_str,),
@@ -102,6 +106,9 @@ pub(crate) fn load_item_metadata(
         .find_map(|entry| extract_primary_domain(&entry.uri));
     meta.attachments = load_attachments_for_item(vault, &id_str)?;
     meta.tags = load_tag_names_for_item(vault, &id_str)?;
+    if !meta.has_passkey && item_has_passkey(vault, &id_str)? {
+        meta.has_passkey = true;
+    }
     Ok(Some(meta))
 }
 
@@ -226,6 +233,9 @@ pub(crate) fn put_item(
     let new_password = extract_password(&item.payload);
     let new_totp = extract_totp_uri(&item.payload);
     let new_notes = item.payload.notes.as_ref();
+    let has_totp =
+        matches!(&item.payload.content, ItemContent::Login(login) if login.totp.is_some());
+    item.metadata.has_totp = has_totp;
 
     let password_changed = match (&prev_pw, &new_password) {
         (None, Some(pw)) => !pw.expose_secret().is_empty(),
@@ -272,9 +282,9 @@ pub(crate) fn put_item(
         pb.execute(
             "UPDATE vault_items \
              SET item_type = ?1, folder_id = ?2, title = ?3, subtitle = ?4, \
-                 favorite = ?5, reprompt = ?6, key_version = ?7, rev = ?8, \
-                 password_changed_at_ms = ?9, updated_at_ms = ?10, trashed_at_ms = ?11 \
-             WHERE id = ?12",
+                 favorite = ?5, reprompt = ?6, has_totp = ?7, key_version = ?8, rev = ?9, \
+                 password_changed_at_ms = ?10, updated_at_ms = ?11, trashed_at_ms = ?12 \
+             WHERE id = ?13",
             params![
                 item_type_i64,
                 folder_str.as_deref(),
@@ -282,6 +292,7 @@ pub(crate) fn put_item(
                 item.metadata.subtitle.as_deref(),
                 item.metadata.favorite,
                 item.metadata.reprompt,
+                has_totp,
                 key_ver_i64,
                 rev_i64,
                 pw_changed_i64,
@@ -294,9 +305,9 @@ pub(crate) fn put_item(
     } else {
         pb.execute(
             "INSERT INTO vault_items ( \
-                id, item_type, folder_id, title, subtitle, favorite, reprompt, \
+                id, item_type, folder_id, title, subtitle, favorite, reprompt, has_totp, \
                 key_version, rev, password_changed_at_ms, created_at_ms, updated_at_ms, trashed_at_ms \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 id_str.as_str(),
                 item_type_i64,
@@ -305,6 +316,7 @@ pub(crate) fn put_item(
                 item.metadata.subtitle.as_deref(),
                 item.metadata.favorite,
                 item.metadata.reprompt,
+                has_totp,
                 key_ver_i64,
                 rev_i64,
                 pw_changed_i64,
@@ -376,13 +388,50 @@ pub(crate) fn put_item(
         sync_item_tags_by_name(vault, item_id, &item.metadata.tags, now_ms)?;
     }
 
-    // Rehydrate attachments & tags so returned metadata is 100% consistent with SQLite.
+    // Rehydrate attachments, tags, and passkey presence so returned metadata is 100% consistent with SQLite.
     item.metadata.attachments = load_attachments_for_item(vault, &id_str)?;
     item.metadata.tags = load_tag_names_for_item(vault, &id_str)?;
+    item.metadata.has_passkey =
+        item.metadata.item_type == ItemType::Passkey || item_has_passkey(vault, &id_str)?;
 
     vault.update_search_entry(item.metadata.clone());
     vault.emit_items_changed();
     Ok(item.metadata)
+}
+
+impl CipharxVault {
+    /// Toggle an item's non-secret `favorite` flag directly in `vault_items` without decrypting
+    /// or rewriting its sealed payload (`Seam W10-S2` / `G12`).
+    pub fn set_item_favorite(
+        &self,
+        id: ItemId,
+        favorite: bool,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        self.ensure_unlocked()?;
+        let id_str = id.to_string();
+        let updated_i64 = u64_to_i64(now_ms, "vault_items.updated_at_ms")?;
+        let affected = self
+            .privatebase()
+            .execute(
+                "UPDATE vault_items SET favorite = ?1, updated_at_ms = ?2 WHERE id = ?3",
+                params![favorite, updated_i64, id_str.as_str()],
+            )
+            .map_err(StoreError::from_privatebase)?;
+        if affected == 0 {
+            return Err(StoreError::NotFound {
+                kind: "item",
+                id: id_str,
+            });
+        }
+        if let Some(meta) = load_item_metadata(self, id)? {
+            self.update_search_entry(meta);
+        } else {
+            self.mark_search_dirty();
+        }
+        self.emit_items_changed();
+        Ok(())
+    }
 }
 
 /// Re-seal `vault_items.payload_secret` and bump `rev` / `updated_at_ms` without rewriting
@@ -692,6 +741,11 @@ pub(crate) fn save_passkey(
     };
 
     write_passkey_secrets(pb, &row_id, passkey)?;
+    if let Some(meta) = load_item_metadata(vault, item_id)? {
+        vault.update_search_entry(meta);
+    } else {
+        vault.mark_search_dirty();
+    }
     vault.emit_items_changed();
     Ok(())
 }
@@ -891,12 +945,13 @@ fn decode_metadata_row(row: &QueryRow, vault_id: VaultId) -> Result<ItemMetadata
     let subtitle = row.as_str(4).map(str::to_owned);
     let favorite = row.as_bool(5).unwrap_or(false);
     let reprompt = row.as_bool(6).unwrap_or(false);
-    let key_version = u32::try_from(row.as_i64(7).unwrap_or(1))
+    let has_totp = row.as_bool(7).unwrap_or(false);
+    let key_version = u32::try_from(row.as_i64(8).unwrap_or(1))
         .map_err(|_| StoreError::Schema("vault_items.key_version out of u32 range".to_owned()))?;
-    let rev = i64_to_u64(row.as_i64(8).unwrap_or(1), "vault_items.rev")?;
-    let created_at_ms = i64_to_u64(row.as_i64(9).unwrap_or(0), "vault_items.created_at_ms")?;
-    let updated_at_ms = i64_to_u64(row.as_i64(10).unwrap_or(0), "vault_items.updated_at_ms")?;
-    let trashed_raw = i64_to_u64(row.as_i64(11).unwrap_or(0), "vault_items.trashed_at_ms")?;
+    let rev = i64_to_u64(row.as_i64(9).unwrap_or(1), "vault_items.rev")?;
+    let created_at_ms = i64_to_u64(row.as_i64(10).unwrap_or(0), "vault_items.created_at_ms")?;
+    let updated_at_ms = i64_to_u64(row.as_i64(11).unwrap_or(0), "vault_items.updated_at_ms")?;
+    let trashed_raw = i64_to_u64(row.as_i64(12).unwrap_or(0), "vault_items.trashed_at_ms")?;
     let deleted_at_ms = if trashed_raw > 0 {
         Some(trashed_raw)
     } else {
@@ -912,6 +967,8 @@ fn decode_metadata_row(row: &QueryRow, vault_id: VaultId) -> Result<ItemMetadata
         folder_id,
         favorite,
         reprompt,
+        has_totp,
+        has_passkey: item_type == ItemType::Passkey,
         tags: Vec::new(),
         primary_domain: None,
         uris: Vec::new(),
@@ -1177,16 +1234,49 @@ fn sync_item_passkeys(
     content: &ItemContent,
     now_ms: u64,
 ) -> Result<(), StoreError> {
-    match content {
+    let item_id_str = item_id.to_string();
+    let pb = vault.privatebase();
+
+    let desired_cred_ids: Vec<&[u8]> = match content {
         ItemContent::Login(login) => {
             for pk in &login.passkeys {
                 save_passkey(vault, item_id, pk, now_ms)?;
             }
+            login
+                .passkeys
+                .iter()
+                .map(|pk| pk.credential_id.as_slice())
+                .collect()
         }
         ItemContent::Passkey(pk) => {
             save_passkey(vault, item_id, &pk.passkey, now_ms)?;
+            vec![pk.passkey.credential_id.as_slice()]
         }
-        _ => {}
+        _ => Vec::new(),
+    };
+
+    if desired_cred_ids.is_empty() {
+        pb.execute(
+            "DELETE FROM item_passkeys WHERE item_id = ?1",
+            (item_id_str.as_str(),),
+        )
+        .map_err(StoreError::from_privatebase)?;
+    } else {
+        let existing = pb
+            .query(
+                "SELECT id, credential_id FROM item_passkeys WHERE item_id = ?1",
+                (item_id_str.as_str(),),
+            )
+            .map_err(StoreError::from_privatebase)?;
+        for row in &existing.rows {
+            let row_id = row.as_str(0);
+            let cred_id = row.as_bytes(1);
+            let keep = cred_id.is_some_and(|cid| desired_cred_ids.contains(&cid));
+            if !keep && let Some(id) = row_id {
+                pb.execute("DELETE FROM item_passkeys WHERE id = ?1", (id,))
+                    .map_err(StoreError::from_privatebase)?;
+            }
+        }
     }
     Ok(())
 }
@@ -1367,6 +1457,31 @@ pub(crate) fn load_attachments_for_item(
         out.push(decode_attachment_meta_row(row, 0)?);
     }
     Ok(out)
+}
+
+fn load_all_passkey_item_ids(vault: &CipharxVault) -> Result<BTreeSet<String>, StoreError> {
+    let res = vault
+        .privatebase()
+        .query("SELECT DISTINCT item_id FROM item_passkeys", ())
+        .map_err(StoreError::from_privatebase)?;
+    let mut ids = BTreeSet::new();
+    for row in &res.rows {
+        if let Some(item_id) = row.as_str(0) {
+            ids.insert(item_id.to_owned());
+        }
+    }
+    Ok(ids)
+}
+
+fn item_has_passkey(vault: &CipharxVault, item_id: &str) -> Result<bool, StoreError> {
+    let res = vault
+        .privatebase()
+        .query(
+            "SELECT 1 FROM item_passkeys WHERE item_id = ?1 LIMIT 1",
+            (item_id,),
+        )
+        .map_err(StoreError::from_privatebase)?;
+    Ok(!res.rows.is_empty())
 }
 
 fn load_all_item_tag_names(

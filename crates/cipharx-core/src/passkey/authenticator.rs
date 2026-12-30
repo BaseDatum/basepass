@@ -226,8 +226,8 @@ pub struct PasskeyAuthenticatorConfig {
 impl PasskeyAuthenticatorConfig {
     /// Returns the default COSE algorithm list for this build configuration.
     ///
-    /// - Default: `[ES256 (-7), EdDSA (-8), Ed25519 (-19)]` for website compatibility.
-    /// - With feature `pq-passkeys`: prepends `ML_DSA_65 (-49)` and `ML_DSA_44 (-48)`.
+    /// - Default (`default = ["pq-passkeys"]`): `[ML_DSA_65 (-49), ML_DSA_44 (-48), ES256 (-7), EdDSA (-8), Ed25519 (-19)]`.
+    /// - With `--no-default-features` (`pq-passkeys` disabled): `[ES256 (-7), EdDSA (-8), Ed25519 (-19)]` for classical-only compatibility.
     #[must_use]
     pub fn default_algorithms() -> Vec<iana::Algorithm> {
         #[cfg(feature = "pq-passkeys")]

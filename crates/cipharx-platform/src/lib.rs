@@ -19,8 +19,11 @@ pub mod hardening;
 #[cfg(feature = "ipc")]
 pub mod ipc;
 pub mod keychain;
+pub mod paths;
 pub mod recovery;
 pub mod unlock;
+
+pub use paths::resolve_default_vault_path;
 
 use std::path::PathBuf;
 
@@ -35,6 +38,15 @@ pub const CIPHARX_DATA_DIR: &str = "cipharx";
 /// Resolve the OS default personal CiphArx vault database path without performing I/O.
 #[must_use]
 pub fn default_personal_vault_path() -> PathBuf {
+    let override_dir = std::env::var_os("CIPHARX_DATA_DIR");
+    default_personal_vault_path_with_override(override_dir.as_deref())
+}
+
+fn default_personal_vault_path_with_override(override_dir: Option<&std::ffi::OsStr>) -> PathBuf {
+    if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join(PERSONAL_DB_FILENAME);
+    }
+
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
@@ -138,7 +150,7 @@ mod tests {
 
     #[test]
     fn default_personal_vault_path_uses_cipharx_directory() {
-        let path = default_personal_vault_path();
+        let path = default_personal_vault_path_with_override(None);
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
             Some(PERSONAL_DB_FILENAME)
@@ -151,5 +163,13 @@ mod tests {
                 Some(CIPHARX_DATA_DIR)
             );
         }
+
+        let custom = default_personal_vault_path_with_override(Some(std::ffi::OsStr::new(
+            "/tmp/cipharx-override-test",
+        )));
+        assert_eq!(
+            custom,
+            PathBuf::from("/tmp/cipharx-override-test").join(PERSONAL_DB_FILENAME)
+        );
     }
 }
