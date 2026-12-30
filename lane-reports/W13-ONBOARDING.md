@@ -40,3 +40,8 @@ Follow the mockup and brand assets (`assets/brand/`) and `lane-reports/UI-REVIEW
 
 ## Snaps
 Render every step at desktop, tablet and phone into `lane-reports/w13-snaps/` (onboarding-01-welcome-desktop.png … plus the workspace empty state).
+
+## Owner amendment 3 (23:00) — two unlocked-state bugs that touch the Recovery Kit and security key
+1. **'Prepare Recovery Kit' does nothing when unlocked.** The worker emits RecoveryKitReady, but state.rs (~line 2933) only stores the artifact when `locked_mut()` succeeds (lock screen). In the unlocked Recovery Center it is silently dropped. Fix: handle RecoveryKitReady in the unlocked state too, open the kit view, and add a test that presses the button while unlocked and sees the 24 words. Make sure your onboarding Step 4 path and this path share one handler.
+2. **Security-key enrolment never asks for the master password.** settings.rs (~line 815) sends `EnrollPasskeyPrf { current_password: None }`. Fix: prompt to confirm the master password (the same modal as biometrics), pass it through, and show 'Touch your security key now' while waiting. In onboarding Step 5, reuse the session password you already hold instead of None. Add a test that the command carries Some(password).
+Same rules as before: throwaway keychain (CIPHARX_KEYSTORE=memory), PRIVATEBASE_NOTIFY=off, no edits under Private Base checkouts, and never delete ~/Library/Caches/mbx/targets/ or another worktree's target/.
