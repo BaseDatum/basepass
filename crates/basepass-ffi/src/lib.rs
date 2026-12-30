@@ -51,6 +51,7 @@ pub use keychain::{
 };
 pub use types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,
-    FfiPasskeyAssertionResponse, FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiTotpCode,
+    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateRequest,
+    FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest, FfiTotpCode,
 };
 pub use vault::FfiVaultHandle;

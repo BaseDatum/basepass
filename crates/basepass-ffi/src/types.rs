@@ -137,6 +137,46 @@ pub struct FfiPasskeyAssertionRequest {
     pub user_verification_required: bool,
 }
 
+/// WebAuthn credential creation request when the OS/browser already hashed `clientDataJSON`
+/// into a 32-byte SHA-256 `client_data_hash` (Apple AutoFill, Android CredMan privileged browsers).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPasskeyCreateWithHashRequest {
+    /// Full requesting origin URL (e.g., `"https://login.example.com"` or `"android:apk-key-hash:..."`).
+    pub origin: String,
+    /// Relying Party ID (validated against `origin` and the Public Suffix List).
+    pub rp_id: String,
+    /// Optional human-readable Relying Party display name.
+    pub rp_name: Option<String>,
+    /// Opaque RP user handle (`1..=64` bytes).
+    pub user_id: Vec<u8>,
+    /// Human-readable account identifier (`user.name`).
+    pub user_name: String,
+    /// Human-friendly display name (`user.displayName`).
+    pub user_display_name: String,
+    /// Exact 32-byte SHA-256 digest of the caller's `clientDataJSON`.
+    pub client_data_hash: Vec<u8>,
+    /// Preferred COSE algorithm IDs in RP preference order (e.g., `-49` ML-DSA-65, `-7` ES256, `-8` EdDSA).
+    pub pub_key_cred_params: Vec<i32>,
+    /// Whether the Relying Party requires user verification (`UV = 1`).
+    pub user_verification_required: bool,
+}
+
+/// WebAuthn assertion request when the OS/browser already hashed `clientDataJSON`
+/// into a 32-byte SHA-256 `client_data_hash` (Apple AutoFill, Android CredMan privileged browsers).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPasskeyAssertionWithHashRequest {
+    /// Full requesting origin URL (e.g., `"https://login.example.com"` or `"android:apk-key-hash:..."`).
+    pub origin: String,
+    /// Relying Party ID (validated against `origin` and the Public Suffix List).
+    pub rp_id: String,
+    /// Exact 32-byte SHA-256 digest of the caller's `clientDataJSON`.
+    pub client_data_hash: Vec<u8>,
+    /// Optional allow-list of acceptable credential IDs (empty means discoverable lookup).
+    pub allow_credential_ids: Vec<Vec<u8>>,
+    /// Whether the Relying Party requires user verification (`UV = 1`).
+    pub user_verification_required: bool,
+}
+
 /// WebAuthn assertion response returned by [`crate::FfiVaultHandle::passkey_get_assertion`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPasskeyAssertionResponse {

@@ -13,7 +13,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use basepass_core::passkey::{
     BasePassCredentialStore, PasskeyAuthenticator, PasskeyAuthenticatorConfig, PasskeyStorage,
-    StaticUserValidation, validate_rp_id,
+    StaticUserValidation, validate_client_data_hash, validate_rp_id,
 };
 use passkey_crypto::coset::RegisteredLabelWithPrivate;
 use passkey_crypto::hash::Sha256Backend;
@@ -29,12 +29,31 @@ use url::Url;
 
 use crate::error::{FfiError, map_passkey_error};
 use crate::types::{
-    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyCreateRequest,
-    FfiPasskeyCreateResponse,
+    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
 };
 
 /// Maximum WebAuthn `user.id` byte length (WebAuthn Level 3 §5.4.3).
 const MAX_USER_HANDLE_LEN: usize = 64;
+
+enum ClientDataInput {
+    RawChallenge(Vec<u8>),
+    PreHashed(Vec<u8>),
+}
+
+fn resolve_client_data(
+    ty: ClientDataType,
+    origin: &str,
+    input: ClientDataInput,
+) -> Result<(Vec<u8>, [u8; 32]), FfiError> {
+    match input {
+        ClientDataInput::RawChallenge(challenge) => build_client_data(ty, &challenge, origin),
+        ClientDataInput::PreHashed(hash_bytes) => {
+            let hash = validate_client_data_hash(&hash_bytes).map_err(map_passkey_error)?;
+            Ok((Vec::new(), hash))
+        }
+    }
+}
 
 /// Build canonical W3C WebAuthn Level 3 §5.8.1.1 `CollectedClientData` JSON bytes and its
 /// SHA-256 digest (`clientDataHash`).
@@ -78,28 +97,79 @@ pub(crate) async fn run_make_credential<S: PasskeyStorage>(
     req: FfiPasskeyCreateRequest,
     now_ms: i64,
 ) -> Result<FfiPasskeyCreateResponse, FfiError> {
-    let origin = parse_and_validate_origin_rp(&req.origin, &req.rp_id)?;
-    if req.user_id.is_empty() || req.user_id.len() > MAX_USER_HANDLE_LEN {
+    run_make_credential_inner(
+        storage,
+        req.origin,
+        req.rp_id,
+        req.rp_name,
+        req.user_id,
+        req.user_name,
+        req.user_display_name,
+        ClientDataInput::RawChallenge(req.challenge),
+        req.pub_key_cred_params,
+        req.user_verification_required,
+        now_ms,
+    )
+    .await
+}
+
+/// Execute a WebAuthn `make_credential` ceremony using a pre-hashed 32-byte `clientDataHash`.
+pub(crate) async fn run_make_credential_with_client_data_hash<S: PasskeyStorage>(
+    storage: S,
+    req: FfiPasskeyCreateWithHashRequest,
+    now_ms: i64,
+) -> Result<FfiPasskeyCreateResponse, FfiError> {
+    run_make_credential_inner(
+        storage,
+        req.origin,
+        req.rp_id,
+        req.rp_name,
+        req.user_id,
+        req.user_name,
+        req.user_display_name,
+        ClientDataInput::PreHashed(req.client_data_hash),
+        req.pub_key_cred_params,
+        req.user_verification_required,
+        now_ms,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_make_credential_inner<S: PasskeyStorage>(
+    storage: S,
+    origin_str: String,
+    rp_id: String,
+    rp_name: Option<String>,
+    user_id: Vec<u8>,
+    user_name: String,
+    user_display_name: String,
+    client_data_input: ClientDataInput,
+    pub_key_cred_params_in: Vec<i32>,
+    user_verification_required: bool,
+    now_ms: i64,
+) -> Result<FfiPasskeyCreateResponse, FfiError> {
+    let origin = parse_and_validate_origin_rp(&origin_str, &rp_id)?;
+    if user_id.is_empty() || user_id.len() > MAX_USER_HANDLE_LEN {
         return Err(FfiError::Passkey {
             detail: format!(
                 "WebAuthn user_id length {} must be in 1..={MAX_USER_HANDLE_LEN}",
-                req.user_id.len()
+                user_id.len()
             ),
         });
     }
 
     let (client_data_json, client_data_hash) =
-        build_client_data(ClientDataType::Create, &req.challenge, &req.origin)?;
+        resolve_client_data(ClientDataType::Create, &origin_str, client_data_input)?;
 
     let pub_key_cred_params: Vec<PublicKeyCredentialParameters> =
-        if req.pub_key_cred_params.is_empty() {
+        if pub_key_cred_params_in.is_empty() {
             PasskeyAuthenticatorConfig::default_algorithms()
                 .into_iter()
                 .map(PublicKeyCredentialParameters::from)
                 .collect()
         } else {
-            let parsed: Vec<PublicKeyCredentialParameters> = req
-                .pub_key_cred_params
+            let parsed: Vec<PublicKeyCredentialParameters> = pub_key_cred_params_in
                 .iter()
                 .filter_map(|&alg| iana::Algorithm::from_i64(i64::from(alg)))
                 .map(PublicKeyCredentialParameters::from)
@@ -115,13 +185,13 @@ pub(crate) async fn run_make_credential<S: PasskeyStorage>(
     let ctap_request = make_credential::Request {
         client_data_hash: Bytes::from(client_data_hash.as_slice()),
         rp: make_credential::PublicKeyCredentialRpEntity {
-            id: req.rp_id,
-            name: req.rp_name,
+            id: rp_id,
+            name: rp_name,
         },
         user: PublicKeyCredentialUserEntity {
-            id: Bytes::from(req.user_id),
-            name: req.user_name,
-            display_name: req.user_display_name,
+            id: Bytes::from(user_id),
+            name: user_name,
+            display_name: user_display_name,
         },
         pub_key_cred_params,
         exclude_list: None,
@@ -129,7 +199,7 @@ pub(crate) async fn run_make_credential<S: PasskeyStorage>(
         options: make_credential::Options {
             rk: true,
             up: true,
-            uv: req.user_verification_required,
+            uv: user_verification_required,
         },
         pin_auth: None,
         pin_protocol: None,
@@ -182,16 +252,51 @@ pub(crate) async fn run_get_assertion<S: PasskeyStorage>(
     storage: S,
     req: FfiPasskeyAssertionRequest,
 ) -> Result<FfiPasskeyAssertionResponse, FfiError> {
-    let origin = parse_and_validate_origin_rp(&req.origin, &req.rp_id)?;
-    let (client_data_json, client_data_hash) =
-        build_client_data(ClientDataType::Get, &req.challenge, &req.origin)?;
+    run_get_assertion_inner(
+        storage,
+        req.origin,
+        req.rp_id,
+        ClientDataInput::RawChallenge(req.challenge),
+        req.allow_credential_ids,
+        req.user_verification_required,
+    )
+    .await
+}
 
-    let first_allow_id = req.allow_credential_ids.first().cloned();
-    let allow_list = if req.allow_credential_ids.is_empty() {
+/// Execute a WebAuthn `get_assertion` ceremony using a pre-hashed 32-byte `clientDataHash`.
+pub(crate) async fn run_get_assertion_with_client_data_hash<S: PasskeyStorage>(
+    storage: S,
+    req: FfiPasskeyAssertionWithHashRequest,
+) -> Result<FfiPasskeyAssertionResponse, FfiError> {
+    run_get_assertion_inner(
+        storage,
+        req.origin,
+        req.rp_id,
+        ClientDataInput::PreHashed(req.client_data_hash),
+        req.allow_credential_ids,
+        req.user_verification_required,
+    )
+    .await
+}
+
+async fn run_get_assertion_inner<S: PasskeyStorage>(
+    storage: S,
+    origin_str: String,
+    rp_id: String,
+    client_data_input: ClientDataInput,
+    allow_credential_ids: Vec<Vec<u8>>,
+    user_verification_required: bool,
+) -> Result<FfiPasskeyAssertionResponse, FfiError> {
+    let origin = parse_and_validate_origin_rp(&origin_str, &rp_id)?;
+    let (client_data_json, client_data_hash) =
+        resolve_client_data(ClientDataType::Get, &origin_str, client_data_input)?;
+
+    let first_allow_id = allow_credential_ids.first().cloned();
+    let allow_list = if allow_credential_ids.is_empty() {
         None
     } else {
         Some(
-            req.allow_credential_ids
+            allow_credential_ids
                 .into_iter()
                 .map(|id| PublicKeyCredentialDescriptor {
                     ty: PublicKeyCredentialType::PublicKey,
@@ -203,13 +308,13 @@ pub(crate) async fn run_get_assertion<S: PasskeyStorage>(
     };
 
     let ctap_request = get_assertion::Request {
-        rp_id: req.rp_id,
+        rp_id,
         client_data_hash: Bytes::from(client_data_hash.as_slice()),
         allow_list,
         extensions: None,
         options: get_assertion::Options {
             up: true,
-            uv: req.user_verification_required,
+            uv: user_verification_required,
         },
         pin_auth: None,
         pin_protocol: None,
@@ -405,5 +510,83 @@ mod tests {
         .expect_err("public suffix RP ID must be rejected");
         assert!(matches!(err, FfiError::Passkey { .. }));
         assert!(storage.0.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn pre_hashed_client_data_hash_signs_without_double_hashing_and_validates_len() {
+        let storage = SharedMemoryPasskeyStorage::default();
+        let exact_create_hash = [0xA5u8; 32];
+        let exact_assert_hash = [0x5Au8; 32];
+
+        // Invalid length must be rejected before storing anything.
+        let bad_len = run_make_credential_with_client_data_hash(
+            storage.clone(),
+            FfiPasskeyCreateWithHashRequest {
+                origin: "https://login.example.com".to_owned(),
+                rp_id: "example.com".to_owned(),
+                rp_name: Some("Example".to_owned()),
+                user_id: b"user-prehash".to_vec(),
+                user_name: "alice@example.com".to_owned(),
+                user_display_name: "Alice".to_owned(),
+                client_data_hash: vec![0xAA; 16],
+                pub_key_cred_params: vec![-49, -7],
+                user_verification_required: true,
+            },
+            1_767_052_810_000,
+        )
+        .await
+        .expect_err("non-32-byte clientDataHash must be rejected");
+        assert!(matches!(bad_len, FfiError::Passkey { .. }));
+
+        // Pre-hashed create over native Android origin succeeds and leaves client_data_json empty.
+        let android_origin =
+            "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned();
+        let created = run_make_credential_with_client_data_hash(
+            storage.clone(),
+            FfiPasskeyCreateWithHashRequest {
+                origin: android_origin.clone(),
+                rp_id: "example.com".to_owned(),
+                rp_name: Some("Example".to_owned()),
+                user_id: b"user-prehash".to_vec(),
+                user_name: "alice@example.com".to_owned(),
+                user_display_name: "Alice".to_owned(),
+                client_data_hash: exact_create_hash.to_vec(),
+                pub_key_cred_params: vec![-49, -7],
+                user_verification_required: true,
+            },
+            1_767_052_811_000,
+        )
+        .await
+        .expect("pre-hashed make_credential succeeds");
+        assert_eq!(created.algorithm, -49);
+        assert!(created.client_data_json.is_empty());
+
+        // Pre-hashed assertion must sign directly over `exact_assert_hash` (zero double hashing).
+        let asserted = run_get_assertion_with_client_data_hash(
+            storage.clone(),
+            FfiPasskeyAssertionWithHashRequest {
+                origin: android_origin,
+                rp_id: "example.com".to_owned(),
+                client_data_hash: exact_assert_hash.to_vec(),
+                allow_credential_ids: vec![created.credential_id.clone()],
+                user_verification_required: true,
+            },
+        )
+        .await
+        .expect("pre-hashed get_assertion succeeds");
+        assert!(asserted.client_data_json.is_empty());
+
+        let stored = storage
+            .0
+            .lock()
+            .expect("lock")
+            .get_by_id(&created.credential_id)
+            .expect("stored")
+            .clone();
+        let auth_data =
+            AuthenticatorData::from_slice(&asserted.authenticator_data).expect("valid auth_data");
+        stored
+            .verify_assertion(&auth_data, &exact_assert_hash, &asserted.signature)
+            .expect("signature must verify directly over exact pre-hashed 32-byte clientDataHash");
     }
 }

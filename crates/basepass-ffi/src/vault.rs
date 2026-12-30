@@ -10,7 +10,8 @@
 #![allow(unsafe_code)]
 
 use std::fmt;
-use std::sync::{Arc, RwLock};
+use std::future::Future;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use basepass_core::ids::ItemId;
@@ -30,10 +31,14 @@ use crate::adapters::{
 };
 use crate::callbacks::{FfiBiometricProvider, FfiPasskeyAuthenticator};
 use crate::error::{FfiError, map_privatebase_code, map_store_error, map_unlock_error};
-use crate::passkey::{run_get_assertion, run_make_credential};
+use crate::passkey::{
+    run_get_assertion, run_get_assertion_with_client_data_hash, run_make_credential,
+    run_make_credential_with_client_data_hash,
+};
 use crate::types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,
-    FfiPasskeyAssertionResponse, FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiTotpCode,
+    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateRequest,
+    FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest, FfiTotpCode,
 };
 
 /// Mobile-safe UniFFI handle wrapping an open [`BasePassVault`].
@@ -84,6 +89,40 @@ fn current_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// Dedicated mobile worker runtime with an 8 MiB per-thread stack.
+///
+/// iOS Swift concurrency cooperative threads and Android JNI binder/coroutine threads often run
+/// with 512 KiB stacks, which can overflow during post-quantum ML-DSA-65 / X-Wing key generation
+/// and signing (especially in debug builds). Offloading PQ-heavy FFI futures onto this runtime
+/// guarantees sufficient stack headroom without touching the caller's stack.
+fn mobile_pq_runtime() -> Result<&'static tokio::runtime::Runtime, FfiError> {
+    static RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("basepass-ffi-pq")
+            .thread_stack_size(8 * 1024 * 1024)
+            .enable_all()
+            .build()
+            .map_err(|err| err.to_string())
+    })
+    .as_ref()
+    .map_err(|detail| FfiError::Platform {
+        detail: format!("failed to initialize mobile PQ worker runtime: {detail}"),
+    })
+}
+
+async fn run_on_pq_stack<F, T>(fut: F) -> Result<T, FfiError>
+where
+    F: Future<Output = Result<T, FfiError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let rt = mobile_pq_runtime()?;
+    rt.spawn(fut).await.map_err(|err| FfiError::Internal {
+        detail: format!("mobile PQ worker task failed: {err}"),
+    })?
 }
 
 fn biometric_prompt_options(prompt: String) -> BiometricPromptOptions {
@@ -142,10 +181,14 @@ impl FfiVaultHandle {
             lock_config,
             privatebase_options,
         };
+        let owned_path = trimmed_path.to_owned();
 
-        let vault = BasePassVault::open(trimmed_path, open_options)
-            .await
-            .map_err(map_store_error)?;
+        let vault = run_on_pq_stack(async move {
+            BasePassVault::open(&owned_path, open_options)
+                .await
+                .map_err(map_store_error)
+        })
+        .await?;
 
         Ok(Self::from_vault(Arc::new(vault)))
     }
@@ -346,6 +389,11 @@ impl FfiVaultHandle {
             detail: format!("invalid item_id '{item_id}'"),
         })?;
         let item = vault.get_item(parsed_id).await.map_err(map_store_error)?;
+        if item.metadata.is_deleted() {
+            return Err(FfiError::NotFound {
+                detail: format!("item {parsed_id} not found"),
+            });
+        }
 
         match &item.payload.content {
             ItemContent::Login(login) => {
@@ -418,6 +466,11 @@ impl FfiVaultHandle {
             detail: format!("invalid item_id '{item_id}'"),
         })?;
         let item = vault.get_item(parsed_id).await.map_err(map_store_error)?;
+        if item.metadata.is_deleted() {
+            return Err(FfiError::NotFound {
+                detail: format!("item {parsed_id} not found"),
+            });
+        }
 
         let totp = match &item.payload.content {
             ItemContent::Login(login) => login.totp.as_ref(),
@@ -452,10 +505,13 @@ impl FfiVaultHandle {
         }
 
         let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
-        let mut storage = VaultPasskeyStorage::new(vault);
-        storage.set_now_ms(now_ms_u64);
-        storage.set_origin(Some(req.origin.clone()));
-        run_make_credential(storage, req, now_ms).await
+        run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(now_ms_u64);
+            storage.set_origin(Some(req.origin.clone()));
+            run_make_credential(storage, req, now_ms).await
+        })
+        .await
     }
 
     /// Produce a WebAuthn assertion signature using a stored passkey in the vault and advance
@@ -469,10 +525,55 @@ impl FfiVaultHandle {
             return Err(FfiError::Locked);
         }
 
-        let mut storage = VaultPasskeyStorage::new(vault);
-        storage.set_now_ms(current_unix_ms());
-        storage.set_origin(Some(req.origin.clone()));
-        run_get_assertion(storage, req).await
+        run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(current_unix_ms());
+            storage.set_origin(Some(req.origin.clone()));
+            run_get_assertion(storage, req).await
+        })
+        .await
+    }
+
+    /// Create and persist a synced WebAuthn passkey using a caller-supplied pre-hashed 32-byte
+    /// SHA-256 `clientDataHash` (for Apple AutoFill and Android Credential Manager browsers).
+    pub async fn passkey_make_credential_with_client_data_hash(
+        &self,
+        req: FfiPasskeyCreateWithHashRequest,
+        now_ms: i64,
+    ) -> Result<FfiPasskeyCreateResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
+        run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(now_ms_u64);
+            storage.set_origin(Some(req.origin.clone()));
+            run_make_credential_with_client_data_hash(storage, req, now_ms).await
+        })
+        .await
+    }
+
+    /// Produce a WebAuthn assertion signature over a caller-supplied pre-hashed 32-byte
+    /// SHA-256 `clientDataHash` and advance the passkey's monotone `sign_count`.
+    pub async fn passkey_get_assertion_with_client_data_hash(
+        &self,
+        req: FfiPasskeyAssertionWithHashRequest,
+    ) -> Result<FfiPasskeyAssertionResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(current_unix_ms());
+            storage.set_origin(Some(req.origin.clone()));
+            run_get_assertion_with_client_data_hash(storage, req).await
+        })
+        .await
     }
 
     /// Lock and close the vault handle, releasing all in-memory key material and SQLite handles.
