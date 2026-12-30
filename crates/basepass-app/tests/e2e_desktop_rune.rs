@@ -155,7 +155,7 @@ fn assert_clean_frame_at_rest(rt: &mut Runtime<AppState>, window_size: (f32, f32
 }
 
 #[test]
-fn all_26_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
+fn all_30_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let expected_scene_names = [
         // Wave 2 core (8)
         "lock-dark",
@@ -188,10 +188,15 @@ fn all_26_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "responsive-phone-detail",
         "responsive-phone-drawer",
         "responsive-tablet-split",
+        // Wave 6 phone views (4)
+        "responsive-phone-watchtower",
+        "responsive-phone-import-export",
+        "responsive-phone-audit",
+        "responsive-phone-passkeys",
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 26, "must preserve all 26 named scenes");
+    assert_eq!(actual_names.len(), 30, "must preserve all 30 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
@@ -889,13 +894,14 @@ mod desktop_ipc_ssh_e2e {
         PairedCredentialFile, pair_client_over_connection,
     };
     use basepass_ssh::ssh_agent_lib::proto::signature as agent_sig_flags;
-    use basepass_ssh::ssh_key::rand_core::OsRng;
+    use basepass_ssh::ssh_key::rand_core::UnwrapErr;
     use basepass_ssh::ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
     use basepass_ssh::{
         GIT_SSHSIG_NAMESPACE, SSHSIG_MAGIC_PREAMBLE, compute_ssh_fingerprint, sign_git_sshsig,
         sign_ssh_payload, verify_git_sshsig,
     };
     use basepass_store::{BasePassVault, VaultOpenOptions, VaultStore as _};
+    use getrandom::SysRng;
 
     /// Non-secret RSA-3072 OpenSSH test vector from RustCrypto `ssh-key` (`user@example.com`).
     const TEST_RSA_3072_PRIVATE_KEY: &str = "\
@@ -1003,7 +1009,8 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
         );
 
         // 1. Seed an Ed25519 SSH key and an RSA-3072 SSH key inside the vault.
-        let ed_priv = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("ed25519 keygen");
+        let ed_priv =
+            PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).expect("ed25519 keygen");
         let ed_pub = ed_priv.public_key().to_openssh().expect("ed25519 pub");
         let ed_fp = ed_priv.fingerprint(HashAlg::Sha256).to_string();
         let ed_pem = ed_priv

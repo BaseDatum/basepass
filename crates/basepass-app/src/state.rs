@@ -2006,7 +2006,7 @@ fn format_relative_timestamp(event_ms: u64, now_ms: u64) -> String {
 /// Named scene setup entry matching `AppSpec::scenes`.
 pub type SceneEntry = (&'static str, fn(&mut AppState));
 
-/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` = 26).
+/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` + 4 `W6-PHONE-UI` = 30).
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
     ("lock-light", scene_lock_light),
@@ -2072,6 +2072,22 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "responsive-tablet-split",
         crate::responsive_state::scene_responsive_tablet_split,
+    ),
+    (
+        "responsive-phone-watchtower",
+        crate::responsive_state::scene_responsive_phone_watchtower,
+    ),
+    (
+        "responsive-phone-import-export",
+        crate::responsive_state::scene_responsive_phone_import_export,
+    ),
+    (
+        "responsive-phone-audit",
+        crate::responsive_state::scene_responsive_phone_audit,
+    ),
+    (
+        "responsive-phone-passkeys",
+        crate::responsive_state::scene_responsive_phone_passkeys,
     ),
 ];
 

@@ -10,13 +10,15 @@
 
 use basepass_agent::SeatGrantSummary;
 use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Button, ButtonVariant, Callout, Checkbox, ControlSize, Dialog, Divider,
     Field, IconButton, IconButtonVariant, Switch, TextInput,
 };
 
+use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, SeatExecutionPreset, ZeroizingVaultState};
+use crate::views::responsive::{compact_button, compact_inspector_button};
 
 /// Render the Agent Seats main pane and mount the Grant Seat modal into `layer` when open.
 #[must_use]
@@ -203,6 +205,332 @@ pub fn main_view(
         )
 }
 
+/// Render the Compact (`< 640 pt`) phone Agent Seats main pane (Seam W6-S6).
+///
+/// Stacks header controls, enforces `>= 44 pt` touch targets, pairs every status badge with icon +
+/// text (WCAG 1.4.1), and pushes `MobilePane::Detail` on seat tap or via
+/// `"responsive/open-inspector-btn"`.
+#[must_use]
+pub fn compact_main_view(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let header = col()
+        .key("seats/header")
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(
+            text("AI Agent Seats")
+                .key("seats/title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_strong)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text("Scoped, expiring, revocable access built on Private Base agent-seat.")
+                .key("seats/subtitle")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            row()
+                .key("seats/header-actions")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .items_center()
+                .child(
+                    compact_button(
+                        "Grant Seat",
+                        ButtonVariant::Contrast,
+                        Some(&icons::raw::PLUS),
+                        false,
+                        k,
+                        |s: &mut AppState, tx: &mut Tx| {
+                            s.open_grant_seat_modal();
+                            tx.announce("Opened grant AI agent seat dialog", LiveRegion::Polite);
+                        },
+                    )
+                    .key("seats/new-btn"),
+                )
+                .child(compact_inspector_button(
+                    "Inspector",
+                    "Agent Seats",
+                    &icons::raw::BOT,
+                    ButtonVariant::Outline,
+                    k,
+                )),
+        );
+
+    let mut list_col = col()
+        .key("seats/list")
+        .role("list")
+        .label("AI Agent Seats")
+        .w_full()
+        .padding(14.0)
+        .gap(10.0);
+
+    if unlocked.seats.is_empty() {
+        list_col = list_col.child(
+            col()
+                .key("seats/empty")
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .w_full()
+                .padding(20.0)
+                .items_center()
+                .gap(8.0)
+                .child(icons::bot(28.0, k.c.icon_faint).key("seats/empty-icon"))
+                .child(
+                    text("No AI agent seats granted yet")
+                        .key("seats/empty-title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    } else {
+        for seat in &unlocked.seats {
+            let selected = unlocked.selected_seat_id.as_deref() == Some(seat.grant_id.as_str());
+            list_col = list_col.child(compact_seat_card(seat, selected, k, ext));
+        }
+    }
+
+    if !unlocked.proposals.is_empty() {
+        list_col = list_col
+            .child(
+                Divider::horizontal()
+                    .build(k)
+                    .key("seats/proposals-divider"),
+            )
+            .child(
+                text(format!("Pending Proposals ({})", unlocked.proposals.len()))
+                    .key("seats/proposals-heading")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_strong)
+                    .wrap()
+                    .w_full(),
+            );
+        for proposal in &unlocked.proposals {
+            let pid_hex = format_proposal_id(&proposal.proposal_id);
+            let pid_merge = pid_hex.clone();
+            let pid_reject = pid_hex.clone();
+            let summary_line = format!(
+                "Proposal #{} ({} ops · {:?})",
+                proposal.seat_seq,
+                proposal.op_results.len(),
+                proposal.state
+            );
+            list_col = list_col.child(
+                col()
+                    .key(format!("seats/proposal/{pid_hex}"))
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(k.radius.lg)
+                    .fill(k.c.layer_01)
+                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                    .child(
+                        text(summary_line)
+                            .key("summary")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        text(format!("ID: {pid_hex}"))
+                            .key("id")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_faint)
+                            .truncate()
+                            .w_full(),
+                    )
+                    .child(
+                        row()
+                            .key("proposal-actions")
+                            .w_full()
+                            .gap(8.0)
+                            .flex_wrap()
+                            .child(
+                                compact_button(
+                                    "Reject",
+                                    ButtonVariant::Outline,
+                                    None,
+                                    false,
+                                    k,
+                                    move |s: &mut AppState, tx: &mut Tx| {
+                                        s.reject_proposal(&pid_reject, tx);
+                                    },
+                                )
+                                .key("reject-btn"),
+                            )
+                            .child(
+                                compact_button(
+                                    "Merge",
+                                    ButtonVariant::Contrast,
+                                    Some(&icons::raw::CHECK),
+                                    false,
+                                    k,
+                                    move |s: &mut AppState, tx: &mut Tx| {
+                                        s.merge_proposal(&pid_merge, tx);
+                                    },
+                                )
+                                .key("merge-btn"),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    if unlocked.seat_modal.open {
+        build_grant_seat_modal(unlocked, k, layer);
+    }
+
+    col()
+        .key("seats/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(Divider::horizontal().build(k).key("seats/divider"))
+        .child(
+            col()
+                .key("seats/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list_col),
+        )
+}
+
+fn compact_seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &BasePassExt) -> El {
+    let select_id = seat.grant_id.clone();
+    let revoke_id = seat.grant_id.clone();
+    let is_active = seat.status == "active";
+    let model_text = if seat.is_cloud_model {
+        "Cloud"
+    } else {
+        "Local"
+    };
+
+    let mut card = col()
+        .key(format!("seats/row/{}", seat.grant_id))
+        .role("button")
+        .label(format!(
+            "{} ({}, {model_text}): {}",
+            seat.label, seat.status, seat.scope_description
+        ))
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .px(12.0)
+        .py(10.0)
+        .gap(6.0)
+        .radius(k.radius.lg)
+        .fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.layer_01
+        })
+        .hover_fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .press_fill(k.c.pressed)
+        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if let Some(u) = s.unlocked_mut() {
+                u.selected_seat_id = Some(select_id.clone());
+            }
+            s.responsive.open_detail();
+            tx.announce("Opened Agent Seats details", LiveRegion::Polite);
+        })
+        .child(
+            row()
+                .key("title-row")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(icons::bot(16.0, k.c.icon_accent).key("icon"))
+                .child(
+                    text(seat.label.as_str())
+                        .key("label")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
+        )
+        .child(
+            row()
+                .key("badges-row")
+                .w_full()
+                .gap(6.0)
+                .flex_wrap()
+                .items_center()
+                .child(status_badge(&seat.status, k).key("status-badge"))
+                .child(
+                    Badge::new(model_text)
+                        .variant(if seat.is_cloud_model {
+                            BadgeVariant::Warning
+                        } else {
+                            BadgeVariant::Subtle
+                        })
+                        .icon(if seat.is_cloud_model {
+                            &icons::raw::TRIANGLE_ALERT
+                        } else {
+                            &icons::raw::SHIELD_CHECK
+                        })
+                        .truncate()
+                        .build(k)
+                        .key("cloud-badge")
+                        .max_w_full(),
+                ),
+        )
+        .child(
+            text(seat.scope_description.as_str())
+                .key("scope")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+
+    if is_active {
+        card = card.child(
+            row().key("actions").w_full().gap(8.0).flex_wrap().child(
+                compact_button(
+                    "Revoke",
+                    ButtonVariant::Danger,
+                    Some(&icons::raw::TRASH),
+                    false,
+                    k,
+                    move |s: &mut AppState, tx: &mut Tx| s.revoke_seat(&revoke_id, tx),
+                )
+                .key("revoke-btn"),
+            ),
+        );
+    }
+
+    card
+}
+
 /// Render the right-hand inspector summary for the selected seat or latest granted invite.
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
@@ -227,13 +555,18 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     row()
                         .key("invite-head")
                         .w_full()
+                        .gap(6.0)
+                        .flex_wrap()
                         .justify_between()
                         .items_center()
                         .child(
                             text(format!("Seat Invite: {}", invite.grant.label))
                                 .key("invite-title")
                                 .font(k.ty.ui_medium)
-                                .color(k.c.text_strong),
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
                         )
                         .child(
                             IconButton::new(&icons::raw::COPY)
@@ -270,12 +603,16 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                 text(seat.label.as_str())
                     .key("seats/inspector-title")
                     .font(ext.display_h2)
-                    .color(k.c.text_strong),
+                    .color(k.c.text_strong)
+                    .wrap()
+                    .w_full(),
             )
             .child(
                 row()
                     .key("seats/inspector-badges")
+                    .w_full()
                     .gap(6.0)
+                    .flex_wrap()
                     .items_center()
                     .child(status_badge(&seat.status, k).key("status"))
                     .child(
@@ -285,8 +622,15 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                             "Read-Only"
                         })
                         .variant(BadgeVariant::Subtle)
+                        .icon(if seat.allow_proposals {
+                            &icons::raw::PENCIL
+                        } else {
+                            &icons::raw::EYE
+                        })
+                        .truncate()
                         .build(k)
-                        .key("cap"),
+                        .key("cap")
+                        .max_w_full(),
                     )
                     .child(
                         Badge::new(if seat.is_cloud_model {
@@ -299,15 +643,24 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         } else {
                             BadgeVariant::Success
                         })
+                        .icon(if seat.is_cloud_model {
+                            &icons::raw::TRIANGLE_ALERT
+                        } else {
+                            &icons::raw::SHIELD_CHECK
+                        })
+                        .truncate()
                         .build(k)
-                        .key("model-loc"),
+                        .key("model-loc")
+                        .max_w_full(),
                     ),
             )
             .child(
                 text(format!("Grant ID: {}", seat.grant_id))
                     .key("seats/inspector-id")
                     .font(ext.secret_mono)
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .truncate()
+                    .w_full(),
             )
             .child(
                 text(format!("Scope: {}", seat.scope_description))
@@ -440,12 +793,17 @@ fn seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &BasePassExt
 }
 
 fn status_badge(status: &str, k: &Kit) -> El {
-    let variant = match status {
-        "active" => BadgeVariant::Success,
-        "revoked" => BadgeVariant::Danger,
-        _ => BadgeVariant::Warning,
+    let (variant, icon) = match status {
+        "active" => (BadgeVariant::Success, &icons::raw::CIRCLE_CHECK),
+        "revoked" => (BadgeVariant::Danger, &icons::raw::CIRCLE_X),
+        _ => (BadgeVariant::Warning, &icons::raw::TRIANGLE_ALERT),
     };
-    Badge::new(status).variant(variant).build(k)
+    Badge::new(status)
+        .variant(variant)
+        .icon(icon)
+        .truncate()
+        .build(k)
+        .max_w_full()
 }
 
 fn build_grant_seat_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {

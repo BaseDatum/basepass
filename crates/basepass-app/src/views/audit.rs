@@ -9,10 +9,12 @@
 use std::borrow::Cow;
 
 use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, col, row, text};
-use rune_kit_core::{Badge, BadgeVariant, Cell, Divider, Table, TableColumn};
+use rune::{El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune_kit_core::{Badge, BadgeVariant, ButtonVariant, Cell, Divider, Table, TableColumn};
 
+use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::responsive::compact_inspector_button;
 
 /// Render the unified Audit Trail table in the workspace main pane.
 #[must_use]
@@ -122,25 +124,239 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
         .child(table_el)
 }
 
+/// Render the Compact (`< 640 pt`) phone Audit Trail card list replacing the 4-column desktop
+/// `Table` (Seam W6-S6).
+///
+/// Renders zero-overflow vertical event cards (`>= 44 pt` touch targets, WCAG 1.4.1 icon+text
+/// badges) where tapping any card or the header `"Inspector"` button pushes `MobilePane::Detail`
+/// to show [`inspector_view`].
+#[must_use]
+pub fn compact_view(
+    _state: &AppState,
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let header = col()
+        .key("audit/header")
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(8.0)
+        .child(
+            row()
+                .key("audit/header-top")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .child(
+                    text("Vault & Agent Audit Trail")
+                        .key("audit/title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    Badge::new(format!("{} events", unlocked.audit_rows.len()))
+                        .variant(BadgeVariant::Subtle)
+                        .icon(&icons::raw::CLOCK)
+                        .mono()
+                        .truncate()
+                        .build(k)
+                        .key("audit/count-badge")
+                        .max_w_full(),
+                ),
+        )
+        .child(
+            text(
+                "Metadata-only history of agent seat reads, proposals, grants, and vault unlocks.",
+            )
+            .key("audit/subtitle")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            row()
+                .key("audit/header-actions")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .items_center()
+                .child(compact_inspector_button(
+                    "Inspector",
+                    "Audit Trail",
+                    &icons::raw::SHIELD_CHECK,
+                    ButtonVariant::Outline,
+                    k,
+                )),
+        );
+
+    let body = if unlocked.audit_rows.is_empty() {
+        col()
+            .key("audit/empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .center()
+            .padding(24.0)
+            .gap(8.0)
+            .child(icons::clock(28.0, k.c.icon_faint).key("audit/empty-icon"))
+            .child(
+                text("No audit activity recorded yet")
+                    .key("audit/empty-title")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+    } else {
+        let mut list = col()
+            .key("audit/list")
+            .role("list")
+            .label("Vault and Agent Seat Audit Trail")
+            .w_full()
+            .padding(14.0)
+            .gap(8.0);
+
+        for audit_row in &unlocked.audit_rows {
+            let (kind_label, kind_variant, kind_icon) = if audit_row.is_agent {
+                ("Agent", BadgeVariant::Accent, &icons::raw::BOT)
+            } else {
+                ("Device", BadgeVariant::Subtle, &icons::raw::MONITOR)
+            };
+            let accessible_label = format!(
+                "{} ({kind_label}): {} on {}, {}",
+                audit_row.actor, audit_row.action, audit_row.target, audit_row.time_label
+            );
+
+            let card = col()
+                .key(audit_row.row_key.clone())
+                .role("button")
+                .label(accessible_label)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .min_h(MOBILE_TOUCH_TARGET_PT)
+                .px(12.0)
+                .py(10.0)
+                .gap(6.0)
+                .radius(k.radius.lg)
+                .fill(k.c.layer_01)
+                .hover_fill(k.c.hover)
+                .press_fill(k.c.pressed)
+                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.responsive.open_detail();
+                    tx.announce("Opened Audit Trail details", LiveRegion::Polite);
+                })
+                .child(
+                    row()
+                        .key("head")
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            text(audit_row.actor.as_str())
+                                .key("actor")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
+                )
+                .child(
+                    row()
+                        .key("badges")
+                        .w_full()
+                        .gap(6.0)
+                        .flex_wrap()
+                        .items_center()
+                        .child(
+                            Badge::new(kind_label)
+                                .variant(kind_variant)
+                                .icon(kind_icon)
+                                .truncate()
+                                .build(k)
+                                .key("kind-badge")
+                                .max_w_full(),
+                        )
+                        .child(
+                            Badge::new(audit_row.action.as_str())
+                                .variant(BadgeVariant::Neutral)
+                                .icon(&icons::raw::SHIELD)
+                                .mono()
+                                .truncate()
+                                .build(k)
+                                .key("action-badge")
+                                .max_w_full(),
+                        )
+                        .child(
+                            text(audit_row.time_label.as_str())
+                                .key("time")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint),
+                        ),
+                )
+                .child(
+                    text(audit_row.target.as_str())
+                        .key("target")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+            list = list.child(card);
+        }
+
+        col()
+            .key("audit/scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(list)
+    };
+
+    col()
+        .key("audit/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(Divider::horizontal().build(k).key("audit/divider"))
+        .child(body)
+}
+
 /// Render the right-hand inspector summary for the Audit Trail section.
 #[must_use]
 pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
     let agent_events = unlocked.audit_rows.iter().filter(|r| r.is_agent).count();
     let device_events = unlocked.audit_rows.len().saturating_sub(agent_events);
 
-    col()
-        .key("audit/inspector-root")
+    let body = col()
+        .key("audit/inspector-body")
         .w_full()
-        .h_full()
-        .min_h(0.0)
         .padding(20.0)
         .gap(12.0)
-        .fill(k.c.bg_base)
         .child(
             text("Audit Integrity")
                 .key("audit/inspector-title")
                 .font(ext.display_h2)
-                .color(k.c.text_strong),
+                .color(k.c.text_strong)
+                .wrap()
+                .w_full(),
         )
         .child(
             text("Every AI agent seat grant, read, write proposal, and revocation is signed with ML-DSA-65 + Ed25519 in Private Base's tamper-evident audit chain.")
@@ -153,21 +369,38 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .child(
             row()
                 .key("audit/summary-badges")
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .w_full()
                 .gap(8.0)
+                .flex_wrap()
                 .items_center()
                 .child(
                     Badge::new(format!("Agent: {agent_events}"))
                         .variant(BadgeVariant::Accent)
                         .icon(&icons::raw::BOT)
+                        .truncate()
                         .build(k)
-                        .key("audit/agent-count"),
+                        .key("audit/agent-count")
+                        .max_w_full(),
                 )
                 .child(
                     Badge::new(format!("Device: {device_events}"))
                         .variant(BadgeVariant::Subtle)
                         .icon(&icons::raw::MONITOR)
+                        .truncate()
                         .build(k)
-                        .key("audit/device-count"),
+                        .key("audit/device-count")
+                        .max_w_full(),
                 ),
-        )
+        );
+
+    col()
+        .key("audit/inspector-root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .scroll(ScrollSpec::default())
+        .child(body)
 }

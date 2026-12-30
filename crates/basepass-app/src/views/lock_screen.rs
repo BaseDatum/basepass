@@ -7,12 +7,13 @@
 
 use basepass_crypto::secret::ExposeSecret;
 use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{Anim, Color, Cx, El, Tx, col, el, row, text};
+use rune::{Anim, Color, Cx, El, LiveRegion, ScrollSpec, Tx, col, el, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field,
     TextArea, TextInput,
 };
 
+use crate::responsive_state::{LayoutClass, MOBILE_TOUCH_TARGET_PT, effective_layout_class};
 use crate::state::{AppState, LockedState, RecoveryModalMode};
 
 /// Render the Faience Eclipse lock screen and mount any active Recovery Kit or FIDO2 CTAP2
@@ -26,6 +27,13 @@ pub fn view(
     ext: &BasePassExt,
     layer: &mut Vec<El>,
 ) -> El {
+    let layout_class = effective_layout_class(cx.window_width(), state.responsive.forced_class);
+    let is_compact = layout_class == LayoutClass::Compact;
+    let stack_controls = is_compact || k.text_scale() > 1.25;
+    let safe = cx
+        .safe_area()
+        .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+
     let corona = el()
         .key("lock/corona")
         .size(96.0, 96.0)
@@ -49,32 +57,46 @@ pub fn view(
     let header = col()
         .key("lock/header")
         .w_full()
+        .min_w(0.0)
         .items_center()
         .gap(6.0)
         .child(corona)
         .child(
             text("BasePass")
                 .key("lock/title")
+                .role("heading")
                 .font(ext.display_h1)
-                .color(k.c.text_strong),
+                .color(k.c.text_strong)
+                .truncate()
+                .max_w_full(),
         )
         .child(
             row()
                 .key("lock/vault-meta")
-                .gap(8.0)
+                .w_full()
+                .min_w(0.0)
+                .gap(6.0)
+                .flex_wrap()
+                .justify_center()
                 .items_center()
                 .child(
                     text(state.vault_name.clone())
                         .key("lock/vault-name")
                         .font(k.ty.ui)
-                        .color(k.c.text_muted),
+                        .color(k.c.text_muted)
+                        .min_w(0.0)
+                        .truncate()
+                        .shrink()
+                        .max_w_full(),
                 )
                 .child(
                     Badge::new("PQ X-Wing + ML-DSA-65")
                         .variant(BadgeVariant::Subtle)
                         .icon(&icons::raw::SHIELD_CHECK)
+                        .truncate()
                         .build(k)
-                        .key("lock/pq-badge"),
+                        .key("lock/pq-badge")
+                        .max_w_full(),
                 ),
         );
 
@@ -107,7 +129,15 @@ pub fn view(
     } else {
         "Unlock Vault"
     };
-    let unlock_btn = Button::new(unlock_label)
+    let mut unlock_btn = Button::new(unlock_label)
+        .label_with(move |font, ink| {
+            text(unlock_label)
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
         .icon(&icons::raw::LOCK_OPEN)
@@ -117,9 +147,23 @@ pub fn view(
         .build(k)
         .key("lock/unlock-btn")
         .w_full()
+        .max_w_full()
         .default_button();
+    if is_compact {
+        unlock_btn = unlock_btn.min_h(MOBILE_TOUCH_TARGET_PT);
+    }
 
-    let biometric_btn = Button::new(locked.biometric_label.clone())
+    let bio_text = locked.biometric_label.clone();
+    let bio_display = bio_text.clone();
+    let mut biometric_btn = Button::new(bio_text)
+        .label_with(move |font, ink| {
+            text(bio_display)
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Regular)
         .icon(&icons::raw::FINGERPRINT_PATTERN)
@@ -128,9 +172,20 @@ pub fn view(
         .on_press(|s: &mut AppState, tx: &mut Tx| s.trigger_biometric_unlock(tx))
         .build(k)
         .key("lock/biometric-btn")
-        .grow(1.0);
+        .max_w_full();
+    if is_compact {
+        biometric_btn = biometric_btn.min_h(MOBILE_TOUCH_TARGET_PT);
+    }
 
-    let passkey_btn = Button::new("Passkey PRF")
+    let mut passkey_btn = Button::new("Passkey PRF")
+        .label_with(|font, ink| {
+            text("Passkey PRF")
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Regular)
         .icon(&icons::raw::KEY_ROUND)
@@ -139,50 +194,106 @@ pub fn view(
         .on_press(|s: &mut AppState, tx: &mut Tx| s.trigger_passkey_unlock(tx))
         .build(k)
         .key("lock/passkey-btn")
-        .grow(1.0);
+        .max_w_full();
+    if is_compact {
+        passkey_btn = passkey_btn.min_h(MOBILE_TOUCH_TARGET_PT);
+    }
 
-    let secondary_row = row()
-        .key("lock/alt-triggers")
-        .w_full()
-        .gap(8.0)
-        .child(biometric_btn)
-        .child(passkey_btn);
+    let secondary_row = if stack_controls {
+        col()
+            .key("lock/alt-triggers")
+            .w_full()
+            .gap(8.0)
+            .child(biometric_btn.w_full())
+            .child(passkey_btn.w_full())
+    } else {
+        row()
+            .key("lock/alt-triggers")
+            .w_full()
+            .gap(8.0)
+            .child(biometric_btn.grow(1.0).min_w(0.0))
+            .child(passkey_btn.grow(1.0).min_w(0.0))
+    };
 
-    let recovery_btn = Button::new("Recovery Kit")
+    let mut recovery_btn = Button::new("Recovery Kit")
+        .label_with(|font, ink| {
+            text("Recovery Kit")
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Regular)
         .icon(&icons::raw::QR_CODE)
         .press_on_return(true)
-        .on_press(|s: &mut AppState| s.open_recovery_modal(RecoveryModalMode::ResetLock))
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.open_recovery_modal(RecoveryModalMode::ResetLock);
+            tx.announce("Opened Recovery Kit dialog", LiveRegion::Polite);
+        })
         .build(k)
-        .key("lock/recovery-btn");
+        .key("lock/recovery-btn")
+        .max_w_full();
+    if is_compact {
+        recovery_btn = recovery_btn.min_h(MOBILE_TOUCH_TARGET_PT);
+    }
 
-    let onboarding_btn = Button::new("Setup / Verify Kit")
+    let mut onboarding_btn = Button::new("Setup / Verify Kit")
+        .label_with(|font, ink| {
+            text("Setup / Verify Kit")
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Regular)
         .icon(&icons::raw::SHIELD)
         .press_on_return(true)
-        .on_press(|s: &mut AppState| s.open_recovery_modal(RecoveryModalMode::OnboardingConfirm))
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.open_recovery_modal(RecoveryModalMode::OnboardingConfirm);
+            tx.announce(
+                "Opened Recovery Kit verification dialog",
+                LiveRegion::Polite,
+            );
+        })
         .build(k)
-        .key("lock/recovery-setup-btn");
+        .key("lock/recovery-setup-btn")
+        .max_w_full();
+    if is_compact {
+        onboarding_btn = onboarding_btn.min_h(MOBILE_TOUCH_TARGET_PT);
+    }
 
-    let footer_row = row()
-        .key("lock/footer-actions")
-        .w_full()
-        .justify_between()
-        .items_center()
-        .child(recovery_btn)
-        .child(onboarding_btn);
+    let footer_row = if stack_controls {
+        col()
+            .key("lock/footer-actions")
+            .w_full()
+            .gap(4.0)
+            .child(recovery_btn.w_full())
+            .child(onboarding_btn.w_full())
+    } else {
+        row()
+            .key("lock/footer-actions")
+            .w_full()
+            .justify_between()
+            .items_center()
+            .child(recovery_btn)
+            .child(onboarding_btn)
+    };
 
     let card = col()
         .key("lock/card")
+        .role("main")
+        .label("Unlock BasePass Vault")
         .w(crate::responsive_state::adapt_lock_screen_width(
             cx.window_width(),
             cx.safe_area(),
         ))
         .max_w(440.0)
-        .padding(28.0)
-        .gap(16.0)
+        .padding(if stack_controls { 16.0 } else { 28.0 })
+        .gap(if stack_controls { 12.0 } else { 16.0 })
         .radius(k.radius.xl)
         .fill(k.c.layer_01)
         .border_gradient(1.0, ext.rim_specular, k.c.border_base)
@@ -202,14 +313,35 @@ pub fn view(
         crate::desktop::ctap_prompt::dialog_view(state, k, ext, layer);
     }
 
-    col()
-        .key("lock/root")
-        .w_full()
-        .h_full()
-        .center()
-        .padding(24.0)
-        .fill(k.c.bg_base)
-        .child(card)
+    if stack_controls {
+        col()
+            .key("lock/root")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .fill(k.c.bg_base)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .key("lock/root-inner")
+                    .w_full()
+                    .items_center()
+                    .pt(safe[0] + 16.0)
+                    .pb(safe[2] + 16.0)
+                    .pl(safe[3] + 16.0)
+                    .pr(safe[1] + 16.0)
+                    .child(card),
+            )
+    } else {
+        col()
+            .key("lock/root")
+            .w_full()
+            .h_full()
+            .center()
+            .padding(24.0)
+            .fill(k.c.bg_base)
+            .child(card)
+    }
 }
 
 fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &BasePassExt, layer: &mut Vec<El>) {
@@ -220,6 +352,7 @@ fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &BasePassExt, layer
         .key("recovery/mode-tabs")
         .w_full()
         .gap(8.0)
+        .flex_wrap()
         .child(
             Button::new("Unlock with Kit")
                 .variant(if is_reset {
@@ -313,19 +446,26 @@ fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &BasePassExt, layer
                         row()
                             .key("recovery/fp-row")
                             .w_full()
+                            .gap(6.0)
+                            .flex_wrap()
                             .justify_between()
                             .items_center()
                             .child(
                                 text(format!("Fingerprint: {}", artifact.fingerprint))
                                     .key("recovery/fingerprint")
                                     .font(k.ty.small)
-                                    .color(k.c.text_muted),
+                                    .color(k.c.text_muted)
+                                    .truncate()
+                                    .shrink()
+                                    .min_w(0.0),
                             )
                             .child(
                                 Badge::new("24-Word BIP-39")
                                     .variant(BadgeVariant::Accent)
+                                    .truncate()
                                     .build(k)
-                                    .key("recovery/bip39-badge"),
+                                    .key("recovery/bip39-badge")
+                                    .max_w_full(),
                             ),
                     )
                     .child(

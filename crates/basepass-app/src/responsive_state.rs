@@ -31,6 +31,9 @@ pub const MOBILE_TOUCH_TARGET_PT: f32 = 44.0;
 /// Canonical phone headless verification viewport size (`--size 390x844`).
 pub const PHONE_VIEWPORT_SIZE: (f32, f32) = (390.0, 844.0);
 
+/// Narrow phone floor headless verification viewport size (`--size 320x568`).
+pub const PHONE_FLOOR_VIEWPORT_SIZE: (f32, f32) = (320.0, 568.0);
+
 /// Canonical tablet headless verification viewport size (`--size 820x1180`).
 pub const TABLET_VIEWPORT_SIZE: (f32, f32) = (820.0, 1180.0);
 
@@ -282,7 +285,11 @@ pub fn adapt_lock_screen_width(window_width: f32, safe_area: [f32; 4]) -> f32 {
 // Named Headless Rune Scenes (Contract Section 9.2)
 // ---------------------------------------------------------------------------
 
-/// Named Wave 4 responsive scenes appended to `state::SCENES` by the integrator.
+/// Named Wave 4 + Wave 6 responsive scenes appended to `state::SCENES` by the integrator.
+///
+/// Preserves the 4 Wave 4 scenes at indices `0..4` and adds the 4 Wave 6 compact phone feature
+/// scenes (`responsive-phone-watchtower`, `responsive-phone-import-export`,
+/// `responsive-phone-audit`, `responsive-phone-passkeys`).
 ///
 /// Each scene keeps `forced_class = None` so it renders in its target responsive tier under
 /// `--size 390x844` / `--size 820x1180` AND renders cleanly with 0 overflows at
@@ -292,6 +299,16 @@ pub const RESPONSIVE_SCENES: &[SceneEntry] = &[
     ("responsive-phone-detail", scene_responsive_phone_detail),
     ("responsive-phone-drawer", scene_responsive_phone_drawer),
     ("responsive-tablet-split", scene_responsive_tablet_split),
+    (
+        "responsive-phone-watchtower",
+        scene_responsive_phone_watchtower,
+    ),
+    (
+        "responsive-phone-import-export",
+        scene_responsive_phone_import_export,
+    ),
+    ("responsive-phone-audit", scene_responsive_phone_audit),
+    ("responsive-phone-passkeys", scene_responsive_phone_passkeys),
 ];
 
 /// Scene `responsive-phone-list`: Unlocked dark workspace in phone `Compact` layout showing the
@@ -350,6 +367,50 @@ pub fn scene_responsive_tablet_split(state: &mut AppState) {
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
     state.responsive.mobile_tab = MobileTab::Vault;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-watchtower`: Unlocked dark workspace on `NavSection::Watchtower` in
+/// phone `Compact` layout (`390x844`) with health score card, filter chips, opt-in HIBP privacy
+/// card, finding cards, and inspector push trigger.
+pub fn scene_responsive_phone_watchtower(state: &mut AppState) {
+    crate::w4_views_state::scene_views_watchtower(state);
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Watchtower;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-import-export`: Unlocked dark workspace on `NavSection::ImportExport`
+/// in phone `Compact` layout (`390x844`) verifying Bitwarden dry-run preview and `"Export Vault"`
+/// inspector push -> `MobilePane::Detail`.
+pub fn scene_responsive_phone_import_export(state: &mut AppState) {
+    crate::w4_views_state::scene_views_import_export(state);
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Security;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-audit`: Unlocked dark workspace on `NavSection::AuditTrail` in phone
+/// `Compact` layout (`390x844`) verifying compact card list replaces the 4-column desktop table
+/// with zero horizontal overflow.
+pub fn scene_responsive_phone_audit(state: &mut AppState) {
+    crate::state::scene_workspace_audit(state);
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Security;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-passkeys`: Unlocked dark workspace on `NavSection::Passkeys` in phone
+/// `Compact` layout (`390x844`) verifying post-quantum `ML-DSA-65` + classical passkey cards and
+/// inspector push.
+pub fn scene_responsive_phone_passkeys(state: &mut AppState) {
+    crate::w4_views_state::scene_views_passkeys(state);
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Security;
     state.responsive.forced_class = None;
 }
 

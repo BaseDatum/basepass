@@ -8,11 +8,12 @@
 use std::rc::Rc;
 
 use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cx, El, LiveRegion, ScrollSpec, Tx, col, el, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Divider, SplitView, TextInput, Toolbar,
 };
 
+use crate::responsive_state::{LayoutClass, effective_layout_class};
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
 use crate::views::{
     audit, detail, import_export, passkeys, requests, responsive, seats, sends, shared_vaults,
@@ -32,18 +33,81 @@ pub fn view(
     ext: &BasePassExt,
     layer: &mut Vec<El>,
 ) -> El {
-    let sidebar_el = sidebar::view(unlocked, k);
-    let main_pane = match unlocked.nav {
-        NavSection::AgentSeats => seats::main_view(unlocked, k, ext, layer),
-        NavSection::AuditTrail => audit::view(state, unlocked, k, ext),
-        NavSection::Sends => sends::main_view(unlocked, k, ext, layer),
-        NavSection::Requests => requests::main_view(unlocked, k, ext, layer),
-        NavSection::Watchtower => watchtower::main_view(unlocked, k, ext),
-        NavSection::SharedVaults => shared_vaults::main_view(unlocked, k, ext, layer),
-        NavSection::ImportExport => import_export::main_view(unlocked, k, ext, layer),
-        NavSection::Passkeys => passkeys::main_view(unlocked, k, ext),
-        _ => item_list_view(unlocked, k, ext),
+    let class = effective_layout_class(cx.window_width(), state.responsive.forced_class);
+    let is_compact = class == LayoutClass::Compact;
+
+    let sidebar_el = if class == LayoutClass::Expanded {
+        sidebar::view(unlocked, k)
+    } else {
+        sidebar::compact_view(unlocked, k)
     };
+
+    let main_pane = match unlocked.nav {
+        NavSection::AgentSeats => {
+            if class == LayoutClass::Expanded {
+                seats::main_view(unlocked, k, ext, layer)
+            } else {
+                seats::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::AuditTrail => {
+            if class == LayoutClass::Expanded {
+                audit::view(state, unlocked, k, ext)
+            } else {
+                audit::compact_view(state, unlocked, k, ext)
+            }
+        }
+        NavSection::Sends => {
+            if class == LayoutClass::Expanded {
+                sends::main_view(unlocked, k, ext, layer)
+            } else {
+                sends::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Requests => {
+            if class == LayoutClass::Expanded {
+                requests::main_view(unlocked, k, ext, layer)
+            } else {
+                requests::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Watchtower => {
+            if class == LayoutClass::Expanded {
+                watchtower::main_view(unlocked, k, ext)
+            } else {
+                watchtower::compact_main_view(unlocked, k, ext)
+            }
+        }
+        NavSection::SharedVaults => {
+            if class == LayoutClass::Expanded {
+                shared_vaults::main_view(unlocked, k, ext, layer)
+            } else {
+                shared_vaults::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::ImportExport => {
+            if class == LayoutClass::Expanded {
+                import_export::main_view(unlocked, k, ext, layer)
+            } else {
+                import_export::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Passkeys => {
+            if class == LayoutClass::Expanded {
+                passkeys::main_view(unlocked, k, ext)
+            } else {
+                passkeys::compact_main_view(unlocked, k, ext)
+            }
+        }
+        _ => {
+            if is_compact {
+                el().key("workspace/compact-list-placeholder")
+            } else {
+                item_list_view(unlocked, k, ext)
+            }
+        }
+    };
+
     let detail_el = match unlocked.nav {
         NavSection::AgentSeats => seats::inspector_view(unlocked, k, ext),
         NavSection::AuditTrail => audit::inspector_view(unlocked, k, ext),
@@ -53,8 +117,66 @@ pub fn view(
         NavSection::SharedVaults => shared_vaults::inspector_view(unlocked, k, ext),
         NavSection::ImportExport => import_export::inspector_view(unlocked, k, ext),
         NavSection::Passkeys => passkeys::inspector_view(unlocked, k, ext),
-        _ => detail::view(unlocked, k, ext, layer),
+        _ => {
+            if class == LayoutClass::Expanded {
+                detail::view(unlocked, k, ext, layer)
+            } else {
+                // Compact phone renders `compact_detail_view` and Medium tablet renders
+                // `tablet_detail_view` directly inside `responsive::workspace_shell`, avoiding
+                // duplicate overlay mounts into `layer`.
+                el().key("workspace/responsive-detail-placeholder")
+            }
+        }
     };
+
+    if let Some(toast_msg) = &unlocked.toast_message {
+        layer.push(
+            row()
+                .key("workspace/toast-overlay")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_end()
+                .justify_center()
+                .px(12.0)
+                .pb(20.0)
+                .child(
+                    row()
+                        .key("workspace/toast")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .max_w_full()
+                        .px(14.0)
+                        .py(8.0)
+                        .gap(8.0)
+                        .items_center()
+                        .radius(k.radius.md)
+                        .fill(k.c.layer_01)
+                        .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
+                        .child(
+                            icons::circle_check(16.0, k.c.success.icon).key("workspace/toast-icon"),
+                        )
+                        .child(
+                            text(toast_msg.clone())
+                                .key("workspace/toast-text")
+                                .font(k.ty.ui_compact)
+                                .color(k.c.text_base)
+                                .truncate()
+                                .shrink()
+                                .min_w(0.0),
+                        ),
+                ),
+        );
+    }
+
+    crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
+
+    if class != LayoutClass::Expanded {
+        return responsive::workspace_shell(
+            state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
+        )
+        .unwrap_or_else(|| col().key("workspace/responsive-empty").w_full().h_full());
+    }
 
     let search_input = TextInput::new(&unlocked.search_edit)
         .leading_icon(&icons::raw::SEARCH)
@@ -123,53 +245,6 @@ pub fn view(
                 .key("workspace/toolbar-lock-btn"),
         );
 
-    if let Some(toast_msg) = &unlocked.toast_message {
-        layer.push(
-            row()
-                .key("workspace/toast-overlay")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .items_end()
-                .justify_center()
-                .pb(20.0)
-                .child(
-                    row()
-                        .key("workspace/toast")
-                        .role("status")
-                        .px(14.0)
-                        .py(8.0)
-                        .gap(8.0)
-                        .items_center()
-                        .radius(k.radius.md)
-                        .fill(k.c.layer_01)
-                        .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
-                        .child(
-                            icons::circle_check(16.0, k.c.success.icon).key("workspace/toast-icon"),
-                        )
-                        .child(
-                            text(toast_msg.clone())
-                                .key("workspace/toast-text")
-                                .font(k.ty.ui_compact)
-                                .color(k.c.text_base),
-                        ),
-                ),
-        );
-    }
-
-    crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
-
-    if crate::responsive_state::effective_layout_class(
-        cx.window_width(),
-        state.responsive.forced_class,
-    ) != crate::responsive_state::LayoutClass::Expanded
-    {
-        return responsive::workspace_shell(
-            state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
-        )
-        .unwrap_or_else(|| col().key("workspace/responsive-empty").w_full().h_full());
-    }
-
     SplitView::new(main_pane)
         .key("workspace/split")
         .pane_keys("workspace/sidebar", "workspace/list", "workspace/detail")
@@ -234,6 +309,8 @@ fn item_list_view(unlocked: &ZeroizingVaultState, k: &Rc<Kit>, ext: &BasePassExt
     let list_body = if count == 0 {
         col()
             .key("list/empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -245,7 +322,9 @@ fn item_list_view(unlocked: &ZeroizingVaultState, k: &Rc<Kit>, ext: &BasePassExt
                 text("No vault items match this view")
                     .key("list/empty-title")
                     .font(k.ty.ui_medium)
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
             )
     } else {
         let row_kit = Rc::clone(k);

@@ -20,10 +20,21 @@
 
 use basepass_app::responsive_state::{
     COMPACT_MAX_WIDTH, LayoutClass, MEDIUM_MAX_WIDTH, MOBILE_TOUCH_TARGET_PT, MobilePane,
-    MobileTab, PHONE_VIEWPORT_SIZE, RESPONSIVE_SCENES, TABLET_VIEWPORT_SIZE,
-    adapt_lock_screen_width, effective_layout_class, layout_class,
+    MobileTab, PHONE_FLOOR_VIEWPORT_SIZE, PHONE_VIEWPORT_SIZE, RESPONSIVE_SCENES,
+    TABLET_VIEWPORT_SIZE, adapt_lock_screen_width, effective_layout_class, layout_class,
+    scene_responsive_phone_audit, scene_responsive_phone_detail,
+    scene_responsive_phone_import_export, scene_responsive_phone_list,
+    scene_responsive_phone_watchtower,
 };
-use basepass_app::state::{ThemeOverride, demo_vault_state, large_vault_state};
+use basepass_app::state::{
+    ThemeOverride, demo_vault_state, large_vault_state, scene_workspace_audit,
+    scene_workspace_seats,
+};
+use basepass_app::views_state::{scene_views_requests, scene_views_sends};
+use basepass_app::w4_views_state::{
+    scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
+    scene_views_watchtower,
+};
 use basepass_app::{AppState, DEFAULT_WINDOW_SIZE, NavSection, build_app};
 use rune::{Env, Key, KeyEvent, Mods, PaintCommand, Runtime, SnapshotFrame};
 use rune_kit_core::swipe_row::swipe_action_key;
@@ -90,6 +101,10 @@ fn all_responsive_scenes_render_cleanly_at_target_and_desktop_sizes() {
             "responsive-phone-detail",
             "responsive-phone-drawer",
             "responsive-tablet-split",
+            "responsive-phone-watchtower",
+            "responsive-phone-import-export",
+            "responsive-phone-audit",
+            "responsive-phone-passkeys",
         ]
     );
 
@@ -579,4 +594,310 @@ fn responsive_phone_10k_vault_bounds_mounted_rows_and_idles_at_zero_cpu() {
         "phone runtime must not animate at rest; reasons={:?}",
         rt.animating_reasons()
     );
+}
+
+#[test]
+fn compact_phone_all_eight_feature_views_reach_inspector_at_390_and_320() {
+    type SetupFn = fn(&mut AppState);
+    let sections: [(&str, NavSection, SetupFn, &str); 8] = [
+        (
+            "watchtower",
+            NavSection::Watchtower,
+            scene_views_watchtower,
+            "watchtower/inspector-root",
+        ),
+        (
+            "shared-vaults",
+            NavSection::SharedVaults,
+            scene_views_shared_vaults,
+            "shared-vaults/inspector-root",
+        ),
+        (
+            "import-export",
+            NavSection::ImportExport,
+            scene_views_import_export,
+            "import-export/inspector-root",
+        ),
+        (
+            "passkeys",
+            NavSection::Passkeys,
+            scene_views_passkeys,
+            "passkeys/inspector-root",
+        ),
+        (
+            "sends",
+            NavSection::Sends,
+            scene_views_sends,
+            "sends/inspector-root",
+        ),
+        (
+            "requests",
+            NavSection::Requests,
+            scene_views_requests,
+            "requests/inspector-root",
+        ),
+        (
+            "seats",
+            NavSection::AgentSeats,
+            scene_workspace_seats,
+            "seats/inspector-root",
+        ),
+        (
+            "audit",
+            NavSection::AuditTrail,
+            scene_workspace_audit,
+            "audit/inspector-root",
+        ),
+    ];
+
+    let viewports: [((f32, f32), [f32; 4], &str); 2] = [
+        (PHONE_VIEWPORT_SIZE, [47.0, 0.0, 34.0, 0.0], "390x844"),
+        (PHONE_FLOOR_VIEWPORT_SIZE, [0.0; 4], "320x568"),
+    ];
+
+    for (size, safe_insets, vp_tag) in viewports {
+        for (slug, nav, setup, inspector_key) in sections {
+            let mut state = AppState::default();
+            setup(&mut state);
+            state.responsive.mobile_pane = MobilePane::List;
+            state.responsive.mobile_tab = MobileTab::for_nav(nav);
+            state.responsive.forced_class = None;
+
+            let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+            rt.set_safe_area(safe_insets);
+            rt.frame(0.0);
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+
+            let list_label = format!("w6-phone-{slug}-{vp_tag}-list");
+            assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(nav));
+            assert_clean_frame(&rt, size, &list_label);
+            assert!(
+                !rt.animating(),
+                "[{list_label}] must not animate continuously at rest"
+            );
+
+            // Compact Audit Trail replaces the 4-col desktop Table with vertical cards.
+            if nav == NavSection::AuditTrail {
+                assert!(
+                    rt.find("audit/table").is_none(),
+                    "[{list_label}] 4-col desktop audit/table must not mount on Compact phone"
+                );
+                assert!(
+                    rt.find("audit/list").is_some(),
+                    "[{list_label}] expected compact audit/list card view"
+                );
+            }
+
+            // Header inspector trigger must be present and meet >= 44 pt touch target minimum.
+            let open_btn_rect = find_rect_by_key(&rt, "responsive/open-inspector-btn")
+                .unwrap_or_else(|| panic!("[{list_label}] missing responsive/open-inspector-btn"));
+            assert!(
+                open_btn_rect[3] >= MOBILE_TOUCH_TARGET_PT - 0.5,
+                "[{list_label}] open-inspector-btn height {} < 44 pt",
+                open_btn_rect[3]
+            );
+
+            // Push MobilePane::Detail -> renders section's inspector_view and omits item actions.
+            rt.click("responsive/open-inspector-btn");
+            rt.frame(1.0 / 60.0);
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+
+            let detail_label = format!("w6-phone-{slug}-{vp_tag}-detail");
+            assert_eq!(
+                rt.state.responsive.mobile_pane,
+                MobilePane::Detail,
+                "[{detail_label}] clicking open-inspector-btn must push MobilePane::Detail"
+            );
+            assert!(
+                rt.find("responsive/actions-btn").is_none(),
+                "[{detail_label}] non-item inspector must omit item-specific actions-btn"
+            );
+            assert!(
+                rt.find(inspector_key).is_some(),
+                "[{detail_label}] missing section inspector {inspector_key:?}"
+            );
+            if nav == NavSection::ImportExport {
+                assert!(
+                    rt.find("import-export/export-title").is_some()
+                        && rt.find("import-export/export-btn").is_some(),
+                    "[{detail_label}] SEC-10 Export Vault controls must be reachable on phone"
+                );
+            }
+            assert_clean_frame(&rt, size, &detail_label);
+            assert!(
+                !rt.animating(),
+                "[{detail_label}] inspector must not animate continuously at rest"
+            );
+
+            // Pop back to MobilePane::List.
+            rt.click("responsive/back-btn");
+            rt.frame(1.0 / 60.0);
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
+
+            let back_label = format!("w6-phone-{slug}-{vp_tag}-back");
+            assert_eq!(
+                rt.state.responsive.mobile_pane,
+                MobilePane::List,
+                "[{back_label}] Back button must pop to MobilePane::List"
+            );
+            assert_clean_frame(&rt, size, &back_label);
+        }
+    }
+}
+
+#[test]
+fn lock_screen_at_320_phone_floor_has_zero_vault_meta_overflow() {
+    let size = PHONE_FLOOR_VIEWPORT_SIZE;
+    let mut rt = build_app(AppState::default()).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    assert!(rt.find("lock/card").is_some());
+    assert!(rt.find("lock/vault-meta").is_some());
+    assert!(rt.find("lock/vault-name").is_some());
+    assert!(rt.find("lock/pq-badge").is_some());
+    assert_clean_frame(&rt, size, "lock-screen-320x568");
+
+    let mut poll_changed = true;
+    rt.update(|s, tx| {
+        let now = s.clock;
+        poll_changed = s.poll(now, tx);
+    });
+    assert!(
+        !poll_changed,
+        "lock screen must return poll() == false at rest"
+    );
+    assert!(!rt.animating(), "lock screen must not animate at rest");
+}
+
+#[test]
+fn compact_sidebar_drawer_omits_desktop_shortcuts_and_enforces_44pt_rows() {
+    let size = PHONE_VIEWPORT_SIZE;
+    let state = AppState::new_unlocked(demo_vault_state("Personal Vault"));
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+
+    rt.click("responsive/nav-drawer-btn");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let snap = rt.frame_snapshot(1.0 / 60.0);
+
+    assert!(rt.state.responsive.nav_drawer.is_open());
+    assert_clean_frame(&rt, size, "compact-sidebar-drawer");
+
+    // Zero desktop Command-L shortcut glyph/hint painted inside phone Drawer (`W4-INTEGRATION §7 #25`).
+    let texts = painted_texts(&snap);
+    assert!(
+        texts.iter().all(|t| !t.contains("⌘L") && !t.contains('⌘')),
+        "compact phone Drawer sidebar must omit desktop shortcut hints, got: {texts:?}"
+    );
+
+    // Every mounted sidebar nav row and Lock Vault footer must meet >= 44 pt touch target height.
+    let nav_rows: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("sidebar/nav/"))
+        })
+        .collect();
+    assert!(
+        !nav_rows.is_empty(),
+        "expected mounted sidebar/nav/* rows inside phone Drawer"
+    );
+    for row in &nav_rows {
+        assert!(
+            row.rect[3] >= MOBILE_TOUCH_TARGET_PT - 0.5,
+            "sidebar row {:?} height {} is below 44 pt minimum",
+            row.key,
+            row.rect[3]
+        );
+    }
+
+    let lock_btn_rect = find_rect_by_key(&rt, "sidebar/lock-btn")
+        .expect("sidebar/lock-btn must mount inside compact Drawer");
+    assert!(
+        lock_btn_rect[3] >= MOBILE_TOUCH_TARGET_PT - 0.5,
+        "sidebar/lock-btn height {} is below 44 pt minimum",
+        lock_btn_rect[3]
+    );
+}
+
+#[test]
+fn tablet_split_detail_header_gives_title_full_width_without_cramping() {
+    let size = TABLET_VIEWPORT_SIZE;
+    let state = AppState::new_unlocked(demo_vault_state("Personal Vault"));
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+
+    assert_clean_frame(&rt, size, "tablet-split-title-width");
+    let title_rect =
+        find_rect_by_key(&rt, "detail/title").expect("tablet detail/title must be mounted");
+    assert!(
+        title_rect[2] >= 250.0,
+        "tablet detail/title width {} is too cramped (expected >= 250 pt)",
+        title_rect[2]
+    );
+    assert!(rt.find("detail/actions").is_some());
+}
+
+#[test]
+fn system_text_scale_2x_reflows_cleanly_on_phone_views() {
+    type SetupFn = fn(&mut AppState);
+    let cases: [(&str, SetupFn); 6] = [
+        ("phone-list", scene_responsive_phone_list),
+        ("phone-detail", scene_responsive_phone_detail),
+        ("phone-watchtower", scene_responsive_phone_watchtower),
+        ("phone-import-export", scene_responsive_phone_import_export),
+        ("phone-audit", scene_responsive_phone_audit),
+        ("lock-screen", |s: &mut AppState| {
+            *s = AppState::default();
+        }),
+    ];
+
+    let size = PHONE_VIEWPORT_SIZE;
+    let safe_insets = [47.0, 0.0, 34.0, 0.0];
+
+    for (tag, setup) in cases {
+        let mut state = AppState::default();
+        setup(&mut state);
+        let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+        rt.set_safe_area(safe_insets);
+        rt.set_system_text_scale(2.0);
+        rt.frame(0.0);
+        rt.settle_all();
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+            if !rt.animating() {
+                break;
+            }
+        }
+
+        let label = format!("text-scale-2x-{tag}");
+        assert_clean_frame(&rt, size, &label);
+        assert!(
+            !rt.animating(),
+            "[{label}] must not animate at rest under 2.0x text scale; reasons={:?}",
+            rt.animating_reasons()
+        );
+
+        let mut poll_changed = true;
+        rt.update(|s, tx| {
+            let now = s.clock;
+            poll_changed = s.poll(now, tx);
+        });
+        assert!(
+            !poll_changed,
+            "[{label}] poll() must return false at rest under 2.0x text scale"
+        );
+    }
 }

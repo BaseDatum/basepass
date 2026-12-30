@@ -20,14 +20,14 @@ use basepass_theme::{BasePassExt, Kit, icons};
 use rune::{Color, Cx, El, Icon, LiveRegion, ScrollSpec, SwipeEdge, Tx, col, el, rich, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Divider, Drawer, Field, Sheet,
-    SheetDesktopPresentation, SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, TextArea,
-    TextInput, swipe_context_menu,
+    SheetDesktopPresentation, SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, Switch,
+    TextArea, TextInput, swipe_context_menu,
 };
 
 pub use crate::responsive_state::{
     COMPACT_MAX_WIDTH, LayoutClass, MEDIUM_MAX_WIDTH, MOBILE_TOUCH_TARGET_PT, MobilePane,
-    MobileTab, PHONE_VIEWPORT_SIZE, RESPONSIVE_SCENES, ResponsiveState, TABLET_VIEWPORT_SIZE,
-    adapt_lock_screen_width, effective_layout_class, layout_class,
+    MobileTab, PHONE_FLOOR_VIEWPORT_SIZE, PHONE_VIEWPORT_SIZE, RESPONSIVE_SCENES, ResponsiveState,
+    TABLET_VIEWPORT_SIZE, adapt_lock_screen_width, effective_layout_class, layout_class,
 };
 use crate::state::{
     AppState, NavSection, VaultListEntry, ZeroizingVaultState, item_type_short_label,
@@ -68,7 +68,7 @@ pub fn workspace_shell(
             state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
         )),
         LayoutClass::Medium => Some(medium_tablet_shell(
-            state, unlocked, cx, k, sidebar_el, main_pane, detail_el, layer,
+            state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
         )),
     }
 }
@@ -205,6 +205,7 @@ fn compact_phone_shell(
             } else {
                 col()
                     .key("responsive/phone-feature-pane")
+                    .role("main")
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
@@ -247,13 +248,14 @@ fn compact_phone_shell(
                 section_title(unlocked)
             };
 
-            shell = shell.child(phone_detail_topbar(detail_title, safe, k));
+            shell = shell.child(phone_detail_topbar(detail_title, is_list_nav, safe, k));
 
             let body_el = if is_list_nav {
                 compact_detail_view(unlocked, safe, k, ext)
             } else {
                 col()
                     .key("responsive/phone-detail-pane")
+                    .role("main")
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
@@ -264,7 +266,9 @@ fn compact_phone_shell(
             };
             shell = shell.child(body_el);
 
-            mount_item_actions_sheet(state, unlocked, cx, k, layer);
+            if is_list_nav {
+                mount_item_actions_sheet(state, unlocked, cx, k, layer);
+            }
         }
     }
 
@@ -288,7 +292,10 @@ fn phone_list_topbar(
         "Open navigation menu",
         k.c.icon_accent,
         k,
-        |s: &mut AppState, _tx: &mut Tx| s.responsive.open_nav_drawer(),
+        |s: &mut AppState, tx: &mut Tx| {
+            s.responsive.open_nav_drawer();
+            tx.announce("Opened navigation menu", LiveRegion::Polite);
+        },
     );
 
     let search_icon = if search_visible {
@@ -316,9 +323,13 @@ fn phone_list_topbar(
             s.responsive.mobile_search_open = opening;
             if opening {
                 tx.focus_when_shown("workspace/search", true);
-            } else if let Some(u) = s.unlocked_mut() {
-                u.search_edit.replace_text(String::new());
-                u.recompute_filtered();
+                tx.announce("Opened vault search", LiveRegion::Polite);
+            } else {
+                if let Some(u) = s.unlocked_mut() {
+                    u.search_edit.replace_text(String::new());
+                    u.recompute_filtered();
+                }
+                tx.announce("Closed vault search", LiveRegion::Polite);
             }
         },
     );
@@ -353,6 +364,7 @@ fn phone_list_topbar(
             Badge::new(unlocked.filtered_indices.len().to_string())
                 .variant(BadgeVariant::Subtle)
                 .mono()
+                .truncate()
                 .build(k)
                 .key("responsive/phone-count-badge"),
         );
@@ -390,7 +402,7 @@ fn phone_search_bar(unlocked: &ZeroizingVaultState, safe: [f32; 4], k: &Kit) -> 
         .child(input.grow(1.0).min_w(0.0))
 }
 
-fn phone_detail_topbar(title: &str, safe: [f32; 4], k: &Kit) -> El {
+fn phone_detail_topbar(title: &str, show_actions: bool, safe: [f32; 4], k: &Kit) -> El {
     let back_btn = row()
         .key("responsive/back-btn")
         .role("button")
@@ -405,7 +417,10 @@ fn phone_detail_topbar(title: &str, safe: [f32; 4], k: &Kit) -> El {
         .radius(k.radius.md)
         .hover_fill(k.c.hover)
         .press_fill(k.c.pressed)
-        .on_press(|s: &mut AppState, _tx: &mut Tx| s.responsive.back_to_list())
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.responsive.back_to_list();
+            tx.announce("Returned to list", LiveRegion::Polite);
+        })
         .child(icons::chevron_left(18.0, k.c.icon_accent).key("responsive/back-icon"))
         .child(
             text("Back")
@@ -414,16 +429,7 @@ fn phone_detail_topbar(title: &str, safe: [f32; 4], k: &Kit) -> El {
                 .color(k.c.text_accent),
         );
 
-    let actions_btn = touch_icon_button(
-        "responsive/actions-btn",
-        &icons::raw::ELLIPSIS,
-        "Item actions",
-        k.c.icon_base,
-        k,
-        |s: &mut AppState, _tx: &mut Tx| s.responsive.open_actions_sheet(),
-    );
-
-    row()
+    let mut header = row()
         .key("responsive/detail-header")
         .role("banner")
         .w_full()
@@ -444,8 +450,24 @@ fn phone_detail_topbar(title: &str, safe: [f32; 4], k: &Kit) -> El {
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0),
-        )
-        .child(actions_btn)
+        );
+
+    if show_actions {
+        let actions_btn = touch_icon_button(
+            "responsive/actions-btn",
+            &icons::raw::ELLIPSIS,
+            "Item actions",
+            k.c.icon_base,
+            k,
+            |s: &mut AppState, tx: &mut Tx| {
+                s.responsive.open_actions_sheet();
+                tx.announce("Opened item actions", LiveRegion::Polite);
+            },
+        );
+        header = header.child(actions_btn);
+    }
+
+    header
 }
 
 fn phone_bottom_tab_bar(
@@ -510,10 +532,14 @@ fn phone_bottom_tab_bar(
                 k.c.hover
             })
             .press_fill(k.c.pressed)
-            .on_press(move |s: &mut AppState, _tx: &mut Tx| {
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 s.responsive.mobile_tab = tab;
                 s.responsive.back_to_list();
                 s.select_nav(tab.default_nav());
+                tx.announce(
+                    format!("Switched to {} tab", tab.label()),
+                    LiveRegion::Polite,
+                );
             })
             .child(icons::render(glyph, 18.0, icon_color).key("icon"))
             .child(
@@ -522,7 +548,8 @@ fn phone_bottom_tab_bar(
                     .font(k.ty.small_medium)
                     .color(text_color)
                     .truncate()
-                    .max_w_full(),
+                    .max_w_full()
+                    .min_w(0.0),
             );
 
         bar = bar.child(tab_el);
@@ -543,6 +570,8 @@ fn mobile_item_list_view(
     if count == 0 {
         return col()
             .key("responsive/phone-list-empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -555,12 +584,15 @@ fn mobile_item_list_view(
                 text("No vault items match this view")
                     .key("responsive/empty-title")
                     .font(k.ty.ui_medium)
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
             );
     }
 
     let row_kit = Rc::clone(k);
     let primary_soft = ext.primary_soft;
+    let row_height = k.text_size(52.0).max(MOBILE_ITEM_ROW_HEIGHT);
     let open_swipe = state
         .responsive
         .swipe_state
@@ -570,6 +602,7 @@ fn mobile_item_list_view(
         unlocked.list_rev,
         unlocked.selected_id,
         k.c.bg_base.r.to_bits(),
+        row_height.to_bits(),
         open_swipe,
     );
 
@@ -589,10 +622,17 @@ fn mobile_item_list_view(
                 .w_full()
                 .virtual_rows(
                     count,
-                    MOBILE_ITEM_ROW_HEIGHT,
+                    row_height,
                     |s: &AppState, i| s.virtual_row_key(i),
                     move |s: &AppState, i| {
-                        build_mobile_virtual_row(s, i, &row_kit, primary_soft, reduced_motion)
+                        build_mobile_virtual_row(
+                            s,
+                            i,
+                            &row_kit,
+                            primary_soft,
+                            reduced_motion,
+                            row_height,
+                        )
                     },
                 )
                 .virtual_rows_version(version_key),
@@ -605,21 +645,22 @@ fn build_mobile_virtual_row(
     k: &Kit,
     primary_soft: Color,
     reduced_motion: bool,
+    row_height: f32,
 ) -> El {
     let Some(unlocked) = state.unlocked() else {
-        return el().h(MOBILE_ITEM_ROW_HEIGHT);
+        return el().h(row_height);
     };
     let Some(&entry_idx) = unlocked.filtered_indices.get(filtered_index) else {
-        return el().h(MOBILE_ITEM_ROW_HEIGHT);
+        return el().h(row_height);
     };
     let Some(entry) = unlocked.items.get(entry_idx) else {
-        return el().h(MOBILE_ITEM_ROW_HEIGHT);
+        return el().h(row_height);
     };
 
     let item_id = entry.metadata.id;
     let is_favorite = entry.metadata.favorite;
     let is_selected = unlocked.selected_id == Some(item_id);
-    let inner = build_compact_item_row_content(entry, is_selected, k, primary_soft);
+    let inner = build_compact_item_row_content(entry, is_selected, row_height, k, primary_soft);
 
     wrap_mobile_swipe_row_inner(state, item_id, is_favorite, inner, reduced_motion, k)
 }
@@ -627,10 +668,12 @@ fn build_mobile_virtual_row(
 fn build_compact_item_row_content(
     entry: &VaultListEntry,
     is_selected: bool,
+    row_height: f32,
     k: &Kit,
     primary_soft: Color,
 ) -> El {
     let item_id = entry.metadata.id;
+    let announce_title = entry.metadata.title.clone();
     let glyph = icon_for_item_type(entry.metadata.item_type);
     let subtitle = entry
         .metadata
@@ -642,7 +685,7 @@ fn build_compact_item_row_content(
     let mut row_el = row()
         .key("row-press")
         .w_full()
-        .h(MOBILE_ITEM_ROW_HEIGHT)
+        .h(row_height)
         .px(14.0)
         .gap(12.0)
         .items_center()
@@ -662,6 +705,7 @@ fn build_compact_item_row_content(
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             s.select_item(item_id, tx);
             s.responsive.open_detail();
+            tx.announce(format!("Opened {announce_title}"), LiveRegion::Polite);
         })
         .child(
             el().key("icon-well")
@@ -723,6 +767,8 @@ fn compact_detail_view(
     let Some(item) = &unlocked.selected_item else {
         return col()
             .key("detail/empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -734,14 +780,16 @@ fn compact_detail_view(
                 text("Select an item to inspect")
                     .key("detail/empty-title")
                     .font(k.ty.ui_medium)
-                    .color(k.c.text_muted),
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
             );
     };
 
     let body = if unlocked.detail_draft.editing {
         compact_editor_body(unlocked, k)
     } else {
-        compact_inspector_body(unlocked, item, k, ext)
+        compact_inspector_body(unlocked, item, true, k, ext)
     };
 
     col()
@@ -759,70 +807,77 @@ fn compact_detail_view(
 fn compact_inspector_body(
     unlocked: &ZeroizingVaultState,
     item: &VaultItem,
+    include_hero: bool,
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let glyph = icon_for_item_type(item.metadata.item_type);
-    let icon_color = if item.metadata.favorite {
-        k.c.icon_accent
-    } else {
-        k.c.icon_muted
-    };
-
-    let hero = row()
-        .key("responsive/detail-hero")
-        .w_full()
-        .gap(12.0)
-        .items_center()
-        .child(
-            el().key("responsive/detail-type-well")
-                .size(44.0, 44.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                .center()
-                .child(icons::render(glyph, 20.0, icon_color)),
-        )
-        .child(
-            col()
-                .key("responsive/detail-hero-copy")
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(
-                    text(item.metadata.title.as_str())
-                        .key("detail/title")
-                        .font(ext.display_h2)
-                        .color(k.c.text_strong)
-                        .truncate()
-                        .w_full(),
-                )
-                .child(
-                    row()
-                        .key("detail/meta-badges")
-                        .gap(6.0)
-                        .items_center()
-                        .child(
-                            Badge::new(item_type_short_label(item.metadata.item_type))
-                                .variant(BadgeVariant::Subtle)
-                                .build(k)
-                                .key("detail/type-badge"),
-                        )
-                        .child(
-                            text(format!("rev {}", item.metadata.rev))
-                                .key("detail/rev-label")
-                                .font(k.ty.text_xsmall)
-                                .color(k.c.text_faint),
-                        ),
-                ),
-        );
-
     let mut stack = col()
         .key("responsive/detail-body")
         .w_full()
         .padding(16.0)
-        .gap(12.0)
-        .child(hero);
+        .gap(12.0);
+
+    if include_hero {
+        let glyph = icon_for_item_type(item.metadata.item_type);
+        let icon_color = if item.metadata.favorite {
+            k.c.icon_accent
+        } else {
+            k.c.icon_muted
+        };
+
+        let hero = row()
+            .key("responsive/detail-hero")
+            .w_full()
+            .gap(12.0)
+            .items_center()
+            .child(
+                el().key("responsive/detail-type-well")
+                    .size(44.0, 44.0)
+                    .radius(k.radius.lg)
+                    .fill(k.c.layer_01)
+                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                    .center()
+                    .child(icons::render(glyph, 20.0, icon_color)),
+            )
+            .child(
+                col()
+                    .key("responsive/detail-hero-copy")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .child(
+                        text(item.metadata.title.as_str())
+                            .key("detail/title")
+                            .font(ext.display_h2)
+                            .color(k.c.text_strong)
+                            .truncate()
+                            .w_full(),
+                    )
+                    .child(
+                        row()
+                            .key("detail/meta-badges")
+                            .w_full()
+                            .gap(6.0)
+                            .flex_wrap()
+                            .items_center()
+                            .child(
+                                Badge::new(item_type_short_label(item.metadata.item_type))
+                                    .variant(BadgeVariant::Subtle)
+                                    .truncate()
+                                    .build(k)
+                                    .key("detail/type-badge")
+                                    .max_w_full(),
+                            )
+                            .child(
+                                text(format!("rev {}", item.metadata.rev))
+                                    .key("detail/rev-label")
+                                    .font(k.ty.text_xsmall)
+                                    .color(k.c.text_faint),
+                            ),
+                    ),
+            );
+        stack = stack.child(hero);
+    }
 
     match &item.payload.content {
         ItemContent::Login(login) => {
@@ -1097,14 +1152,21 @@ fn compact_inspector_body(
     stack = stack.child(notes_field);
 
     if !item.metadata.tags.is_empty() {
-        let mut tag_row = row().key("detail/tags").w_full().gap(6.0).items_center();
+        let mut tag_row = row()
+            .key("detail/tags")
+            .w_full()
+            .gap(6.0)
+            .flex_wrap()
+            .items_center();
         for (idx, tag) in item.metadata.tags.iter().enumerate() {
             tag_row = tag_row.child(
                 Badge::new(tag.clone())
                     .variant(BadgeVariant::Neutral)
                     .icon(&icons::raw::TAG)
+                    .truncate()
                     .build(k)
-                    .key(format!("detail/tag/{idx}/{tag}")),
+                    .key(format!("detail/tag/{idx}/{tag}"))
+                    .max_w_full(),
             );
         }
         stack = stack.child(tag_row);
@@ -1119,35 +1181,40 @@ fn compact_editor_body(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         .key("responsive/edit-actions")
         .w_full()
         .gap(8.0)
+        .flex_wrap()
         .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Large)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState| {
+            compact_button(
+                "Cancel",
+                ButtonVariant::Outline,
+                None,
+                false,
+                k,
+                |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
                         if let Some(current) = u.selected_item.clone() {
                             u.detail_draft.load_from_item(&current);
                         }
                         u.detail_draft.editing = false;
                     }
-                })
-                .build(k)
-                .key("detail/cancel-edit-btn")
-                .grow(1.0)
-                .min_h(MOBILE_TOUCH_TARGET_PT),
+                    tx.announce("Cancelled item edits", LiveRegion::Polite);
+                },
+            )
+            .key("detail/cancel-edit-btn")
+            .grow(1.0)
+            .min_w(0.0),
         )
         .child(
-            Button::new("Save")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Large)
-                .icon(&icons::raw::CHECK)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| s.save_detail_draft(tx))
-                .build(k)
-                .key("detail/save-btn")
-                .grow(1.0)
-                .min_h(MOBILE_TOUCH_TARGET_PT),
+            compact_button(
+                "Save",
+                ButtonVariant::Contrast,
+                Some(&icons::raw::CHECK),
+                false,
+                k,
+                |s: &mut AppState, tx: &mut Tx| s.save_detail_draft(tx),
+            )
+            .key("detail/save-btn")
+            .grow(1.0)
+            .min_w(0.0),
         );
 
     col()
@@ -1265,7 +1332,9 @@ fn compact_plain_well(
             text(label)
                 .key("label")
                 .font(k.ty.small_medium)
-                .color(k.c.text_muted),
+                .color(k.c.text_muted)
+                .truncate()
+                .w_full(),
         )
         .child(
             row()
@@ -1306,6 +1375,7 @@ fn compact_secret_well(
     ext: &BasePassExt,
 ) -> El {
     let reveal_name = field_name.to_owned();
+    let reveal_announce = label.to_owned();
     let copy_label = label.to_owned();
     let copy_secret = secret_plaintext.to_owned();
 
@@ -1313,6 +1383,7 @@ fn compact_secret_well(
         .key("header")
         .w_full()
         .gap(6.0)
+        .flex_wrap()
         .justify_between()
         .items_center()
         .child(
@@ -1339,8 +1410,10 @@ fn compact_secret_well(
             Badge::new(score.label())
                 .variant(variant)
                 .icon(badge_icon)
+                .truncate()
                 .build(k)
-                .key("strength-badge"),
+                .key("strength-badge")
+                .max_w_full(),
         );
     }
 
@@ -1399,8 +1472,16 @@ fn compact_secret_well(
                         k.c.icon_muted
                     },
                     k,
-                    move |s: &mut AppState, _tx: &mut Tx| {
+                    move |s: &mut AppState, tx: &mut Tx| {
                         s.toggle_reveal_field(&reveal_name);
+                        tx.announce(
+                            if revealed {
+                                format!("Hid {reveal_announce}")
+                            } else {
+                                format!("Revealed {reveal_announce}")
+                            },
+                            LiveRegion::Polite,
+                        );
                     },
                 ))
                 .child(touch_icon_button(
@@ -1476,6 +1557,7 @@ fn compact_totp_well(
                 .key("totp/header")
                 .w_full()
                 .gap(6.0)
+                .flex_wrap()
                 .justify_between()
                 .items_center()
                 .child(
@@ -1492,8 +1574,10 @@ fn compact_totp_well(
                         .variant(countdown_variant)
                         .icon(countdown_icon)
                         .mono()
+                        .truncate()
                         .build(k)
-                        .key("totp/countdown"),
+                        .key("totp/countdown")
+                        .max_w_full(),
                 ),
         )
         .child(
@@ -1543,89 +1627,90 @@ fn mount_item_actions_sheet(
     if let Some(item_id) = selected_id {
         actions = actions
             .child(
-                Button::new("Copy Primary Secret")
-                    .variant(ButtonVariant::Contrast)
-                    .control_size(ControlSize::Large)
-                    .icon(&icons::raw::COPY)
-                    .press_on_return(true)
-                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                compact_button(
+                    "Copy Primary Secret",
+                    ButtonVariant::Contrast,
+                    Some(&icons::raw::COPY),
+                    false,
+                    k,
+                    move |s: &mut AppState, tx: &mut Tx| {
                         copy_item_primary_secret(s, item_id, tx);
                         s.responsive.close_actions_sheet();
-                    })
-                    .build(k)
-                    .key("responsive/sheet-copy-btn")
-                    .w_full()
-                    .min_h(MOBILE_TOUCH_TARGET_PT),
+                    },
+                )
+                .key("responsive/sheet-copy-btn")
+                .w_full(),
             )
             .child(
-                Button::new(if is_favorite {
-                    "Remove from Favorites"
-                } else {
-                    "Add to Favorites"
-                })
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Large)
-                .icon(&icons::raw::STAR)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    s.toggle_selected_favorite(tx);
-                    s.responsive.close_actions_sheet();
-                })
-                .build(k)
+                compact_button(
+                    if is_favorite {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    },
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::STAR),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        s.toggle_selected_favorite(tx);
+                        s.responsive.close_actions_sheet();
+                    },
+                )
                 .key("responsive/sheet-fav-btn")
-                .w_full()
-                .min_h(MOBILE_TOUCH_TARGET_PT),
+                .w_full(),
             )
             .child(
-                Button::new("Edit Item")
-                    .variant(ButtonVariant::Outline)
-                    .control_size(ControlSize::Large)
-                    .icon(&icons::raw::PENCIL)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState| {
+                compact_button(
+                    "Edit Item",
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::PENCIL),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
                             u.detail_draft.editing = true;
                         }
                         s.responsive.close_actions_sheet();
-                    })
-                    .build(k)
-                    .key("responsive/sheet-edit-btn")
-                    .w_full()
-                    .min_h(MOBILE_TOUCH_TARGET_PT),
+                        tx.announce("Editing vault item", LiveRegion::Polite);
+                    },
+                )
+                .key("responsive/sheet-edit-btn")
+                .w_full(),
             )
             .child(
-                Button::new(if is_deleted {
-                    "Restore from Trash"
-                } else {
-                    "Move to Trash"
-                })
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Large)
-                .icon(&icons::raw::TRASH)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    s.trash_or_restore_selected(tx);
-                    s.responsive.close_actions_sheet();
-                    s.responsive.back_to_list();
-                })
-                .build(k)
+                compact_button(
+                    if is_deleted {
+                        "Restore from Trash"
+                    } else {
+                        "Move to Trash"
+                    },
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::TRASH),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        s.trash_or_restore_selected(tx);
+                        s.responsive.close_actions_sheet();
+                        s.responsive.back_to_list();
+                    },
+                )
                 .key("responsive/sheet-trash-btn")
-                .w_full()
-                .min_h(MOBILE_TOUCH_TARGET_PT),
+                .w_full(),
             );
     }
 
     actions = actions.child(
-        Button::new("Lock Vault")
-            .variant(ButtonVariant::GhostMuted)
-            .control_size(ControlSize::Large)
-            .icon(&icons::raw::LOCK)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
-            .build(k)
-            .key("responsive/sheet-lock-btn")
-            .w_full()
-            .min_h(MOBILE_TOUCH_TARGET_PT),
+        compact_button(
+            "Lock Vault",
+            ButtonVariant::GhostMuted,
+            Some(&icons::raw::LOCK),
+            false,
+            k,
+            |s: &mut AppState, tx: &mut Tx| s.lock(tx),
+        )
+        .key("responsive/sheet-lock-btn")
+        .w_full(),
     );
 
     Sheet::new("responsive/actions-sheet", &state.responsive.actions_sheet)
@@ -1651,6 +1736,7 @@ fn medium_tablet_shell(
     unlocked: &ZeroizingVaultState,
     cx: &mut Cx<AppState>,
     k: &Rc<Kit>,
+    ext: &BasePassExt,
     sidebar_el: El,
     main_pane: El,
     detail_el: El,
@@ -1664,15 +1750,18 @@ fn medium_tablet_shell(
 
     let drawer = build_nav_drawer(state, sidebar_el, reduced);
 
-    let drawer_btn = Button::new("Vaults")
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Regular)
-        .icon(&icons::raw::FOLDER)
-        .press_on_return(true)
-        .on_press(|s: &mut AppState| s.responsive.open_nav_drawer())
-        .build(k)
-        .key("responsive/nav-drawer-btn")
-        .min_h(MOBILE_TOUCH_TARGET_PT);
+    let drawer_btn = compact_button(
+        "Vaults",
+        ButtonVariant::Outline,
+        Some(&icons::raw::FOLDER),
+        false,
+        k,
+        |s: &mut AppState, tx: &mut Tx| {
+            s.responsive.open_nav_drawer();
+            tx.announce("Opened navigation menu", LiveRegion::Polite);
+        },
+    )
+    .key("responsive/nav-drawer-btn");
 
     let search_wrap = el()
         .key("responsive/tablet-search-wrap")
@@ -1681,15 +1770,15 @@ fn medium_tablet_shell(
         .max_w(340.0)
         .child(build_vault_search_input(unlocked, k));
 
-    let lock_btn = Button::new("Lock")
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
-        .icon(&icons::raw::LOCK)
-        .press_on_return(true)
-        .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
-        .build(k)
-        .key("responsive/lock-btn")
-        .min_h(MOBILE_TOUCH_TARGET_PT);
+    let lock_btn = compact_button(
+        "Lock",
+        ButtonVariant::GhostMuted,
+        Some(&icons::raw::LOCK),
+        false,
+        k,
+        |s: &mut AppState, tx: &mut Tx| s.lock(tx),
+    )
+    .key("responsive/lock-btn");
 
     let mut topbar = row()
         .key("responsive/tablet-topbar")
@@ -1721,12 +1810,19 @@ fn medium_tablet_shell(
             Badge::new(format!("Health {}", summary.health_score))
                 .variant(variant)
                 .icon(&icons::raw::SHIELD_CHECK)
+                .truncate()
                 .build(k)
                 .key("responsive/tablet-health-badge"),
         );
     }
 
     topbar = topbar.child(lock_btn);
+
+    let effective_detail_el = if is_item_list_nav(unlocked.nav) {
+        tablet_detail_view(unlocked, k, ext, layer)
+    } else {
+        detail_el
+    };
 
     let split_row = row()
         .key("responsive/tablet-split")
@@ -1759,7 +1855,7 @@ fn medium_tablet_shell(
                 .min_w(0.0)
                 .h_full()
                 .min_h(0.0)
-                .child(detail_el),
+                .child(effective_detail_el),
         );
 
     let shell = col()
@@ -1774,6 +1870,228 @@ fn medium_tablet_shell(
     let shell_with_swipe = drawer.attach_edge_swipe(shell, cx);
     drawer.build(k, cx, layer);
     shell_with_swipe
+}
+
+/// Tablet-adapted item detail inspector (`W4-INTEGRATION §7 #26`): gives `detail/title` full pane
+/// width (`.min_w(0.0).grow(1.0)`) and wraps compact action buttons on a dedicated second header
+/// row so item titles are never aggressively truncated on 640..1024 pt tablet splits.
+fn tablet_detail_view(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let Some(item) = &unlocked.selected_item else {
+        return col()
+            .key("detail/empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .center()
+            .padding(28.0)
+            .gap(10.0)
+            .fill(k.c.bg_base)
+            .child(icons::shield(32.0, k.c.icon_faint).key("detail/empty-icon"))
+            .child(
+                text("Select an item to inspect")
+                    .key("detail/empty-title")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            );
+    };
+
+    let glyph = icon_for_item_type(item.metadata.item_type);
+    let fav_icon_color = if item.metadata.favorite {
+        k.c.icon_accent
+    } else {
+        k.c.icon_muted
+    };
+
+    let mut actions = row()
+        .key("detail/actions")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .items_center()
+        .child(crate::views::generator::popover_trigger_and_overlay(
+            unlocked, k, ext, layer,
+        ))
+        .child(touch_icon_button(
+            "detail/fav-btn",
+            &icons::raw::STAR,
+            if item.metadata.favorite {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            },
+            fav_icon_color,
+            k,
+            |s: &mut AppState, tx: &mut Tx| s.toggle_selected_favorite(tx),
+        ));
+
+    if unlocked.detail_draft.editing {
+        actions = actions
+            .child(
+                compact_button(
+                    "Cancel",
+                    ButtonVariant::Outline,
+                    None,
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            if let Some(current) = u.selected_item.clone() {
+                                u.detail_draft.load_from_item(&current);
+                            }
+                            u.detail_draft.editing = false;
+                        }
+                        tx.announce("Cancelled item edits", LiveRegion::Polite);
+                    },
+                )
+                .key("detail/cancel-edit-btn"),
+            )
+            .child(
+                compact_button(
+                    "Save",
+                    ButtonVariant::Contrast,
+                    Some(&icons::raw::CHECK),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| s.save_detail_draft(tx),
+                )
+                .key("detail/save-btn"),
+            );
+    } else {
+        actions = actions
+            .child(
+                compact_button(
+                    "Edit",
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::PENCIL),
+                    false,
+                    k,
+                    |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.detail_draft.editing = true;
+                        }
+                        tx.announce("Editing vault item", LiveRegion::Polite);
+                    },
+                )
+                .key("detail/edit-btn"),
+            )
+            .child(touch_icon_button(
+                "detail/trash-btn",
+                &icons::raw::TRASH,
+                if item.metadata.is_deleted() {
+                    "Restore Item"
+                } else {
+                    "Move to Trash"
+                },
+                k.c.danger.icon,
+                k,
+                |s: &mut AppState, tx: &mut Tx| s.trash_or_restore_selected(tx),
+            ));
+    }
+
+    let header = col()
+        .key("detail/header")
+        .w_full()
+        .px(18.0)
+        .py(14.0)
+        .gap(10.0)
+        .child(
+            row()
+                .key("detail/title-group")
+                .w_full()
+                .min_w(0.0)
+                .gap(12.0)
+                .items_center()
+                .child(
+                    el().key("detail/type-icon-well")
+                        .size(40.0, 40.0)
+                        .radius(k.radius.lg)
+                        .fill(k.c.layer_01)
+                        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                        .center()
+                        .child(icons::render(glyph, 20.0, fav_icon_color)),
+                )
+                .child(
+                    col()
+                        .key("detail/title-copy")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(4.0)
+                        .child(
+                            text(item.metadata.title.as_str())
+                                .key("detail/title")
+                                .font(ext.display_h2)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .w_full(),
+                        )
+                        .child(
+                            row()
+                                .key("detail/meta-badges")
+                                .w_full()
+                                .gap(6.0)
+                                .flex_wrap()
+                                .items_center()
+                                .child(
+                                    Badge::new(item_type_short_label(item.metadata.item_type))
+                                        .variant(BadgeVariant::Subtle)
+                                        .truncate()
+                                        .build(k)
+                                        .key("detail/type-badge")
+                                        .max_w_full(),
+                                )
+                                .child(
+                                    text(format!("rev {}", item.metadata.rev))
+                                        .key("detail/rev-label")
+                                        .font(k.ty.text_xsmall)
+                                        .color(k.c.text_faint),
+                                ),
+                        ),
+                ),
+        )
+        .child(actions);
+
+    let body = if unlocked.detail_draft.editing {
+        compact_editor_body(unlocked, k)
+    } else {
+        let mut stack = compact_inspector_body(unlocked, item, false, k, ext);
+        stack = stack.child(crate::views::attachments::section_view(
+            unlocked,
+            &item.metadata.attachments,
+            k,
+            ext,
+            layer,
+        ));
+        stack
+    };
+
+    col()
+        .key("detail/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(Divider::horizontal().build(k).key("detail/divider"))
+        .child(
+            col()
+                .key("detail/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(body),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -1817,6 +2135,104 @@ fn build_vault_search_input(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         })
         .build(k)
         .key("workspace/search")
+}
+
+pub(crate) fn compact_inspector_button(
+    label: &'static str,
+    section_name: &'static str,
+    glyph: &'static Icon,
+    variant: ButtonVariant,
+    k: &Kit,
+) -> El {
+    compact_button(
+        label,
+        variant,
+        Some(glyph),
+        false,
+        k,
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.responsive.open_detail();
+            tx.announce(format!("Opened {section_name} details"), LiveRegion::Polite);
+        },
+    )
+    .key("responsive/open-inspector-btn")
+}
+
+pub(crate) fn compact_button(
+    label: impl Into<String>,
+    variant: ButtonVariant,
+    glyph: Option<&'static Icon>,
+    disabled: bool,
+    k: &Kit,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let label_str = label.into();
+    let display = label_str.clone();
+    let mut btn = Button::new(label_str)
+        .label_with(move |font, ink| {
+            text(display)
+                .font(font)
+                .color(ink)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        })
+        .variant(variant)
+        .control_size(ControlSize::Regular)
+        .disabled(disabled)
+        .press_on_return(true)
+        .on_press(on_press);
+    if let Some(ic) = glyph {
+        btn = btn.icon(ic);
+    }
+    btn.build(k).min_h(MOBILE_TOUCH_TARGET_PT).max_w_full()
+}
+
+pub(crate) fn compact_icon_button(
+    key: impl Into<String>,
+    glyph: &'static Icon,
+    label: impl Into<String>,
+    icon_color: Color,
+    k: &Kit,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    touch_icon_button(key, glyph, label, icon_color, k, on_press)
+}
+
+pub(crate) fn compact_switch_row(
+    row_key: &'static str,
+    switch_key: &'static str,
+    label: &'static str,
+    checked: bool,
+    k: &Kit,
+    on_toggle: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(row_key)
+        .w_full()
+        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .gap(10.0)
+        .items_center()
+        .justify_between()
+        .child(
+            text(label)
+                .key("label")
+                .font(k.ty.ui_compact)
+                .color(k.c.text_base)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Switch::new(checked)
+                .label(label)
+                .hide_label()
+                .on_toggle_tx(on_toggle)
+                .build(k)
+                .key(switch_key)
+                .min_w(MOBILE_TOUCH_TARGET_PT)
+                .min_h(MOBILE_TOUCH_TARGET_PT),
+        )
 }
 
 fn touch_icon_button(
