@@ -119,6 +119,18 @@ pub struct ItemPayload {
     pub ssh_public_key: Option<String>,
 }
 
+/// Single secret field an AI agent seat requests to disclose via explicit owner approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentDisclosureField {
+    Username,
+    Password,
+    Totp,
+    ApiSecret,
+    SshPublicKey,
+    CustomField { label: String },
+}
+
 /// WebAuthn user verification requirement for passkey requests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -235,6 +247,19 @@ pub enum IpcRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+
+    /// Request explicit, single-field, fail-closed owner approval for an AI agent seat.
+    ApproveAgentDisclosure {
+        vault_id: Uuid,
+        item_id: Uuid,
+        grant_id: String,
+        seat_label: String,
+        field: AgentDisclosureField,
+        reason: String,
+        is_cloud_model: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cloud_warning: Option<String>,
+    },
 }
 
 /// Top-level IPC response enum (`#[serde(tag = "op")]`).
@@ -326,6 +351,20 @@ pub enum IpcResponse {
     SshSigned {
         algorithm: String,
         signature_b64: String,
+    },
+
+    /// Owner approved single-field agent disclosure; carries ONLY the requested field.
+    AgentDisclosureApproved {
+        #[serde(with = "crypto_secret_serde::secret_string")]
+        value: SecretString,
+        /// Remaining validity seconds when `field == AgentDisclosureField::Totp`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        totp_remaining_secs: Option<u32>,
+        /// Period seconds when `field == AgentDisclosureField::Totp`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        totp_period_secs: Option<u32>,
+        /// Single-use disclosure lease TTL in seconds.
+        lease_ttl_secs: u64,
     },
 
     /// Structured protocol or application error.
