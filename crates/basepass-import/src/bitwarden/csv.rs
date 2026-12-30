@@ -18,6 +18,7 @@ use basepass_core::item::{
 use basepass_crypto::secret::SecretString;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem, new_item_id,
@@ -33,6 +34,16 @@ pub fn parse_bitwarden_csv(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    parse_bitwarden_csv_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn parse_bitwarden_csv_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::BitwardenCsv)?;
     let data = strip_utf8_bom(bytes);
     if data.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -84,6 +95,7 @@ pub fn parse_bitwarden_csv(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut processed_entries = 0usize;
 
     for (row_idx, result) in reader.records().enumerate() {
         let record = result.map_err(|err| ImportError::MalformedInput {
@@ -94,6 +106,9 @@ pub fn parse_bitwarden_csv(
         if record.iter().all(|cell| cell.trim().is_empty()) {
             continue;
         }
+
+        processed_entries = processed_entries.saturating_add(1);
+        limits.check_entry_count(processed_entries, ImportFormat::BitwardenCsv)?;
 
         let item_type_raw = cell_trimmed(&record, idx_type).unwrap_or("");
         let raw_title = cell_trimmed(&record, idx_name).map(str::to_owned);
@@ -126,18 +141,24 @@ pub fn parse_bitwarden_csv(
             }
         };
 
-        let folder_name = cell_trimmed(&record, idx_folder)
-            .filter(|s| !s.is_empty())
-            .map(|name| {
+        let folder_name = match cell_trimmed(&record, idx_folder).filter(|s| !s.is_empty()) {
+            Some(name) => {
                 if seen_folders.insert(name.to_owned()) {
+                    let next_groups = folders
+                        .len()
+                        .saturating_add(collections.len())
+                        .saturating_add(1);
+                    limits.check_group_count(next_groups, ImportFormat::BitwardenCsv)?;
                     folders.push(ImportedFolder {
                         source_id: None,
                         name: name.to_owned(),
                         parent_name: extract_nested_parent(name),
                     });
                 }
-                name.to_owned()
-            });
+                Some(name.to_owned())
+            }
+            None => None,
+        };
 
         let mut collection_names = Vec::new();
         if let Some(raw_cols) = cell_trimmed(&record, idx_collections) {
@@ -147,6 +168,11 @@ pub fn parse_bitwarden_csv(
                     continue;
                 }
                 if seen_collections.insert(col_name.to_owned()) {
+                    let next_groups = folders
+                        .len()
+                        .saturating_add(collections.len())
+                        .saturating_add(1);
+                    limits.check_group_count(next_groups, ImportFormat::BitwardenCsv)?;
                     collections.push(ImportedCollection {
                         source_id: None,
                         name: col_name.to_owned(),

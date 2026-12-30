@@ -19,6 +19,7 @@ use basepass_crypto::secret_string;
 use csv::ReaderBuilder;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     BrowserFlavor, ImportFormat, ImportWarning, ImportedItem, ImportedVaultBundle, SkippedItem,
 };
@@ -32,6 +33,17 @@ pub fn import_browser_csv(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    import_browser_csv_with_limits(bytes, flavor, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn import_browser_csv_with_limits(
+    bytes: &[u8],
+    flavor: BrowserFlavor,
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::BrowserCsv(flavor))?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -91,12 +103,16 @@ pub fn import_browser_csv(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut processed_entries = 0usize;
 
     for (row_idx, rec_res) in reader.records().enumerate() {
         let record = rec_res.map_err(|err| ImportError::MalformedInput {
             format,
             detail: format!("malformed CSV record at row {}: {err}", row_idx + 2),
         })?;
+
+        processed_entries = processed_entries.saturating_add(1);
+        limits.check_entry_count(processed_entries, format)?;
 
         let get = |names: &[&str]| -> Option<String> {
             for &name in names {

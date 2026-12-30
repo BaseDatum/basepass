@@ -32,6 +32,7 @@ use serde_json::Value as JsonValue;
 use zeroize::Zeroize;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
@@ -44,6 +45,16 @@ pub fn import_cxf_json(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    import_cxf_json_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn import_cxf_json_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::FidoCxf)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -91,6 +102,7 @@ pub fn import_cxf_json(
                 continue;
             }
             if seen_folders.insert(name.to_owned()) {
+                limits.check_group_count(folders.len().saturating_add(1), ImportFormat::FidoCxf)?;
                 folders.push(ImportedFolder {
                     source_id: coll.id.clone(),
                     name: name.to_owned(),
@@ -114,7 +126,8 @@ pub fn import_cxf_json(
 
         for raw_item in account.items {
             let idx = global_idx;
-            global_idx += 1;
+            global_idx = global_idx.saturating_add(1);
+            limits.check_entry_count(global_idx, ImportFormat::FidoCxf)?;
 
             let coll_names = raw_item
                 .id

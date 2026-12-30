@@ -3,13 +3,15 @@
 
 //! KeePass `.kdb` / `.kdbx` (v3 and v4) importer and KDBX4 exporter.
 //!
-//! Built directly on `keepass 0.18.9` (`save_kdbx4`). All parsing and export happen strictly in
+//! Built directly on `keepass 0.18.14` (`save_kdbx4`). All parsing and export happen strictly in
 //! memory; decrypted bytes are never written to disk.
 //!
 //! # Approved Classical Exception
 //! KeePass KDB/KDBX3/KDBX4 uses classical outer ciphers (AES-256-CBC, Twofish, ChaCha20), inner
 //! stream ciphers (Salsa20, ChaCha20), and KDFs (AES-KDF, Argon2d, Argon2id) mandated by the
 //! external KeePass file format specification for import/export interoperability.
+
+mod guard;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -27,19 +29,18 @@ use basepass_core::totp::{TotpAlgorithm, TotpSecret};
 use basepass_core::uri::MatchMode;
 use basepass_crypto::{ExposeSecret, SecretBytes, SecretString, secret_bytes, secret_string};
 use keepass::DatabaseKey;
+use keepass::config::KdfConfig;
 use keepass::db::{Database, Entry, EntryRef, GroupRef, Times, Value, fields};
 use keepass::error::{DatabaseKeyError, DatabaseOpenError};
 use zeroize::Zeroize;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedAttachment, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
 };
 use crate::util::{derive_item_id, infer_mime_type, parse_totp, sanitize_totp_label};
-
-/// Maximum cumulative decoded attachment bytes allowed from a single KeePass database (256 MiB).
-const MAX_TOTAL_ATTACHMENT_BYTES: usize = 256 * 1024 * 1024;
 
 /// Maximum millisecond timestamp safe to add to Unix epoch in `chrono::NaiveDateTime` (year 9999).
 const MAX_SAFE_TIMESTAMP_MS: u64 = 253_402_300_799_000;
@@ -69,6 +70,26 @@ pub fn import_kdbx(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    parse_keepass_kdbx_with_limits(
+        bytes,
+        password,
+        keyfile,
+        vault_id,
+        now_ms,
+        ImportLimits::default(),
+    )
+}
+
+/// Internal KeePass KDB/KDBX importer parameterized by [`ImportLimits`] for deterministic
+/// resource-cap enforcement and fast unit testing.
+pub(crate) fn parse_keepass_kdbx_with_limits(
+    bytes: &[u8],
+    password: Option<&SecretString>,
+    keyfile: Option<&SecretBytes>,
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
     if bytes.is_empty() {
         return Err(ImportError::MalformedInput {
             format: ImportFormat::KeePassKdbx,
@@ -76,11 +97,17 @@ pub fn import_kdbx(
         });
     }
 
+    limits.check_input_len(bytes.len(), ImportFormat::KeePassKdbx)?;
+
     if password.is_none() && keyfile.is_none() {
         return Err(ImportError::PasswordRequired {
             format: ImportFormat::KeePassKdbx,
         });
     }
+
+    // Enforce outer header limits, KDF ceilings, and bounded GZip decompression BEFORE
+    // delegating to `keepass::Database::parse` (remediates FUZZ-02).
+    guard::prevalidate_keepass(bytes, password, keyfile, &limits)?;
 
     let mut key = DatabaseKey::new();
     if let Some(pw) = password {
@@ -107,17 +134,19 @@ pub fn import_kdbx(
     let mut ctx = ImportContext {
         vault_id,
         now_ms,
+        limits,
         recycle_bin_uuid,
         folders: Vec::new(),
         items: Vec::new(),
         skipped: Vec::new(),
         warnings: Vec::new(),
+        group_count: 0,
         entry_counter: 0,
         total_attachment_bytes: 0,
     };
 
     let root = db.root();
-    walk_group(&root, None, true, &mut ctx)?;
+    walk_group(&root, None, true, 0, &mut ctx)?;
 
     Ok(ImportedVaultBundle {
         format: ImportFormat::KeePassKdbx,
@@ -131,10 +160,11 @@ pub fn import_kdbx(
 
 /// Export BasePass [`VaultItem`] records and their attachments to a KDBX 4.1 encrypted byte buffer.
 ///
-/// Uses `keepass 0.18.9` (`save_kdbx4`) and stores all secret fields using KeePass's protected
-/// inner stream (`Value::Protected`). Non-login item types and BasePass metadata (favorite,
-/// reprompt, URI match modes, boolean/linked custom fields, stored passkeys) are encoded cleanly
-/// so re-importing via [`import_kdbx`] round-trips without field loss.
+/// Uses `keepass 0.18.14` (`save_kdbx4`) with Argon2id KDF parameters compliant with
+/// [`crate::limits::MAX_KDBX_ARGON2_ITERATIONS`] and stores all secret fields using KeePass's
+/// protected inner stream (`Value::Protected`). Non-login item types and BasePass metadata
+/// (favorite, reprompt, URI match modes, boolean/linked custom fields, stored passkeys) are
+/// encoded cleanly so re-importing via [`import_kdbx`] round-trips without field loss.
 pub fn export_kdbx(
     items: &[VaultItem],
     attachments: &HashMap<ItemId, Vec<ImportedAttachment>>,
@@ -148,6 +178,16 @@ pub fn export_kdbx(
     }
 
     let mut db = Database::new();
+    // Override keepass-rs's default 50-iteration 1 MiB Argon2d config with stronger, compliant
+    // Argon2id parameters (16 MiB, 4 iterations <= MAX_KDBX_ARGON2_ITERATIONS, 4 lanes).
+    if let KdfConfig::Argon2 { version, .. } = db.config.kdf_config {
+        db.config.kdf_config = KdfConfig::Argon2id {
+            iterations: 4,
+            memory: 16 * 1024 * 1024,
+            parallelism: 4,
+            version,
+        };
+    }
     db.meta.database_name = Some("BasePass Export".to_owned());
     db.meta.generator = Some("BasePass".to_owned());
     db.root_mut().name = "BasePass".to_owned();
@@ -431,11 +471,13 @@ fn set_opt_protected(
 struct ImportContext {
     vault_id: VaultId,
     now_ms: u64,
+    limits: ImportLimits,
     recycle_bin_uuid: Option<uuid::Uuid>,
     folders: Vec<ImportedFolder>,
     items: Vec<ImportedItem>,
     skipped: Vec<SkippedItem>,
     warnings: Vec<ImportWarning>,
+    group_count: usize,
     entry_counter: usize,
     total_attachment_bytes: usize,
 }
@@ -444,14 +486,26 @@ fn walk_group(
     group: &GroupRef<'_>,
     parent_folder_name: Option<&str>,
     is_root: bool,
+    depth: usize,
     ctx: &mut ImportContext,
 ) -> Result<(), ImportError> {
+    ctx.limits
+        .check_group_depth(depth, ImportFormat::KeePassKdbx)?;
+
+    if !is_root {
+        ctx.group_count = ctx.group_count.saturating_add(1);
+        ctx.limits
+            .check_group_count(ctx.group_count, ImportFormat::KeePassKdbx)?;
+    }
+
     if let Some(bin_uuid) = ctx.recycle_bin_uuid
         && group.id().uuid() == bin_uuid
     {
         for entry in group.entries() {
             let idx = ctx.entry_counter;
-            ctx.entry_counter += 1;
+            ctx.entry_counter = ctx.entry_counter.saturating_add(1);
+            ctx.limits
+                .check_entry_count(ctx.entry_counter, ImportFormat::KeePassKdbx)?;
             ctx.skipped.push(SkippedItem {
                 index: idx,
                 source_id: Some(entry.id().to_string()),
@@ -484,12 +538,20 @@ fn walk_group(
 
     for entry in group.entries() {
         let idx = ctx.entry_counter;
-        ctx.entry_counter += 1;
+        ctx.entry_counter = ctx.entry_counter.saturating_add(1);
+        ctx.limits
+            .check_entry_count(ctx.entry_counter, ImportFormat::KeePassKdbx)?;
         import_entry(&entry, idx, current_folder_name.as_deref(), ctx)?;
     }
 
     for child in group.groups() {
-        walk_group(&child, current_folder_name.as_deref(), false, ctx)?;
+        walk_group(
+            &child,
+            current_folder_name.as_deref(),
+            false,
+            depth + 1,
+            ctx,
+        )?;
     }
 
     Ok(())
@@ -505,23 +567,15 @@ fn import_entry(
     let raw_title = entry.get_title().unwrap_or("").trim();
     let item_type_hint = entry.get(BP_ITEM_TYPE);
 
-    // Collect binary attachments with memory cap
+    // Collect binary attachments with per-attachment and cumulative memory caps
     let mut attachments = Vec::new();
     for (att_name, att_ref) in entry.attachments_named() {
         let raw_bytes = att_ref.data.get();
-        ctx.total_attachment_bytes = ctx
-            .total_attachment_bytes
-            .checked_add(raw_bytes.len())
-            .ok_or_else(|| {
-                ImportError::ArchiveLimitExceeded(
-                    "KeePass attachment total size overflowed".to_owned(),
-                )
-            })?;
-        if ctx.total_attachment_bytes > MAX_TOTAL_ATTACHMENT_BYTES {
-            return Err(ImportError::ArchiveLimitExceeded(format!(
-                "KeePass attachments exceed maximum total limit of {MAX_TOTAL_ATTACHMENT_BYTES} bytes"
-            )));
-        }
+        ctx.limits.track_attachment(
+            &mut ctx.total_attachment_bytes,
+            raw_bytes.len(),
+            ImportFormat::KeePassKdbx,
+        )?;
         let file_name = if att_name.trim().is_empty() {
             format!("attachment-{}.bin", att_ref.id().id())
         } else {
@@ -1202,4 +1256,443 @@ fn set_modification_time(times: &mut Times, updated_ms: u64) {
     let updated =
         Times::epoch() + Duration::from_secs(updated_ms.min(MAX_SAFE_TIMESTAMP_MS) / 1000);
     times.last_modification = Some(updated);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::{MAX_KDBX_HEADER_FIELD_BYTES, MAX_KDBX_HEADER_TOTAL_BYTES};
+
+    const TEST_NOW_MS: u64 = 1_767_052_800_000;
+
+    fn test_vault_id() -> VaultId {
+        VaultId::new_v7(TEST_NOW_MS, [0x77; 10])
+    }
+
+    fn fast_test_db() -> Database {
+        let mut db = Database::new();
+        if let KdfConfig::Argon2 { version, .. } = db.config.kdf_config {
+            db.config.kdf_config = KdfConfig::Argon2id {
+                iterations: 1,
+                memory: 64 * 1024,
+                parallelism: 1,
+                version,
+            };
+        }
+        db
+    }
+
+    fn build_kdbx4_with_kdf(
+        kdf_uuid: [u8; 16],
+        memory: u64,
+        iterations: u64,
+        parallelism: u32,
+    ) -> Vec<u8> {
+        let mut vd = Vec::new();
+        vd.extend_from_slice(&0x0100u16.to_le_bytes());
+        // $UUID
+        vd.push(0x42);
+        vd.extend_from_slice(&5u32.to_le_bytes());
+        vd.extend_from_slice(b"$UUID");
+        vd.extend_from_slice(&16u32.to_le_bytes());
+        vd.extend_from_slice(&kdf_uuid);
+        // S (32-byte salt)
+        vd.push(0x42);
+        vd.extend_from_slice(&1u32.to_le_bytes());
+        vd.push(b'S');
+        vd.extend_from_slice(&32u32.to_le_bytes());
+        vd.extend_from_slice(&[0x11u8; 32]);
+        // M (u64)
+        vd.push(0x05);
+        vd.extend_from_slice(&1u32.to_le_bytes());
+        vd.push(b'M');
+        vd.extend_from_slice(&8u32.to_le_bytes());
+        vd.extend_from_slice(&memory.to_le_bytes());
+        // I (u64)
+        vd.push(0x05);
+        vd.extend_from_slice(&1u32.to_le_bytes());
+        vd.push(b'I');
+        vd.extend_from_slice(&8u32.to_le_bytes());
+        vd.extend_from_slice(&iterations.to_le_bytes());
+        // P (u32)
+        vd.push(0x04);
+        vd.extend_from_slice(&1u32.to_le_bytes());
+        vd.push(b'P');
+        vd.extend_from_slice(&4u32.to_le_bytes());
+        vd.extend_from_slice(&parallelism.to_le_bytes());
+        // V (u32 = 0x13)
+        vd.push(0x04);
+        vd.extend_from_slice(&1u32.to_le_bytes());
+        vd.push(b'V');
+        vd.extend_from_slice(&4u32.to_le_bytes());
+        vd.extend_from_slice(&0x13u32.to_le_bytes());
+        // End of VariantDictionary
+        vd.push(0x00);
+
+        let mut out = Vec::new();
+        // Signature + version 4.1
+        out.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a]);
+        out.extend_from_slice(&0xb54b_fb67u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        // CipherID = AES256
+        out.push(2);
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&[
+            0x31, 0xc1, 0xf2, 0xe6, 0xbf, 0x71, 0x43, 0x50, 0xbe, 0x58, 0x05, 0x21, 0x6a, 0xfc,
+            0x5a, 0xff,
+        ]);
+        // CompressionFlags = GZip (1)
+        out.push(3);
+        out.extend_from_slice(&4u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        // MasterSeed
+        out.push(4);
+        out.extend_from_slice(&32u32.to_le_bytes());
+        out.extend_from_slice(&[0x22u8; 32]);
+        // EncryptionIV
+        out.push(7);
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&[0x33u8; 16]);
+        // KdfParameters
+        out.push(11);
+        out.extend_from_slice(&(vd.len() as u32).to_le_bytes());
+        out.extend_from_slice(&vd);
+        // End of outer header
+        out.push(0);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn rejects_kdbx4_gzip_decompression_bomb_before_database_parse() {
+        let mut db = fast_test_db();
+        // A 128 KiB repeated note compresses inside GZip to < 1 KiB.
+        let large_note = "A".repeat(128 * 1024);
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Compressible Entry");
+            e.set_unprotected(fields::NOTES, large_note);
+        });
+
+        let pw = SecretString::from("gzip-bomb-pw");
+        let mut raw = Vec::new();
+        db.save(&mut raw, DatabaseKey::new().with_password("gzip-bomb-pw"))
+            .expect("save KDBX4");
+
+        // Tight 16 KiB decompressed limit trips our bounded GzDecoder pre-check immediately.
+        let limits = ImportLimits {
+            max_kdbx_decompressed_bytes: 16 * 1024,
+            ..ImportLimits::default()
+        };
+        let err = parse_keepass_kdbx_with_limits(
+            &raw,
+            Some(&pw),
+            None,
+            test_vault_id(),
+            TEST_NOW_MS,
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            }
+        ));
+
+        // Wrong password still surfaces InvalidCredentials cleanly.
+        let wrong = SecretString::from("wrong-pw");
+        let err_pw = parse_keepass_kdbx_with_limits(
+            &raw,
+            Some(&wrong),
+            None,
+            test_vault_id(),
+            TEST_NOW_MS,
+            limits,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err_pw,
+            ImportError::InvalidCredentials {
+                format: ImportFormat::KeePassKdbx
+            }
+        ));
+
+        // Sufficient decompressed limit succeeds cleanly.
+        let ok = parse_keepass_kdbx_with_limits(
+            &raw,
+            Some(&pw),
+            None,
+            test_vault_id(),
+            TEST_NOW_MS,
+            ImportLimits::default(),
+        )
+        .expect("normal cap succeeds");
+        assert_eq!(ok.items.len(), 1);
+    }
+
+    #[test]
+    fn rejects_kdbx4_excessive_kdf_and_oversized_header_fields() {
+        let argon2id_uuid = [
+            0x9e, 0x29, 0x8b, 0x19, 0x56, 0xdb, 0x47, 0x73, 0xb2, 0x3d, 0xfc, 0x3e, 0xc6, 0xf0,
+            0xa1, 0xe6,
+        ];
+        let pw = SecretString::from("pw");
+
+        // Memory > 256 MiB
+        let high_mem = build_kdbx4_with_kdf(argon2id_uuid, 512 * 1024 * 1024, 2, 1);
+        assert!(matches!(
+            import_kdbx(&high_mem, Some(&pw), None, test_vault_id(), TEST_NOW_MS),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Iterations > 32
+        let high_iters = build_kdbx4_with_kdf(argon2id_uuid, 64 * 1024, 33, 1);
+        assert!(matches!(
+            import_kdbx(&high_iters, Some(&pw), None, test_vault_id(), TEST_NOW_MS),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Parallelism > 16
+        let high_par = build_kdbx4_with_kdf(argon2id_uuid, 256 * 1024, 2, 17);
+        assert!(matches!(
+            import_kdbx(&high_par, Some(&pw), None, test_vault_id(), TEST_NOW_MS),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Oversized header field (> MAX_KDBX_HEADER_FIELD_BYTES)
+        let mut oversized_field = Vec::new();
+        oversized_field.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a]);
+        oversized_field.extend_from_slice(&0xb54b_fb67u32.to_le_bytes());
+        oversized_field.extend_from_slice(&1u16.to_le_bytes());
+        oversized_field.extend_from_slice(&4u16.to_le_bytes());
+        oversized_field.push(1); // COMMENT
+        oversized_field
+            .extend_from_slice(&((MAX_KDBX_HEADER_FIELD_BYTES as u32) + 1).to_le_bytes());
+        assert!(matches!(
+            import_kdbx(
+                &oversized_field,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Cumulative outer header > MAX_KDBX_HEADER_TOTAL_BYTES
+        let mut oversized_total = Vec::new();
+        oversized_total.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a]);
+        oversized_total.extend_from_slice(&0xb54b_fb67u32.to_le_bytes());
+        oversized_total.extend_from_slice(&1u16.to_le_bytes());
+        oversized_total.extend_from_slice(&4u16.to_le_bytes());
+        for _ in 0..3 {
+            oversized_total.push(1); // COMMENT of 900 KiB each (2.7 MiB > 2 MiB)
+            oversized_total.extend_from_slice(&(900 * 1024u32).to_le_bytes());
+            oversized_total.resize(oversized_total.len() + 900 * 1024, 0u8);
+        }
+        assert!(oversized_total.len() > MAX_KDBX_HEADER_TOTAL_BYTES);
+        assert!(matches!(
+            import_kdbx(
+                &oversized_total,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn rejects_kdb1_and_kdbx3_excessive_rounds_and_counts() {
+        let pw = SecretString::from("pw");
+
+        // KDB1 with transform_rounds = u32::MAX
+        let mut kdb1 = vec![0u8; 124];
+        kdb1[0..4].copy_from_slice(&[0x03, 0xd9, 0xa2, 0x9a]);
+        kdb1[4..8].copy_from_slice(&0xb54b_fb65u32.to_le_bytes());
+        kdb1[48..52].copy_from_slice(&1u32.to_le_bytes());
+        kdb1[52..56].copy_from_slice(&1u32.to_le_bytes());
+        kdb1[120..124].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(
+            import_kdbx(&kdb1, Some(&pw), None, test_vault_id(), TEST_NOW_MS),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // KDBX3 with TransformRounds = u64::MAX
+        let mut kdbx3 = Vec::new();
+        kdbx3.extend_from_slice(&[0x03, 0xd9, 0xa2, 0x9a]);
+        kdbx3.extend_from_slice(&0xb54b_fb67u32.to_le_bytes());
+        kdbx3.extend_from_slice(&1u16.to_le_bytes());
+        kdbx3.extend_from_slice(&3u16.to_le_bytes());
+        kdbx3.push(6); // TransformRounds
+        kdbx3.extend_from_slice(&8u16.to_le_bytes());
+        kdbx3.extend_from_slice(&u64::MAX.to_le_bytes());
+        kdbx3.push(0);
+        kdbx3.extend_from_slice(&0u16.to_le_bytes());
+        assert!(matches!(
+            import_kdbx(&kdbx3, Some(&pw), None, test_vault_id(), TEST_NOW_MS),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn enforces_keepass_group_depth_entry_count_and_attachment_caps() {
+        let mut db = fast_test_db();
+        let mut parent_id = db.root().id();
+        for level in 1..=8 {
+            let child_id = db
+                .group_mut(parent_id)
+                .expect("parent")
+                .add_group()
+                .edit(|g| g.name = format!("Level-{level}"))
+                .id();
+            parent_id = child_id;
+        }
+        for i in 0..3 {
+            db.group_mut(parent_id)
+                .expect("leaf")
+                .add_entry()
+                .edit(|e| {
+                    e.set_unprotected(fields::TITLE, format!("Item-{i}"));
+                    e.add_attachment(format!("att-{i}.bin"), Value::protected(vec![0x5Au8; 1024]));
+                });
+        }
+
+        let pw = SecretString::from("caps-pw");
+        let mut raw = Vec::new();
+        db.save(&mut raw, DatabaseKey::new().with_password("caps-pw"))
+            .expect("save KDBX4");
+
+        // Group depth cap (FUZZ-06): 8 levels exceeds max_group_depth = 5
+        assert!(matches!(
+            parse_keepass_kdbx_with_limits(
+                &raw,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS,
+                ImportLimits {
+                    max_group_depth: 5,
+                    ..ImportLimits::default()
+                },
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Group count cap: 8 groups exceeds max_groups = 4
+        assert!(matches!(
+            parse_keepass_kdbx_with_limits(
+                &raw,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS,
+                ImportLimits {
+                    max_groups: 4,
+                    ..ImportLimits::default()
+                },
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Entry count cap: 3 entries exceeds max_entries = 2
+        assert!(matches!(
+            parse_keepass_kdbx_with_limits(
+                &raw,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS,
+                ImportLimits {
+                    max_entries: 2,
+                    ..ImportLimits::default()
+                },
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Single attachment cap: 1024 B exceeds 512 B
+        assert!(matches!(
+            parse_keepass_kdbx_with_limits(
+                &raw,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS,
+                ImportLimits {
+                    max_single_attachment_bytes: 512,
+                    ..ImportLimits::default()
+                },
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Cumulative attachment cap: 3 * 1024 = 3072 B exceeds 2048 B
+        assert!(matches!(
+            parse_keepass_kdbx_with_limits(
+                &raw,
+                Some(&pw),
+                None,
+                test_vault_id(),
+                TEST_NOW_MS,
+                ImportLimits {
+                    max_total_attachment_bytes: 2048,
+                    ..ImportLimits::default()
+                },
+            ),
+            Err(ImportError::ResourceLimitExceeded {
+                format: ImportFormat::KeePassKdbx,
+                ..
+            })
+        ));
+
+        // Normal caps succeed
+        let ok = parse_keepass_kdbx_with_limits(
+            &raw,
+            Some(&pw),
+            None,
+            test_vault_id(),
+            TEST_NOW_MS,
+            ImportLimits::default(),
+        )
+        .expect("default caps succeed");
+        assert_eq!(ok.items.len(), 3);
+        assert_eq!(ok.folders.len(), 8);
+    }
 }

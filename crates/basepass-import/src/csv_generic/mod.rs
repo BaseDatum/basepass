@@ -16,6 +16,7 @@ use basepass_core::uri::extract_primary_domain;
 use basepass_crypto::secret::SecretString;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedFolder, ImportedItem, ImportedVaultBundle, SkippedItem,
     new_item_id,
@@ -47,6 +48,16 @@ pub fn parse_generic_csv(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    parse_generic_csv_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn parse_generic_csv_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::GenericCsv)?;
     let data = strip_utf8_bom(bytes);
     if data.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -103,6 +114,7 @@ pub fn parse_generic_csv(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut processed_entries = 0usize;
 
     for (row_idx, result) in reader.records().enumerate() {
         let record = result.map_err(|err| ImportError::MalformedInput {
@@ -113,6 +125,9 @@ pub fn parse_generic_csv(
         if record.iter().all(|cell| cell.trim().is_empty()) {
             continue;
         }
+
+        processed_entries = processed_entries.saturating_add(1);
+        limits.check_entry_count(processed_entries, ImportFormat::GenericCsv)?;
 
         let mut title: Option<String> = None;
         let mut uris: Vec<LoginUri> = Vec::new();
@@ -167,6 +182,10 @@ pub fn parse_generic_csv(
                     if folder_name.is_none() {
                         let name = trimmed.to_owned();
                         if seen_folders.insert(name.clone()) {
+                            limits.check_group_count(
+                                folders.len().saturating_add(1),
+                                ImportFormat::GenericCsv,
+                            )?;
                             let parent_name = name
                                 .rsplit_once('/')
                                 .map(|(p, _)| p.trim().to_owned())

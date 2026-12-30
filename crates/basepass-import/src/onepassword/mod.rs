@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::Value as JsonValue;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedAttachment, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
@@ -42,6 +43,16 @@ pub fn import_1pux(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    import_1pux_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn import_1pux_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::OnePassword1Pux)?;
     let zip_contents = SafeZipContents::read_all(bytes, ImportFormat::OnePassword1Pux)?;
 
     let export_data = zip_contents
@@ -53,6 +64,7 @@ pub fn import_1pux(
         })?;
 
     let raw_json = strip_utf8_bom(export_data.expose_secret());
+    limits.check_input_len(raw_json.len(), ImportFormat::OnePassword1Pux)?;
     let export: OnePuxExport =
         serde_json::from_slice(raw_json).map_err(|err| ImportError::MalformedInput {
             format: ImportFormat::OnePassword1Pux,
@@ -65,6 +77,7 @@ pub fn import_1pux(
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
     let mut item_index = 0usize;
+    let mut total_attachment_bytes = 0usize;
 
     for account in export.accounts {
         for vault in account.vaults {
@@ -79,6 +92,10 @@ pub fn import_1pux(
             if let Some(name) = &folder_name
                 && seen_folders.insert(name.clone())
             {
+                limits.check_group_count(
+                    folders.len().saturating_add(1),
+                    ImportFormat::OnePassword1Pux,
+                )?;
                 folders.push(ImportedFolder {
                     source_id: vault.attrs.uuid.clone(),
                     name: name.clone(),
@@ -88,7 +105,8 @@ pub fn import_1pux(
 
             for raw_item in vault.items {
                 let idx = item_index;
-                item_index += 1;
+                item_index = item_index.saturating_add(1);
+                limits.check_entry_count(item_index, ImportFormat::OnePassword1Pux)?;
 
                 if let Some(state) = raw_item.state.as_deref()
                     && (state.eq_ignore_ascii_case("archived")
@@ -110,10 +128,13 @@ pub fn import_1pux(
                     &zip_contents,
                     vault_id,
                     now_ms,
+                    &limits,
+                    &mut total_attachment_bytes,
                     &mut warnings,
                 ) {
                     Ok(imported) => items.push(imported),
-                    Err(reason) => skipped.push(SkippedItem {
+                    Err(OnePuxItemError::Limit(err)) => return Err(err),
+                    Err(OnePuxItemError::Skip(reason)) => skipped.push(SkippedItem {
                         index: idx,
                         source_id: raw_item.uuid.clone(),
                         title: raw_item.overview.title.clone(),
@@ -134,6 +155,12 @@ pub fn import_1pux(
     })
 }
 
+enum OnePuxItemError {
+    Limit(ImportError),
+    Skip(String),
+}
+
+#[allow(clippy::too_many_arguments)]
 fn convert_1pux_item(
     raw: &OnePuxItem,
     index: usize,
@@ -141,8 +168,10 @@ fn convert_1pux_item(
     zip_contents: &SafeZipContents,
     vault_id: VaultId,
     now_ms: u64,
+    limits: &ImportLimits,
+    total_attachment_bytes: &mut usize,
     warnings: &mut Vec<ImportWarning>,
-) -> Result<ImportedItem, String> {
+) -> Result<ImportedItem, OnePuxItemError> {
     let source_id = raw.uuid.as_deref().unwrap_or("");
     let category = raw.category_uuid.as_deref().unwrap_or("001");
 
@@ -157,8 +186,11 @@ fn convert_1pux_item(
             zip_contents,
             doc_attrs.document_id.as_deref(),
             doc_attrs.file_name.as_deref(),
+            limits,
+            total_attachment_bytes,
             warnings,
         )
+        .map_err(OnePuxItemError::Limit)?
     {
         attachments.push(att);
     }
@@ -170,7 +202,16 @@ fn convert_1pux_item(
             if let Some(file_val) = field.value.get("file") {
                 let doc_id = file_val.get("documentId").and_then(JsonValue::as_str);
                 let file_name = file_val.get("fileName").and_then(JsonValue::as_str);
-                if let Some(att) = find_1pux_attachment(zip_contents, doc_id, file_name, warnings) {
+                if let Some(att) = find_1pux_attachment(
+                    zip_contents,
+                    doc_id,
+                    file_name,
+                    limits,
+                    total_attachment_bytes,
+                    warnings,
+                )
+                .map_err(OnePuxItemError::Limit)?
+                {
                     attachments.push(att);
                 }
                 continue;
@@ -484,7 +525,8 @@ fn convert_1pux_item(
     payload.notes = item_notes;
     payload.custom_fields = custom_fields;
 
-    let mut item = VaultItem::new(meta, payload).map_err(|err| err.to_string())?;
+    let mut item =
+        VaultItem::new(meta, payload).map_err(|err| OnePuxItemError::Skip(err.to_string()))?;
     item.sync_metadata_from_payload();
 
     Ok(ImportedItem {
@@ -499,45 +541,62 @@ fn find_1pux_attachment(
     zip_contents: &SafeZipContents,
     doc_id: Option<&str>,
     file_name: Option<&str>,
+    limits: &ImportLimits,
+    total_attachment_bytes: &mut usize,
     warnings: &mut Vec<ImportWarning>,
-) -> Option<ImportedAttachment> {
+) -> Result<Option<ImportedAttachment>, ImportError> {
     let fname = file_name.unwrap_or("attachment.bin");
     // 1PUX stores attachments under `files/<documentId>__<fileName>`
     if let Some(id) = doc_id {
         let exact = format!("files/{id}__{fname}");
         if let Some(bytes) = zip_contents.get(&exact) {
-            return Some(ImportedAttachment {
+            limits.track_attachment(
+                total_attachment_bytes,
+                bytes.expose_secret().len(),
+                ImportFormat::OnePassword1Pux,
+            )?;
+            return Ok(Some(ImportedAttachment {
                 file_name: fname.to_owned(),
                 mime_type: infer_mime_type(fname).map(str::to_owned),
                 bytes: secret_bytes(bytes.expose_secret().to_vec()),
-            });
+            }));
         }
         // Fallback: prefix match `files/<documentId>__`
         let prefix = format!("files/{id}__");
         for (path, bytes) in &zip_contents.entries {
             if path.starts_with(&prefix) {
-                return Some(ImportedAttachment {
+                limits.track_attachment(
+                    total_attachment_bytes,
+                    bytes.expose_secret().len(),
+                    ImportFormat::OnePassword1Pux,
+                )?;
+                return Ok(Some(ImportedAttachment {
                     file_name: fname.to_owned(),
                     mime_type: infer_mime_type(fname).map(str::to_owned),
                     bytes: secret_bytes(bytes.expose_secret().to_vec()),
-                });
+                }));
             }
         }
     }
 
     if let Some((_, bytes)) = zip_contents.find_by_suffix(&format!("/{fname}")) {
-        return Some(ImportedAttachment {
+        limits.track_attachment(
+            total_attachment_bytes,
+            bytes.expose_secret().len(),
+            ImportFormat::OnePassword1Pux,
+        )?;
+        return Ok(Some(ImportedAttachment {
             file_name: fname.to_owned(),
             mime_type: infer_mime_type(fname).map(str::to_owned),
             bytes: secret_bytes(bytes.expose_secret().to_vec()),
-        });
+        }));
     }
 
     warnings.push(ImportWarning {
         code: "1pux_missing_attachment".to_owned(),
         message: format!("Referenced 1Password attachment '{fname}' not found in archive"),
     });
-    None
+    Ok(None)
 }
 
 fn collect_overview_uris(overview: &OnePuxOverview) -> Vec<LoginUri> {

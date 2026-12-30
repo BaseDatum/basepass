@@ -20,6 +20,7 @@ pub mod cxf;
 pub mod dashlane;
 pub mod error;
 pub mod keepass;
+pub mod limits;
 pub mod model;
 pub mod onepassword;
 pub mod proton;
@@ -28,6 +29,12 @@ pub(crate) mod zip_guard;
 
 pub use commit::commit_import;
 pub use error::{BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE, ImportError};
+pub use limits::{
+    ImportLimits, MAX_GROUP_DEPTH, MAX_IMPORT_ENTRIES, MAX_IMPORT_GROUPS, MAX_IMPORT_INPUT_BYTES,
+    MAX_KDBX_AES_ROUNDS, MAX_KDBX_ARGON2_ITERATIONS, MAX_KDBX_ARGON2_MEMORY_BYTES,
+    MAX_KDBX_ARGON2_PARALLELISM, MAX_KDBX_DECOMPRESSED_BYTES, MAX_KDBX_HEADER_FIELD_BYTES,
+    MAX_KDBX_HEADER_TOTAL_BYTES, MAX_SINGLE_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES,
+};
 pub use model::{
     BrowserFlavor, ExportFormat, ImportCommitOptions, ImportFormat, ImportPreview, ImportReport,
     ImportWarning, ImportedAttachment, ImportedCollection, ImportedFolder, ImportedItem,

@@ -17,16 +17,25 @@ use zeroize::Zeroize as _;
 use zip::ZipArchive;
 
 use crate::error::ImportError;
+use crate::limits::{MAX_SINGLE_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES};
 use crate::model::ImportFormat;
 
 /// Maximum number of entries permitted in a single imported ZIP archive.
 pub(crate) const MAX_ZIP_ENTRIES: usize = 10_000;
 
 /// Maximum uncompressed byte size permitted for a single entry (64 MiB).
-pub(crate) const MAX_ZIP_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ZIP_ENTRY_BYTES: u64 = MAX_SINGLE_ATTACHMENT_BYTES as u64;
 
 /// Maximum cumulative uncompressed byte size across an entire archive (256 MiB).
-pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = MAX_TOTAL_ATTACHMENT_BYTES as u64;
+
+/// Maximum compression expansion ratio (`100:1`) enforced for entries larger than
+/// [`MIN_ZIP_RATIO_CHECK_BYTES`] to stop ZIP decompression bombs early.
+pub(crate) const MAX_ZIP_COMPRESSION_RATIO: u64 = 100;
+
+/// Minimum uncompressed entry size (`64 KiB`) before applying [`MAX_ZIP_COMPRESSION_RATIO`]
+/// so small legitimate JSON/text exports never false-positive.
+const MIN_ZIP_RATIO_CHECK_BYTES: u64 = 64 * 1024;
 
 /// Configurable upper bounds enforced while reading a ZIP archive into RAM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +121,7 @@ impl SafeZipContents {
             }
 
             let declared_size = file.size();
+            let compressed_size = file.compressed_size();
             if declared_size > limits.max_entry_bytes {
                 return Err(ImportError::ArchiveLimitExceeded(format!(
                     "ZIP entry '{}' declares {declared_size} bytes (limit {})",
@@ -152,6 +162,16 @@ impl SafeZipContents {
                 return Err(ImportError::ArchiveLimitExceeded(format!(
                     "ZIP entry '{normalized_key}' exceeded uncompressed limit of {} bytes",
                     limits.max_entry_bytes
+                )));
+            }
+
+            if actual_len > MIN_ZIP_RATIO_CHECK_BYTES
+                && compressed_size > 0
+                && actual_len > compressed_size.saturating_mul(MAX_ZIP_COMPRESSION_RATIO)
+            {
+                buf.zeroize();
+                return Err(ImportError::ArchiveLimitExceeded(format!(
+                    "ZIP entry '{normalized_key}' exceeded maximum compression ratio ({MAX_ZIP_COMPRESSION_RATIO}:1)"
                 )));
             }
 
@@ -320,5 +340,13 @@ mod tests {
         assert_eq!(ordered[0].1.expose_secret(), b"two");
         assert_eq!(ordered[1].0, "first.txt");
         assert_eq!(ordered[1].1.expose_secret(), b"one");
+    }
+
+    #[test]
+    fn rejects_zip_bomb_exceeding_compression_ratio_threshold() {
+        // 128 KiB of zeros compresses to < 300 bytes (> 400:1 ratio, exceeding 100:1 cap).
+        let bomb_zip = build_zip(&[("zeros.bin", &vec![0u8; 128 * 1024], None)]);
+        let err = SafeZipContents::read_all(&bomb_zip, ImportFormat::OnePassword1Pux);
+        assert!(matches!(err, Err(ImportError::ArchiveLimitExceeded(_))));
     }
 }

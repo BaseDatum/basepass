@@ -21,6 +21,7 @@ use csv::ReaderBuilder;
 use serde_json::Value as JsonValue;
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedFolder, ImportedItem, ImportedVaultBundle, SkippedItem,
 };
@@ -37,6 +38,16 @@ pub fn import_dashlane_json(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    import_dashlane_json_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn import_dashlane_json_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::DashlaneJson)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -65,16 +76,24 @@ pub fn import_dashlane_json(
     let mut warnings = Vec::new();
     let mut index = 0usize;
 
-    let mut record_folder = |cat: Option<&str>| -> Option<String> {
-        let name = cat.map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let mut record_folder = |cat: Option<&str>| -> Result<Option<String>, ImportError> {
+        let Some(name) = cat
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
         if seen_folders.insert(name.clone()) {
+            limits
+                .check_group_count(folders.len().saturating_add(1), ImportFormat::DashlaneJson)?;
             folders.push(ImportedFolder {
                 source_id: None,
                 name: name.clone(),
                 parent_name: None,
             });
         }
-        Some(name)
+        Ok(Some(name))
     };
 
     // 1. Logins (AUTHENTIFIANT / credentials / logins)
@@ -82,7 +101,8 @@ pub fn import_dashlane_json(
         if let Some(arr) = obj.get(key).and_then(JsonValue::as_array) {
             for entry in arr {
                 let idx = index;
-                index += 1;
+                index = index.saturating_add(1);
+                limits.check_entry_count(index, ImportFormat::DashlaneJson)?;
                 let title = json_str(entry, &["title", "name", "domain", "url"])
                     .unwrap_or_else(|| format!("Untitled Dashlane Login #{}", idx + 1));
                 let username = json_str(entry, &["login", "username", "email"]);
@@ -130,7 +150,7 @@ pub fn import_dashlane_json(
                     }
                 }
 
-                let folder_name = record_folder(json_str(entry, &["category"]).as_deref());
+                let folder_name = record_folder(json_str(entry, &["category"]).as_deref())?;
                 let notes = json_str(entry, &["note", "notes"]).map(secret_string);
 
                 let login = LoginItem {
@@ -174,7 +194,8 @@ pub fn import_dashlane_json(
         if let Some(arr) = obj.get(key).and_then(JsonValue::as_array) {
             for entry in arr {
                 let idx = index;
-                index += 1;
+                index = index.saturating_add(1);
+                limits.check_entry_count(index, ImportFormat::DashlaneJson)?;
                 let title = json_str(entry, &["name", "title", "bank"])
                     .unwrap_or_else(|| format!("Untitled Dashlane Card #{}", idx + 1));
                 let exp_month = json_u16(entry, &["expireMonth", "expiration_month", "expMonth"])
@@ -197,7 +218,7 @@ pub fn import_dashlane_json(
                 };
                 let mut payload = ItemPayload::new(ItemContent::Card(Box::new(card)));
                 payload.notes = json_str(entry, &["note", "notes"]).map(secret_string);
-                let folder_name = record_folder(json_str(entry, &["category"]).as_deref());
+                let folder_name = record_folder(json_str(entry, &["category"]).as_deref())?;
 
                 let item_id = derive_item_id(vault_id, "dashlane_json", idx, &title, now_ms);
                 let meta =
@@ -228,11 +249,12 @@ pub fn import_dashlane_json(
         if let Some(arr) = obj.get(key).and_then(JsonValue::as_array) {
             for entry in arr {
                 let idx = index;
-                index += 1;
+                index = index.saturating_add(1);
+                limits.check_entry_count(index, ImportFormat::DashlaneJson)?;
                 let title = json_str(entry, &["title", "name"])
                     .unwrap_or_else(|| format!("Untitled Dashlane Note #{}", idx + 1));
                 let body = json_str(entry, &["content", "note", "body"]).unwrap_or_default();
-                let folder_name = record_folder(json_str(entry, &["category"]).as_deref());
+                let folder_name = record_folder(json_str(entry, &["category"]).as_deref())?;
                 let payload = ItemPayload::new(ItemContent::SecureNote(SecureNoteItem {
                     body: secret_string(body),
                     format: NoteFormat::PlainText,
@@ -272,7 +294,8 @@ pub fn import_dashlane_json(
         if let Some(arr) = obj.get(key).and_then(JsonValue::as_array) {
             for entry in arr {
                 let idx = index;
-                index += 1;
+                index = index.saturating_add(1);
+                limits.check_entry_count(index, ImportFormat::DashlaneJson)?;
                 let first_name = json_str(entry, &["firstName", "first_name"]);
                 let middle_name = json_str(entry, &["middleName", "middle_name"]);
                 let last_name = json_str(entry, &["lastName", "last_name"]);
@@ -353,6 +376,16 @@ pub fn import_dashlane_csv(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
+    import_dashlane_csv_with_limits(bytes, vault_id, now_ms, ImportLimits::default())
+}
+
+pub(crate) fn import_dashlane_csv_with_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::DashlaneCsv)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -397,6 +430,7 @@ pub fn import_dashlane_csv(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut processed_entries = 0usize;
 
     for (row_idx, rec_res) in reader.records().enumerate() {
         let record = match rec_res {
@@ -408,6 +442,9 @@ pub fn import_dashlane_csv(
                 });
             }
         };
+
+        processed_entries = processed_entries.saturating_add(1);
+        limits.check_entry_count(processed_entries, ImportFormat::DashlaneCsv)?;
 
         let get = |names: &[&str]| -> Option<String> {
             for &name in names {
@@ -435,15 +472,17 @@ pub fn import_dashlane_csv(
             None
         };
 
-        let folder_name = get(&["category"]).inspect(|cat| {
-            if seen_folders.insert(cat.clone()) {
-                folders.push(ImportedFolder {
-                    source_id: None,
-                    name: cat.clone(),
-                    parent_name: None,
-                });
-            }
-        });
+        let folder_name = get(&["category"]);
+        if let Some(cat) = &folder_name
+            && seen_folders.insert(cat.clone())
+        {
+            limits.check_group_count(folders.len().saturating_add(1), ImportFormat::DashlaneCsv)?;
+            folders.push(ImportedFolder {
+                source_id: None,
+                name: cat.clone(),
+                parent_name: None,
+            });
+        }
 
         match kind {
             DashlaneCsvKind::Credentials => {

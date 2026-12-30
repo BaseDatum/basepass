@@ -36,6 +36,12 @@ pub enum ImportError {
     /// Archive exceeded entry count, per-entry byte size, or total decompressed size caps.
     #[error("archive limit exceeded: {0}")]
     ArchiveLimitExceeded(String),
+    /// Import payload exceeded a resource-exhaustion or KDF cap.
+    #[error("import resource limit exceeded ({format}): {detail}")]
+    ResourceLimitExceeded {
+        format: ImportFormat,
+        detail: String,
+    },
     /// Underlying [`basepass_store::StoreError`] surfaced while committing imported records.
     #[error("store error: {0}")]
     Store(#[from] basepass_store::StoreError),

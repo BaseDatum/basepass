@@ -44,16 +44,16 @@ pub(crate) const BITWARDEN_KDF_ARGON2ID: u32 = 1;
 const ENC_STRING_TYPE_AES256_CBC_HMAC_SHA256: &str = "2";
 
 /// Upper bound on PBKDF2 iterations accepted from untrusted export files to prevent CPU DoS.
-const MAX_PBKDF2_ITERATIONS: u32 = 10_000_000;
+pub const MAX_PBKDF2_ITERATIONS: u32 = 2_000_000;
+
+/// Upper bound on Argon2id memory in MiB (256 MiB) accepted from untrusted export files.
+pub const MAX_ARGON2_MEMORY_MIB: u32 = 256;
 
 /// Upper bound on Argon2id iterations accepted from untrusted export files.
-const MAX_ARGON2_ITERATIONS: u32 = 100;
-
-/// Upper bound on Argon2id memory in MiB (1 GiB) accepted from untrusted export files.
-const MAX_ARGON2_MEMORY_MIB: u32 = 1_024;
+pub const MAX_ARGON2_ITERATIONS: u32 = 16;
 
 /// Upper bound on Argon2id parallelism accepted from untrusted export files.
-const MAX_ARGON2_PARALLELISM: u32 = 64;
+pub const MAX_ARGON2_PARALLELISM: u32 = 16;
 
 /// KDF parameters extracted from a Bitwarden password-protected encrypted JSON export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,10 +89,18 @@ impl BitwardenKdfConfig {
                     format: ImportFormat::BitwardenEncryptedJson,
                     detail: "missing kdfIterations for PBKDF2-SHA256 export".to_owned(),
                 })?;
-                if iters == 0 || iters > MAX_PBKDF2_ITERATIONS {
+                if iters == 0 {
                     return Err(ImportError::UnsupportedCipher(format!(
                         "Bitwarden PBKDF2 iteration count {iters} outside supported range 1..={MAX_PBKDF2_ITERATIONS}"
                     )));
+                }
+                if iters > MAX_PBKDF2_ITERATIONS {
+                    return Err(ImportError::ResourceLimitExceeded {
+                        format: ImportFormat::BitwardenEncryptedJson,
+                        detail: format!(
+                            "Bitwarden PBKDF2 iteration count {iters} exceeds limit of {MAX_PBKDF2_ITERATIONS}"
+                        ),
+                    });
                 }
                 Ok(Self::Pbkdf2Sha256 { iterations: iters })
             }
@@ -110,20 +118,44 @@ impl BitwardenKdfConfig {
                     detail: "missing kdfParallelism for Argon2id export".to_owned(),
                 })?;
 
-                if iters == 0 || iters > MAX_ARGON2_ITERATIONS {
+                if iters == 0 {
                     return Err(ImportError::UnsupportedCipher(format!(
                         "Bitwarden Argon2id iterations {iters} outside supported range 1..={MAX_ARGON2_ITERATIONS}"
                     )));
                 }
-                if mem == 0 || mem > MAX_ARGON2_MEMORY_MIB {
+                if iters > MAX_ARGON2_ITERATIONS {
+                    return Err(ImportError::ResourceLimitExceeded {
+                        format: ImportFormat::BitwardenEncryptedJson,
+                        detail: format!(
+                            "Bitwarden Argon2id iterations {iters} exceeds limit of {MAX_ARGON2_ITERATIONS}"
+                        ),
+                    });
+                }
+                if mem == 0 {
                     return Err(ImportError::UnsupportedCipher(format!(
                         "Bitwarden Argon2id memory {mem} MiB outside supported range 1..={MAX_ARGON2_MEMORY_MIB} MiB"
                     )));
                 }
-                if par == 0 || par > MAX_ARGON2_PARALLELISM {
+                if mem > MAX_ARGON2_MEMORY_MIB {
+                    return Err(ImportError::ResourceLimitExceeded {
+                        format: ImportFormat::BitwardenEncryptedJson,
+                        detail: format!(
+                            "Bitwarden Argon2id memory {mem} MiB exceeds limit of {MAX_ARGON2_MEMORY_MIB} MiB"
+                        ),
+                    });
+                }
+                if par == 0 {
                     return Err(ImportError::UnsupportedCipher(format!(
                         "Bitwarden Argon2id parallelism {par} outside supported range 1..={MAX_ARGON2_PARALLELISM}"
                     )));
+                }
+                if par > MAX_ARGON2_PARALLELISM {
+                    return Err(ImportError::ResourceLimitExceeded {
+                        format: ImportFormat::BitwardenEncryptedJson,
+                        detail: format!(
+                            "Bitwarden Argon2id parallelism {par} exceeds limit of {MAX_ARGON2_PARALLELISM}"
+                        ),
+                    });
                 }
 
                 Ok(Self::Argon2id {

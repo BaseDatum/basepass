@@ -1,0 +1,1 @@
+{"encrypted":false,"vaults":{"share-fuzz":{"name":"Fuzz","items":[{"itemId":"fuzz-pk-1","state":1,"data":{"type":"login","metadata":{"name":"BadPasskey"},"content":{"itemUsername":"fuzz","passkeys":[{"credentialId":"AQIDBA","rpId":"bad..rpid","key":"bm90LWEta2V5"},{"credentialId":"AQIDBA","rpId":"example.com","key":"bm90LWEta2V5"}]}}}]}}}

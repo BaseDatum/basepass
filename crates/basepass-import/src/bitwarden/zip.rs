@@ -10,6 +10,7 @@ use basepass_core::ids::VaultId;
 use basepass_crypto::secret::{ExposeSecret as _, SecretBytes, SecretString};
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{ImportFormat, ImportWarning, ImportedAttachment, ImportedVaultBundle};
 use crate::util::infer_mime_type;
 use crate::zip_guard::{
@@ -17,8 +18,8 @@ use crate::zip_guard::{
 };
 
 use super::json::{
-    BitwardenJsonKind, parse_bitwarden_encrypted_json_with_source_map,
-    parse_bitwarden_json_with_source_map, probe_json_kind,
+    BitwardenJsonKind, parse_bitwarden_encrypted_json_with_source_map_and_limits,
+    parse_bitwarden_json_with_source_map_and_limits, probe_json_kind,
 };
 
 /// Parse a Bitwarden `.zip` export (`data.json` + `attachments/<item_id>/<file>`) in memory.
@@ -35,17 +36,38 @@ pub fn parse_bitwarden_zip(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    parse_bitwarden_zip_with_limits(
+    parse_bitwarden_zip_with_import_limits(
         bytes,
         password,
         vault_id,
         now_ms,
-        MAX_ZIP_ENTRIES,
-        MAX_ZIP_ENTRY_BYTES,
-        MAX_ZIP_TOTAL_BYTES,
+        ImportLimits::default(),
     )
 }
 
+pub(crate) fn parse_bitwarden_zip_with_import_limits(
+    bytes: &[u8],
+    password: Option<&SecretString>,
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::BitwardenZip)?;
+    parse_bitwarden_zip_inner(
+        bytes,
+        password,
+        vault_id,
+        now_ms,
+        ZipLimits {
+            max_entries: MAX_ZIP_ENTRIES,
+            max_entry_bytes: MAX_ZIP_ENTRY_BYTES,
+            max_total_bytes: MAX_ZIP_TOTAL_BYTES,
+        },
+        limits,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn parse_bitwarden_zip_with_limits(
     bytes: &[u8],
     password: Option<&SecretString>,
@@ -55,15 +77,32 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
     max_entry_bytes: u64,
     max_total_bytes: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    let zip_contents = SafeZipContents::read_all_with_limits(
+    let limits = ImportLimits::default();
+    limits.check_input_len(bytes.len(), ImportFormat::BitwardenZip)?;
+    parse_bitwarden_zip_inner(
         bytes,
-        ImportFormat::BitwardenZip,
+        password,
+        vault_id,
+        now_ms,
         ZipLimits {
             max_entries,
             max_entry_bytes,
             max_total_bytes,
         },
-    )?;
+        limits,
+    )
+}
+
+fn parse_bitwarden_zip_inner(
+    bytes: &[u8],
+    password: Option<&SecretString>,
+    vault_id: VaultId,
+    now_ms: u64,
+    zip_limits: ZipLimits,
+    limits: ImportLimits,
+) -> Result<ImportedVaultBundle, ImportError> {
+    let zip_contents =
+        SafeZipContents::read_all_with_limits(bytes, ImportFormat::BitwardenZip, zip_limits)?;
 
     let mut data_json_bytes: Option<SecretBytes> = None;
     let mut raw_attachments: Vec<(String, ImportedAttachment)> = Vec::new();
@@ -103,15 +142,19 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
 
     let (mut bundle, source_map) =
         match probe_json_kind(data_json_slice, ImportFormat::BitwardenZip)? {
-            BitwardenJsonKind::Unencrypted => {
-                parse_bitwarden_json_with_source_map(data_json_slice, vault_id, now_ms)?
-            }
+            BitwardenJsonKind::Unencrypted => parse_bitwarden_json_with_source_map_and_limits(
+                data_json_slice,
+                vault_id,
+                now_ms,
+                limits,
+            )?,
             BitwardenJsonKind::PasswordProtected => match password {
-                Some(pw) => parse_bitwarden_encrypted_json_with_source_map(
+                Some(pw) => parse_bitwarden_encrypted_json_with_source_map_and_limits(
                     data_json_slice,
                     pw,
                     vault_id,
                     now_ms,
+                    limits,
                 )?,
                 None => {
                     return Err(ImportError::PasswordRequired {
@@ -126,8 +169,14 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
 
     bundle.format = ImportFormat::BitwardenZip;
 
+    let mut total_attachment_bytes = 0usize;
     for (item_source_id, attachment) in raw_attachments {
         if let Some(&item_idx) = source_map.get(&item_source_id) {
+            limits.track_attachment(
+                &mut total_attachment_bytes,
+                attachment.bytes.expose_secret().len(),
+                ImportFormat::BitwardenZip,
+            )?;
             bundle.items[item_idx].attachments.push(attachment);
         } else {
             bundle.warnings.push(ImportWarning {

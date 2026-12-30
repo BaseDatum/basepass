@@ -520,6 +520,12 @@ fn keepass_groups_totp_variants_keyfile_and_errors() {
     let vault_id = test_vault_id();
 
     let mut db = keepass::Database::new();
+    if let keepass::config::KdfConfig::Argon2 {
+        ref mut iterations, ..
+    } = db.config.kdf_config
+    {
+        *iterations = 10;
+    }
     let work_id = db
         .root_mut()
         .add_group()

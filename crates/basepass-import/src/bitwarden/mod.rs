@@ -18,6 +18,18 @@ mod json;
 mod zip;
 
 pub use crate::error::BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE;
+pub use crypto::{
+    MAX_ARGON2_ITERATIONS, MAX_ARGON2_MEMORY_MIB, MAX_ARGON2_PARALLELISM, MAX_PBKDF2_ITERATIONS,
+};
 pub use csv::parse_bitwarden_csv;
+#[cfg(test)]
+pub(crate) use csv::parse_bitwarden_csv_with_limits;
 pub use json::{parse_bitwarden_encrypted_json, parse_bitwarden_json};
+#[cfg(test)]
+pub(crate) use json::{
+    parse_bitwarden_encrypted_json_with_source_map_and_limits,
+    parse_bitwarden_json_with_source_map_and_limits,
+};
 pub use zip::parse_bitwarden_zip;
+#[cfg(test)]
+pub(crate) use zip::parse_bitwarden_zip_with_import_limits;

@@ -32,6 +32,18 @@ pub enum BrowserFlavor {
     AutoDetect,
 }
 
+impl fmt::Display for BrowserFlavor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Chrome => f.write_str("chrome"),
+            Self::Safari => f.write_str("safari"),
+            Self::Firefox => f.write_str("firefox"),
+            Self::Edge => f.write_str("edge"),
+            Self::AutoDetect => f.write_str("auto"),
+        }
+    }
+}
+
 /// Supported inbound vault import formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,6 +61,26 @@ pub enum ImportFormat {
     BrowserCsv(BrowserFlavor),
     PrivateBaseBackup,
     FidoCxf,
+}
+
+impl fmt::Display for ImportFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BitwardenJson => f.write_str("BitwardenJson"),
+            Self::BitwardenEncryptedJson => f.write_str("BitwardenEncryptedJson"),
+            Self::BitwardenCsv => f.write_str("BitwardenCsv"),
+            Self::BitwardenZip => f.write_str("BitwardenZip"),
+            Self::GenericCsv => f.write_str("GenericCsv"),
+            Self::KeePassKdbx => f.write_str("KeePassKdbx"),
+            Self::OnePassword1Pux => f.write_str("OnePassword1Pux"),
+            Self::ProtonPassZip => f.write_str("ProtonPassZip"),
+            Self::DashlaneJson => f.write_str("DashlaneJson"),
+            Self::DashlaneCsv => f.write_str("DashlaneCsv"),
+            Self::BrowserCsv(flavor) => write!(f, "BrowserCsv({flavor})"),
+            Self::PrivateBaseBackup => f.write_str("PrivateBaseBackup"),
+            Self::FidoCxf => f.write_str("FidoCxf"),
+        }
+    }
 }
 
 /// Supported outbound vault export formats.

@@ -32,6 +32,36 @@ use crate::decode_b64_flexible;
 /// Maximum plaintext submission payload size in bytes for v1 Request links (`32_764`).
 pub const MAX_SUBMISSION_BYTES: usize = LINK_COLLECT_MAX_SUBMISSION_BYTES;
 
+/// Maximum serialized manifest size accepted before postcard/JSON deserialization (`64 KiB`;
+/// remediates FUZZ-16).
+pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+
+/// Maximum serialized responder `answers_json` size accepted before JSON deserialization
+/// (`128 KiB`; remediates FUZZ-16).
+pub const MAX_REQUEST_ANSWERS_JSON_BYTES: usize = 128 * 1024;
+
+fn check_manifest_size(manifest_bytes: &[u8]) -> Result<(), String> {
+    if manifest_bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "E7812: manifest_bytes size {} exceeds maximum allowed {} bytes",
+            manifest_bytes.len(),
+            MAX_MANIFEST_BYTES
+        ));
+    }
+    Ok(())
+}
+
+fn check_answers_json_size(answers_json: &str) -> Result<(), String> {
+    if answers_json.len() > MAX_REQUEST_ANSWERS_JSON_BYTES {
+        return Err(format!(
+            "E7814: answers_json size {} exceeds maximum allowed {} bytes",
+            answers_json.len(),
+            MAX_REQUEST_ANSWERS_JSON_BYTES
+        ));
+    }
+    Ok(())
+}
+
 /// Wrapper guaranteeing [`LinkFragmentV1::secret`] is zeroized on drop.
 struct ZeroizingFragment(LinkFragmentV1);
 
@@ -275,6 +305,7 @@ pub fn open_send_bundle_at_json(
     password: Option<String>,
     now_ms: u64,
 ) -> Result<String, String> {
+    check_manifest_size(manifest_bytes)?;
     let frag = parse_fragment(fragment).map_err(|err| format_link_error(&err))?;
     if frag.0.has_flag(LINK_FLAG_COLLECT) {
         return Err(format_link_error(&LinkError::KindMismatch(
@@ -488,6 +519,7 @@ pub fn inspect_request_manifest_with_password_json(
     manifest_bytes: &[u8],
     password: Option<String>,
 ) -> Result<String, String> {
+    check_manifest_size(manifest_bytes)?;
     let frag = parse_fragment(fragment).map_err(|err| format_link_error(&err))?;
     if !frag.0.has_flag(LINK_FLAG_COLLECT) {
         return Err(format_link_error(&LinkError::KindMismatch(
@@ -545,6 +577,7 @@ enum SubmissionAnswerInput {
 }
 
 fn parse_answers_json(answers_json: &str) -> Result<Vec<CollectAnswerV1>, String> {
+    check_answers_json_size(answers_json)?;
     let parsed: Vec<SubmissionAnswerInput> = serde_json::from_str(answers_json)
         .map_err(|err| format!("invalid submission answers JSON ({:?})", err.classify()))?;
     let mut answers = Vec::with_capacity(parsed.len());
@@ -579,6 +612,7 @@ fn parse_answers_json(answers_json: &str) -> Result<Vec<CollectAnswerV1>, String
 }
 
 fn decode_verified_collect_manifest(manifest_bytes: &[u8]) -> Result<CollectManifestV1, String> {
+    check_manifest_size(manifest_bytes)?;
     let manifest = match postcard::take_from_bytes::<CollectManifestV1>(manifest_bytes) {
         Ok((m, [])) => m,
         _ => serde_json::from_slice::<CollectManifestV1>(manifest_bytes).map_err(|_| {
@@ -603,6 +637,8 @@ pub fn seal_request_submission_json(
     answers_json: &str,
     now_unix_secs: u64,
 ) -> Result<Vec<u8>, String> {
+    check_manifest_size(manifest_bytes)?;
+    check_answers_json_size(answers_json)?;
     let manifest = decode_verified_collect_manifest(manifest_bytes)?;
     let now_ms = now_unix_secs.saturating_mul(1_000);
     if now_ms > 0 && now_ms >= manifest.expires_at_ms {
@@ -627,6 +663,8 @@ pub fn seal_request_submission_from_sealed_json(
     answers_json: &str,
     now_unix_secs: u64,
 ) -> Result<Vec<u8>, String> {
+    check_manifest_size(sealed_manifest_bytes)?;
+    check_answers_json_size(answers_json)?;
     let frag = parse_fragment(fragment).map_err(|err| format_link_error(&err))?;
     if !frag.0.has_flag(LINK_FLAG_COLLECT) {
         return Err(format_link_error(&LinkError::KindMismatch(

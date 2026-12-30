@@ -25,6 +25,7 @@ use uuid::Uuid;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::error::ImportError;
+use crate::limits::ImportLimits;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem, new_item_id,
@@ -112,12 +113,28 @@ pub(crate) fn parse_bitwarden_json_with_source_map(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
+    parse_bitwarden_json_with_source_map_and_limits(
+        bytes,
+        vault_id,
+        now_ms,
+        ImportLimits::default(),
+    )
+}
+
+pub(crate) fn parse_bitwarden_json_with_source_map_and_limits(
+    bytes: &[u8],
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::BitwardenJson)?;
     match probe_json_kind(bytes, ImportFormat::BitwardenJson)? {
         BitwardenJsonKind::Unencrypted => parse_unencrypted_payload(
             strip_utf8_bom(bytes),
             ImportFormat::BitwardenJson,
             vault_id,
             now_ms,
+            &limits,
         ),
         BitwardenJsonKind::PasswordProtected => Err(ImportError::PasswordRequired {
             format: ImportFormat::BitwardenEncryptedJson,
@@ -149,6 +166,23 @@ pub(crate) fn parse_bitwarden_encrypted_json_with_source_map(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
+    parse_bitwarden_encrypted_json_with_source_map_and_limits(
+        bytes,
+        password,
+        vault_id,
+        now_ms,
+        ImportLimits::default(),
+    )
+}
+
+pub(crate) fn parse_bitwarden_encrypted_json_with_source_map_and_limits(
+    bytes: &[u8],
+    password: &SecretString,
+    vault_id: VaultId,
+    now_ms: u64,
+    limits: ImportLimits,
+) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
+    limits.check_input_len(bytes.len(), ImportFormat::BitwardenEncryptedJson)?;
     let trimmed = strip_utf8_bom(bytes);
     let envelope: EncryptedExportEnvelope =
         serde_json::from_slice(trimmed).map_err(|err| ImportError::MalformedInput {
@@ -205,12 +239,17 @@ pub(crate) fn parse_bitwarden_encrypted_json_with_source_map(
 
     let decrypted_json =
         decrypt_enc_string(data_enc, &stretched, ImportFormat::BitwardenEncryptedJson)?;
+    limits.check_input_len(
+        decrypted_json.expose_secret().len(),
+        ImportFormat::BitwardenEncryptedJson,
+    )?;
 
     parse_unencrypted_payload(
         decrypted_json.expose_secret(),
         ImportFormat::BitwardenEncryptedJson,
         vault_id,
         now_ms,
+        &limits,
     )
 }
 
@@ -371,12 +410,18 @@ fn parse_unencrypted_payload(
     format: ImportFormat,
     vault_id: VaultId,
     now_ms: u64,
+    limits: &ImportLimits,
 ) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
+    limits.check_input_len(bytes.len(), format)?;
     let raw: RawBitwardenVault =
         serde_json::from_slice(bytes).map_err(|err| ImportError::MalformedInput {
             format,
             detail: format!("failed to parse Bitwarden vault JSON: {err}"),
         })?;
+
+    let total_groups = raw.folders.len().saturating_add(raw.collections.len());
+    limits.check_group_count(total_groups, format)?;
+    limits.check_entry_count(raw.items.len(), format)?;
 
     let mut folders = Vec::with_capacity(raw.folders.len());
     let mut folder_id_to_name: HashMap<String, String> = HashMap::new();
