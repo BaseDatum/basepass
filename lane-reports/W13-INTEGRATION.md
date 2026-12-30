@@ -1,7 +1,7 @@
 # CiphArx Wave 13 — Guided First-Run Onboarding & Mandatory Recovery Kit Integration Report
 
 - **Branch:** `w13` → fast-forward push to `origin/main` (base `fabd2dc`)
-- **Spec:** `lane-reports/W13-ONBOARDING.md` (including Owner Ruling 2026-12-30 22:02 on generic multi-source Step 6 + importer registry + Generic CSV column-mapping preview + `import-export/export-btn` scrollport verification)
+- **Spec:** `lane-reports/W13-ONBOARDING.md` (including Owner Ruling 2026-12-30 22:02 on generic multi-source Step 6 + importer registry + Generic CSV column-mapping preview + `import-export/export-btn` scrollport verification, and Owner Amendment 3 23:00 on unlocked `RecoveryKitReady` and security-key master password prompt)
 - **Private Base Pin:** `ffdfe13e` (unchanged; zero edits under Private Base checkouts)
 - **Keychain & Notification Isolation:** All tests, headless renders, and verification runs executed with `CIPHARX_KEYSTORE=memory`, `PRIVATEBASE_NOTIFY=off`, and isolated temporary `CIPHARX_DATA_DIR` paths.
 
@@ -53,6 +53,18 @@
 - Added regression test `settings_import_export_disabled_export_button_has_zero_scrollport_paint_layers` (forcing `SettingsSection::ImportExport` with `KeePassKdbx4` + empty password so `import-export/export-btn` is disabled) asserting `layer_opacity == 1.0` on `import-export/export-btn` and every scroller child.
 - Rendered `views-import-export` headlessly via `cipharx-app --features tooling --snap` and confirmed **zero** `rune: scrollport` warnings on stderr.
 
+### Owner Amendment 3 (23:00) — Unlocked Recovery Kit & Security Key Master Password Fixes
+1. **Unlocked `RecoveryKitReady` handled via shared handler (`state.rs`, `views/recovery_center.rs`, `views/onboarding/recovery_kit.rs`, `worker.rs`):**
+   - Added `recovery_kit_modal: RecoveryOnboardingState` to `ZeroizingVaultState` (zeroized on close and `Drop`, including `artifact.zeroize_pdf_bytes()`).
+   - Unified `WorkerEvent::RecoveryKitReady`, `RecoveryKitConfirmed`, and `RecoveryKitConfirmRejected` behind shared `AppState` handlers (`handle_recovery_kit_ready`, `handle_recovery_kit_confirmed`, `handle_recovery_kit_confirm_rejected`) serving onboarding Step 4, the lock-screen Recovery modal, and the unlocked Settings → Security Recovery Center.
+   - Mounted the unlocked Recovery Kit confirmation `Dialog` in `views/recovery_center.rs` reusing `views::onboarding::recovery_kit::build_numbered_words_grid`, Offline QR, `Save PDF`, and 3-word confirmation (`submit_unlocked_recovery_kit_confirm` → `WorkerCommand::ConfirmRecoveryKit`), refreshing Recovery Center status immediately upon confirmation.
+   - Verified end-to-end by `unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words`.
+2. **Security-key enrollment master password confirmation & Step 5 session-password reuse (`views/settings.rs`, `views/onboarding/optional_steps.rs`, `state.rs`, `worker.rs`):**
+   - Added `SecurityPromptKind::EnrollPasskeyPrf` and `ZeroizingVaultState.passkey_enrolling`.
+   - Clicking `"Enroll Security Key (PRF)"` in Settings → Security (`settings.rs`) now opens the secure master-password confirmation dialog (`settings/prf-modal`), validates non-empty password, dispatches `WorkerCommand::EnrollPasskeyPrf { rp_id, current_password: Some(password) }` (never `None`), and renders `"Touch your security key now"` (`settings/prf-touch-prompt`) while waiting.
+   - Onboarding Step 5 (`EnrollOnboardingPasskeyPrf`) strictly reuses `Some(&state.onboarding_session_password)` held by the worker from Step 3 (failing cleanly if expired rather than sending `None`) and renders `"Touch your security key now"` (`onboarding/passkey-touch-prompt`) while waiting.
+   - Verified end-to-end by `security_key_enrollment_prompts_for_master_password_and_sends_some_password`.
+
 ---
 
 ## 2. Join Path & Private Base Recovery Kit Ownership Finding
@@ -77,13 +89,13 @@ Audited the pinned Private Base SDK (`BaseDatum/privatebase` @ `ffdfe13e`) — s
 | Workspace Compile | `CARGO_BUILD_JOBS=4 cargo check --workspace --all-targets` | **PASS** (0 errors) |
 | Workspace Lint | `CARGO_BUILD_JOBS=4 cargo clippy -p cipharx-import -p cipharx-app -p cipharx-core -p cipharx-store -p cipharx-ffi --all-targets -- -D warnings` | **PASS** (0 warnings) |
 | Formatting | `cargo fmt --all -- --check` | **PASS** |
-| Rust Workspace Tests | `CIPHARX_KEYSTORE=memory PRIVATEBASE_NOTIFY=off cargo test --workspace < /dev/null` | **647 passed, 0 failed, 1 ignored** |
-| New Onboarding & Registry Tests | `cipharx-import::registry` (3) + `cipharx-app::onboarding_state` (2) + `onboarding_flow` (12) | **17 passed, 0 failed, 0 ignored** |
+| Rust Workspace Tests | `CIPHARX_KEYSTORE=memory PRIVATEBASE_NOTIFY=off cargo test --workspace < /dev/null` | **649 passed, 0 failed, 1 ignored** |
+| New Onboarding, Registry & Amendment 3 Tests | `cipharx-import::registry` (3) + `cipharx-app::onboarding_state` (2) + `onboarding_flow` (14) | **19 passed, 0 failed, 0 ignored** |
 | Extension Checks | `cd extension && npm run typecheck && npm test && npm run build` | **25 passed, 0 failed** (typecheck + 4 browser bundles green) |
 | Web Portals Checks | `cd web && npm run typecheck && npm test && npm run build` | **11 passed, 0 failed** (typecheck + Send/Request bundles green) |
-| **Combined Total** | Rust + Extension + Web | **683 passed, 0 failed, 1 pre-existing ignored** |
+| **Combined Total** | Rust + Extension + Web | **685 passed, 0 failed, 1 pre-existing ignored** |
 
-*(The single ignored Rust test is the pre-existing opt-in `#[ignore]` throwaway-keychain smoke test in `cipharx-platform`, unchanged from Wave 12. Net test delta vs Wave 12: +17 Rust tests, 0 deleted/ignored/skipped.)*
+*(The single ignored Rust test is the pre-existing opt-in `#[ignore]` throwaway-keychain smoke test in `cipharx-platform`, unchanged from Wave 12. Net test delta vs Wave 12: +19 Rust tests, 0 deleted/ignored/skipped.)*
 
 ### Onboarding Integration Tests (`crates/cipharx-app/tests/onboarding_flow.rs`)
 1. `fresh_data_dir_always_enters_guided_flow_at_welcome_without_race`
@@ -98,6 +110,8 @@ Audited the pinned Private Base SDK (`BaseDatum/privatebase` @ `ffdfe13e`) — s
 10. `join_from_device_path_ends_in_workspace_without_creating_second_recovery_kit`
 11. `existing_onboarded_vault_never_sees_onboarding_and_opens_normal_lock_screen`
 12. `onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths`
+13. `unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words`
+14. `security_key_enrollment_prompts_for_master_password_and_sends_some_password`
 
 ---
 

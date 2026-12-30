@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 use cipharx_app::feature_views_state::FeatureViewsCommand;
 use cipharx_app::onboarding_state::{
     OnboardingStage, OnboardingStep, load_onboarding_stage, onboarding_stage_path_for,
-    scene_onboarding_biometrics, scene_onboarding_choose, scene_onboarding_import,
-    scene_onboarding_import_csv, scene_onboarding_join, scene_onboarding_master_password,
-    scene_onboarding_recovery_kit, scene_onboarding_welcome, scene_workspace_empty,
-    vault_initial_onboarding_stage,
+    save_onboarding_stage, scene_onboarding_biometrics, scene_onboarding_choose,
+    scene_onboarding_import, scene_onboarding_import_csv, scene_onboarding_join,
+    scene_onboarding_master_password, scene_onboarding_recovery_kit, scene_onboarding_welcome,
+    scene_workspace_empty, vault_initial_onboarding_stage,
 };
 use cipharx_app::responsive_state::{PHONE_VIEWPORT_SIZE, TABLET_VIEWPORT_SIZE};
-use cipharx_app::state::SettingsSection;
+use cipharx_app::state::{SecurityPromptKind, SettingsSection};
 use cipharx_app::worker::{
     VaultWorkerHandle, WorkerCommand, WorkerInbox, vault_requires_first_run_setup,
 };
@@ -1264,4 +1264,237 @@ fn onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths() {
         "when neither biometrics nor passkey is available, Step 5 must be hidden/auto-skipped"
     );
     let _ = WorkerInbox::new();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("unlocked-recovery-kit.db");
+    let master_pw = "Unlocked-Kit-Master!2026";
+
+    // Provision a real password-locked vault whose Recovery Kit is still pending (like a legacy
+    // pre-existing vault that opens unlocked and visits Settings -> Security -> Recovery Center).
+    {
+        let pb_opts = privatebase::Options::default().keystore(
+            cipharx_platform::unlock::resolve_quickstart_keystore_for(
+                cipharx_app::worker::CIPHARX_SERVICE_NAME,
+                KeystoreSelection::Memory,
+            ),
+        );
+        let vault = CipharxVault::open(
+            &db_path,
+            VaultOpenOptions::new("Personal Vault")
+                .with_profile(VaultProfile::Mobile)
+                .with_privatebase_options(pb_opts),
+        )
+        .await
+        .expect("open vault");
+        cipharx_platform::unlock::UnlockController::configure_master_password(
+            vault.privatebase(),
+            &cipharx_crypto::secret::secret_string(master_pw.to_owned()),
+            cipharx_platform::unlock::KdfTargetProfile::MobileLowMemory,
+        )
+        .expect("configure master password");
+        vault.close().await;
+    }
+    // Mark onboarding complete so unlocking lands directly in the unlocked workspace.
+    save_onboarding_stage(&db_path, OnboardingStage::Complete).expect("mark complete");
+
+    let mut rt = spawn_test_runtime_for_path(db_path, true);
+    assert!(poll_until(&mut rt, Duration::from_secs(15), |s| {
+        s.session.is_locked()
+    }));
+    if let Some(locked) = rt.state.locked_mut() {
+        locked.password_edit.replace_text(master_pw.to_owned());
+    }
+    rt.click("lock/unlock-btn");
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(15), |s| s
+            .session
+            .is_unlocked()),
+        "vault must unlock cleanly into workspace"
+    );
+
+    // Navigate to Settings -> Security where the Recovery Center lives.
+    rt.state.set_settings_section(SettingsSection::Security);
+    settle(&mut rt);
+
+    // Click "Prepare Recovery Kit" while unlocked!
+    assert!(
+        find_el(&rt, "recovery-center/prepare-kit-btn").is_some(),
+        "Settings -> Security must show recovery-center/prepare-kit-btn"
+    );
+    rt.click("recovery-center/prepare-kit-btn");
+
+    // Shared `RecoveryKitReady` handler must store the artifact on the unlocked vault and open
+    // the Recovery Kit modal displaying all 24 words.
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(15), |s| {
+            s.unlocked().is_some_and(|u| {
+                u.recovery_kit_modal.open && u.recovery_kit_modal.artifact.is_some()
+            })
+        }),
+        "pressing Prepare Recovery Kit while unlocked must receive RecoveryKitReady and open the kit modal"
+    );
+
+    assert!(
+        find_el(&rt, "recovery-center/kit-modal").is_some(),
+        "unlocked Recovery Kit modal must mount"
+    );
+    for num in 1..=24 {
+        assert!(
+            find_el(&rt, &format!("recovery-center/kit-word/{num}")).is_some(),
+            "unlocked Recovery Kit modal must display word #{num}"
+        );
+    }
+    assert!(find_el(&rt, "recovery-center/kit-save-pdf-btn").is_some());
+    assert!(find_el(&rt, "recovery-center/kit-confirm-btn").is_some());
+
+    // Confirm the 3 requested words via the shared confirmation handler and verify the modal
+    // closes and wipes its artifact buffers.
+    let expected_words: Vec<String> = {
+        let u = rt.state.unlocked().expect("unlocked");
+        let art = u.recovery_kit_modal.artifact.as_ref().expect("artifact");
+        let all: Vec<&str> = art.words.expose_secret().split_whitespace().collect();
+        art.confirmation_positions
+            .into_iter()
+            .map(|p| all[usize::from(p - 1)].to_owned())
+            .collect()
+    };
+    if let Some(u) = rt.state.unlocked_mut() {
+        for (i, w) in expected_words.iter().enumerate() {
+            u.recovery_kit_modal.confirm_word_edits[i].replace_text(w.clone());
+        }
+    }
+    rt.click("recovery-center/kit-confirm-btn");
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(15), |s| {
+            s.unlocked().is_some_and(|u| {
+                !u.recovery_kit_modal.open
+                    && u.recovery_kit_modal.confirmed
+                    && u.recovery_kit_modal.artifact.is_none()
+            })
+        }),
+        "confirming the 3 words in unlocked Recovery Center must close the modal and wipe the artifact"
+    );
+
+    shutdown_runtime_worker(&mut rt);
+}
+
+#[test]
+fn security_key_enrollment_prompts_for_master_password_and_sends_some_password() {
+    // Part A: Settings -> Security -> Enroll Security Key (PRF) must open the master-password
+    // confirmation dialog, refuse empty submission, send `EnrollPasskeyPrf { current_password:
+    // Some(password) }`, and show "Touch your security key now".
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::default();
+    cipharx_app::state::scene_workspace_settings(&mut state);
+    state.set_settings_section(SettingsSection::Security);
+    state.attach_worker(VaultWorkerHandle::with_command_channel(
+        cmd_tx,
+        state.inbox.clone(),
+    ));
+
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, dark_env());
+    settle(&mut rt);
+
+    // Clicking "Enroll Security Key (PRF)" must open the password confirmation modal and MUST NOT
+    // immediately send `EnrollPasskeyPrf { current_password: None }`.
+    assert!(find_el(&rt, "settings/prf-enroll-btn").is_some());
+    rt.click("settings/prf-enroll-btn");
+    settle(&mut rt);
+
+    assert!(
+        cmd_rx.try_recv().is_err(),
+        "clicking Enroll Security Key must NOT send EnrollPasskeyPrf before master password confirmation"
+    );
+    assert_eq!(
+        rt.state.unlocked().map(|u| u.security_prompt.kind),
+        Some(SecurityPromptKind::EnrollPasskeyPrf),
+        "must open EnrollPasskeyPrf master-password confirmation modal"
+    );
+    assert!(find_el(&rt, "settings/prf-modal").is_some());
+    assert!(find_el(&rt, "settings/prf-modal/current-input").is_some());
+
+    // Empty password submission must stay open with validation error and send nothing.
+    rt.click("settings/prf-modal/submit-btn");
+    settle(&mut rt);
+    assert!(
+        find_el(&rt, "settings/prf-modal/error").is_some(),
+        "empty master password must surface validation error"
+    );
+    assert!(cmd_rx.try_recv().is_err());
+
+    // Enter master password and authorize -> must dispatch `EnrollPasskeyPrf` with `Some(password)`
+    // and show "Touch your security key now".
+    if let Some(u) = rt.state.unlocked_mut() {
+        u.security_prompt
+            .current_password_edit
+            .replace_text("Settings-Master-Pass!2026".to_owned());
+    }
+    settle(&mut rt);
+    rt.click("settings/prf-modal/submit-btn");
+    settle(&mut rt);
+
+    let dispatched = cmd_rx
+        .try_recv()
+        .expect("authorizing security key modal must send WorkerCommand::EnrollPasskeyPrf");
+    match dispatched {
+        WorkerCommand::EnrollPasskeyPrf {
+            rp_id,
+            current_password,
+        } => {
+            assert!(!rp_id.is_empty());
+            let pw = current_password.expect(
+                "WorkerCommand::EnrollPasskeyPrf must carry Some(master_password), never None",
+            );
+            assert_eq!(pw.expose_secret(), "Settings-Master-Pass!2026");
+        }
+        other => panic!("expected WorkerCommand::EnrollPasskeyPrf, got {other:?}"),
+    }
+
+    assert!(
+        rt.state
+            .unlocked()
+            .is_some_and(|u| u.passkey_enrolling && !u.security_prompt.is_open()),
+        "modal must close and set passkey_enrolling=true while awaiting hardware key touch"
+    );
+    assert!(
+        find_el(&rt, "settings/prf-touch-prompt").is_some(),
+        "Settings -> Security must show 'Touch your security key now' while awaiting hardware key"
+    );
+
+    // Part B: Onboarding Step 5 reuses the session master password held by the worker via
+    // `EnrollOnboardingPasskeyPrf` and displays "Touch your security key now".
+    let (ob_tx, mut ob_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut ob_state = AppState::default();
+    scene_onboarding_biometrics(&mut ob_state);
+    ob_state.attach_worker(VaultWorkerHandle::with_command_channel(
+        ob_tx,
+        ob_state.inbox.clone(),
+    ));
+    let mut ob_rt = build_app(ob_state).headless_runtime(DEFAULT_WINDOW_SIZE, dark_env());
+    settle(&mut ob_rt);
+
+    ob_rt.click("onboarding/enable-passkey-btn");
+    settle(&mut ob_rt);
+
+    let ob_cmd = ob_rx
+        .try_recv()
+        .expect("Step 5 Set Up must dispatch EnrollOnboardingPasskeyPrf");
+    assert!(
+        matches!(ob_cmd, WorkerCommand::EnrollOnboardingPasskeyPrf { ref rp_id } if !rp_id.is_empty()),
+        "expected EnrollOnboardingPasskeyPrf reusing onboarding session password, got {ob_cmd:?}"
+    );
+    assert!(
+        ob_rt
+            .state
+            .onboarding()
+            .is_some_and(|o| o.passkey_enrolling),
+        "Step 5 must mark passkey_enrolling=true while waiting for key"
+    );
+    assert!(
+        find_el(&ob_rt, "onboarding/passkey-touch-prompt").is_some(),
+        "Step 5 must show 'Touch your security key now' while awaiting hardware key"
+    );
 }
