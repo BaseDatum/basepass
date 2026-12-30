@@ -22,5 +22,7 @@ pub enum StoreError {
     PrivateBase(String),
 }
 
-pub use basepass_core::{ItemId, ItemKind, ItemSummary, VaultId};
+pub use basepass_core::ItemType;
+pub use basepass_core::ids::{ItemId, VaultId};
+pub use basepass_core::item::ItemMetadata;
 pub use privatebase;

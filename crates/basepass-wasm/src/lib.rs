@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use basepass_core::ItemKind;
+use basepass_core::ItemType;
 use basepass_crypto::keyed_domain_digest;
 
 /// Return the compiled `basepass-wasm` crate version string.
@@ -26,18 +26,9 @@ pub fn digest_for_context(context: &str, data: &[u8]) -> Vec<u8> {
     keyed_domain_digest(context, data).to_vec()
 }
 
-/// Report the canonical count of supported [`ItemKind`] categories.
+/// Report the canonical count of supported [`ItemType`] categories.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 #[must_use]
 pub fn supported_item_kind_count() -> usize {
-    let all = [
-        ItemKind::Login,
-        ItemKind::Passkey,
-        ItemKind::Totp,
-        ItemKind::SshKey,
-        ItemKind::SecureNote,
-        ItemKind::Card,
-        ItemKind::Identity,
-    ];
-    all.len()
+    ItemType::ALL.len()
 }

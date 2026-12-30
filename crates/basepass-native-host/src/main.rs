@@ -12,7 +12,7 @@
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-use basepass_ipc::{IpcRequest, IpcResponse, PROTOCOL_VERSION};
+use basepass_ipc::{IpcErrorCode, IpcRequest, IpcResponse, PROTOCOL_VERSION};
 
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -41,6 +41,10 @@ fn handle_single_frame() -> io::Result<bool> {
     let response = match request {
         IpcRequest::Ping => IpcResponse::Pong {
             protocol_version: PROTOCOL_VERSION,
+        },
+        _ => IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "unsupported native-host request".into(),
         },
     };
 
