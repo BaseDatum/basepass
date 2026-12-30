@@ -1,32 +1,32 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 
-# BasePass Threat Model & Parser Hardening Register
+# CiphArx Threat Model & Parser Hardening Register
 
 - **Status:** Canonical Wave 6 Threat Model (`BP-40 / T33`, Lane `W6-SECURITY`)
-- **Workspace Baseline:** `BaseDatum/basepass` (`main` @ `adba072`, Wave 5 integrated at `e26e4d1`, Wave 6 contract `docs/contracts/wave-6.md`)
+- **Workspace Baseline:** `BaseDatum/cipharx` (`main` @ `adba072`, Wave 5 integrated at `e26e4d1`, Wave 6 contract `docs/contracts/wave-6.md`)
 - **Upstream Platform Pin:** `BaseDatum/privatebase` @ `f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c` (uniform across all 11 workspace crates; `mcp` feature off by default)
-- **GUI Engine Pin:** `anomalyco/rune` @ `9f5126a8ce8e92dda7b061b36487900e30b3219a` (isolated strictly to `basepass-app` and `basepass-theme`)
+- **GUI Engine Pin:** `anomalyco/rune` @ `9f5126a8ce8e92dda7b061b36487900e30b3219a` (isolated strictly to `cipharx-app` and `cipharx-theme`)
 - **Archival Baseline:** Consolidates and supersedes the Wave 5 static audit snapshot (`docs/security/threat-model.md`, preserved read-only for audit history) with post-Wave-5 remediation verification, Wave 6 dependency remediation (`W6-DEPS`), Apple 30 MiB RSS & Windows 11 CTAP2 plugin boundaries, and the 4-target `cargo-fuzz` parser hardening register (`fuzz/`).
 
 ---
 
 ## 1. System Architecture & Zero-Server Boundary
 
-BasePass is a **100% client-side**, local-first password, passkey, TOTP, SSH key, and sensitive-data manager built exclusively on **Private Base** client SDK crates (`privatebase`, `encrypted-sqlite`, `sealed-envelope`, `device-keys`, `agent-seat`, `link-core`, `evidence-verify`, `privatebase-native`, `privatebase-crdt-merge`, `sqlite-change-capture`, `privatebase-wasm`). BasePass ships **zero** backend server crate, custom relay, hosted API, control-plane admin caller, or embedded secret key.
+CiphArx is a **100% client-side**, local-first password, passkey, TOTP, SSH key, and sensitive-data manager built exclusively on **Private Base** client SDK crates (`privatebase`, `encrypted-sqlite`, `sealed-envelope`, `device-keys`, `agent-seat`, `link-core`, `evidence-verify`, `privatebase-native`, `privatebase-crdt-merge`, `sqlite-change-capture`, `privatebase-wasm`). CiphArx ships **zero** backend server crate, custom relay, hosted API, control-plane admin caller, or embedded secret key.
 
 ### 1.1 Client Identifiers & Local-Only Daemons
 
-Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/src/vault.rs`, `crates/basepass-ffi/src/config.rs`, and `crates/basepass-wasm/src/lib.rs`:
+Verified across `crates/cipharx-core/src/project.rs`, `crates/cipharx-store/src/vault.rs`, `crates/cipharx-ffi/src/config.rs`, and `crates/cipharx-wasm/src/lib.rs`:
 
 - **Public Project ID:** `16b298ce987a15b1100107555f7a8ca2` (`DEFAULT_PRIVATEBASE_APP_ID`).
 - **Only Embedded Private Base Key (Public, Client-Safe):** `pb_pub_live_9d8f2bccd9bfd2dbf0d1155d3b82892e` (`DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY`). Zero `pb_sec_*` or control-plane secret keys exist anywhere in the repository.
-- **Environment Variable Prefix:** Exclusively `BASEPASS_PRIVATEBASE_*` (`BASEPASS_PRIVATEBASE_APP_ID`, `BASEPASS_PRIVATEBASE_PUBLISHABLE_KEY`, `BASEPASS_PRIVATEBASE_REGION`, `BASEPASS_PRIVATEBASE_ENVIRONMENT`, `BASEPASS_PRIVATEBASE_AUTH_ISSUER`, `BASEPASS_PRIVATEBASE_JWKS_URL`, `BASEPASS_PRIVATEBASE_VIEWER_KEY_ID`, `BASEPASS_PRIVATEBASE_VIEWER_HOST`).
+- **Environment Variable Prefix:** Exclusively `CIPHARX_PRIVATEBASE_*` (`CIPHARX_PRIVATEBASE_APP_ID`, `CIPHARX_PRIVATEBASE_PUBLISHABLE_KEY`, `CIPHARX_PRIVATEBASE_REGION`, `CIPHARX_PRIVATEBASE_ENVIRONMENT`, `CIPHARX_PRIVATEBASE_AUTH_ISSUER`, `CIPHARX_PRIVATEBASE_JWKS_URL`, `CIPHARX_PRIVATEBASE_VIEWER_KEY_ID`, `CIPHARX_PRIVATEBASE_VIEWER_HOST`).
 - **Private Base Relay Boundary:** The Private Base relay / Virtual Device sees only end-to-end encrypted CRDT deltas, sealed blobs, and sealed Send/Request ciphertexts. It never receives `VaultKey`, `VaultItemKey`, `ItemKey`, master passwords, passkey private keys, or `#1` link URL fragments.
 - **Local-Only Daemons (Never Exposed on Non-Loopback Networks):**
-  - `basepass-app` local IPC server: Unix domain socket (`0600` in `0700` dir) or Windows named pipe (`D:P(A;;GA;;;<USER_SID>)`).
-  - `basepass-ssh`: local OpenSSH agent Unix socket / Windows `openssh-ssh-agent` named pipe.
-  - `basepass-mcp`: strictly local `stdio` or loopback-only (`127.0.0.1` / `::1`) Streamable HTTP (`allow_non_loopback` is unconditionally refused at `crates/basepass-mcp/src/server.rs:138-143`).
+  - `cipharx-app` local IPC server: Unix domain socket (`0600` in `0700` dir) or Windows named pipe (`D:P(A;;GA;;;<USER_SID>)`).
+  - `cipharx-ssh`: local OpenSSH agent Unix socket / Windows `openssh-ssh-agent` named pipe.
+  - `cipharx-mcp`: strictly local `stdio` or loopback-only (`127.0.0.1` / `::1`) Streamable HTTP (`allow_non_loopback` is unconditionally refused at `crates/cipharx-mcp/src/server.rs:138-143`).
 
 ### 1.2 Architecture & Trust Boundary Diagram
 
@@ -34,22 +34,22 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
 +---------------------------------------------------------------------------------------+
 | LOCAL USER DEVICE (Trusted Execution Boundary)                                        |
 |                                                                                       |
-|  [basepass-app (Rune GUI)] <--- X-Wing + XChaCha20-Poly1305 IPC ---> [bp / basepass]  |
-|    |-- basepass-store (PrivateBase VaultedDatabase, CRDT, Secret Columns, Travel)     |
-|    |-- basepass-crypto (XChaCha20-Poly1305, BLAKE3, X-Wing, ML-DSA-65+Ed25519)        |
-|    |-- basepass-import (12 in-memory untrusted parsers, zip_guard, zeroizing RAM)     |
-|    |-- basepass-watchtower (offline audit + opt-in HIBP PQ TLS X25519MLKEM768)        |
-|    |-- basepass-ssh (OpenSSH Agent, per-use owner modal, RFC 8332 no-SHA-1)           |
+|  [cipharx-app (Rune GUI)] <--- X-Wing + XChaCha20-Poly1305 IPC ---> [bp / cipharx]  |
+|    |-- cipharx-store (PrivateBase VaultedDatabase, CRDT, Secret Columns, Travel)     |
+|    |-- cipharx-crypto (XChaCha20-Poly1305, BLAKE3, X-Wing, ML-DSA-65+Ed25519)        |
+|    |-- cipharx-import (12 in-memory untrusted parsers, zip_guard, zeroizing RAM)     |
+|    |-- cipharx-watchtower (offline audit + opt-in HIBP PQ TLS X25519MLKEM768)        |
+|    |-- cipharx-ssh (OpenSSH Agent, per-use owner modal, RFC 8332 no-SHA-1)           |
 |    +-- IpcApprovalBridge (60s fail-closed modal, lock-cancelling)                     |
 |          ^                         ^                         ^                        |
 |          |                         |                         |                        |
-|   [basepass-mcp]         [basepass-native-host]      [basepass-win-plugin]            |
+|   [cipharx-mcp]         [cipharx-native-host]      [cipharx-win-plugin]            |
 |   (stdio / loopback HTTP)  (4B-NE JSON stdio)         (Win11 COM / CTAP2 CBOR)        |
 |   |-- agent-seat RO copy           ^                         ^                        |
 |   +-- per-(item,field) queue       |                         |                        |
 |                                    v                         v                        |
 |  [Mobile Native Shells]     [MV3 Browser Extension]   [Windows webauthn.dll]          |
-|    |-- basepass-ffi (UniFFI   |-- Background SW (no storage)                          |
+|    |-- cipharx-ffi (UniFFI   |-- Background SW (no storage)                          |
 |    |   0.31, zero rune/rmcp,  |-- Popup (concealed IPC copy)                          |
 |    |   8 MiB PQ worker stack, +-- Content (Closed Shadow DOM, zero secrets,           |
 |    |   < 30 MiB AutoFill RSS)     live userActivation, cross-origin iframe refusal)   |
@@ -72,9 +72,9 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
 
 ### 1.3 Adversary Model
 
-| Adversary | Capabilities | Primary BasePass Defenses |
+| Adversary | Capabilities | Primary CiphArx Defenses |
 | :--- | :--- | :--- |
-| **A1. Passive / Active Network Attacker ("Harvest Now, Decrypt Later")** | Captures all sync, backup, Send/Request, and Watchtower traffic today for future CRQC decryption. | X-Wing (`X25519 + ML-KEM-768`) KEM everywhere BasePass controls the protocol; RFC 10073 `ML-DSA-65 + Ed25519` composite signatures; 256-bit Grover-safe AEAD (`XChaCha20-Poly1305` / `AES-256-GCM-SIV`); PQ `X25519MLKEM768` TLS for opt-in HIBP. |
+| **A1. Passive / Active Network Attacker ("Harvest Now, Decrypt Later")** | Captures all sync, backup, Send/Request, and Watchtower traffic today for future CRQC decryption. | X-Wing (`X25519 + ML-KEM-768`) KEM everywhere CiphArx controls the protocol; RFC 10073 `ML-DSA-65 + Ed25519` composite signatures; 256-bit Grover-safe AEAD (`XChaCha20-Poly1305` / `AES-256-GCM-SIV`); PQ `X25519MLKEM768` TLS for opt-in HIBP. |
 | **A2. Compromised Sync Infrastructure / Malicious Relay / Cloud Storage** | Reads, replays, transplants, or tampers with synced rows, sealed blobs, or backup files. | Per-item random 256-bit `ItemKey` with domain-separated fixed-width AAD (`vault_id`, `item_id`, `key_ver`, `item_type`, `rev`, `attachment_id`); `SecretColumn` isolation; post-eviction `VaultItemKey` rotation; offline `.pbevidence` verification. |
 | **A3. Other Local OS User (Multi-User Machine)** | Attempts to connect to local IPC sockets/pipes, plant symlinks, or read pairing credentials / vault files. | Unix `0700` dirs / `0600` files & sockets, `O_NOFOLLOW` + open-FD UID/mode verification, `SO_PEERCRED` / `LOCAL_PEERCRED` + `LOCAL_PEERPID`; Windows `D:P(A;;GA;;;<USER_SID>)` pipe DACL, `%SystemRoot%\System32\icacls.exe` SID-pinned ACLs, `OpenProcessToken`/`EqualSid`; process dumpability hardening (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, `PT_DENY_ATTACH`) across all binaries. |
 | **A4. Malicious / Compromised Web Page or Cross-Origin Iframe** | Runs arbitrary JS in the browser tab; injects hidden honeypots, synthetic click events, or cross-origin iframes; attempts passkey or password harvesting. | Zero secrets in content scripts; Closed Shadow DOM (`mode: "closed"`); `ev.isTrusted` gating; live `navigator.userActivation?.isActive` passkey relay; strict `rpId` vs `origin` PSL validation; honeypot/hidden-field rejection; cross-origin iframe `APPLY_FILL_FROM_POPUP` refusal. |
@@ -84,11 +84,11 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
 
 ---
 
-## 2. Trust Boundary 1 — Local Vault & Key Hierarchy (`basepass-crypto`, `basepass-store`)
+## 2. Trust Boundary 1 — Local Vault & Key Hierarchy (`cipharx-crypto`, `cipharx-store`)
 
-- **Symmetric Cipher & Domain-Separated BLAKE3 KDF (`crates/basepass-crypto/src/item.rs`):**
+- **Symmetric Cipher & Domain-Separated BLAKE3 KDF (`crates/cipharx-crypto/src/item.rs`):**
   - `XChaCha20-Poly1305` (256-bit key, random 192-bit CSPRNG nonce via `getrandom`, 128-bit Poly1305 tag — 128-bit post-quantum security under Grover's algorithm).
-  - `VaultItemKey = BLAKE3::derive_key("BasePass 2026 vault item key v1", vault_key || vault_id)` (`item.rs:72,430-436`).
+  - `VaultItemKey = BLAKE3::derive_key("BasePass 2026 vault item key v1", vault_key || vault_id)` (`item.rs:72,430-436`; preserved v1 KDF domain string for migrated vaults).
   - `ItemPayloadKey = BLAKE3::derive_key("BasePass 2026 item payload key v1", item_key)` (`item.rs:75,638`).
   - `AttachmentKey = BLAKE3::derive_key("BasePass 2026 attachment key v1", item_key || attachment_id)` (`item.rs:79,670-676`).
   - `AttachmentPayloadKey = BLAKE3::derive_key("BasePass 2026 attachment payload key v1", attachment_key)` (`item.rs:83,688`).
@@ -96,14 +96,14 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
   - **Item Key Wrap (37 B, `item.rs:441-452`):** `0x01 || vault_id (16 B) || item_id (16 B) || key_ver (u32 BE, 4 B)`.
   - **Item Payload (42 B, `item.rs:457-470`):** `0x02 || vault_id (16 B) || item_id (16 B) || item_type (u8, 1 B) || rev (u64 BE, 8 B)`.
   - **Attachment Payload (49 B, `item.rs:475-486`):** `0x03 || vault_id (16 B) || item_id (16 B) || attachment_id (16 B)`.
-- **Argon2id Profiles (`crates/basepass-store/src/vault.rs:199-205`, `crates/basepass-ffi/src/vault.rs:209-221`):**
+- **Argon2id Profiles (`crates/cipharx-store/src/vault.rs:199-205`, `crates/cipharx-ffi/src/vault.rs:209-221`):**
   - Desktop: `64 MiB` (`Standard`).
-  - Mobile (`basepass-ffi`): `19 MiB, t=4, p=1` (`KdfTargetProfile::MobileLowMemory`) so iOS/Android AutoFill extensions remain under the 30 MiB RSS Jetsam ceiling.
-- **Key-Evicting Lock & `ReceiveAndPark` (`crates/basepass-store/src/vault.rs:241-244,417-426`):**
+  - Mobile (`cipharx-ffi`): `19 MiB, t=4, p=1` (`KdfTargetProfile::MobileLowMemory`) so iOS/Android AutoFill extensions remain under the 30 MiB RSS Jetsam ceiling.
+- **Key-Evicting Lock & `ReceiveAndPark` (`crates/cipharx-store/src/vault.rs:241-244,417-426`):**
   - Every vault opens with `LockScope::WholeDatabase` and `LockedSyncMode::receive_and_park_default()`.
   - `lock()` evicts SQLite and sync keys from RAM inside Private Base, invalidates live `SecretHandle`s (`E7201`), parks incoming sync deltas encrypted on disk (`ReceiveAndPark`, also quarantining stale evicted members), and wipes `InMemorySearchIndex`.
   - All secret containers (`VaultKey`, `VaultItemKey`, `ItemKey`, `SecretString`, `SecretBytes`, `SecretBox`) implement `ZeroizeOnDrop`, constant-time equality (`subtle::ConstantTimeEq`), and redacted `Debug`/`Display`.
-- **Shared Vaults, Emergency Access, `.pbevidence` & Travel Mode (`crates/basepass-store/src/{shared,emergency,travel}/`):**
+- **Shared Vaults, Emergency Access, `.pbevidence` & Travel Mode (`crates/cipharx-store/src/{shared,emergency,travel}/`):**
   - Post-eviction `VaultItemKey` rotation uses X-Wing wrapping (`shared/rotation.rs`) and RFC 10073 `ML-DSA-65 + Ed25519` rotation receipts.
   - Offline `.pbevidence` compliance receipts are verified via `evidence_verify::verify_pack_jsonl` (`shared/evidence.rs`).
   - Emergency Access guardian envelopes (`emergency/crypto.rs`) verify the `ML-DSA-65 + Ed25519` composite signature *before* X-Wing HPKE decapsulation (`EMERGENCY_WRAP_ALG_XWING_V1 = 0x01`), binding `grant_id`, `vault_id`, `guardian_id`, `access_level`, `wait_period_secs`, and `issued_at_ms` in AAD.
@@ -111,9 +111,9 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
 
 ---
 
-## 3. Trust Boundary 2 — Hardware & Passkey Unlock (`basepass-platform`, `basepass-store`, `basepass-ffi`)
+## 3. Trust Boundary 2 — Hardware & Passkey Unlock (`cipharx-platform`, `cipharx-store`, `cipharx-ffi`)
 
-- **M22 Passkey PRF Unlock Gate (`crates/basepass-platform/src/unlock/controller.rs:87-220`):**
+- **M22 Passkey PRF Unlock Gate (`crates/cipharx-platform/src/unlock/controller.rs:87-220`):**
   - **Sole-Factor Refusal (`E2007`):** Enforced on both enrollment (`enroll_passkey_prf`, refusing if no non-passkey gate exists) and removal (`remove_key_gate`, refusing removal of the last non-passkey gate while any `PasskeyPrf` gate remains).
   - **User Verification (`uv=true`):** Enforced on unlock ceremonies.
   - **Double-Ceremony Reproducibility & All-Zero PRF Rejection (`E2006` / `E7204`):** Enrollment and 90-day periodic self-tests (`run_passkey_self_test`) run two independent PRF evaluations over a fresh 32-byte CSPRNG `salt_nonce` and verify constant-time non-zero equality. *Upstream Private Base alignment note (`f51b6f8f`):* `parse_and_strip_credential_json` currently strips all-zero PRF outputs before `PasskeyPrfKeyGate::enroll_secret`, returning `E7204` (`BiometricUnavailable`) rather than `E2006` (`PasskeyPrfMismatch`) — fail-closed either way; tracked as Upstream Ask #3.
@@ -121,23 +121,23 @@ Verified across `crates/basepass-core/src/project.rs`, `crates/basepass-store/sr
   - **macOS / iOS:** Apple Secure Enclave / Data Protection Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, `.biometryCurrentSet`).
   - **Android:** `AndroidKeyStore` 256-bit `AES/GCM/NoPadding` with `setInvalidatedByBiometricEnrollment(true)` + `BiometricPrompt.CryptoObject`.
   - **Windows 11:** Windows Hello / CNG TPM KSP / DPAPI.
-  - **Linux:** `org.freedesktop.secrets` (`secret-service` / `gnome-keyring` / `kwallet6`, DH + AES-CBC session) + optional USB FIDO2 CTAP2 HID (`--features fido2`, `libudev`, `udev/70-basepass-fido2.rules`). Headless Linux without Secret Service falls back to a `0o600` key file in the `0o700` config directory.
-- **Pre-Hashed `clientDataHash` & Post-Quantum Passkeys (`crates/basepass-core/src/passkey/`):**
+  - **Linux:** `org.freedesktop.secrets` (`secret-service` / `gnome-keyring` / `kwallet6`, DH + AES-CBC session) + optional USB FIDO2 CTAP2 HID (`--features fido2`, `libudev`, `udev/70-cipharx-fido2.rules`). Headless Linux without Secret Service falls back to a `0o600` key file in the `0o700` config directory.
+- **Pre-Hashed `clientDataHash` & Post-Quantum Passkeys (`crates/cipharx-core/src/passkey/`):**
   - Default `pq-passkeys` feature is ON, strictly preferring FIPS 204 `ML-DSA-65` (COSE `-49`) and `ML-DSA-44` (COSE `-48`) whenever advertised by the Relying Party in `pubKeyCredParams`.
-  - Wave 5 `BLOCKER-1` eliminated cross-platform double-hashing across `basepass-core` (`CLIENT_DATA_HASH_LEN = 32`, `validate_client_data_hash`, `is_valid_rp_id_syntax`, `android:apk-key-hash:` origin validation), `basepass-ffi`, `basepass-ipc`, `basepass-app`, `basepass-win-plugin`, Apple `CredentialProvider`, and Android `CredentialProviderActivity`.
+  - Wave 5 `BLOCKER-1` eliminated cross-platform double-hashing across `cipharx-core` (`CLIENT_DATA_HASH_LEN = 32`, `validate_client_data_hash`, `is_valid_rp_id_syntax`, `android:apk-key-hash:` origin validation), `cipharx-ffi`, `cipharx-ipc`, `cipharx-app`, `cipharx-win-plugin`, Apple `CredentialProvider`, and Android `CredentialProviderActivity`.
 
 ---
 
-## 4. Trust Boundary 3 — Send & Request Links + Branded Link Viewer (`basepass-wasm`, `web/`, `link-core`)
+## 4. Trust Boundary 3 — Send & Request Links + Branded Link Viewer (`cipharx-wasm`, `web/`, `link-core`)
 
-BasePass Sends (`LinkMode::View`, frozen snapshot `live: false`) and Requests (`LinkMode::Collect`) are served by Private Base's **Branded Link Viewer** (`DEFAULT_LINK_BASE = "https://privatebase.io/s/"` or configured `BrandedViewerConfig` custom domain; zero BasePass server). Local `web/send/` and `web/request/` directories are offline WASM verification harnesses only.
+CiphArx Sends (`LinkMode::View`, frozen snapshot `live: false`) and Requests (`LinkMode::Collect`) are served by Private Base's **Branded Link Viewer** on **`https://link.cipharx.com`** (`DEFAULT_LINK_BASE_URL = "https://link.cipharx.com/s/"`, overridable in config for tests; zero CiphArx server). Local `web/send/` and `web/request/` directories are offline WASM verification harnesses only.
 
 ### 4.1 Bearer Fragment & One-Way Request Invariants
 
-- **`#1` Fragment Entropy & Scrubbing:** Every link carries a 32-byte random CSPRNG bearer secret `S` in the URL `#1<base64url>` fragment (never sent in HTTP requests). `basepass-wasm` wraps `LinkFragmentV1` in `ZeroizingFragment` (`crates/basepass-wasm/src/viewer.rs:36-42`), `link-core` zeroizes raw postcard decode buffers (`fragment.rs:219`), and web viewers scrub `window.location.hash` immediately via `history.replaceState`.
+- **`#1` Fragment Entropy & Scrubbing:** Every link carries a 32-byte random CSPRNG bearer secret `S` in the URL `#1<base64url>` fragment (never sent in HTTP requests). `cipharx-wasm` wraps `LinkFragmentV1` in `ZeroizingFragment` (`crates/cipharx-wasm/src/viewer.rs:36-42`), `link-core` zeroizes raw postcard decode buffers (`fragment.rs:219`), and web viewers scrub `window.location.hash` immediately via `history.replaceState`.
 - **Browser Hardening Headers (Local Harnesses & Private Base Viewer):** `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, strict CSP (`default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'none'; form-action 'none'; base-uri 'none'`), zero `innerHTML`/`localStorage`/`sessionStorage`.
 - **One-Way Request Links (`CollectManifestV1`):** Pin the requester's ephemeral **X-Wing public key `pk_req`** inside an `ML-DSA-65 + Ed25519`-signed manifest; `sk_req` never leaves the requester's vault. Responder submissions (v1 cap: `LINK_COLLECT_MAX_SUBMISSION_BYTES = 32_764` B) are sealed to `pk_req` via `link_core::seal_collect_submission` so neither the relay nor another holder of the Request URL can read submitted answers.
-- **Ephemeral Send Payloads (`crates/basepass-store/src/sends/mod.rs`):** Only explicitly selected fields are copied into `send_payloads`; rows are hard-deleted immediately on creation failure, revocation, or `cleanup_expired()`.
+- **Ephemeral Send Payloads (`crates/cipharx-store/src/sends/mod.rs`):** Only explicitly selected fields are copied into `send_payloads`; rows are hard-deleted immediately on creation failure, revocation, or `cleanup_expired()`.
 
 ### 4.2 Branded Link Viewer Honest Security Claim & Threat Matrix (`T1–T10`)
 
@@ -153,7 +153,7 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 | **T2** | Stolen Private Base console session / API key (no developer signing key) | Cannot forge `SignedViewerReleaseV1` (offline `ML-DSA-65 + Ed25519` key) -> rejected (`E7826`). Key retirement or withdrawal visibly degrades to stock UI + `E7828` notice. |
 | **T3** | Tampered platform DB / object storage (honest viewer JS) | Stock WASM verifies `SignedViewerReleaseV1` against `app_id` + `key_id` pinned in `/s/b/<app_id>/<key_id>/` and checks SHA-256 of every file -> rejects tampering, falls back to stock look + `E7828`. |
 | **T4** | Host globally alters served viewer JS | Not preventable in a first-visit browser; **detectable externally** via reproducible `BUILD-INFO.txt` and `pb viewer verify <url>` + transparency log inclusion/consistency checks. |
-| **T5** | Targeted viewer JS substitution to a single recipient (IP/time/link) | **Not detectable by that recipient's browser** (fundamental limit of web-delivered crypto UIs; SRI and SW TOFU do not defeat a malicious origin). Strongest mitigation: opening `/s/b/*` directly in the native BasePass app via universal/app links (`/.well-known/{apple-app-site-association,assetlinks.json}`, tracked as Upstream Ask #5). |
+| **T5** | Targeted viewer JS substitution to a single recipient (IP/time/link) | **Not detectable by that recipient's browser** (fundamental limit of web-delivered crypto UIs; SRI and SW TOFU do not defeat a malicious origin). Strongest mitigation: opening `/s/b/*` directly in the native CiphArx app via universal/app links (`/.well-known/{apple-app-site-association,assetlinks.json}`, tracked as Upstream Ask #5). |
 | **T6** | Host serves an older, validly signed theme release (rollback) | Possible in v1; low impact (older visual palette/copy only; no code execution). Withdrawals are publicly logged. |
 | **T7** | Split-view transparency log equivocation | `pb viewer verify` persists the last Signed Tree Head per app and requires RFC 6962 consistency proofs; isolated unmonitored recipients cannot detect split-view alone. |
 | **T8** | Brand impersonation by another tenant | Signature proves `key_id` control, not legal identity. Mitigated by paid-plan gating (`E7827`), abuse takedown, and mandatory non-themeable attribution/report footer. |
@@ -162,45 +162,45 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 
 ---
 
-## 5. Trust Boundary 4 — Local IPC & Native Messaging (`basepass-ipc`, `basepass-native-host`, `basepass-platform`, `basepass-app`)
+## 5. Trust Boundary 4 — Local IPC & Native Messaging (`cipharx-ipc`, `cipharx-native-host`, `cipharx-platform`, `cipharx-app`)
 
-- **Transport & OS Peer Authentication (`crates/basepass-platform/src/ipc/{security,peer,credentials}.rs`):**
+- **Transport & OS Peer Authentication (`crates/cipharx-platform/src/ipc/{security,peer,credentials}.rs`):**
   - **Unix:** Real (non-symlink) `0o700` parent directory owned by `geteuid()`, `0o600` socket rejecting pre-existing symlinks; peer verified before wire byte 0 via `SO_PEERCRED` (Linux) or `LOCAL_PEERCRED` + `LOCAL_PEERPID` (macOS, safe `nix` wrapper).
   - **Windows:** Protected pipe DACL `D:P(A;;GA;;;<USER_SID>)`; peer verified via `GetNamedPipeClientProcessId` -> `OpenProcess` -> `OpenProcessToken` -> `GetTokenInformation(TokenUser)` -> `EqualSid`.
   - **Pairing Credential Storage (`SEC-03` Fixed in Wave 5):** `credentials.rs:375-386` opens Unix credential files with `O_NOFOLLOW` and checks open-FD owner UID + `(mode & 0o077) == 0`; `credentials.rs:562-590` invokes `%SystemRoot%\System32\icacls.exe` pinned to `current_process_user_sid_string()` before writing secret bytes.
-- **Post-Quantum Handshake & Framing (`crates/basepass-ipc/src/{codec,pairing,session}.rs`):**
+- **Post-Quantum Handshake & Framing (`crates/cipharx-ipc/src/{codec,pairing,session}.rs`):**
   - X-Wing (`KEM_ALG_XWING_V1 = 0x01`) pairing with 6-digit SAS verification + persistent OS-keyring-wrapped server seed (`desktop-ipc-store.enc`, `XChaCha20-Poly1305`).
   - Per-connection ephemeral X-Wing key agreement + `XChaCha20-Poly1305` (`AEAD_ALG_XCHACHA20_POLY1305_V1 = 0x01`) with directional keys and strict monotonic 64-bit counter nonces (replay rejection).
   - 4-byte big-endian length-prefixed JSON wire frames strictly capped at `MAX_FRAME_BYTES = 1 MiB`; `FrameDecoder` bounds buffered memory to `4 + 2 * max_frame_bytes` and clears malformed frames on error.
-- **Native Messaging Bridge (`crates/basepass-native-host/src/framing.rs`):**
+- **Native Messaging Bridge (`crates/cipharx-native-host/src/framing.rs`):**
   - 4-byte native-endian WebExtension `stdin`/`stdout` framing capped at `MAX_NATIVE_FRAME_BYTES = 1 MiB` with `INITIAL_READ_CAPACITY_CAP = 64 KiB` and `Read::take(len)` bounded streaming.
   - Terminates X-Wing IPC on the native host side; long-term `PairingKey` bytes never enter the browser process.
 - **Approval Lifecycle & Process Hardening (`SEC-01`, `SEC-02`, `SEC-04` Fixed in Wave 5):**
-  - `crates/basepass-app/src/desktop/ipc_server.rs:802-945`: `ItemGet` and `TotpCode` resolve non-deleted item metadata before prompting (zero pre-approval secret decryption), reject trashed items immediately, and re-verify `require_unlocked_vault` + `!is_deleted()` after approval.
+  - `crates/cipharx-app/src/desktop/ipc_server.rs:802-945`: `ItemGet` and `TotpCode` resolve non-deleted item metadata before prompting (zero pre-approval secret decryption), reject trashed items immediately, and re-verify `require_unlocked_vault` + `!is_deleted()` after approval.
   - `ipc_server.rs:699`: `IpcRequest::Lock` immediately invokes `approvals.cancel_all()` so pending prompts cannot succeed across a lock transition.
-  - `harden_current_process()` (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, `PT_DENY_ATTACH` on release macOS, `SetErrorMode` on Windows) runs at startup in `basepass-app`, `basepass-cli` (`bp` + `basepass`), `basepass-mcp`, `basepass-native-host`, and `basepass-win-plugin`.
+  - `harden_current_process()` (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, `PT_DENY_ATTACH` on release macOS, `SetErrorMode` on Windows) runs at startup in `cipharx-app`, `cipharx-cli` (`cx` + `cipharx`), `cipharx-mcp`, `cipharx-native-host`, and `cipharx-win-plugin`.
 
 ---
 
-## 6. Trust Boundary 5 — SSH Agent & Git Commit Signing (`basepass-ssh`)
+## 6. Trust Boundary 5 — SSH Agent & Git Commit Signing (`cipharx-ssh`)
 
-- **Fail-Closed Vault Coupling (`crates/basepass-ssh/src/agent.rs`):**
+- **Fail-Closed Vault Coupling (`crates/cipharx-ssh/src/agent.rs`):**
   - Locked vault -> `request_identities()` returns empty list; `sign()` returns `AgentError::Failure`.
   - All agent mutation ops (`add_identity`, `remove_identity`, `remove_all_identities`, `lock`, `unlock`, `extension`) are unconditionally refused.
   - Private keys are never cached across signatures: `sign()` resolves metadata, drops the vault handle before awaiting `SshApprovalGate` (displaying key title, SHA-256 fingerprint, peer PID, payload SHA-256 digest, and classified purpose: Git `SSHSIG` / generic `SSHSIG` / SSH userauth / Unknown), re-verifies unlocked state and public-key equality, signs transiently, and zeroizes on drop.
-- **RFC 8332 No-SHA-1 Enforcement & Wave 6 Advisory Elimination (`crates/basepass-ssh/src/keys.rs`, `W6-DEPS`):**
+- **RFC 8332 No-SHA-1 Enforcement & Wave 6 Advisory Elimination (`crates/cipharx-ssh/src/keys.rs`, `W6-DEPS`):**
   - Enforces `>= 2048`-bit RSA moduli, supports `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, and RFC 8332 `rsa-sha2-256`/`rsa-sha2-512` (defaulting `flags == 0` to `rsa-sha2-512`), and strictly rejects legacy SHA-1 `ssh-rsa` and deprecated DSA.
   - Wave 6 `W6-DEPS` upgrades `ssh-key` to `0.7.1`, `ssh-agent-lib` to `0.7.0-rc.0`, `rsa` to `0.10.0`, and `sha2` to `0.11.3` (pulling `crypto-bigint 0.7.12 >= 0.7.6`), completely eliminating **`RUSTSEC-2023-0071`** (Marvin Attack in `rsa 0.9.10`) and **`RUSTSEC-2026-0387`** (constant-time timing defect in `crypto-bigint 0.5.5`) from the entire workspace.
 
 ---
 
-## 7. Trust Boundary 6 — AI Agent Seats & Local MCP Server (`basepass-agent`, `basepass-mcp`)
+## 7. Trust Boundary 6 — AI Agent Seats & Local MCP Server (`cipharx-agent`, `cipharx-mcp`)
 
-- **Transport & Dependency Isolation (`crates/basepass-mcp/src/server.rs`, `crates/basepass-agent/Cargo.toml`):**
-  - `rmcp = "=3.17.0"` is gated behind an off-by-default `mcp` feature on `basepass-agent`, enabled exclusively by `basepass-mcp` (zero edges in `basepass-app`, `basepass-ffi`, `basepass-wasm`, `basepass-cli`).
+- **Transport & Dependency Isolation (`crates/cipharx-mcp/src/server.rs`, `crates/cipharx-agent/Cargo.toml`):**
+  - `rmcp = "=3.17.0"` is gated behind an off-by-default `mcp` feature on `cipharx-agent`, enabled exclusively by `cipharx-mcp` (zero edges in `cipharx-app`, `cipharx-ffi`, `cipharx-wasm`, `cipharx-cli`).
   - `stdio` or loopback-only (`127.0.0.1` / `::1`) Streamable HTTP; `allow_non_loopback == true` is unconditionally refused; HTTP transport enforces `Host` + `Origin` validation and constant-time BLAKE3 `pbseat_...` bearer auth (`agent_seat::mcp::mcp_http_auth_middleware`).
-- **Fail-Closed Owner Approval & Concurrency Isolation (`crates/basepass-mcp/src/{handler,approval}.rs`):**
-  - `BasePassMcpHandlerBuilder::new` defaults to `DenyAllApprover` + `DenyAllSecretResolver` with zero auto-approve flag.
+- **Fail-Closed Owner Approval & Concurrency Isolation (`crates/cipharx-mcp/src/{handler,approval}.rs`):**
+  - `CipharxMcpHandlerBuilder::new` defaults to `DenyAllApprover` + `DenyAllSecretResolver` with zero auto-approve flag.
   - Agent seats read only a dedicated Private Base `agent-seat` read-only SQLite scope copy excluding all secret columns (`wrapped_item_key`, `payload_ciphertext`).
   - `IpcOwnerApprover` checks scope membership + non-trashed state *before* prompting over X-Wing IPC (`IpcRequest::ApproveAgentDisclosure`), mandates a cloud-model disclosure warning whenever `model_disclosure` is remote/unknown or placement is hosted (`SeatDisclosureMetadata::default()` defaults to `AgentModelDisclosure::Unknown`), discloses strictly one approved field at a time, and records an `ML-DSA-65 + Ed25519` signed read receipt before returning bytes.
   - **Wave 5 `SEC-05` Fixed (`approval.rs:194-275, 427-446`):** Replaced the single shared `Option<StashedIpcSecret>` slot with per-`(ItemId, field)` FIFO `VecDeque` queues serialized under `secret_disclosure_lock`, eliminating cross-request secret racing on concurrent HTTP/pipelined MCP calls.
@@ -209,12 +209,12 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 
 ## 8. Trust Boundary 7 — MV3 Browser Extension (`extension/`)
 
-- **Zero-Secret Content Script Isolation (`extension/src/content/`):** Verified statically by `extension/tests/content_security.test.ts` and `security_hardening.test.ts`: zero references to `WasmIpcClient`, `basepass-wasm`, `ItemPayload`, `localStorage`, `sessionStorage`, `chrome.storage`, or `browser.storage`. `storage.local` holds only the non-secret `basepass_paired_label`.
+- **Zero-Secret Content Script Isolation (`extension/src/content/`):** Verified statically by `extension/tests/content_security.test.ts` and `security_hardening.test.ts`: zero references to `WasmIpcClient`, `cipharx-wasm`, `ItemPayload`, `localStorage`, `sessionStorage`, `chrome.storage`, or `browser.storage`. `storage.local` holds only the non-secret `cipharx_paired_label`.
 - **DOM & Iframe Phishing Defenses (`overlay.ts`, `detector.ts`, `index.ts`):**
   - Inline autofill menu renders inside a **Closed Shadow DOM** (`attachShadow({ mode: "closed" })`) showing non-secret `MatchCandidate` metadata only.
   - Rejects hidden/honeypot/zero-size/zero-opacity/aria-hidden/disabled/readOnly fields; requires `ev.isTrusted` clicks and an explicit opt-in checkbox on unencrypted `http://`.
   - **Wave 5 `SEC-EXT-01` Fixed:** `evaluatePopupFillFrameSecurity` rejects `sec.isCrossOriginFrame` on `APPLY_FILL_FROM_POPUP` broadcasts across `all_frames: true`.
-  - **Wave 5 `SEC-EXT-05` Fixed:** `basepass-fill-active` (`Ctrl/Cmd+Shift+L`) enforces `https://` or loopback URLs, opens the popup on locked/unpaired/0/ambiguous matches, and fills with `allowInsecureHttp: false` only on a unique secure match.
+  - **Wave 5 `SEC-EXT-05` Fixed:** `cipharx-fill-active` (`Ctrl/Cmd+Shift+L`) enforces `https://` or loopback URLs, opens the popup on locked/unpaired/0/ambiguous matches, and fills with `allowInsecureHttp: false` only on a unique secure match.
 - **WebAuthn Hook & Concealed Clipboard (`passkey_hook.ts`, `popup/index.ts`, `background/service.ts`):**
   - **Wave 5 `SEC-EXT-02` Fixed:** Replaces hardcoded `userGesture: true` with live `navigator.userActivation?.isActive ?? false` (fail-closed).
   - **Wave 5 `SEC-EXT-04` Fixed:** Forwards WebAuthn PRF `extensions.prf.eval.{first,second}` inputs and parses `authData` from CBOR `attestationObject` via a depth-bounded pure-TS CBOR map lookup.
@@ -222,39 +222,39 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 
 ---
 
-## 9. Trust Boundary 8 — Platform AutoFill & Passkey Extensions (`platforms/apple/`, `platforms/android/`, `basepass-win-plugin`, `basepass-ffi`)
+## 9. Trust Boundary 8 — Platform AutoFill & Passkey Extensions (`platforms/apple/`, `platforms/android/`, `cipharx-win-plugin`, `cipharx-ffi`)
 
-- **Mobile FFI Isolation (`crates/basepass-ffi/`):** Zero desktop crates (`rune`, `rmcp`, `basepass-ipc`, `basepass-ssh`, `basepass-agent`, `basepass-import`, `basepass-watchtower`, `basepass-win-plugin`, `interprocess`, `arboard`, `ctap-hid-fido2`). Wave 5 `SEC-07` fixed `reveal_credential` (`vault.rs:392`) and `generate_totp` (`vault.rs:469`) to reject trashed items (`is_deleted()`). Offloads `open_mobile` and all 4 `passkey_*` entrypoints onto a dedicated Tokio worker runtime with an **8 MiB per-thread stack** (`vault.rs:106`) to prevent `SIGBUS` stack overflows during `ML-DSA-65` keygen on 512 KiB Apple/Android extension threads (until Upstream Ask #4 heap-allocates `ML-DSA-65` temporaries).
+- **Mobile FFI Isolation (`crates/cipharx-ffi/`):** Zero desktop crates (`rune`, `rmcp`, `cipharx-ipc`, `cipharx-ssh`, `cipharx-agent`, `cipharx-import`, `cipharx-watchtower`, `cipharx-win-plugin`, `interprocess`, `arboard`, `ctap-hid-fido2`). Wave 5 `SEC-07` fixed `reveal_credential` (`vault.rs:392`) and `generate_totp` (`vault.rs:469`) to reject trashed items (`is_deleted()`). Offloads `open_mobile` and all 4 `passkey_*` entrypoints onto a dedicated Tokio worker runtime with an **8 MiB per-thread stack** (`vault.rs:106`) to prevent `SIGBUS` stack overflows during `ML-DSA-65` keygen on 512 KiB Apple/Android extension threads (until Upstream Ask #4 heap-allocates `ML-DSA-65` temporaries).
 - **Apple iOS / macOS (`platforms/apple/`):**
-  - App Group (`group.io.basepass.vault`) & Data Protection Keychain Access Group (`$(AppIdentifierPrefix)io.basepass.shared`) enforce `Owner` (main app) vs `Reader` (`BasePassCredentialProvider`, `network_enabled = false`) roles; unexpanded `$(...)` access groups are rejected at runtime.
-  - **30 MiB AutoFill RSS DoS Boundary (`W6-APPLE-PERF` / `BP-32`):** Hard ceiling `AUTOFILL_MEMORY_BUDGET_BYTES = 31_457_280` B verified via `basepass-autofill-rss-bench` + Mach `proc_pid_rusage(RUSAGE_INFO_V4)` (`ri_lifetime_max_phys_footprint` & `ri_resident_size`) exercising both `ML-DSA-65 (-49)` and `ES256 (-7)` passkeys.
+  - App Group (`group.com.basedatum.cipharx.vault`) & Data Protection Keychain Access Group (`$(AppIdentifierPrefix)com.basedatum.cipharx.shared`) enforce `Owner` (main app) vs `Reader` (`CipharxCredentialProvider`, `network_enabled = false`) roles; unexpanded `$(...)` access groups are rejected at runtime.
+  - **30 MiB AutoFill RSS DoS Boundary (`W6-APPLE-PERF` / `BP-32`):** Hard ceiling `AUTOFILL_MEMORY_BUDGET_BYTES = 31_457_280` B verified via `cipharx-autofill-rss-bench` + Mach `proc_pid_rusage(RUSAGE_INFO_V4)` (`ri_lifetime_max_phys_footprint` & `ri_resident_size`) exercising both `ML-DSA-65 (-49)` and `ES256 (-7)` passkeys.
   - Residual note: Swift `String` values crossing UniFFI live on ARC heap and cannot be deterministically zeroized; callers must never cache or log revealed secrets.
 - **Android (`platforms/android/`):**
   - `WindowManager.LayoutParams.FLAG_SECURE` on `MainActivity` and `CredentialProviderActivity`; `android:allowBackup="false"` with explicit backup/extraction exclusion rules for vault DB, `-wal`, `-shm`, and `.privatebase-*`.
-  - `BasePassAutofillService` (API 26+) enforces `AutofillDomainResolver` (`TRUSTED_BROWSER_PACKAGES` allowlist) before trusting `AssistStructure.webDomain`; `BasePassCredentialProviderService` (API 34+) validates `android:apk-key-hash:<sha256>` native origins and pre-hashed `clientDataHash`.
+  - `CipharxAutofillService` (API 26+) enforces `AutofillDomainResolver` (`TRUSTED_BROWSER_PACKAGES` allowlist) before trusting `AssistStructure.webDomain`; `CipharxCredentialProviderService` (API 34+) validates `android:apk-key-hash:<sha256>` native origins and pre-hashed `clientDataHash`.
   - Residual note: Kotlin/JVM `String` values cannot be deterministically zeroized before GC; `Log.*` of secrets is forbidden.
-- **Windows 11 Passkey Plugin (`crates/basepass-win-plugin/`):**
+- **Windows 11 Passkey Plugin (`crates/cipharx-win-plugin/`):**
   - `#![deny(unsafe_code)]` with all Win32/COM/`webauthn.dll` `unsafe` calls confined strictly to `#[cfg(windows)]` (`com_server.rs`, `webauthn_dll.rs`) with `// SAFETY:` comments.
-  - Pure-Rust CTAP2 CBOR parser (`ctap.rs`) enforces `MAX_CTAP_CBOR_BYTES = 64 KiB`, trailing-byte rejection, duplicate integer-key rejection, 32-byte `clientDataHash`, 64-byte `user.id`/PRF salt caps, and delegates every passkey ceremony over X-Wing IPC to `basepass-app` (never opening SQLite directly).
+  - Pure-Rust CTAP2 CBOR parser (`ctap.rs`) enforces `MAX_CTAP_CBOR_BYTES = 64 KiB`, trailing-byte rejection, duplicate integer-key rejection, 32-byte `clientDataHash`, 64-byte `user.id`/PRF salt caps, and delegates every passkey ceremony over X-Wing IPC to `cipharx-app` (never opening SQLite directly).
 
 ---
 
-## 10. Trust Boundary 9 — Rune Desktop/Mobile UI & Watchtower (`basepass-app`, `basepass-watchtower`)
+## 10. Trust Boundary 9 — Rune Desktop/Mobile UI & Watchtower (`cipharx-app`, `cipharx-watchtower`)
 
-- **Rune UI Security Hygiene (`crates/basepass-app/`):**
-  - `#![forbid(unsafe_code)]` across the entire crate (including `src/bin/basepass-ios-sim.rs` and all integration tests).
+- **Rune UI Security Hygiene (`crates/cipharx-app/`):**
+  - `#![forbid(unsafe_code)]` across the entire crate (including `src/bin/cipharx-ios-sim.rs` and all integration tests).
   - All password/secret inputs use `.secure()` (redacting accessibility trees and IME composition); secret wells paint fixed-length `CONCEALED_MASK` (no length oracle) until explicit reveal; `ZeroizingVaultState` drops and wipes decrypted UI view models on lock; clipboard copies route through `Tx::copy_secret` with 1 Hz countdown auto-clear.
   - Approval modals mount ahead of responsive shell fallbacks so `< 640 pt` Compact phone viewports never obscure security prompts (`W6-PHONE-UI` also ensures all 8 non-list inspectors, including Export Vault, are reachable with `>= 44 pt` touch targets and `2.0x` text-scale reflow).
   - **Honest Linux Screen-Capture Disclosure:** macOS (`NSWindowSharingNone`) and Windows (`WDA_EXCLUDEFROMCAPTURE`) enforce window capture exclusion; X11/Wayland compositors do not provide an equivalent guarantee, so the UI explicitly surfaces `"Not Supported (Linux)"` + warning callout (`desktop/security.rs`).
-- **Watchtower & Opt-In HIBP (`crates/basepass-watchtower/src/hibp/mod.rs`):**
+- **Watchtower & Opt-In HIBP (`crates/cipharx-watchtower/src/hibp/mod.rs`):**
   - Zero network traffic during offline audits (weak/reused/expired/2FA/unsecured-HTTP checks).
   - Opt-in HIBP v3 Range check transmits only the 5-character uppercase hex SHA-1 prefix (`GET /range/{PREFIX5}`) with `Add-Padding: true` (`hibp/mod.rs:41`), discards `:0` dummy rows, compares the 35-char suffix in constant time (`subtle::ConstantTimeEq`), rejects non-loopback `http://` URLs, disables HTTP redirects, enforces `rustls` + `aws_lc_rs` + `prefer-post-quantum` (`NamedGroup::X25519MLKEM768` verified at `hibp/mod.rs:89`), and caps streaming response bodies at `MAX_HIBP_RANGE_RESPONSE_BYTES = 2 MiB` (`SEC-06`, `hibp/mod.rs:248-265`).
 
 ---
 
-## 11. Trust Boundary 10 — Untrusted Import Parsers, Memory Safety & Supply Chain (`basepass-import`, `deny.toml`, `.cargo/audit.toml`, `fuzz/`)
+## 11. Trust Boundary 10 — Untrusted Import Parsers, Memory Safety & Supply Chain (`cipharx-import`, `deny.toml`, `.cargo/audit.toml`, `fuzz/`)
 
-### 11.1 Untrusted Import Parser Attack Surface (`crates/basepass-import/`)
+### 11.1 Untrusted Import Parser Attack Surface (`crates/cipharx-import/`)
 
 All 12 inbound parsers operate strictly in RAM into `SecretString`/`SecretBytes` (never writing decrypted export files to disk) and enforce shared `ImportLimits` ceilings (`MAX_IMPORT_INPUT_BYTES = 256 MiB`, `MAX_IMPORT_ENTRIES = 50_000`, `MAX_IMPORT_GROUPS = 5_000`, `MAX_GROUP_DEPTH = 64`, `MAX_SINGLE_ATTACHMENT_BYTES = 64 MiB`, `MAX_TOTAL_ATTACHMENT_BYTES = 256 MiB` across cloned references):
 - **ZIP Archives (`bitwarden::zip`, `onepassword`, `proton`):** Shared `zip_guard::SafeZipContents` enforces `MAX_ZIP_ENTRIES = 10_000`, `MAX_ZIP_ENTRY_BYTES = 64 MiB`, `MAX_ZIP_TOTAL_BYTES = 256 MiB`, `MAX_ZIP_COMPRESSION_RATIO = 100` (above 64 KiB threshold), 1 MiB preallocation cap, streaming `Read::take(cap + 1)` decompression against forged ZIP headers, `enclosed_name()` path-traversal rejection, symlink/directory skipping, and `buf.zeroize()` on error (`zip_guard.rs`).
@@ -264,12 +264,12 @@ All 12 inbound parsers operate strictly in RAM into `SecretString`/`SecretBytes`
 
 Workspace lints (`Cargo.toml:19-26`) enforce `unsafe_op_in_unsafe_fn = "deny"`, `unused_must_use = "deny"`, `clippy::dbg_macro = "deny"`, and `clippy::undocumented_unsafe_blocks = "deny"`.
 
-- **14 Pure-Rust `#![forbid(unsafe_code)]` Crates (Zero `unsafe`):** `basepass-core`, `basepass-crypto`, `basepass-store`, `basepass-ipc`, `basepass-theme`, `basepass-agent`, `basepass-mcp`, `basepass-app`, `basepass-cli`, `basepass-native-host`, `basepass-wasm`, `basepass-import`, `basepass-watchtower`, `basepass-ssh`.
+- **14 Pure-Rust `#![forbid(unsafe_code)]` Crates (Zero `unsafe`):** `cipharx-core`, `cipharx-crypto`, `cipharx-store`, `cipharx-ipc`, `cipharx-theme`, `cipharx-agent`, `cipharx-mcp`, `cipharx-app`, `cipharx-cli`, `cipharx-native-host`, `cipharx-wasm`, `cipharx-import`, `cipharx-watchtower`, `cipharx-ssh`.
 - **3 OS/FFI `#![deny(unsafe_code)]` Boundary Crates (Scoped `#[allow(unsafe_code)]` + `// SAFETY:`):**
-  - `basepass-platform`: `hardening/mod.rs` (`setrlimit`, `prctl`, `ptrace`, `SetErrorMode`) and Windows `ipc/{peer,security}.rs`.
-  - `basepass-ffi`: Android JNI init (`android_jni.rs`) + UniFFI 0.31 proc-macro shims; `src/bin/basepass-autofill-rss-bench.rs` uses `#![forbid(unsafe_code)]`.
-  - `basepass-win-plugin`: `#[cfg(windows)]` COM/`webauthn.dll` bindings (`com_server.rs`, `webauthn_dll.rs`) only; cross-platform `ctap.rs`/`handler.rs`/`ipc_bridge.rs` contain zero `unsafe`.
-- **Tooling / Fuzzing (Not Shipped):** `xtask` (brand/token build tool); standalone `fuzz/` (`basepass-fuzz`, excluded from root workspace; zero handwritten `unsafe`, macro expansion solely from `libfuzzer-sys 0.4.13`).
+  - `cipharx-platform`: `hardening/mod.rs` (`setrlimit`, `prctl`, `ptrace`, `SetErrorMode`) and Windows `ipc/{peer,security}.rs`.
+  - `cipharx-ffi`: Android JNI init (`android_jni.rs`) + UniFFI 0.31 proc-macro shims; `src/bin/cipharx-autofill-rss-bench.rs` uses `#![forbid(unsafe_code)]`.
+  - `cipharx-win-plugin`: `#[cfg(windows)]` COM/`webauthn.dll` bindings (`com_server.rs`, `webauthn_dll.rs`) only; cross-platform `ctap.rs`/`handler.rs`/`ipc_bridge.rs` contain zero `unsafe`.
+- **Tooling / Fuzzing (Not Shipped):** `xtask` (brand/token build tool); standalone `fuzz/` (`cipharx-fuzz`, excluded from root workspace; zero handwritten `unsafe`, macro expansion solely from `libfuzzer-sys 0.4.13`).
 
 ### 11.3 Supply-Chain Provenance & Upstream Advisory Tracking (`deny.toml`, `.cargo/audit.toml`)
 
@@ -283,16 +283,16 @@ Workspace lints (`Cargo.toml:19-26`) enforce `unsafe_op_in_unsafe_fn = "deny"`, 
 | :--- | :--- | :--- | :--- | :--- |
 | **`RUSTSEC-2026-0740`** | `zbus 4.4.0` | `privatebase@f51b6f8f` -> `encrypted-sqlite` -> `keyring 3.6.3` -> `secret-service 4.0.0` -> `zbus 4.4.0` | Linux local session D-Bus peer DoS only; same-UID local only; macOS/Windows/iOS/Android/wasm32 unaffected | Remove when `BaseDatum/privatebase` upgrades `secret-service`/`keyring` to `zbus >= 5.19.2` (or `oo7`) |
 | **`RUSTSEC-2026-0724`** | `zbus 4.4.0` | Same `encrypted-sqlite` -> `keyring 3.6.3` -> `secret-service 4.0.0` -> `zbus 4.4.0` chain | Unknown D-Bus header disconnects client; fail-closed on Linux local session bus; no secret disclosure | Same upstream Private Base bump |
-| **`RUSTSEC-2026-0741`** | `zvariant 4.2.0` | Same chain -> `zbus 4.4.0` -> `zvariant 4.2.0` | Untrusted GVariant `Value` memory/panic DoS; BasePass connects only to the user's local `org.freedesktop.secrets` daemon on Linux | Same upstream Private Base bump (`zvariant >= 5.15.2`) |
+| **`RUSTSEC-2026-0741`** | `zvariant 4.2.0` | Same chain -> `zbus 4.4.0` -> `zvariant 4.2.0` | Untrusted GVariant `Value` memory/panic DoS; CiphArx connects only to the user's local `org.freedesktop.secrets` daemon on Linux | Same upstream Private Base bump (`zvariant >= 5.15.2`) |
 
 ---
 
 ## 12. Post-Quantum vs Classical Cryptography Register
 
-### 12.1 Post-Quantum & Hybrid Primitives (All BasePass-Controlled Protocols)
+### 12.1 Post-Quantum & Hybrid Primitives (All CiphArx-Controlled Protocols)
 
 - **Key Agreement & Recipient Wrapping:** X-Wing (`X25519 + ML-KEM-768`, `draft-connolly-cfrg-xwing-kem-09`, non-contributory rejection) across local IPC (`KEM_ALG_XWING_V1 = 0x01`), shared vault key rotation, Emergency Access envelopes, and Request link responder sealing (`link_core::seal_collect_submission`).
-- **BasePass-Authored & Developer-Authored Signatures:** RFC 10073 strict AND-gate composite `ML-DSA-65 + Ed25519` across shared vault rotation receipts, `.pbevidence` packs, Emergency Access lifecycle transitions, Travel Mode audit manifests, MCP audit receipts, and Branded Link Viewer releases.
+- **CiphArx-Authored & Developer-Authored Signatures:** RFC 10073 strict AND-gate composite `ML-DSA-65 + Ed25519` across shared vault rotation receipts, `.pbevidence` packs, Emergency Access lifecycle transitions, Travel Mode audit manifests, MCP audit receipts, and Branded Link Viewer releases.
 - **Symmetric / Hashing / KDF (Grover-Safe 256-bit):** `XChaCha20-Poly1305`, `AES-256-GCM-SIV`, `BLAKE3` (`zeroize`), `Argon2id` (`64 MiB` desktop / `19 MiB` mobile).
 - **Website Passkeys & Watchtower TLS:** `ML-DSA-65` (COSE `-49`) / `ML-DSA-44` (COSE `-48`) preferred whenever advertised by RP; `rustls` + `aws_lc_rs` + `X25519MLKEM768` PQ TLS for opt-in HIBP.
 
@@ -304,7 +304,7 @@ Workspace lints (`Cargo.toml:19-26`) enforce `unsafe_op_in_unsafe_fn = "deny"`, 
 | **OpenSSH Agent & Git `SSHSIG`** | `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, RFC 8332 `rsa-sha2-256`/`rsa-sha2-512` | OpenSSH `PROTOCOL.agent`, `PROTOCOL.sshsig`, RFC 8332 | SHA-1 `ssh-rsa` & DSA strictly rejected; `rsa 0.10.0` + `crypto-bigint 0.7.12` eliminates Marvin Attack & timing bug |
 | **HIBP Range API** | `SHA-1` (first 5 hex chars only) | HIBP Pwned Passwords v3 Range API | Opt-in only; `Add-Padding: true`; `X25519MLKEM768` PQ TLS; 35-char suffix never leaves device |
 | **TOTP / HOTP** | `HMAC-SHA1`, `HMAC-SHA256`, `HMAC-SHA512` | RFC 6238 / RFC 4226 | Seeds stored encrypted in PQ vault; transient code generation only |
-| **Third-Party Import / Export** | Bitwarden EncString v2 (`PBKDF2-SHA256`/`Argon2id` + `AES-256-CBC` + `HMAC-SHA256`), KeePass KDBX4, 1PUX, Proton Pass, Dashlane, FIDO CXF | External vault interchange formats | Strictly in-memory zeroizing buffers; immediately re-encrypted into BasePass PQ vault |
+| **Third-Party Import / Export** | Bitwarden EncString v2 (`PBKDF2-SHA256`/`Argon2id` + `AES-256-CBC` + `HMAC-SHA256`), KeePass KDBX4, 1PUX, Proton Pass, Dashlane, FIDO CXF | External vault interchange formats | Strictly in-memory zeroizing buffers; immediately re-encrypted into CiphArx PQ vault |
 | **OS Keystores & Packaging Hashes** | Apple Secure Enclave / Keychain, Android `AndroidKeyStore` AES-256-GCM, Windows Hello / TPM KSP, Linux Secret Service (DH + AES-CBC); `SHA-256` release/manifest/Git commit hashes | OS hardware wrapping APIs & package/release integrity formats | Defense-in-depth local wrap; vault ciphertext & sync remain protected by 256-bit AEAD + PQ primitives independently |
 
 ---
@@ -324,22 +324,22 @@ Four standalone `cargo-fuzz` (`libfuzzer-sys 0.4.13`) harnesses (`import_parsers
 
 | ID | Target / Parser | Input Vector / Class | Current Guard / Behavior | Severity | Status | Evidence / File:Line |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **FUZZ-01** | `import_parsers` (`parse_totp` shared by Bitwarden JSON/CSV/ZIP, 1PUX, Proton, Dashlane, Browser CSV, Generic CSV, KeePass) | Multi-byte UTF-8 TOTP string whose byte offset `8` or `10` falls inside a multi-byte codepoint (e.g., `"€€€€"` = 12 B or `"€€€"` = 9 B) | **Fixed in Wave 6 Integration:** Replaced raw byte slicing (`trimmed[..10]`, `trimmed[..8]`) with char-boundary-safe `trimmed.get(..10).is_some_and(\|p\| p.eq_ignore_ascii_case("otpauth://"))` and `trimmed.get(..8)...`, with regression test `parse_totp_handles_multibyte_utf8_without_panicking`. | **High** | **Fixed (Wave 6 Integration)** | `crates/basepass-import/src/util.rs:65-77,378-386` |
-| **FUZZ-02** | `import_parsers` (`keepass::import_kdbx` / `keepass 0.18.14`) | Crafted KDBX3/KDBX4 header with extreme KDF rounds/memory (`AesKdf.rounds: u64::MAX`, `Argon2Kdf.memory`/`iterations`) or post-unlock GZip bomb in inner XML payload | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added pre-parse validator `keepass::guard::prevalidate_keepass` before `keepass::Database::parse` enforcing `MAX_IMPORT_INPUT_BYTES` (256 MiB), KDB1 group/entry/rounds ceilings, KDBX3/KDBX4 TLV field/total header caps (`1 MiB` / `2 MiB`), KDBX AES-KDF (`<= 2_000_000` rounds) and Argon2d/Argon2id (`<= 256 MiB`, `<= 32` iters, `<= 16` lanes) ceilings, plus bounded streaming GZip decompression (`flate2::read::GzDecoder::take(MAX_KDBX_DECOMPRESSED_BYTES + 1)` with 64 MiB cap into `Zeroizing` scratch buffers) across AES-256/Twofish/ChaCha20 outer streams. | **Medium** | **Fixed (Wave 7)** | `crates/basepass-import/src/limits.rs`; `crates/basepass-import/src/keepass/guard.rs`; `crates/basepass-import/src/keepass/mod.rs`; `crates/basepass-import/tests/hardening_caps.rs` |
-| **FUZZ-03** | `import_parsers` (`bitwarden::parse_bitwarden_encrypted_json`) | Untrusted Bitwarden encrypted JSON specifying maximal KDF header parameters (`kdfType=1, kdfMemory=1024, kdfIterations=100` or `kdfType=0, kdfIterations=10_000_000`) | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Tightened interactive KDF caps in `bitwarden/crypto.rs` to `MAX_PBKDF2_ITERATIONS = 2_000_000`, `MAX_ARGON2_MEMORY_MIB = 256`, `MAX_ARGON2_ITERATIONS = 16`, and `MAX_ARGON2_PARALLELISM = 16`, returning `ImportError::ResourceLimitExceeded` before executing any KDF work, alongside uniform `ImportLimits` caps across Bitwarden JSON, Encrypted JSON, CSV, and ZIP. | **Low** | **Fixed (Wave 7)** | `crates/basepass-import/src/bitwarden/crypto.rs`; `crates/basepass-import/src/bitwarden/{json,csv,zip}.rs`; `crates/basepass-import/src/limits.rs`; `crates/basepass-import/tests/hardening_caps.rs` |
-| **FUZZ-04** | `import_parsers` (`onepassword::import_1pux`, `proton::import_proton_zip`, `bitwarden::parse_bitwarden_zip`) | ZIP archive containing one moderate attachment (e.g., 10 MiB) referenced thousands of times in `export.data` / `data.json` | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Enforced shared `ImportLimits::track_attachment` (`MAX_SINGLE_ATTACHMENT_BYTES = 64 MiB`, cumulative `MAX_TOTAL_ATTACHMENT_BYTES = 256 MiB`) BEFORE every cloned attachment allocation in 1PUX, Proton Pass, Bitwarden ZIP, and KeePass, immediately returning `ImportError::ResourceLimitExceeded` on shared-attachment RAM amplification; also added `MAX_ZIP_COMPRESSION_RATIO = 100` to `zip_guard.rs`. | **Low** | **Fixed (Wave 7)** | `crates/basepass-import/src/limits.rs`; `crates/basepass-import/src/onepassword/mod.rs`; `crates/basepass-import/src/proton/mod.rs`; `crates/basepass-import/src/bitwarden/zip.rs`; `crates/basepass-import/src/zip_guard.rs` |
-| **FUZZ-05** | `import_parsers` (`proton::import_proton_zip`) | Malformed passkey entry inside Proton Pass `data.json` (`key` not valid COSE/PKCS#8, oversized `credentialId`, or invalid `rpId`) | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Hardened `parse_proton_passkey` to validate `is_valid_rp_id_syntax`, convert PKCS#8 DER private keys to canonical CBOR `COSE_Key` via `RustCryptoSecretKey::from_pkcs8` (with raw `CoseKey` fallback and explicit zeroization), and run `StoredPasskey::validate()`, skipping malformed entries with an `ImportWarning { code: "proton_invalid_passkey", .. }` at import time. | **Low** | **Fixed (Wave 7)** | `crates/basepass-import/src/proton/mod.rs`; `crates/basepass-import/src/limits.rs`; `crates/basepass-import/tests/hardening_caps.rs` |
-| **FUZZ-06** | `import_parsers` (`keepass::import_kdbx`) | Deeply nested `<Group>` hierarchy in a KDBX XML tree | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added explicit `depth: usize` parameter to `walk_group` enforcing `MAX_GROUP_DEPTH = 64` (plus `MAX_IMPORT_GROUPS = 5_000` and `MAX_IMPORT_ENTRIES = 50_000`), returning `ImportError::ResourceLimitExceeded` before stack exhaustion. | **Low** | **Fixed (Wave 7)** | `crates/basepass-import/src/keepass/mod.rs`; `crates/basepass-import/src/limits.rs` |
-| **FUZZ-07** | `import_parsers` (`zip_guard::SafeZipContents` — Bitwarden ZIP, 1PUX, Proton ZIP) | ZIP bombs (forged uncompressed sizes), >10k entries, path traversal (`../escape.txt`, absolute paths, NUL), POSIX symlinks (`S_IFLNK`) | Enforces `MAX_ZIP_ENTRIES = 10_000`, `MAX_ZIP_ENTRY_BYTES = 64 MiB`, `MAX_ZIP_TOTAL_BYTES = 256 MiB`, `MAX_ZIP_COMPRESSION_RATIO = 100` (above 64 KiB threshold), 1 MiB preallocation cap, streaming `(&mut file).take(cap + 1)`, `file.enclosed_name()` rejection, symlink/dir skipping, and `buf.zeroize()` on error/overflow. | **Info** | **Mitigated / Verified** | `crates/basepass-import/src/zip_guard.rs` |
-| **FUZZ-08** | `import_parsers` (Bitwarden JSON, 1PUX `export.data`, Proton `data.json`, Dashlane JSON, FIDO CXF JSON) | Deeply nested JSON objects/arrays (`[[[[...]]]]`) or malformed UTF-8 / BOM prefixes | `serde_json::from_slice` enforces its default 128-level recursion limit (returning `MalformedInput` cleanly without stack overflow); UTF-8 BOM stripped safely via `strip_prefix`; all CSV parsers use `csv::ReaderBuilder::flexible(true)` returning errors deterministically; all 12 importers enforce `ImportLimits` input/entry/group caps. | **Info** | **Mitigated / Verified** | `crates/basepass-import/src/bitwarden/json.rs`; `onepassword/mod.rs`; `proton/mod.rs`; `dashlane/mod.rs`; `cxf/mod.rs`; `browser_csv/mod.rs`; `csv_generic/mod.rs` |
-| **FUZZ-09** | `ipc_framing` (`basepass-ipc::codec`) | Zero-length prefix (`0x00000000`), oversized prefix (`> 1 MiB`, `u32::MAX`), wrong `"v"`, trailing bytes, fragmented/adversarial chunk streaming | `parse_length_prefix` rejects `0` (`EmptyFrame`) and `> MAX_FRAME_BYTES` (1 MiB) before allocation; `decode_frame` rejects trailing bytes and wrong `PROTOCOL_VERSION`; `FrameDecoder::push` caps buffer at `4 + 2 * max_frame_bytes` and `try_decode_next` clears buffer on `EmptyFrame` / `FrameTooLarge`. Fuzz target asserts round-trip and buffer-cap invariants. | **Info** | **Mitigated / Verified** | `crates/basepass-ipc/src/lib.rs:36`; `crates/basepass-ipc/src/codec.rs:57-110,182-226` |
-| **FUZZ-10** | `ipc_framing` (`basepass-native-host::framing`) | Truncated 1–3 B header, `u32::MAX` length prefix, 1 MiB header followed by immediate EOF, `EINTR` short reads | Rejects `len > MAX_NATIVE_FRAME_BYTES` (1 MiB) with `InvalidData` prior to allocation; caps initial `Vec::with_capacity` at `INITIAL_READ_CAPACITY_CAP` (64 KiB) so forged 1 MiB headers + EOF cannot force 1 MiB allocations; uses `reader.by_ref().take(len as u64)` and validates exact payload byte count. | **Info** | **Mitigated / Verified** | `crates/basepass-native-host/src/lib.rs:30`; `crates/basepass-native-host/src/framing.rs:21,30-81` |
-| **FUZZ-11** | `cbor_authdata` (`basepass-win-plugin::ctap`, `ciborium 0.2.2`) | Oversized CTAP2 CBOR (`> 64 KiB`), deeply nested CBOR arrays/maps (`\x81` x 300), forged CBOR length headers, trailing bytes, duplicate integer map keys, malformed `clientDataHash`/`user.id`/PRF salts | Enforces `MAX_CTAP_CBOR_BYTES = 64 KiB` before decode, rejects trailing bytes (`consumed != bytes.len()`), rejects duplicate integer keys via `BTreeSet`, enforces `CLIENT_DATA_HASH_LEN == 32`, `MAX_USER_ID_LEN == 64`, `MAX_PRF_SALT_LEN == 64`, and `MIN_AUTH_DATA_LEN == 37`. `ciborium 0.2.2` enforces a 256-level recursion cap (`Error::RecursionLimitExceeded`) and streams byte/text chunks via a 4 KiB scratch buffer (no prealloc OOM from forged CBOR lengths). | **Info** | **Mitigated / Verified** | `crates/basepass-win-plugin/src/lib.rs:73`; `crates/basepass-win-plugin/src/ctap.rs:28-40,183,211,651-703`; `ciborium-0.2.2/src/de/mod.rs:63,341-413,847` |
-| **FUZZ-12** | `cbor_authdata` (`basepass-win-plugin::ctap`) | Malformed `rpId` syntax (e.g., `example..com`, `a:b:c`, empty labels) or duplicate text keys in nested CTAP2 maps (`rp`, `user`, `options`, `extensions`) | **Fixed in Wave 7 (`W7-WINDOWS`):** `origin_from_rp_id` enforces `basepass_core::uri::is_valid_rp_id_syntax` before IPC dispatch, and `find_text_entry` rejects duplicate text keys in nested CTAP2 CBOR maps (`rp`, `user`, `options`, `extensions`). Adversarial corpus seeds added under `fuzz/corpus/cbor_authdata/09_*` and `10_*`. | **Low** | **Fixed (Wave 7)** | `crates/basepass-win-plugin/src/ctap.rs`; `fuzz/corpus/cbor_authdata/09_adversarial_nested_dup_text_keys`; `fuzz/corpus/cbor_authdata/10_adversarial_public_suffix_rpid` |
+| **FUZZ-01** | `import_parsers` (`parse_totp` shared by Bitwarden JSON/CSV/ZIP, 1PUX, Proton, Dashlane, Browser CSV, Generic CSV, KeePass) | Multi-byte UTF-8 TOTP string whose byte offset `8` or `10` falls inside a multi-byte codepoint (e.g., `"€€€€"` = 12 B or `"€€€"` = 9 B) | **Fixed in Wave 6 Integration:** Replaced raw byte slicing (`trimmed[..10]`, `trimmed[..8]`) with char-boundary-safe `trimmed.get(..10).is_some_and(\|p\| p.eq_ignore_ascii_case("otpauth://"))` and `trimmed.get(..8)...`, with regression test `parse_totp_handles_multibyte_utf8_without_panicking`. | **High** | **Fixed (Wave 6 Integration)** | `crates/cipharx-import/src/util.rs:65-77,378-386` |
+| **FUZZ-02** | `import_parsers` (`keepass::import_kdbx` / `keepass 0.18.14`) | Crafted KDBX3/KDBX4 header with extreme KDF rounds/memory (`AesKdf.rounds: u64::MAX`, `Argon2Kdf.memory`/`iterations`) or post-unlock GZip bomb in inner XML payload | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added pre-parse validator `keepass::guard::prevalidate_keepass` before `keepass::Database::parse` enforcing `MAX_IMPORT_INPUT_BYTES` (256 MiB), KDB1 group/entry/rounds ceilings, KDBX3/KDBX4 TLV field/total header caps (`1 MiB` / `2 MiB`), KDBX AES-KDF (`<= 2_000_000` rounds) and Argon2d/Argon2id (`<= 256 MiB`, `<= 32` iters, `<= 16` lanes) ceilings, plus bounded streaming GZip decompression (`flate2::read::GzDecoder::take(MAX_KDBX_DECOMPRESSED_BYTES + 1)` with 64 MiB cap into `Zeroizing` scratch buffers) across AES-256/Twofish/ChaCha20 outer streams. | **Medium** | **Fixed (Wave 7)** | `crates/cipharx-import/src/limits.rs`; `crates/cipharx-import/src/keepass/guard.rs`; `crates/cipharx-import/src/keepass/mod.rs`; `crates/cipharx-import/tests/hardening_caps.rs` |
+| **FUZZ-03** | `import_parsers` (`bitwarden::parse_bitwarden_encrypted_json`) | Untrusted Bitwarden encrypted JSON specifying maximal KDF header parameters (`kdfType=1, kdfMemory=1024, kdfIterations=100` or `kdfType=0, kdfIterations=10_000_000`) | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Tightened interactive KDF caps in `bitwarden/crypto.rs` to `MAX_PBKDF2_ITERATIONS = 2_000_000`, `MAX_ARGON2_MEMORY_MIB = 256`, `MAX_ARGON2_ITERATIONS = 16`, and `MAX_ARGON2_PARALLELISM = 16`, returning `ImportError::ResourceLimitExceeded` before executing any KDF work, alongside uniform `ImportLimits` caps across Bitwarden JSON, Encrypted JSON, CSV, and ZIP. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-import/src/bitwarden/crypto.rs`; `crates/cipharx-import/src/bitwarden/{json,csv,zip}.rs`; `crates/cipharx-import/src/limits.rs`; `crates/cipharx-import/tests/hardening_caps.rs` |
+| **FUZZ-04** | `import_parsers` (`onepassword::import_1pux`, `proton::import_proton_zip`, `bitwarden::parse_bitwarden_zip`) | ZIP archive containing one moderate attachment (e.g., 10 MiB) referenced thousands of times in `export.data` / `data.json` | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Enforced shared `ImportLimits::track_attachment` (`MAX_SINGLE_ATTACHMENT_BYTES = 64 MiB`, cumulative `MAX_TOTAL_ATTACHMENT_BYTES = 256 MiB`) BEFORE every cloned attachment allocation in 1PUX, Proton Pass, Bitwarden ZIP, and KeePass, immediately returning `ImportError::ResourceLimitExceeded` on shared-attachment RAM amplification; also added `MAX_ZIP_COMPRESSION_RATIO = 100` to `zip_guard.rs`. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-import/src/limits.rs`; `crates/cipharx-import/src/onepassword/mod.rs`; `crates/cipharx-import/src/proton/mod.rs`; `crates/cipharx-import/src/bitwarden/zip.rs`; `crates/cipharx-import/src/zip_guard.rs` |
+| **FUZZ-05** | `import_parsers` (`proton::import_proton_zip`) | Malformed passkey entry inside Proton Pass `data.json` (`key` not valid COSE/PKCS#8, oversized `credentialId`, or invalid `rpId`) | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Hardened `parse_proton_passkey` to validate `is_valid_rp_id_syntax`, convert PKCS#8 DER private keys to canonical CBOR `COSE_Key` via `RustCryptoSecretKey::from_pkcs8` (with raw `CoseKey` fallback and explicit zeroization), and run `StoredPasskey::validate()`, skipping malformed entries with an `ImportWarning { code: "proton_invalid_passkey", .. }` at import time. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-import/src/proton/mod.rs`; `crates/cipharx-import/src/limits.rs`; `crates/cipharx-import/tests/hardening_caps.rs` |
+| **FUZZ-06** | `import_parsers` (`keepass::import_kdbx`) | Deeply nested `<Group>` hierarchy in a KDBX XML tree | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added explicit `depth: usize` parameter to `walk_group` enforcing `MAX_GROUP_DEPTH = 64` (plus `MAX_IMPORT_GROUPS = 5_000` and `MAX_IMPORT_ENTRIES = 50_000`), returning `ImportError::ResourceLimitExceeded` before stack exhaustion. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-import/src/keepass/mod.rs`; `crates/cipharx-import/src/limits.rs` |
+| **FUZZ-07** | `import_parsers` (`zip_guard::SafeZipContents` — Bitwarden ZIP, 1PUX, Proton ZIP) | ZIP bombs (forged uncompressed sizes), >10k entries, path traversal (`../escape.txt`, absolute paths, NUL), POSIX symlinks (`S_IFLNK`) | Enforces `MAX_ZIP_ENTRIES = 10_000`, `MAX_ZIP_ENTRY_BYTES = 64 MiB`, `MAX_ZIP_TOTAL_BYTES = 256 MiB`, `MAX_ZIP_COMPRESSION_RATIO = 100` (above 64 KiB threshold), 1 MiB preallocation cap, streaming `(&mut file).take(cap + 1)`, `file.enclosed_name()` rejection, symlink/dir skipping, and `buf.zeroize()` on error/overflow. | **Info** | **Mitigated / Verified** | `crates/cipharx-import/src/zip_guard.rs` |
+| **FUZZ-08** | `import_parsers` (Bitwarden JSON, 1PUX `export.data`, Proton `data.json`, Dashlane JSON, FIDO CXF JSON) | Deeply nested JSON objects/arrays (`[[[[...]]]]`) or malformed UTF-8 / BOM prefixes | `serde_json::from_slice` enforces its default 128-level recursion limit (returning `MalformedInput` cleanly without stack overflow); UTF-8 BOM stripped safely via `strip_prefix`; all CSV parsers use `csv::ReaderBuilder::flexible(true)` returning errors deterministically; all 12 importers enforce `ImportLimits` input/entry/group caps. | **Info** | **Mitigated / Verified** | `crates/cipharx-import/src/bitwarden/json.rs`; `onepassword/mod.rs`; `proton/mod.rs`; `dashlane/mod.rs`; `cxf/mod.rs`; `browser_csv/mod.rs`; `csv_generic/mod.rs` |
+| **FUZZ-09** | `ipc_framing` (`cipharx-ipc::codec`) | Zero-length prefix (`0x00000000`), oversized prefix (`> 1 MiB`, `u32::MAX`), wrong `"v"`, trailing bytes, fragmented/adversarial chunk streaming | `parse_length_prefix` rejects `0` (`EmptyFrame`) and `> MAX_FRAME_BYTES` (1 MiB) before allocation; `decode_frame` rejects trailing bytes and wrong `PROTOCOL_VERSION`; `FrameDecoder::push` caps buffer at `4 + 2 * max_frame_bytes` and `try_decode_next` clears buffer on `EmptyFrame` / `FrameTooLarge`. Fuzz target asserts round-trip and buffer-cap invariants. | **Info** | **Mitigated / Verified** | `crates/cipharx-ipc/src/lib.rs:36`; `crates/cipharx-ipc/src/codec.rs:57-110,182-226` |
+| **FUZZ-10** | `ipc_framing` (`cipharx-native-host::framing`) | Truncated 1–3 B header, `u32::MAX` length prefix, 1 MiB header followed by immediate EOF, `EINTR` short reads | Rejects `len > MAX_NATIVE_FRAME_BYTES` (1 MiB) with `InvalidData` prior to allocation; caps initial `Vec::with_capacity` at `INITIAL_READ_CAPACITY_CAP` (64 KiB) so forged 1 MiB headers + EOF cannot force 1 MiB allocations; uses `reader.by_ref().take(len as u64)` and validates exact payload byte count. | **Info** | **Mitigated / Verified** | `crates/cipharx-native-host/src/lib.rs:30`; `crates/cipharx-native-host/src/framing.rs:21,30-81` |
+| **FUZZ-11** | `cbor_authdata` (`cipharx-win-plugin::ctap`, `ciborium 0.2.2`) | Oversized CTAP2 CBOR (`> 64 KiB`), deeply nested CBOR arrays/maps (`\x81` x 300), forged CBOR length headers, trailing bytes, duplicate integer map keys, malformed `clientDataHash`/`user.id`/PRF salts | Enforces `MAX_CTAP_CBOR_BYTES = 64 KiB` before decode, rejects trailing bytes (`consumed != bytes.len()`), rejects duplicate integer keys via `BTreeSet`, enforces `CLIENT_DATA_HASH_LEN == 32`, `MAX_USER_ID_LEN == 64`, `MAX_PRF_SALT_LEN == 64`, and `MIN_AUTH_DATA_LEN == 37`. `ciborium 0.2.2` enforces a 256-level recursion cap (`Error::RecursionLimitExceeded`) and streams byte/text chunks via a 4 KiB scratch buffer (no prealloc OOM from forged CBOR lengths). | **Info** | **Mitigated / Verified** | `crates/cipharx-win-plugin/src/lib.rs:73`; `crates/cipharx-win-plugin/src/ctap.rs:28-40,183,211,651-703`; `ciborium-0.2.2/src/de/mod.rs:63,341-413,847` |
+| **FUZZ-12** | `cbor_authdata` (`cipharx-win-plugin::ctap`) | Malformed `rpId` syntax (e.g., `example..com`, `a:b:c`, empty labels) or duplicate text keys in nested CTAP2 maps (`rp`, `user`, `options`, `extensions`) | **Fixed in Wave 7 (`W7-WINDOWS`):** `origin_from_rp_id` enforces `cipharx_core::uri::is_valid_rp_id_syntax` before IPC dispatch, and `find_text_entry` rejects duplicate text keys in nested CTAP2 CBOR maps (`rp`, `user`, `options`, `extensions`). Adversarial corpus seeds added under `fuzz/corpus/cbor_authdata/09_*` and `10_*`. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-win-plugin/src/ctap.rs`; `fuzz/corpus/cbor_authdata/09_adversarial_nested_dup_text_keys`; `fuzz/corpus/cbor_authdata/10_adversarial_public_suffix_rpid` |
 | **FUZZ-13** | `cbor_authdata` (`passkey-types 0.6.1` `AuthenticatorData::from_slice` & `passkey-crypto` `CoseKey::from_slice`) | Truncated `< 37` B `authenticatorData`, `u16::MAX` `credential_id` length prefix on short input, trailing garbage bytes after valid `authData` | Rejects `< 37` B inputs immediately; `cred_len` is `u16` (max 65,535 B allocation, bounded); `CoseKey` uses `ciborium` (256-level recursion cap). However, `AuthenticatorData::from_slice` does not reject unconsumed trailing bytes when `Flags::AT`/`Flags::ED` are unset (upstream `passkey-types 0.6.1` behavior; callers parsing strict attestation objects should also verify total byte consumption). | **Low** | **Documented (Upstream)** | `passkey-types-0.6.1/src/ctap2/attestation_fmt.rs:165-198,286-295` |
-| **FUZZ-14** | `share_link_decoding` (`link_core::decode_link_url`, `basepass_wasm::viewer::parse_link_fragment_json`) | Oversized URLs (`> 2,048` chars), invalid version prefixes, unknown or conflicting `COLLECT` + `EDIT`/`LIVE`/`JOINABLE` flag bits, trailing postcard bytes, secret-leak probing in metadata/errors | Enforces `LINK_MAX_URL_CHARS = 2_048`, `VALID_FLAGS_MASK`, `COLLECT_FORBIDDEN_FLAGS`, zero trailing postcard bytes, `raw.zeroize()` on decode, and `ZeroizingFragment` drop wipe. Fuzz target asserts 32-byte bearer secret never appears in output JSON or error strings. | **Info** | **Mitigated / Verified** | `privatebase@9ad18789:crates/link-core/src/fragment.rs:23-33,188-225`; `crates/basepass-wasm/src/viewer.rs:36-42,129-175` |
+| **FUZZ-14** | `share_link_decoding` (`link_core::decode_link_url`, `cipharx_wasm::viewer::parse_link_fragment_json`) | Oversized URLs (`> 2,048` chars), invalid version prefixes, unknown or conflicting `COLLECT` + `EDIT`/`LIVE`/`JOINABLE` flag bits, trailing postcard bytes, secret-leak probing in metadata/errors | Enforces `LINK_MAX_URL_CHARS = 2_048`, `VALID_FLAGS_MASK`, `COLLECT_FORBIDDEN_FLAGS`, zero trailing postcard bytes, `raw.zeroize()` on decode, and `ZeroizingFragment` drop wipe. Fuzz target asserts 32-byte bearer secret never appears in output JSON or error strings. | **Info** | **Mitigated / Verified** | `privatebase@9ad18789:crates/link-core/src/fragment.rs:23-33,188-225`; `crates/cipharx-wasm/src/viewer.rs:36-42,129-175` |
 | **FUZZ-15** | `share_link_decoding` (`link_core::validate_theme`) | Oversized `theme.json`, non-NFC Unicode confusables, unknown fields (`evil_css`), `javascript:` URLs, low-contrast token overrides, control chars | Enforces `VIEWER_MAX_THEME_JSON_BYTES`, UTF-8 + Unicode NFC check, `#[serde(deny_unknown_fields)]`, strict 19-token allowlist, WCAG AA `>= 4.5:1` contrast, `https://`-only links, and error messages that never echo raw file contents. | **Info** | **Mitigated / Verified** | `privatebase@9ad18789:crates/link-core/src/viewer_theme.rs:117-165` |
-| **FUZZ-16** | `share_link_decoding` (`basepass_wasm::viewer::seal_request_submission_json`, `open_send_bundle_at_json`, `inspect_request_manifest_with_password_json`) | Multi-megabyte `manifest_bytes` / `answers_json` passed directly to WASM viewer entrypoints | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added `MAX_MANIFEST_BYTES = 64 * 1024` (64 KiB) and `MAX_REQUEST_ANSWERS_JSON_BYTES = 128 * 1024` (128 KiB) in `crates/basepass-wasm/src/viewer.rs` and enforced them prior to `postcard`/`serde_json`/`link-core` decoding across Send open, Request manifest inspection, and Request submission sealing, verified by `crates/basepass-wasm/tests/viewer_limits.rs`. | **Low** | **Fixed (Wave 7)** | `crates/basepass-wasm/src/viewer.rs`; `crates/basepass-wasm/tests/viewer_limits.rs` |
+| **FUZZ-16** | `share_link_decoding` (`cipharx_wasm::viewer::seal_request_submission_json`, `open_send_bundle_at_json`, `inspect_request_manifest_with_password_json`) | Multi-megabyte `manifest_bytes` / `answers_json` passed directly to WASM viewer entrypoints | **Fixed in Wave 7 (`W7-IMPORT-HARDENING`):** Added `MAX_MANIFEST_BYTES = 64 * 1024` (64 KiB) and `MAX_REQUEST_ANSWERS_JSON_BYTES = 128 * 1024` (128 KiB) in `crates/cipharx-wasm/src/viewer.rs` and enforced them prior to `postcard`/`serde_json`/`link-core` decoding across Send open, Request manifest inspection, and Request submission sealing, verified by `crates/cipharx-wasm/tests/viewer_limits.rs`. | **Low** | **Fixed (Wave 7)** | `crates/cipharx-wasm/src/viewer.rs`; `crates/cipharx-wasm/tests/viewer_limits.rs` |
 
 ---
 

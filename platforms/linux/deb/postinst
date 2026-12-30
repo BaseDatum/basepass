@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Debian post-installation maintainer script for BasePass.
+# Debian post-installation maintainer script for CiphArx.
 # Refreshes local desktop, icon, and udev caches only; performs zero network calls.
 
 set -e

@@ -5,26 +5,26 @@ import Foundation
 import SafariServices
 import os.log
 
-/// Safari Web Extension native messaging bridge for BasePass (`io.basepass.native_host`).
+/// Safari Web Extension native messaging bridge for CiphArx (`com.basedatum.cipharx.native_host`).
 ///
-/// Translates `browser.runtime.sendNativeMessage("io.basepass.native_host", envelope)` calls
-/// from the Safari Web Extension background service worker toward the local BasePass desktop
-/// IPC socket inside App Group `group.io.basepass.vault` (`ipc.sock`).
+/// Translates `browser.runtime.sendNativeMessage("com.basedatum.cipharx.native_host", envelope)` calls
+/// from the Safari Web Extension background service worker toward the local CiphArx desktop
+/// IPC socket inside App Group `group.com.basedatum.cipharx.vault` (`ipc.sock`).
 ///
 /// Security invariants:
 /// - Never logs passwords, passphrases, TOTP codes, pairing keys, or raw message payloads.
-/// - Enforces BasePass's 1 MiB native messaging frame bound (`maxNativeFrameBytes`).
+/// - Enforces CiphArx's 1 MiB native messaging frame bound (`maxNativeFrameBytes`).
 /// - Fails closed with structured `NativeResponseEnvelope` error objects whenever the
 ///   request is malformed, oversized, or the App Group IPC endpoint / native X-Wing bridge
 ///   is unavailable.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let logger = Logger(
-        subsystem: "io.basepass.safari.extension",
+        subsystem: "com.basedatum.cipharx.safari.extension",
         category: "NativeBridge"
     )
 
-    static let nativeHostName = "io.basepass.native_host"
-    static let appGroupIdentifier = "group.io.basepass.vault"
+    static let nativeHostName = "com.basedatum.cipharx.native_host"
+    static let appGroupIdentifier = "group.com.basedatum.cipharx.vault"
     static let defaultSocketFilename = "ipc.sock"
     static let protocolVersion = 1
     static let kemAlgXWingV1 = 0x01
@@ -66,7 +66,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: nil,
                 code: "invalid_frame",
-                message: "Malformed BasePass native messaging request envelope"
+                message: "Malformed CiphArx native messaging request envelope"
             )
         }
 
@@ -118,17 +118,17 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "BasePass Desktop IPC socket not found at \(resolvedSocket.lastPathComponent). Open BasePass Desktop first."
+                message: "CiphArx Desktop IPC socket not found at \(resolvedSocket.lastPathComponent). Open CiphArx Desktop first."
             )
         }
 
-        // Fail closed until the Swift host app links the Rust `basepass-native-host` /
-        // `basepass-ipc` X-Wing client XCFramework into this extension target.
+        // Fail closed until the Swift host app links the Rust `cipharx-native-host` /
+        // `cipharx-ipc` X-Wing client XCFramework into this extension target.
         // Never send unauthenticated plaintext vault RPCs over `ipc.sock`.
         return makeErrorEnvelope(
             id: requestId,
             code: "pairing_required",
-            message: "Safari Web Extension native X-Wing IPC bridge requires linking BasePass Desktop in the signed macOS/iOS host bundle."
+            message: "Safari Web Extension native X-Wing IPC bridge requires linking CiphArx Desktop in the signed macOS/iOS host bundle."
         )
     }
 

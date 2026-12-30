@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
 # Build multi-slice iOS device (aarch64-apple-ios), iOS Simulator (aarch64-apple-ios-sim),
-# and macOS (aarch64-apple-darwin) static libraries for `basepass-ffi`, generate UniFFI 0.31
-# Swift bindings (`Generated/Swift/BasePassFFI.swift`), assemble
-# `platforms/apple/Generated/BasePassFFI.xcframework` via `xcodebuild -create-xcframework`,
-# verify zero `rmcp`/`rune` symbols across all slices, and regenerate `BasePass.xcodeproj`
+# and macOS (aarch64-apple-darwin) static libraries for `cipharx-ffi`, generate UniFFI 0.31
+# Swift bindings (`Generated/Swift/CipharxFFI.swift`), assemble
+# `platforms/apple/Generated/CipharxFFI.xcframework` via `xcodebuild -create-xcframework`,
+# verify zero `rmcp`/`rune` symbols across all slices, and regenerate `Cipharx.xcodeproj`
 # when `xcodegen` is available.
 #
 # Usage:
@@ -55,19 +55,19 @@ usage() {
     cat <<'EOF'
 Usage: platforms/apple/Scripts/build-xcframework.sh [OPTIONS]
 
-Builds the multi-slice Rune-free, mcp-free `basepass-ffi` XCFramework and UniFFI Swift bindings:
-  1. Builds host `libbasepass_ffi.dylib` and runs `basepass-bindgen` (`--features bindgen-cli`)
-     with `crates/basepass-ffi/uniffi.toml` to emit:
-       - platforms/apple/Generated/Swift/BasePassFFI.swift
-       - BasePassFFIFFI.h + BasePassFFIFFI.modulemap
-  2. Cross-compiles `basepass-ffi` staticlibs (`libbasepass_ffi.a`) sequentially (no `mcp`, no `rune`):
+Builds the multi-slice Rune-free, mcp-free `cipharx-ffi` XCFramework and UniFFI Swift bindings:
+  1. Builds host `libcipharx_ffi.dylib` and runs `cipharx-bindgen` (`--features bindgen-cli`)
+     with `crates/cipharx-ffi/uniffi.toml` to emit:
+       - platforms/apple/Generated/Swift/CipharxFFI.swift
+       - CipharxFFIFFI.h + CipharxFFIFFI.modulemap
+  2. Cross-compiles `cipharx-ffi` staticlibs (`libcipharx_ffi.a`) sequentially (no `mcp`, no `rune`):
        - aarch64-apple-ios       (iOS device, min iOS 17.0)
        - aarch64-apple-ios-sim   (iOS Simulator, min iOS 17.0)
        - aarch64-apple-darwin    (macOS Apple Silicon, min macOS 14.0)
   3. Verifies UniFFI entry symbols are present and ZERO `rmcp` or `rune` symbols exist in any slice.
-  4. Assembles `platforms/apple/Generated/BasePassFFI.xcframework` via `xcodebuild -create-xcframework`.
-  5. Re-runs `xcodegen generate` (unless `--skip-xcodegen`) so `BasePass.xcodeproj` includes
-     `Generated/Swift/BasePassFFI.swift`.
+  4. Assembles `platforms/apple/Generated/CipharxFFI.xcframework` via `xcodebuild -create-xcframework`.
+  5. Re-runs `xcodegen generate` (unless `--skip-xcodegen`) so `Cipharx.xcodeproj` includes
+     `Generated/Swift/CipharxFFI.swift`.
 
 Options:
   --profile <debug|release|release-small>   Cargo build profile (default: debug)
@@ -76,7 +76,7 @@ Options:
   --release-small                           Shorthand for --profile release-small
   --ios-min-version <ver>                   iOS deployment target (default: 17.0)
   --macos-min-version <ver>                 macOS deployment target (default: 14.0)
-  --skip-xcodegen                           Skip regenerating platforms/apple/BasePass.xcodeproj
+  --skip-xcodegen                           Skip regenerating platforms/apple/Cipharx.xcodeproj
   -h, --help                                Show this help text
 EOF
 }
@@ -197,14 +197,14 @@ build_staticlib_slice() {
     local target_dir="$4"
 
     # Never enable `mcp` or any desktop/Rune feature on mobile/Apple FFI slices.
-    local cmd=(cargo rustc -p basepass-ffi --lib --crate-type staticlib --target "$target")
+    local cmd=(cargo rustc -p cipharx-ffi --lib --crate-type staticlib --target "$target")
     case "$PROFILE" in
         debug) ;;
         release) cmd+=(--release) ;;
         release-small) cmd+=(--profile release-small) ;;
     esac
 
-    log "building basepass-ffi staticlib for ${target} (${deployment_env_name}=${deployment_env_val}, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
+    log "building cipharx-ffi staticlib for ${target} (${deployment_env_name}=${deployment_env_val}, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
     (
         cd "$REPO_ROOT"
         # Unset global SDKROOT so host proc-macros/build.rs link against macOS SDK
@@ -213,7 +213,7 @@ build_staticlib_slice() {
         env "${deployment_env_name}=${deployment_env_val}" "${cmd[@]}"
     )
 
-    local lib_path="${target_dir}/${target}/${PROFILE}/libbasepass_ffi.a"
+    local lib_path="${target_dir}/${target}/${PROFILE}/libcipharx_ffi.a"
     require_nonempty_file "$lib_path"
 
     local archs
@@ -222,13 +222,13 @@ build_staticlib_slice() {
         die "expected arm64 slice in ${lib_path}, found architectures: '${archs}'"
     fi
 
-    if ! has_exported_symbol "$lib_path" '_uniffi_basepass_ffi_fn_func_basepass_ffi_version'; then
-        die "UniFFI entry point _uniffi_basepass_ffi_fn_func_basepass_ffi_version missing from ${lib_path}"
+    if ! has_exported_symbol "$lib_path" '_uniffi_cipharx_ffi_fn_func_cipharx_ffi_version'; then
+        die "UniFFI entry point _uniffi_cipharx_ffi_fn_func_cipharx_ffi_version missing from ${lib_path}"
     fi
 
-    # Enforce strict Rune-free and rmcp-free isolation in every Apple FFI slice.
-    if has_any_symbol "$lib_path" '(^|[^A-Za-z0-9_])(_?rmcp|4rmcp|rune_kit|rune_headless|basepass_app|basepass_mcp)'; then
-        die "forbidden rmcp/rune/desktop symbol detected in ${lib_path}"
+    # Enforce strict Rune-free, axum-free, and rmcp-free isolation in every Apple FFI slice.
+    if has_any_symbol "$lib_path" '(^|[^A-Za-z0-9_])(_?rmcp|4rmcp|_?axum|4axum|rune_kit|rune_headless|cipharx_app|cipharx_mcp)'; then
+        die "forbidden rmcp/axum/rune/desktop symbol detected in ${lib_path}"
     fi
 }
 
@@ -276,7 +276,7 @@ main() {
         *) target_dir="${PWD}/${target_dir}" ;;
     esac
 
-    # Step 1: Build host dylib (no mcp) and generate Swift bindings via basepass-bindgen.
+    # Step 1: Build host dylib (no mcp) and generate Swift bindings via cipharx-bindgen.
     # For `release-small`, build the throwaway host bindgen dylib in `debug` so `strip = "symbols"`
     # in `[profile.release-small]` never strips UniFFI metadata symbols and we avoid wasted host LTO;
     # all three XCFramework staticlib slices below compile with `--profile release-small`.
@@ -284,18 +284,18 @@ main() {
     if [ "$PROFILE" = "release-small" ]; then
         host_profile="debug"
     fi
-    local host_build_cmd=(cargo build -p basepass-ffi --lib)
+    local host_build_cmd=(cargo build -p cipharx-ffi --lib)
     if [ "$host_profile" = "release" ]; then
         host_build_cmd+=(--release)
     fi
-    log "building host basepass-ffi dylib for UniFFI bindgen (host_profile=${host_profile}, slice_profile=${PROFILE})..."
+    log "building host cipharx-ffi dylib for UniFFI bindgen (host_profile=${host_profile}, slice_profile=${PROFILE})..."
     (
         cd "$REPO_ROOT"
         unset SDKROOT
         "${host_build_cmd[@]}"
     )
 
-    local host_dylib="${target_dir}/${host_profile}/libbasepass_ffi.dylib"
+    local host_dylib="${target_dir}/${host_profile}/libcipharx_ffi.dylib"
     require_nonempty_file "$host_dylib"
 
     local bindings_dir="${target_dir}/bindings/swift"
@@ -306,17 +306,17 @@ main() {
     (
         cd "$REPO_ROOT"
         unset SDKROOT
-        cargo run -p basepass-ffi --features bindgen-cli --bin basepass-bindgen -- \
+        cargo run -p cipharx-ffi --features bindgen-cli --bin cipharx-bindgen -- \
             generate \
             --library "$host_dylib" \
             --language swift \
-            --config "${REPO_ROOT}/crates/basepass-ffi/uniffi.toml" \
+            --config "${REPO_ROOT}/crates/cipharx-ffi/uniffi.toml" \
             --out-dir "$bindings_dir"
     )
 
-    local swift_src="${bindings_dir}/BasePassFFI.swift"
-    local swift_hdr="${bindings_dir}/BasePassFFIFFI.h"
-    local swift_map="${bindings_dir}/BasePassFFIFFI.modulemap"
+    local swift_src="${bindings_dir}/CipharxFFI.swift"
+    local swift_hdr="${bindings_dir}/CipharxFFIFFI.h"
+    local swift_map="${bindings_dir}/CipharxFFIFFI.modulemap"
     require_nonempty_file "$swift_src"
     require_nonempty_file "$swift_hdr"
     require_nonempty_file "$swift_map"
@@ -326,25 +326,25 @@ main() {
     build_staticlib_slice "$IOS_SIM_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
     build_staticlib_slice "$MACOS_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
 
-    local ios_device_lib="${target_dir}/${IOS_DEVICE_TARGET}/${PROFILE}/libbasepass_ffi.a"
-    local ios_sim_lib="${target_dir}/${IOS_SIM_TARGET}/${PROFILE}/libbasepass_ffi.a"
-    local macos_lib="${target_dir}/${MACOS_TARGET}/${PROFILE}/libbasepass_ffi.a"
+    local ios_device_lib="${target_dir}/${IOS_DEVICE_TARGET}/${PROFILE}/libcipharx_ffi.a"
+    local ios_sim_lib="${target_dir}/${IOS_SIM_TARGET}/${PROFILE}/libcipharx_ffi.a"
+    local macos_lib="${target_dir}/${MACOS_TARGET}/${PROFILE}/libcipharx_ffi.a"
 
     mkdir -p "${target_dir}/tmp"
-    TMP_WORK="$(mktemp -d "${target_dir}/tmp/basepass-xcframework.XXXXXX")"
+    TMP_WORK="$(mktemp -d "${target_dir}/tmp/cipharx-xcframework.XXXXXX")"
 
     local swift_gen_dir="${APPLE_DIR}/Generated/Swift"
     rm -rf "$swift_gen_dir"
     mkdir -p "$swift_gen_dir"
-    cp "$swift_src" "${swift_gen_dir}/BasePassFFI.swift"
+    cp "$swift_src" "${swift_gen_dir}/CipharxFFI.swift"
 
     local headers_dir="${TMP_WORK}/headers"
     mkdir -p "$headers_dir"
-    cp "$swift_hdr" "${headers_dir}/BasePassFFIFFI.h"
+    cp "$swift_hdr" "${headers_dir}/CipharxFFIFFI.h"
     # Clang and Swift discover the C FFI module inside an XCFramework via `module.modulemap`.
     cp "$swift_map" "${headers_dir}/module.modulemap"
 
-    local xcframework_dir="${APPLE_DIR}/Generated/BasePassFFI.xcframework"
+    local xcframework_dir="${APPLE_DIR}/Generated/CipharxFFI.xcframework"
     rm -rf "$xcframework_dir"
 
     log "assembling multi-slice ${xcframework_dir} via xcodebuild -create-xcframework..."
@@ -365,7 +365,7 @@ main() {
     local xcfw_macos=""
     local candidate slice_dir
 
-    for candidate in "${xcframework_dir}"/ios-*/libbasepass_ffi.a; do
+    for candidate in "${xcframework_dir}"/ios-*/libcipharx_ffi.a; do
         [ -f "$candidate" ] || continue
         slice_dir="$(basename "$(dirname "$candidate")")"
         case "$slice_dir" in
@@ -374,7 +374,7 @@ main() {
         esac
     done
 
-    for candidate in "${xcframework_dir}"/macos-*/libbasepass_ffi.a; do
+    for candidate in "${xcframework_dir}"/macos-*/libcipharx_ffi.a; do
         if [ -f "$candidate" ]; then
             xcfw_macos="$candidate"
             break
@@ -388,11 +388,11 @@ main() {
     for candidate in "$xcfw_ios_device" "$xcfw_ios_sim" "$xcfw_macos"; do
         local slice_headers
         slice_headers="$(dirname "$candidate")/Headers"
-        require_nonempty_file "${slice_headers}/BasePassFFIFFI.h"
+        require_nonempty_file "${slice_headers}/CipharxFFIFFI.h"
         require_nonempty_file "${slice_headers}/module.modulemap"
     done
 
-    # Regenerate BasePass.xcodeproj so Generated/Swift/BasePassFFI.swift is always included.
+    # Regenerate Cipharx.xcodeproj so Generated/Swift/CipharxFFI.swift is always included.
     if [ "$SKIP_XCODEGEN" = "0" ] && command -v xcodegen >/dev/null 2>&1; then
         bash "${SCRIPT_DIR}/generate-project.sh"
     fi

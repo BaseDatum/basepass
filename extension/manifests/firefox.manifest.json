@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "BasePass",
-  "short_name": "BasePass",
+  "name": "CiphArx",
+  "short_name": "CiphArx",
   "version": "0.1.0",
-  "description": "Post-quantum password, TOTP, and passkey manager paired with BasePass Desktop via Private Base.",
+  "description": "Post-quantum password, TOTP, and passkey manager paired with CiphArx Desktop via Private Base.",
   "permissions": [
     "nativeMessaging",
     "activeTab",
@@ -16,7 +16,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "BasePass",
+    "default_title": "CiphArx",
     "default_popup": "popup.html"
   },
   "icons": {
@@ -42,29 +42,29 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["tokens/basepass.css"],
+      "resources": ["tokens/cipharx.css"],
       "matches": ["https://*/*", "http://*/*"]
     }
   ],
   "commands": {
-    "basepass-fill-active": {
+    "cipharx-fill-active": {
       "suggested_key": {
         "default": "Ctrl+Shift+L",
         "mac": "Command+Shift+L"
       },
-      "description": "Autofill matching BasePass login in the active tab"
+      "description": "Autofill matching CiphArx login in the active tab"
     },
-    "basepass-lock-vault": {
+    "cipharx-lock-vault": {
       "suggested_key": {
         "default": "Alt+Shift+L",
         "mac": "Alt+Shift+L"
       },
-      "description": "Lock connected BasePass vaults"
+      "description": "Lock connected CiphArx vaults"
     }
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "basepass@basepass.app",
+      "id": "cipharx@cipharx.com",
       "strict_min_version": "128.0"
     }
   },

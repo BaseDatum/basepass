@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build an unsigned Debian (.deb) package for BasePass from pre-built binaries.
+# Build an unsigned Debian (.deb) package for CiphArx from pre-built binaries.
 # Local packaging only: zero GPG signing and zero PPA/APT repository upload.
 
 set -euo pipefail
@@ -21,12 +21,12 @@ usage() {
   cat <<'EOF'
 Usage: build-deb.sh --bin-dir <dir> [OPTIONS]
 
-Stage BasePass Linux binaries and metadata and build an unsigned .deb archive.
+Stage CiphArx Linux binaries and metadata and build an unsigned .deb archive.
 
 Options:
   --version <ver>         Package version (default: workspace version from Cargo.toml)
   --arch <amd64|arm64>    Debian target architecture (default: host architecture)
-  --bin-dir <dir>         Directory containing basepass-app, bp, basepass, basepass-native-host
+  --bin-dir <dir>         Directory containing cipharx-app, bp, cipharx, cipharx-native-host
   --out-dir <dir>         Output directory for .deb and .sha256 (default: target/linux-packages/deb)
   --chrome-ext-id <id>    32-char Chromium extension ID for native-messaging manifests
   -h, --help              Show this help text
@@ -113,7 +113,7 @@ fi
 
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build .deb packages"
 
-BINARIES=(basepass-app bp basepass basepass-native-host)
+BINARIES=(cipharx-app bp cipharx cipharx-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done
@@ -121,10 +121,10 @@ done
 ICON_SIZES=(16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
 ICON_SRC_ROOT="${REPO_ROOT}/assets/brand/out/linux/hicolor"
 for size in "${ICON_SIZES[@]}"; do
-  [ -f "${ICON_SRC_ROOT}/${size}/apps/basepass.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/basepass.png"
+  [ -f "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/cipharx.png"
 done
-[ -f "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" ] || die "missing scalable icon"
-[ -f "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" ] || die "missing symbolic icon"
+[ -f "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" ] || die "missing scalable icon"
+[ -f "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" ] || die "missing symbolic icon"
 
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "${TMP_ROOT}"' EXIT
@@ -136,56 +136,56 @@ install -d -m 0755 \
   "${STAGE_DIR}/usr/share/applications" \
   "${STAGE_DIR}/usr/share/metainfo" \
   "${STAGE_DIR}/usr/lib/udev/rules.d" \
-  "${STAGE_DIR}/usr/share/doc/basepass"
+  "${STAGE_DIR}/usr/share/doc/cipharx"
 
 for bin in "${BINARIES[@]}"; do
   install -m 0755 "${BIN_DIR}/${bin}" "${STAGE_DIR}/usr/bin/${bin}"
 done
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/io.basepass.BasePass.desktop" \
-  "${STAGE_DIR}/usr/share/applications/io.basepass.BasePass.desktop"
+  "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" \
+  "${STAGE_DIR}/usr/share/applications/com.basedatum.cipharx.desktop"
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/io.basepass.BasePass.metainfo.xml" \
-  "${STAGE_DIR}/usr/share/metainfo/io.basepass.BasePass.metainfo.xml"
+  "${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml" \
+  "${STAGE_DIR}/usr/share/metainfo/com.basedatum.cipharx.metainfo.xml"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps"
   install -m 0644 \
-    "${ICON_SRC_ROOT}/${size}/apps/basepass.png" \
-    "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps/io.basepass.BasePass.png"
+    "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps/com.basedatum.cipharx.png"
 done
 
 install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" \
-  "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/io.basepass.BasePass.svg"
+  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
+  "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/com.basedatum.cipharx.svg"
 
 install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" \
-  "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps/io.basepass.BasePass-symbolic.svg"
+  "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" \
+  "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps/com.basedatum.cipharx-symbolic.svg"
 
 install -m 0644 \
-  "${LINUX_DIR}/udev/70-basepass-fido2.rules" \
-  "${STAGE_DIR}/usr/lib/udev/rules.d/70-basepass-fido2.rules"
+  "${LINUX_DIR}/udev/70-cipharx-fido2.rules" \
+  "${STAGE_DIR}/usr/lib/udev/rules.d/70-cipharx-fido2.rules"
 
-install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${STAGE_DIR}/usr/share/doc/basepass/LICENSE-APACHE"
-install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${STAGE_DIR}/usr/share/doc/basepass/LICENSE-MIT"
+install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${STAGE_DIR}/usr/share/doc/cipharx/LICENSE-APACHE"
+install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${STAGE_DIR}/usr/share/doc/cipharx/LICENSE-MIT"
 
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --system \
   --destdir "${STAGE_DIR}" \
-  --binary-path "/usr/bin/basepass-native-host" \
+  --binary-path "/usr/bin/cipharx-native-host" \
   --chrome-ext-id "${CHROME_EXT_ID}" \
   --libdir lib
 
 cat > "${STAGE_DIR}/DEBIAN/conffiles" <<'EOF'
-/etc/opt/chrome/native-messaging-hosts/io.basepass.native_host.json
-/etc/chromium/native-messaging-hosts/io.basepass.native_host.json
-/etc/opt/edge/native-messaging-hosts/io.basepass.native_host.json
-/etc/BraveSoftware/Brave-Browser/native-messaging-hosts/io.basepass.native_host.json
+/etc/opt/chrome/native-messaging-hosts/com.basedatum.cipharx.native_host.json
+/etc/chromium/native-messaging-hosts/com.basedatum.cipharx.native_host.json
+/etc/opt/edge/native-messaging-hosts/com.basedatum.cipharx.native_host.json
+/etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.basedatum.cipharx.native_host.json
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/conffiles"
 
@@ -202,7 +202,7 @@ sed \
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
 
 mkdir -p "${OUT_DIR}"
-DEB_NAME="basepass_${VERSION}_${ARCH}.deb"
+DEB_NAME="cipharx_${VERSION}_${ARCH}.deb"
 DEB_PATH="${OUT_DIR}/${DEB_NAME}"
 
 dpkg-deb --root-owner-group --build "${STAGE_DIR}" "${DEB_PATH}"

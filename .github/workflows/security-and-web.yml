@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-name: Supply-Chain Security & Web/Extension Playwright E2E
+name: CiphArx — Supply-Chain Security & Web/Extension Playwright E2E
 
 on:
   push:

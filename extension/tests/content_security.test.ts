@@ -94,7 +94,7 @@ describe("Content Script Zero-Secret & DOM Autofill Security", () => {
 
     const forbiddenPatterns = [
       /WasmIpcClient/,
-      /basepass-wasm/,
+      /cipharx-wasm/,
       /localStorage/,
       /sessionStorage/,
       /chrome\.storage/,

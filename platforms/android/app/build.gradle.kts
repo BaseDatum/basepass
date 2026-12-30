@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// BasePass Android application module (`app.basepass.android`).
+// CiphArx Android application module (`com.basedatum.cipharx`).
 //
 // Packages:
-//   - UniFFI 0.31 Kotlin bindings (`target/bindings/kotlin/io/basepass/ffi/basepass_ffi.kt`)
+//   - UniFFI 0.31 Kotlin bindings (`target/bindings/kotlin/com/basedatum/cipharx/ffi/cipharx_ffi.kt`)
 //     staged with the mozilla/uniffi-rs#2939 u16 checksum mask workaround
-//   - Read-only generated Faience design tokens (`platforms/android/tokens/BasePassTokens.kt`)
-//   - Native Android shared libraries (`target/android/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libbasepass_ffi.so`)
+//   - Read-only generated Faience design tokens (`platforms/android/tokens/CipharxTokens.kt`)
+//   - Native Android shared libraries (`target/android/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libcipharx_ffi.so`)
 //     built by `platforms/android/scripts/build-rust-android.sh`
 //   - JNA Android AAR (`net.java.dev.jna:jna:5.17.0@aar`) providing `libjnidispatch.so`
 //
@@ -36,8 +36,8 @@ plugins {
     id("com.android.application")
 }
 
-val appVersionName = providers.gradleProperty("basePassVersion").orElse("0.1.0").get()
-val appVersionCode = providers.gradleProperty("basePassVersionCode").orElse("1").get().toInt()
+val appVersionName = providers.gradleProperty("cipharxVersion").orElse("0.1.0").get()
+val appVersionCode = providers.gradleProperty("cipharxVersionCode").orElse("1").get().toInt()
 
 val jnaVersion = providers.gradleProperty("jnaVersion").orElse("5.17.0").get()
 val coroutinesVersion = providers.gradleProperty("coroutinesVersion").orElse("1.10.2").get()
@@ -65,9 +65,9 @@ fun resolveCargoTargetDir(): File {
 }
 
 fun resolveBindingsDir(): File {
-    val override = providers.gradleProperty("basepass.bindingsDir").orNull
-        ?: providers.gradleProperty("basePassBindingsDir").orNull
-        ?: providers.environmentVariable("BASEPASS_BINDINGS_DIR").orNull
+    val override = providers.gradleProperty("cipharx.bindingsDir").orNull
+        ?: providers.gradleProperty("cipharxBindingsDir").orNull
+        ?: providers.environmentVariable("CIPHARX_BINDINGS_DIR").orNull
     return if (!override.isNullOrBlank()) {
         File(override).canonicalFile
     } else {
@@ -76,9 +76,9 @@ fun resolveBindingsDir(): File {
 }
 
 fun resolveAndroidJniLibsDir(): File {
-    val override = providers.gradleProperty("basepass.androidJniLibsDir").orNull
-        ?: providers.gradleProperty("basePassAndroidJniLibsDir").orNull
-        ?: providers.environmentVariable("BASEPASS_ANDROID_JNILIBS_DIR").orNull
+    val override = providers.gradleProperty("cipharx.androidJniLibsDir").orNull
+        ?: providers.gradleProperty("cipharxAndroidJniLibsDir").orNull
+        ?: providers.environmentVariable("CIPHARX_ANDROID_JNILIBS_DIR").orNull
     return if (!override.isNullOrBlank()) {
         File(override).canonicalFile
     } else {
@@ -87,9 +87,9 @@ fun resolveAndroidJniLibsDir(): File {
 }
 
 fun resolveConfiguredAbis(): List<String> {
-    val raw = providers.gradleProperty("basepass.androidAbis").orNull
-        ?: providers.gradleProperty("basePassAndroidAbis").orNull
-        ?: providers.environmentVariable("BASEPASS_ANDROID_ABIS").orNull
+    val raw = providers.gradleProperty("cipharx.androidAbis").orNull
+        ?: providers.gradleProperty("cipharxAndroidAbis").orNull
+        ?: providers.environmentVariable("CIPHARX_ANDROID_ABIS").orNull
     if (raw.isNullOrBlank()) {
         return defaultAndroidAbis
     }
@@ -102,30 +102,30 @@ fun resolveConfiguredAbis(): List<String> {
     val unknown = parsed.filterNot { it in defaultAndroidAbis }
     if (unknown.isNotEmpty()) {
         throw GradleException(
-            "Unsupported Android ABI(s) in basePassAndroidAbis: $unknown (supported: $defaultAndroidAbis)"
+            "Unsupported Android ABI(s) in cipharxAndroidAbis: $unknown (supported: $defaultAndroidAbis)"
         )
     }
     return parsed
 }
 
 val resolvedBindingsDir = resolveBindingsDir()
-val resolvedBindingsFile = File(resolvedBindingsDir, "io/basepass/ffi/basepass_ffi.kt")
+val resolvedBindingsFile = File(resolvedBindingsDir, "com/basedatum/cipharx/ffi/cipharx_ffi.kt")
 val resolvedJniLibsDir = resolveAndroidJniLibsDir()
 val configuredAbis = resolveConfiguredAbis()
 val requireAllAbisFlag = (
-    providers.gradleProperty("basepass.requireAllAbis").orNull
-        ?: providers.gradleProperty("basePassRequireAllAbis").orNull
-        ?: providers.environmentVariable("BASEPASS_REQUIRE_ALL_ABIS").orNull
+    providers.gradleProperty("cipharx.requireAllAbis").orNull
+        ?: providers.gradleProperty("cipharxRequireAllAbis").orNull
+        ?: providers.environmentVariable("CIPHARX_REQUIRE_ALL_ABIS").orNull
         ?: "false"
     ).equals("true", ignoreCase = true)
 val allowMissingJniLibsFlag = (
-    providers.gradleProperty("basepass.allowMissingJniLibs").orNull
-        ?: providers.gradleProperty("basePassAllowMissingJniLibs").orNull
-        ?: providers.environmentVariable("BASEPASS_ALLOW_MISSING_JNILIBS").orNull
+    providers.gradleProperty("cipharx.allowMissingJniLibs").orNull
+        ?: providers.gradleProperty("cipharxAllowMissingJniLibs").orNull
+        ?: providers.environmentVariable("CIPHARX_ALLOW_MISSING_JNILIBS").orNull
         ?: "false"
     ).equals("true", ignoreCase = true)
 
-abstract class StageBasePassKotlinBindingsTask : DefaultTask() {
+abstract class StageCipharxKotlinBindingsTask : DefaultTask() {
     @get:Input
     abstract val bindingsFilePath: Property<String>
 
@@ -161,13 +161,13 @@ abstract class StageBasePassKotlinBindingsTask : DefaultTask() {
             Regex("""if \(lib\.(uniffi_[A-Za-z0-9_]+_checksum_[A-Za-z0-9_]+)\(\) != (\d+)\)"""),
             "if ((lib.$1() and 0xFFFF) != $2)",
         )
-        val destBindings = File(outRoot, "io/basepass/ffi/basepass_ffi.kt")
+        val destBindings = File(outRoot, "com/basedatum/cipharx/ffi/cipharx_ffi.kt")
         destBindings.parentFile.mkdirs()
         destBindings.writeText(patchedText, Charsets.UTF_8)
     }
 }
 
-abstract class StageBasePassJniLibsTask : DefaultTask() {
+abstract class StageCipharxJniLibsTask : DefaultTask() {
     @get:Input
     abstract val jniLibsRootPath: Property<String>
 
@@ -200,9 +200,9 @@ abstract class StageBasePassJniLibsTask : DefaultTask() {
         var stagedCount = 0
 
         for (abi in abis) {
-            val srcLib = File(srcRoot, "$abi/libbasepass_ffi.so")
+            val srcLib = File(srcRoot, "$abi/libcipharx_ffi.so")
             if (srcLib.isFile && srcLib.length() > 0L) {
-                val destLib = File(outRoot, "$abi/libbasepass_ffi.so")
+                val destLib = File(outRoot, "$abi/libcipharx_ffi.so")
                 destLib.parentFile.mkdirs()
                 srcLib.copyTo(destLib, overwrite = true)
                 stagedCount += 1
@@ -213,27 +213,27 @@ abstract class StageBasePassJniLibsTask : DefaultTask() {
 
         if (requireAllAbis.get() && missing.isNotEmpty()) {
             throw GradleException(
-                "Missing Android native library libbasepass_ffi.so for ABI(s) $missing under " +
+                "Missing Android native library libcipharx_ffi.so for ABI(s) $missing under " +
                     "${srcRoot.absolutePath}. Run `bash platforms/android/scripts/build-rust-android.sh` first."
             )
         }
 
         if (stagedCount == 0 && !allowMissingJniLibs.get()) {
             throw GradleException(
-                "No Android libbasepass_ffi.so libraries found under ${srcRoot.absolutePath} " +
+                "No Android libcipharx_ffi.so libraries found under ${srcRoot.absolutePath} " +
                     "for ABIs $abis. Run `bash platforms/android/scripts/build-rust-android.sh` first " +
-                    "(or pass `-Pbasepass.allowMissingJniLibs=true` for pure JVM unit test runs)."
+                    "(or pass `-Pcipharx.allowMissingJniLibs=true` for pure JVM unit test runs)."
             )
         }
     }
 }
 
 android {
-    namespace = "app.basepass.android"
+    namespace = "com.basedatum.cipharx"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.basepass.android"
+        applicationId = "com.basedatum.cipharx"
         minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode
@@ -245,8 +245,8 @@ android {
         }
     }
 
-    // Read-only Faience design tokens (`platforms/android/tokens/BasePassTokens.kt`).
-    // Never copy or modify `BasePassTokens.kt` — import `app.basepass.tokens.BasePassTokens`.
+    // Read-only Faience design tokens (`platforms/android/tokens/CipharxTokens.kt`).
+    // Never copy or modify `CipharxTokens.kt` — import `com.basedatum.cipharx.tokens.CipharxTokens`.
     sourceSets {
         getByName("main") {
             kotlin.srcDir(layout.projectDirectory.dir("../tokens"))
@@ -257,12 +257,12 @@ android {
     // (distribution and store submission are out of scope; never commit real keystores).
     signingConfigs {
         create("releasePlaceholder") {
-            val keystorePath = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PATH").orNull
+            val keystorePath = providers.environmentVariable("CIPHARX_ANDROID_KEYSTORE_PATH").orNull
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PASSWORD").orNull
-                keyAlias = providers.environmentVariable("BASEPASS_ANDROID_KEY_ALIAS").orNull
-                keyPassword = providers.environmentVariable("BASEPASS_ANDROID_KEY_PASSWORD").orNull
+                storePassword = providers.environmentVariable("CIPHARX_ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("CIPHARX_ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("CIPHARX_ANDROID_KEY_PASSWORD").orNull
             }
         }
     }
@@ -278,7 +278,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            val releaseKeystore = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PATH").orNull
+            val releaseKeystore = providers.environmentVariable("CIPHARX_ANDROID_KEYSTORE_PATH").orNull
             if (!releaseKeystore.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("releasePlaceholder")
             }
@@ -320,11 +320,11 @@ kotlin {
 androidComponents.onVariants { variant ->
     val variantCap = variant.name.replaceFirstChar { it.uppercaseChar() }
 
-    val stageBindings = tasks.register<StageBasePassKotlinBindingsTask>(
-        "stageBasePassKotlinBindings$variantCap"
+    val stageBindings = tasks.register<StageCipharxKotlinBindingsTask>(
+        "stageCipharxKotlinBindings$variantCap"
     ) {
         group = "build"
-        description = "Stage UniFFI 0.31 Kotlin bindings (io.basepass.ffi) with u16 checksum mask for ${variant.name}."
+        description = "Stage UniFFI 0.31 Kotlin bindings (com.basedatum.cipharx.ffi) with u16 checksum mask for ${variant.name}."
         bindingsFilePath.set(resolvedBindingsFile.absolutePath)
         if (resolvedBindingsFile.isFile) {
             bindingsInputFile.set(resolvedBindingsFile)
@@ -333,20 +333,20 @@ androidComponents.onVariants { variant ->
     }
     variant.sources.kotlin?.addGeneratedSourceDirectory(
         stageBindings,
-        StageBasePassKotlinBindingsTask::outputDir,
+        StageCipharxKotlinBindingsTask::outputDir,
     )
 
-    val stageJniLibs = tasks.register<StageBasePassJniLibsTask>(
-        "stageBasePassJniLibs$variantCap"
+    val stageJniLibs = tasks.register<StageCipharxJniLibsTask>(
+        "stageCipharxJniLibs$variantCap"
     ) {
         group = "build"
-        description = "Stage Android jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libbasepass_ffi.so for ${variant.name}."
+        description = "Stage Android jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libcipharx_ffi.so for ${variant.name}."
         jniLibsRootPath.set(resolvedJniLibsDir.absolutePath)
         supportedAbis.set(configuredAbis)
         requireAllAbis.set(requireAllAbisFlag)
         allowMissingJniLibs.set(allowMissingJniLibsFlag)
         for (abi in configuredAbis) {
-            val lib = File(resolvedJniLibsDir, "$abi/libbasepass_ffi.so")
+            val lib = File(resolvedJniLibsDir, "$abi/libcipharx_ffi.so")
             if (lib.isFile) {
                 existingLibraries.from(lib)
             }
@@ -354,7 +354,7 @@ androidComponents.onVariants { variant ->
     }
     variant.sources.jniLibs?.addGeneratedSourceDirectory(
         stageJniLibs,
-        StageBasePassJniLibsTask::outputDir,
+        StageCipharxJniLibsTask::outputDir,
     )
 }
 

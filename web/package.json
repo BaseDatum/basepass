@@ -1,10 +1,10 @@
 {
-  "name": "basepass-web-portals",
+  "name": "cipharx-web-portals",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0 OR MIT",
-  "description": "BasePass Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero BasePass server).",
+  "description": "CiphArx Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero CiphArx server).",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:send": "node scripts/build.mjs --target=send",

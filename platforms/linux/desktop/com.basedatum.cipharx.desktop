@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=CiphArx
+GenericName=Password Manager
+Comment=Post-quantum end-to-end encrypted password and passkey manager
+Exec=cipharx-app %u
+TryExec=cipharx-app
+Icon=com.basedatum.cipharx
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passkey;vault;2fa;totp;ssh;security;credentials;
+StartupNotify=true
+StartupWMClass=cipharx-app
+MimeType=x-scheme-handler/cipharx;
+SingleMainWindow=true
+PrefersNonDefaultGPU=false

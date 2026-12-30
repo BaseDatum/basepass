@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Paired Mode `basepass-wasm` loader and typed bridge (`extension/src/wasm/loader.ts`).
+ * Paired Mode `cipharx-wasm` loader and typed bridge (`extension/src/wasm/loader.ts`).
  *
  * Security & architecture boundaries (Wave 4 Contract Ruling #2 & §6.7.1):
  *   - Loaded STRICTLY inside the background service worker (`extension/src/background/**`),
  *     NEVER inside content scripts (`extension/src/content/**`).
- *   - Targets the default Paired Mode `basepass-wasm` build (NO `standalone-sync` feature)
+ *   - Targets the default Paired Mode `cipharx-wasm` build (NO `standalone-sync` feature)
  *     so the packaged extension remains well below the `< 1.5 MiB` gzipped budget.
  *   - Provides a deterministic, zero-dependency pure-TS test double (`createPureTsWasmTestDouble`)
  *     for offline unit tests before `wasm-pack` runs, while truthfully reporting
@@ -31,7 +31,7 @@ export type UriMatchMode =
   | "never";
 
 /**
- * Stateful handle wrapping `basepass_wasm::WasmIpcClient` (`crates/basepass-wasm/src/ipc_client.rs`).
+ * Stateful handle wrapping `cipharx_wasm::WasmIpcClient` (`crates/cipharx-wasm/src/ipc_client.rs`).
  * Exposed strictly for the separate `DirectTunnelTransport` path (S2) — NEVER double-wrapped
  * inside `NativeHostBridge`.
  */
@@ -52,11 +52,11 @@ export interface DirectIpcClientHandle {
 }
 
 /**
- * Exact raw wasm-bindgen exports exposed by `crates/basepass-wasm` (default Paired Mode features).
+ * Exact raw wasm-bindgen exports exposed by `crates/cipharx-wasm` (default Paired Mode features).
  */
-export interface RawBasePassWasmExports {
+export interface RawCipharxWasmExports {
   default?(moduleOrPath?: unknown): Promise<unknown>;
-  basepass_wasm_version(): string;
+  cipharx_wasm_version(): string;
   supported_item_kind_count(): number;
   match_uri(storedUri: string, targetUri: string, mode: string): boolean;
   registrable_domain(host: string): string | undefined;
@@ -81,12 +81,12 @@ export interface WasmCryptoBridge {
   createDirectIpcClient(): DirectIpcClientHandle | null;
 }
 
-/** Wrap initialized `basepass-wasm` wasm-bindgen exports into a typed `WasmCryptoBridge`. */
-export function wrapBasePassWasmExports(exports: RawBasePassWasmExports): WasmCryptoBridge {
+/** Wrap initialized `cipharx-wasm` wasm-bindgen exports into a typed `WasmCryptoBridge`. */
+export function wrapCipharxWasmExports(exports: RawCipharxWasmExports): WasmCryptoBridge {
   return {
     backend: "wasm",
     version() {
-      return exports.basepass_wasm_version();
+      return exports.cipharx_wasm_version();
     },
     supportedItemKindCount() {
       return exports.supported_item_kind_count();
@@ -130,7 +130,7 @@ export interface LoadWasmOptions {
 }
 
 /**
- * Load the Paired Mode `basepass-wasm` module inside the background service worker.
+ * Load the Paired Mode `cipharx-wasm` module inside the background service worker.
  *
  * When `allowTsFallback` is true (default for dev builds before `wasm-pack` runs),
  * returns `createPureTsWasmTestDouble()` if the packaged `.wasm` artifact is not yet present.
@@ -145,34 +145,34 @@ export async function loadPairedModeWasm(
 
   if (moduleUrl) {
     try {
-      const loaded = (await importer(moduleUrl)) as RawBasePassWasmExports;
+      const loaded = (await importer(moduleUrl)) as RawCipharxWasmExports;
       if (typeof loaded.default === "function") {
         await loaded.default(options.wasmUrl);
       }
       if (
-        typeof loaded.basepass_wasm_version === "function" &&
+        typeof loaded.cipharx_wasm_version === "function" &&
         typeof loaded.match_uri === "function" &&
         typeof loaded.is_valid_rp_id === "function"
       ) {
-        return wrapBasePassWasmExports(loaded);
+        return wrapCipharxWasmExports(loaded);
       }
     } catch {
       if (!allowFallback) {
-        throw new Error(`Failed to instantiate basepass-wasm from ${moduleUrl}`);
+        throw new Error(`Failed to instantiate cipharx-wasm from ${moduleUrl}`);
       }
     }
   } else if (!allowFallback) {
-    throw new Error("basepass-wasm moduleUrl is required when allowTsFallback is false");
+    throw new Error("cipharx-wasm moduleUrl is required when allowTsFallback is false");
   }
 
   return createPureTsWasmTestDouble();
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic Pure-TS Test Double (mirrors basepass-core URI/RP/Generator)
+// Deterministic Pure-TS Test Double (mirrors cipharx-core URI/RP/Generator)
 // ---------------------------------------------------------------------------
 
-/** Common multi-label public suffixes (ICANN + Private) matching `basepass-core/src/uri` tests. */
+/** Common multi-label public suffixes (ICANN + Private) matching `cipharx-core/src/uri` tests. */
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set<string>([
   "co.uk",
   "org.uk",
@@ -744,7 +744,7 @@ function tsEstimateStrength(
 
 /**
  * Create a pure-TypeScript deterministic double implementing `WasmCryptoBridge` for
- * offline unit tests and development previews before `wasm-pack` compiles `basepass-wasm`.
+ * offline unit tests and development previews before `wasm-pack` compiles `cipharx-wasm`.
  */
 export function createPureTsWasmTestDouble(): WasmCryptoBridge {
   return {
@@ -762,7 +762,7 @@ export function createPureTsWasmTestDouble(): WasmCryptoBridge {
     estimateStrength: tsEstimateStrength,
     totpCodeFromUri(_otpauthUri: string, _unixSecs: number): TotpCodeResult {
       throw new Error(
-        "Direct TOTP URI evaluation requires compiled basepass-wasm; in Paired Mode fetch live codes via desktop native host totp_code.",
+        "Direct TOTP URI evaluation requires compiled cipharx-wasm; in Paired Mode fetch live codes via desktop native host totp_code.",
       );
     },
     createDirectIpcClient() {

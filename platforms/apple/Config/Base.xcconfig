@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// Shared build settings for BasePass Apple multiplatform targets (iOS 17+ / macOS 14+).
+// Shared build settings for CiphArx Apple multiplatform targets (iOS 17+ / macOS 14+).
 
 SWIFT_VERSION = 5.9
 IPHONEOS_DEPLOYMENT_TARGET = 17.0

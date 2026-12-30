@@ -1,23 +1,23 @@
 {
   "webcredentials": {
     "apps": [
-      "<TEAM_ID>.io.basepass.app"
+      "<TEAM_ID>.com.basedatum.cipharx.app"
     ]
   },
   "applinks": {
     "details": [
       {
         "appIDs": [
-          "<TEAM_ID>.io.basepass.app"
+          "<TEAM_ID>.com.basedatum.cipharx.app"
         ],
         "components": [
           {
             "/": "/s/b/*",
-            "comment": "Open BasePass branded Send and Request links natively in BasePass on iOS and macOS"
+            "comment": "Open CiphArx branded Send and Request links natively in CiphArx on iOS and macOS"
           },
           {
             "/": "/s/*",
-            "comment": "Open BasePass hosted Send and Request links natively in BasePass on iOS and macOS"
+            "comment": "Open CiphArx hosted Send and Request links natively in CiphArx on iOS and macOS"
           }
         ]
       }

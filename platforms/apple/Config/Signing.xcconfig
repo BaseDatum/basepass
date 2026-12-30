@@ -7,7 +7,7 @@
 
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
-BASEPASS_BUNDLE_ID_PREFIX = io.basepass
-BASEPASS_APP_GROUP = group.io.basepass.vault
-BASEPASS_KEYCHAIN_ACCESS_GROUP_SUFFIX = io.basepass.shared
-BASEPASS_ASSOCIATED_DOMAIN = webcredentials:basepass.app
+CIPHARX_BUNDLE_ID_PREFIX = com.basedatum.cipharx
+CIPHARX_APP_GROUP = group.com.basedatum.cipharx.vault
+CIPHARX_KEYCHAIN_ACCESS_GROUP_SUFFIX = com.basedatum.cipharx.shared
+CIPHARX_ASSOCIATED_DOMAIN = webcredentials:cipharx.com

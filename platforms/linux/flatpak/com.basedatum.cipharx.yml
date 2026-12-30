@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# CiphArx Flatpak manifest (local bundle build; Flathub publishing out of scope).
+#
+# Sandbox discipline:
+#   - Minimal permissions only: no broad host filesystem access and no raw all-device access.
+#   - Secret storage uses the host session bus via `org.freedesktop.secrets`.
+#   - Desktop integration (file chooser, URI open, notifications, screencast control)
+#     uses `org.freedesktop.portal.Desktop`.
+#   - Native messaging with sandboxed or host browsers in Flatpak environments should
+#     use the xdg-desktop-portal WebExtensions portal (`org.freedesktop.portal.WebExtensions`)
+#     rather than punching holes into browser config directories, or run `cx browser install`
+#     with the native host package on the host system.
+
+id: com.basedatum.cipharx
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: cipharx-app
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.portal.Desktop
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/cipharx/cargo
+    CARGO_BUILD_JOBS: '4'
+
+modules:
+  - name: cipharx
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked -p cipharx-app -p cipharx-cli -p cipharx-native-host
+      - install -Dm755 target/release/cipharx-app /app/bin/cipharx-app
+      - install -Dm755 target/release/cx /app/bin/cx
+      - install -Dm755 target/release/cipharx /app/bin/cipharx
+      - install -Dm755 target/release/cipharx-native-host /app/bin/cipharx-native-host
+      - install -Dm644 platforms/linux/desktop/com.basedatum.cipharx.desktop /app/share/applications/com.basedatum.cipharx.desktop
+      - install -Dm644 platforms/linux/desktop/com.basedatum.cipharx.metainfo.xml /app/share/metainfo/com.basedatum.cipharx.metainfo.xml
+      - |
+        for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+          install -Dm644 "assets/brand/out/linux/hicolor/${size}/apps/cipharx.png" \
+            "/app/share/icons/hicolor/${size}/apps/com.basedatum.cipharx.png"
+        done
+      - install -Dm644 assets/brand/out/linux/hicolor/scalable/apps/cipharx.svg /app/share/icons/hicolor/scalable/apps/com.basedatum.cipharx.svg
+      - install -Dm644 assets/brand/out/linux/hicolor/symbolic/apps/cipharx-symbolic.svg /app/share/icons/hicolor/symbolic/apps/com.basedatum.cipharx-symbolic.svg
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/com.basedatum.cipharx/LICENSE-APACHE
+      - install -Dm644 LICENSE-MIT /app/share/licenses/com.basedatum.cipharx/LICENSE-MIT
+    sources:
+      # Local checkout source for offline/dev flatpak-builder runs via build-flatpak.sh.
+      # For fully air-gapped CI/store builds, vendor crates with flatpak-cargo-generator
+      # into cargo-sources.json and add `--offline` to the cargo build invocation.
+      - type: dir
+        path: ../../..

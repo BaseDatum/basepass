@@ -6,8 +6,8 @@
  *
  * Security & visual invariants:
  *   - Uses `attachShadow({ mode: "closed" })` so page scripts cannot inspect, click, or
- *     tamper with BasePass autofill UI elements.
- *   - Imports `tokens/basepass.css` via extension URL and uses canonical `--bp-*` CSS
+ *     tamper with CiphArx autofill UI elements.
+ *   - Imports `tokens/cipharx.css` via extension URL and uses canonical `--cx-*` CSS
  *     variables (Faience turquoise, Obsidian Ink, Bone; zero raw brand hex overrides).
  *   - Renders ONLY non-secret metadata (`MatchCandidate`: title, subtitle, badges).
  *   - Pairs every warning/status indicator with an inline SVG icon + visible text (WCAG 1.4.1).
@@ -44,17 +44,17 @@ const OVERLAY_STYLES = `
   position: fixed;
   z-index: 2147483647;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: var(--bp-text);
+  color: var(--cx-text);
 }
 .bp-menu {
   width: 300px;
   max-height: 320px;
   overflow-y: auto;
-  background: var(--bp-surface);
-  color: var(--bp-text);
-  border: 1px solid var(--bp-border);
-  border-radius: var(--bp-radius-lg, 12px);
-  box-shadow: 0 12px 32px var(--bp-scrim);
+  background: var(--cx-surface);
+  color: var(--cx-text);
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius-lg, 12px);
+  box-shadow: 0 12px 32px var(--cx-scrim);
   padding: 6px;
   box-sizing: border-box;
 }
@@ -63,17 +63,17 @@ const OVERLAY_STYLES = `
   align-items: center;
   justify-content: space-between;
   padding: 6px 8px;
-  border-bottom: 1px solid var(--bp-border);
+  border-bottom: 1px solid var(--cx-border);
   margin-bottom: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--bp-text-muted);
+  color: var(--cx-text-muted);
 }
 .bp-brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--bp-text);
+  color: var(--cx-text);
 }
 .bp-warning {
   display: flex;
@@ -81,15 +81,15 @@ const OVERLAY_STYLES = `
   gap: 8px;
   padding: 8px;
   margin-bottom: 6px;
-  border-radius: var(--bp-radius-md, 8px);
-  background: var(--bp-warning-bg);
-  color: var(--bp-warning);
+  border-radius: var(--cx-radius-md, 8px);
+  background: var(--cx-warning-bg);
+  color: var(--cx-warning);
   font-size: 12px;
   line-height: 1.35;
 }
 .bp-warning-danger {
-  background: var(--bp-danger-bg);
-  color: var(--bp-danger);
+  background: var(--cx-danger-bg);
+  color: var(--cx-danger);
 }
 .bp-confirm-row {
   display: flex;
@@ -97,7 +97,7 @@ const OVERLAY_STYLES = `
   gap: 6px;
   padding: 4px 8px 8px;
   font-size: 12px;
-  color: var(--bp-text);
+  color: var(--cx-text);
 }
 .bp-item {
   width: 100%;
@@ -107,44 +107,44 @@ const OVERLAY_STYLES = `
   gap: 2px;
   padding: 8px 10px;
   border: none;
-  border-radius: var(--bp-radius-md, 8px);
+  border-radius: var(--cx-radius-md, 8px);
   background: transparent;
-  color: var(--bp-text);
+  color: var(--cx-text);
   cursor: pointer;
   text-align: left;
-  min-height: var(--bp-touch-target-min, 44px);
+  min-height: var(--cx-touch-target-min, 44px);
   box-sizing: border-box;
 }
 .bp-item:hover {
-  background: var(--bp-hover);
+  background: var(--cx-hover);
 }
 .bp-item:active {
-  background: var(--bp-pressed);
+  background: var(--cx-pressed);
 }
 .bp-item:focus-visible {
-  outline: 2px solid var(--bp-primary);
+  outline: 2px solid var(--cx-primary);
   outline-offset: -2px;
 }
 .bp-item-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--bp-text);
+  color: var(--cx-text);
 }
 .bp-item-sub {
   font-size: 12px;
-  color: var(--bp-text-muted);
+  color: var(--cx-text-muted);
 }
 .bp-badges {
   display: inline-flex;
   gap: 6px;
   margin-top: 2px;
   font-size: 11px;
-  color: var(--bp-primary);
+  color: var(--cx-primary);
 }
 .bp-empty {
   padding: 12px 10px;
   font-size: 12px;
-  color: var(--bp-text-muted);
+  color: var(--cx-text-muted);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -227,7 +227,7 @@ export class InlineAutofillOverlay {
       return;
     }
     const host = document.createElement("div");
-    host.setAttribute("data-basepass-overlay", "1");
+    host.setAttribute("data-cipharx-overlay", "1");
     const shadow = host.attachShadow({ mode: "closed" });
 
     if (this.tokensCssUrl !== null) {
@@ -244,7 +244,7 @@ export class InlineAutofillOverlay {
     const container = document.createElement("div");
     container.className = "bp-menu";
     container.setAttribute("role", "menu");
-    container.setAttribute("aria-label", "BasePass Autofill");
+    container.setAttribute("aria-label", "CiphArx Autofill");
     shadow.appendChild(container);
 
     (document.documentElement ?? document.body).appendChild(host);
@@ -267,7 +267,7 @@ export class InlineAutofillOverlay {
     brand.className = "bp-brand";
     brand.appendChild(createSvgIcon("M12 2L4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"));
     const brandLabel = document.createElement("span");
-    brandLabel.textContent = "BasePass";
+    brandLabel.textContent = "CiphArx";
     brand.appendChild(brandLabel);
     header.appendChild(brand);
 
@@ -315,17 +315,17 @@ export class InlineAutofillOverlay {
     }
 
     if (!state.hostAvailable) {
-      this.appendStatusRow(root, "Open BasePass Desktop to enable autofill.");
+      this.appendStatusRow(root, "Open CiphArx Desktop to enable autofill.");
       return;
     }
 
     if (!state.paired) {
-      this.appendStatusRow(root, "Open the BasePass toolbar popup to pair with Desktop.");
+      this.appendStatusRow(root, "Open the CiphArx toolbar popup to pair with Desktop.");
       return;
     }
 
     if (state.locked) {
-      this.appendStatusRow(root, "Vault is locked. Unlock BasePass Desktop to autofill.");
+      this.appendStatusRow(root, "Vault is locked. Unlock CiphArx Desktop to autofill.");
       return;
     }
 

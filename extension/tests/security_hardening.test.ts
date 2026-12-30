@@ -213,7 +213,7 @@ function createHardeningHarness(opts: HarnessOptions = {}) {
     sendOneShot: async (_hostName, env): Promise<NativeResponseEnvelope> => {
       seenRequests.push(env);
       if (opts.hostOffline) {
-        throw new Error("BasePass native host offline");
+        throw new Error("CiphArx native host offline");
       }
       switch (env.op) {
         case "host_info":
@@ -225,7 +225,7 @@ function createHardeningHarness(opts: HarnessOptions = {}) {
             aead_alg_id: AEAD_ALG_XCHACHA20_POLY1305_V1,
             paired: opts.paired ?? true,
             client_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            client_label: "BasePass Extension",
+            client_label: "CiphArx Extension",
           });
         case "status":
           return withId(env.id, {
@@ -593,7 +593,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     assert.equal(crossOriginIframe.allowed, false);
   });
 
-  it("W4-SR §3.3: handles basepass-fill-active safely (fills unique HTTPS/loopback match, blocks HTTP, opens popup on locked/ambiguous)", async () => {
+  it("W4-SR §3.3: handles cipharx-fill-active safely (fills unique HTTPS/loopback match, blocks HTTP, opens popup on locked/ambiguous)", async () => {
     // 1. Unique HTTPS match -> fills active tab with allowInsecureHttp: false.
     const single = createHardeningHarness({
       activeTabs: [{ id: 77, url: "https://login.acme.example/signin", active: true }],
@@ -679,7 +679,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     assert.equal(ambigPopup, 1);
     assert.equal(ambiguous.sentTabMessages.length, 0);
 
-    // 6. Existing `basepass-lock-vault` command continues locking Desktop vault.
+    // 6. Existing `cipharx-lock-vault` command continues locking Desktop vault.
     const lockHarness = createHardeningHarness();
     const lockRes = (await dispatchBackgroundCommand(
       COMMAND_LOCK_VAULT,

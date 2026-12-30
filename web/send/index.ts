@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Browser entrypoint for BasePass Static Send Portal (`web/send/index.html`).
+ * Browser entrypoint for CiphArx Static Send Portal (`web/send/index.html`).
  *
  * Security invariants:
  * - Uses `textContent` and `document.createElement` exclusively (zero raw HTML injection).
@@ -21,17 +21,17 @@ import {
   type SendWasmBridge,
 } from "./portal.ts";
 
-interface BasePassWindowGlobals extends Window {
-  __BASEPASS_VIEWER_BRIDGE__?: SendWasmBridge;
-  __BASEPASS_SEND_FETCHER__?: SendBundleFetcher;
+interface CipharxWindowGlobals extends Window {
+  __CIPHARX_VIEWER_BRIDGE__?: SendWasmBridge;
+  __CIPHARX_SEND_FETCHER__?: SendBundleFetcher;
 }
 
 async function loadSendWasmBridge(): Promise<SendWasmBridge> {
-  const win = window as BasePassWindowGlobals;
-  if (win.__BASEPASS_VIEWER_BRIDGE__) {
-    return win.__BASEPASS_VIEWER_BRIDGE__;
+  const win = window as CipharxWindowGlobals;
+  if (win.__CIPHARX_VIEWER_BRIDGE__) {
+    return win.__CIPHARX_VIEWER_BRIDGE__;
   }
-  const wasmUrl = "./wasm/basepass_wasm.js";
+  const wasmUrl = "./wasm/cipharx_wasm.js";
   const mod = (await import(/* @vite-ignore */ wasmUrl)) as {
     default?: () => Promise<unknown>;
     parse_link_fragment_json: SendWasmBridge["parse_link_fragment_json"];
@@ -312,13 +312,13 @@ async function boot(): Promise<void> {
     wasm = await loadSendWasmBridge();
   } catch {
     setError(
-      "WebAssembly decryption module (./wasm/basepass_wasm.js) is not staged in this static preview.",
+      "WebAssembly decryption module (./wasm/cipharx_wasm.js) is not staged in this static preview.",
     );
     return;
   }
 
-  const win = window as BasePassWindowGlobals;
-  const fetcher = win.__BASEPASS_SEND_FETCHER__ ?? new HttpSendBundleFetcher();
+  const win = window as CipharxWindowGlobals;
+  const fetcher = win.__CIPHARX_SEND_FETCHER__ ?? new HttpSendBundleFetcher();
   const controller = new SendPortalController(wasm, fetcher);
 
   const initialState = controller.initializeFromFragment(capturedFragment);

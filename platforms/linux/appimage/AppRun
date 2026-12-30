@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# AppImage entrypoint for BasePass.
-# Exposes bundled bp, basepass, and basepass-native-host on PATH and launches
-# basepass-app by default (or dispatches to a bundled tool when invoked by name
-# or via BASEPASS_APPIMAGE_EXEC).
+# AppImage entrypoint for CiphArx.
+# Exposes bundled bp, cipharx, and cipharx-native-host on PATH and launches
+# cipharx-app by default (or dispatches to a bundled tool when invoked by name
+# or via CIPHARX_APPIMAGE_EXEC).
 
 set -eu
 
@@ -14,13 +14,13 @@ export PATH="${HERE}/usr/bin:${PATH}"
 export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 INVOKED_NAME="$(basename "${ARGV0:-$0}")"
-TARGET="${BASEPASS_APPIMAGE_EXEC:-${INVOKED_NAME}}"
+TARGET="${CIPHARX_APPIMAGE_EXEC:-${INVOKED_NAME}}"
 
 case "${TARGET}" in
-  bp|basepass|basepass-native-host)
+  bp|cipharx|cipharx-native-host)
     exec "${HERE}/usr/bin/${TARGET}" "$@"
     ;;
   *)
-    exec "${HERE}/usr/bin/basepass-app" "$@"
+    exec "${HERE}/usr/bin/cipharx-app" "$@"
     ;;
 esac

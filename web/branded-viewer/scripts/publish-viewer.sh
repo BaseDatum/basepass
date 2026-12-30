@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Reproducible helper for previewing, publishing, and verifying BasePass's
+# Reproducible helper for previewing, publishing, and verifying CiphArx's
 # data-only Private Base Branded Link Viewer release (`ViewerReleaseKind::Theme`).
 #
 # Prerequisites:
@@ -89,16 +89,16 @@ case "${cmd}" in
       --logo-dark "${LOGO_DARK}" \
       --favicon "${FAVICON}" "$@"
     cat <<'EOF'
-Published BasePass Branded Link Viewer Theme release.
+Published CiphArx Branded Link Viewer Theme release.
 Next steps:
-  1. Pin the 64-hex key ID from `pb viewer keys show` in BASEPASS_PRIVATEBASE_VIEWER_KEY_ID.
-  2. Optionally set a verified custom domain hostname in BASEPASS_PRIVATEBASE_VIEWER_HOST.
+  1. Pin the 64-hex key ID from `pb viewer keys show` in CIPHARX_PRIVATEBASE_VIEWER_KEY_ID.
+  2. Optionally set a verified custom domain hostname in CIPHARX_PRIVATEBASE_VIEWER_HOST.
   3. Verify the live URL with: ./web/branded-viewer/scripts/publish-viewer.sh verify <url>
 EOF
     ;;
   verify)
     if [[ $# -lt 1 ]]; then
-      echo "error: verify requires a branded viewer URL (e.g. https://privatebase.io/s/b/<app_id>/<key_id>/)" >&2
+      echo "error: verify requires a branded viewer URL (e.g. https://link.cipharx.com/s/b/<app_id>/<key_id>/)" >&2
       exit 1
     fi
     exec "${PB_BIN}" viewer verify "$@"

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * BasePass Static Send & Request Portal Build Script.
+ * CiphArx Static Send & Request Portal Build Script.
  *
  * Produces self-contained, zero-server static bundles with SHA-384 SRI hashes:
  *   - web/dist/send/
@@ -13,7 +13,7 @@
  *   2. Falls back transparently to `bun build` when `esbuild` is absent.
  *
  * Security invariants enforced at build time:
- *   - Never modifies read-only `web/tokens/basepass.css` (copied verbatim).
+ *   - Never modifies read-only `web/tokens/cipharx.css` (copied verbatim).
  *   - Stamps exact `integrity="sha384-..." crossorigin="anonymous"` attributes
  *     into emitted `index.html` for all local CSS and JS assets.
  *   - Emits `BUILD-MANIFEST.json` with SHA-384/SHA-256 digests and required
@@ -240,8 +240,8 @@ async function buildPortal(target, esbuild) {
   // Copy read-only generated design tokens without modifying the source file.
   const tokensOutDir = path.join(outDir, "tokens");
   fs.mkdirSync(tokensOutDir, { recursive: true });
-  const tokensDst = path.join(tokensOutDir, "basepass.css");
-  fs.copyFileSync(path.join(WEB_ROOT, "tokens/basepass.css"), tokensDst);
+  const tokensDst = path.join(tokensOutDir, "cipharx.css");
+  fs.copyFileSync(path.join(WEB_ROOT, "tokens/cipharx.css"), tokensDst);
 
   // Copy PNG brand assets from `web/branded-viewer/assets/` (never SVG).
   const assetsSrcDir = path.join(WEB_ROOT, "branded-viewer/assets");
@@ -254,12 +254,12 @@ async function buildPortal(target, esbuild) {
     }
   }
 
-  // Copy prebuilt `basepass-wasm` artifacts when present under `web/wasm/`.
+  // Copy prebuilt `cipharx-wasm` artifacts when present under `web/wasm/`.
   const wasmSrcDir = path.join(WEB_ROOT, "wasm");
   if (fs.existsSync(wasmSrcDir) && fs.statSync(wasmSrcDir).isDirectory()) {
     const wasmOutDir = path.join(outDir, "wasm");
     fs.mkdirSync(wasmOutDir, { recursive: true });
-    for (const fileName of ["basepass_wasm.js", "basepass_wasm_bg.wasm"]) {
+    for (const fileName of ["cipharx_wasm.js", "cipharx_wasm_bg.wasm"]) {
       const candidate = path.join(wasmSrcDir, fileName);
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
         fs.copyFileSync(candidate, path.join(wasmOutDir, fileName));
@@ -269,7 +269,7 @@ async function buildPortal(target, esbuild) {
 
   // Compute SHA-384 SRI digests for local stylesheets and scripts.
   const sriByRelPath = {
-    "tokens/basepass.css": sriSha384(fs.readFileSync(tokensDst)),
+    "tokens/cipharx.css": sriSha384(fs.readFileSync(tokensDst)),
     [cssName]: sriSha384(fs.readFileSync(path.join(outDir, cssName))),
     [outJsName]: sriSha384(fs.readFileSync(outJsPath)),
   };
@@ -293,7 +293,7 @@ async function buildPortal(target, esbuild) {
   const manifest = {
     schema: 1,
     portal: target,
-    app: "BasePass",
+    app: "CiphArx",
     metaCsp: META_CSP,
     recommendedHeaders: RECOMMENDED_HEADERS,
     files,
@@ -306,7 +306,7 @@ async function buildPortal(target, esbuild) {
 
   const totalBytes = Object.values(files).reduce((sum, entry) => sum + entry.bytes, 0);
   console.log(
-    `[basepass-web] Built dist/${target}/ (${Object.keys(files).length} files, ${(totalBytes / 1024).toFixed(1)} KiB)`,
+    `[cipharx-web] Built dist/${target}/ (${Object.keys(files).length} files, ${(totalBytes / 1024).toFixed(1)} KiB)`,
   );
 }
 
@@ -322,7 +322,7 @@ async function main() {
   }
 
   const bundlerName = useEsbuild ? "esbuild" : "bun build";
-  console.log(`[basepass-web] Bundling portals (${targets.join(", ")}) via ${bundlerName}`);
+  console.log(`[cipharx-web] Bundling portals (${targets.join(", ")}) via ${bundlerName}`);
 
   for (const target of targets) {
     await buildPortal(target, esbuild);

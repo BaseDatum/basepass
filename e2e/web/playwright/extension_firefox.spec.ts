@@ -11,7 +11,7 @@
  *   Unlike Chromium's `--load-extension`, Playwright's stock Firefox driver does not expose a
  *   stable unsigned temporary-addon CLI flag across releases. Therefore this spec:
  *     1. Validates the real built `extension/dist/firefox/` MV3 bundle (`manifest.json` Gecko ID
- *        `basepass@basepass.app`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
+ *        `cipharx@cipharx.com`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
  *        size budget, and zero-secret `content.js`/`passkey_hook.js` isolation).
  *     2. Launches real Playwright Desktop Firefox against `e2e/web/fixtures/` and injects the
  *        compiled `extension/dist/firefox/content.js` and `extension/dist/firefox/passkey_hook.js`
@@ -116,11 +116,11 @@ function buildFirefoxRuntimeShimScript(tokensCssUrl: string): string {
           return capturedResponse;
         },
       };
-      globalThis.__basepassFirefoxBridge = bridgeState;
+      globalThis.__cipharxFirefoxBridge = bridgeState;
       globalThis.browser = {
         runtime: {
           getURL(resourcePath) {
-            if (resourcePath === "tokens/basepass.css") {
+            if (resourcePath === "tokens/cipharx.css") {
               return ${JSON.stringify(tokensCssUrl)};
             }
             return resourcePath;
@@ -202,7 +202,7 @@ function buildFirefoxRuntimeShimScript(tokensCssUrl: string): string {
   `;
 }
 
-test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firefox E2E", () => {
+test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefox E2E", () => {
   let server: PortalFixtureServerHandle;
 
   test.beforeAll(async () => {
@@ -220,11 +220,11 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
 
     const manifest = JSON.parse(manifestRaw) as FirefoxBuiltManifest;
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.name).toBe("BasePass");
+    expect(manifest.name).toBe("CiphArx");
     expect(manifest.action?.default_popup).toBe("popup.html");
     expect(manifest.background?.scripts).toEqual(["background.js"]);
     expect(manifest.background?.type).toBe("module");
-    expect(manifest.browser_specific_settings?.gecko?.id).toBe("basepass@basepass.app");
+    expect(manifest.browser_specific_settings?.gecko?.id).toBe("cipharx@cipharx.com");
     expect(manifest.browser_specific_settings?.gecko?.strict_min_version).toBe("128.0");
     expect(manifest.host_permissions).toBeUndefined();
 
@@ -250,7 +250,7 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
     const passkeyJs = readBuiltFirefoxAsset("passkey_hook.js");
     const forbiddenPatterns = [
       /WasmIpcClient/,
-      /basepass-wasm/,
+      /cipharx-wasm/,
       /\blocalStorage\b/,
       /\bsessionStorage\b/,
       /\bchrome\.storage\b/,
@@ -265,7 +265,7 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
       expect(passkeyJs).not.toMatch(pattern);
     }
     expect(contentJs).toMatch(/attachShadow\(\s*\{\s*mode:\s*["']closed["']\s*\}\s*\)/);
-    expect(passkeyJs).toContain("io.basepass.webauthn.bridge.v1");
+    expect(passkeyJs).toContain("com.basedatum.cipharx.webauthn.bridge.v1");
 
     const bundleFiles = walkFiles(FIREFOX_EXTENSION_DIR);
     let totalGzipBytes = 0;
@@ -288,20 +288,20 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
 
       await page.goto(`${server.baseUrl}/fixtures/login.html`, { waitUntil: "networkidle" });
       await page.addScriptTag({
-        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/basepass.css`),
+        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
       });
       await page.addScriptTag({ content: contentJs });
 
       // Before focusing an input, no overlay host is mounted and all fields remain empty.
-      await expect(page.locator("div[data-basepass-overlay='1']")).toHaveCount(0);
+      await expect(page.locator("div[data-cipharx-overlay='1']")).toHaveCount(0);
 
       // Focus the visible email input -> content.js queries background and mounts Closed Shadow DOM.
       await page.locator("#username").click();
-      const overlayHost = page.locator("div[data-basepass-overlay='1']");
+      const overlayHost = page.locator("div[data-cipharx-overlay='1']");
       await expect(overlayHost).toBeAttached({ timeout: 10_000 });
 
       const shadowState = await page.evaluate(() => {
-        const host = document.querySelector("div[data-basepass-overlay='1']");
+        const host = document.querySelector("div[data-cipharx-overlay='1']");
         return {
           exists: host !== null,
           shadowRootIsNull: host !== null && host.shadowRoot === null,
@@ -317,8 +317,8 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
       // Dispatch explicit single-use fill via Firefox browser.runtime.onMessage and verify
       // visible fields fill while every hidden/disabled/readOnly/zero-size honeypot stays empty.
       const fillResult = await page.evaluate(() => {
-        const bridge = (window as unknown as { __basepassFirefoxBridge?: FirefoxBridgeCapture })
-          .__basepassFirefoxBridge;
+        const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
+          .__cipharxFirefoxBridge;
         if (bridge === undefined) {
           return { ok: false, error: "missing_bridge" };
         }
@@ -353,7 +353,7 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
       // Verify Escape keeps the Closed Shadow DOM hidden and zero web storage is touched.
       await page.keyboard.press("Escape");
       const postState = await page.evaluate(() => {
-        const host = document.querySelector("div[data-basepass-overlay='1']") as HTMLElement | null;
+        const host = document.querySelector("div[data-cipharx-overlay='1']") as HTMLElement | null;
         return {
           display: host?.style.display ?? "",
           localLen: window.localStorage.length,
@@ -385,14 +385,14 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
       const localhostUrl = `${server.baseUrl.replace("127.0.0.1", "localhost")}/fixtures/passkey.html`;
       await page.goto(localhostUrl, { waitUntil: "networkidle" });
       await page.addScriptTag({
-        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/basepass.css`),
+        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
       });
       await page.addScriptTag({ content: passkeyJs });
       await page.addScriptTag({ content: contentJs });
 
       const hooked = await page.evaluate(() => {
-        const container = navigator.credentials as unknown as { __basepassHooked?: boolean };
-        return Boolean(container?.__basepassHooked);
+        const container = navigator.credentials as unknown as { __cipharxHooked?: boolean };
+        return Boolean(container?.__cipharxHooked);
       });
       expect(hooked).toBe(true);
 
@@ -406,8 +406,8 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
       await expect(page.locator("#passkey-status")).toContainText('"ok": true');
 
       const forwarded = await page.evaluate(() => {
-        const bridge = (window as unknown as { __basepassFirefoxBridge?: FirefoxBridgeCapture })
-          .__basepassFirefoxBridge;
+        const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
+          .__cipharxFirefoxBridge;
         return {
           messages: bridge?.sentMessages ?? [],
           localLen: window.localStorage.length,
@@ -469,7 +469,7 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
 
       if (childFrame !== undefined) {
         await childFrame.addScriptTag({
-          content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/basepass.css`),
+          content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
         });
         await childFrame.addScriptTag({ content: contentJs });
 
@@ -480,8 +480,8 @@ test.describe("BasePass MV3 Extension — Firefox Bundle & Live Playwright Firef
 
         // Attempting APPLY_FILL_FROM_POPUP inside a cross-origin iframe MUST be refused by content.js.
         const refusal = await childFrame.evaluate(() => {
-          const bridge = (window as unknown as { __basepassFirefoxBridge?: FirefoxBridgeCapture })
-            .__basepassFirefoxBridge;
+          const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
+            .__cipharxFirefoxBridge;
           if (bridge === undefined) {
             return {
               isTopFrameReported: undefined as unknown,

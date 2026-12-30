@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Pure, DOM-independent Send portal controller built directly over `basepass-wasm`'s
+ * Pure, DOM-independent Send portal controller built directly over `cipharx-wasm`'s
  * `viewer.rs` exports (`parse_link_fragment_json`, `open_send_bundle_at_json`).
  *
  * Security invariants:
@@ -151,21 +151,21 @@ export function describeSendError(err: unknown): {
       return {
         code,
         gone: true,
-        title: "This BasePass Send has expired",
+        title: "This CiphArx Send has expired",
         message: "The link passed its signed expiry timestamp and can no longer be decrypted.",
       };
     case "E7801":
       return {
         code,
         gone: true,
-        title: "This BasePass Send was revoked",
+        title: "This CiphArx Send was revoked",
         message: "The sender revoked this link before it was opened.",
       };
     case "E7806":
       return {
         code,
         gone: true,
-        title: "This BasePass Send has reached its view limit",
+        title: "This CiphArx Send has reached its view limit",
         message: "All allowed views have been used (burn-after-read).",
       };
     case "E7803":
@@ -209,7 +209,7 @@ export function describeSendError(err: unknown): {
         code,
         gone: false,
         title: "Wrong portal for this link",
-        message: "This link is a BasePass Request link, not a Send. Open it in the Request portal.",
+        message: "This link is a CiphArx Request link, not a Send. Open it in the Request portal.",
       };
     default:
       return {
@@ -265,7 +265,7 @@ export class HttpSendBundleFetcher implements SendBundleFetcher {
    *
    * Production browser Send fetching is executed by Private Base's hosted
    * `crates/link-viewer/web/viewer.js` over Private Base `LinkClient` hints (never by a
-   * BasePass-operated server).
+   * CiphArx-operated server).
    */
   constructor(
     fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -339,7 +339,7 @@ export class SendPortalController {
   private parsedFragment: ParsedLinkFragment | null = null;
   private state: SendPortalState = {
     phase: "missing_fragment",
-    message: "Open a BasePass Send link containing a #1 encrypted fragment.",
+    message: "Open a CiphArx Send link containing a #1 encrypted fragment.",
   };
 
   constructor(
@@ -358,7 +358,7 @@ export class SendPortalController {
 
   /**
    * Capture `#1...` from `location`, immediately scrub the URL bar via `history.replaceState`,
-   * and parse non-secret link metadata through `basepass-wasm`.
+   * and parse non-secret link metadata through `cipharx-wasm`.
    */
   initializeFromLocation(loc: LocationHistoryAdapter): SendPortalState {
     const raw = captureAndScrubFragment(loc);
@@ -435,7 +435,7 @@ export class SendPortalController {
 
   /**
    * Fetch sealed Send bytes, verify ML-DSA-65 + Ed25519 manifest signature and BLAKE3 chunk
-   * digest through `basepass-wasm`, and return the decrypted Send bundle.
+   * digest through `cipharx-wasm`, and return the decrypted Send bundle.
    */
   async open(password?: string | undefined): Promise<SendPortalState> {
     if (!this.rawFragment || !this.parsedFragment) {

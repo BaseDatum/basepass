@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Browser entrypoint for BasePass Static Request Portal (`web/request/index.html`).
+ * Browser entrypoint for CiphArx Static Request Portal (`web/request/index.html`).
  *
  * Security invariants:
  * - Scrubs `window.location.hash` immediately on boot before any async WASM load or fetch.
@@ -23,17 +23,17 @@ import {
   type ResponderAnswerDraft,
 } from "./portal.ts";
 
-interface BasePassRequestWindowGlobals extends Window {
-  __BASEPASS_VIEWER_BRIDGE__?: RequestWasmBridge;
-  __BASEPASS_REQUEST_TRANSPORT__?: RequestTransport;
+interface CipharxRequestWindowGlobals extends Window {
+  __CIPHARX_VIEWER_BRIDGE__?: RequestWasmBridge;
+  __CIPHARX_REQUEST_TRANSPORT__?: RequestTransport;
 }
 
 async function loadRequestWasmBridge(): Promise<RequestWasmBridge> {
-  const win = window as BasePassRequestWindowGlobals;
-  if (win.__BASEPASS_VIEWER_BRIDGE__) {
-    return win.__BASEPASS_VIEWER_BRIDGE__;
+  const win = window as CipharxRequestWindowGlobals;
+  if (win.__CIPHARX_VIEWER_BRIDGE__) {
+    return win.__CIPHARX_VIEWER_BRIDGE__;
   }
-  const wasmUrl = "./wasm/basepass_wasm.js";
+  const wasmUrl = "./wasm/cipharx_wasm.js";
   const mod = (await import(/* @vite-ignore */ wasmUrl)) as {
     default?: () => Promise<unknown>;
     parse_link_fragment_json: RequestWasmBridge["parse_link_fragment_json"];
@@ -355,13 +355,13 @@ async function boot(): Promise<void> {
     wasm = await loadRequestWasmBridge();
   } catch {
     setError(
-      "WebAssembly encryption module (./wasm/basepass_wasm.js) is not staged in this static preview.",
+      "WebAssembly encryption module (./wasm/cipharx_wasm.js) is not staged in this static preview.",
     );
     return;
   }
 
-  const win = window as BasePassRequestWindowGlobals;
-  const transport = win.__BASEPASS_REQUEST_TRANSPORT__ ?? new HttpRequestTransport();
+  const win = window as CipharxRequestWindowGlobals;
+  const transport = win.__CIPHARX_REQUEST_TRANSPORT__ ?? new HttpRequestTransport();
   const controller = new RequestPortalController(wasm, transport);
 
   const initialState = controller.initializeFromFragment(capturedFragment);

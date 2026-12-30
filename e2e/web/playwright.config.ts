@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Playwright configuration for BasePass Wave 5 real-browser Web E2E tests.
+ * Playwright configuration for CiphArx Wave 5 real-browser Web E2E tests.
  *
  * Compatible with `@playwright/test ^1.52.0` and Playwright CLI `1.61.0`.
  * Run in CI after building extension & web portals and installing `@playwright/test`:

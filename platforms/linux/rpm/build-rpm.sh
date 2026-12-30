@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build an unsigned RPM (.rpm) package for BasePass from pre-built binaries.
+# Build an unsigned RPM (.rpm) package for CiphArx from pre-built binaries.
 # Local packaging only: zero GPG signing and zero COPR/YUM repository upload.
 
 set -euo pipefail
@@ -26,7 +26,7 @@ Populate an isolated rpmbuild tree and build an unsigned .rpm package.
 Options:
   --version <ver>           Package version (default: workspace version from Cargo.toml)
   --arch <x86_64|aarch64>   RPM target architecture (default: host architecture)
-  --bin-dir <dir>           Directory containing basepass-app, bp, basepass, basepass-native-host
+  --bin-dir <dir>           Directory containing cipharx-app, bp, cipharx, cipharx-native-host
   --out-dir <dir>           Output directory for .rpm and .sha256 (default: target/linux-packages/rpm)
   --chrome-ext-id <id>      32-char Chromium extension ID for native-messaging manifests
   -h, --help                Show this help text
@@ -119,7 +119,7 @@ fi
 
 command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild is required to build .rpm packages"
 
-BINARIES=(basepass-app bp basepass basepass-native-host)
+BINARIES=(cipharx-app bp cipharx cipharx-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done
@@ -127,10 +127,10 @@ done
 ICON_SIZES=(16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
 ICON_SRC_ROOT="${REPO_ROOT}/assets/brand/out/linux/hicolor"
 for size in "${ICON_SIZES[@]}"; do
-  [ -f "${ICON_SRC_ROOT}/${size}/apps/basepass.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/basepass.png"
+  [ -f "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/cipharx.png"
 done
-[ -f "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" ] || die "missing scalable icon"
-[ -f "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" ] || die "missing symbolic icon"
+[ -f "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" ] || die "missing scalable icon"
+[ -f "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" ] || die "missing symbolic icon"
 
 RPM_TOPDIR="$(mktemp -d)"
 trap 'rm -rf "${RPM_TOPDIR}"' EXIT
@@ -139,45 +139,45 @@ mkdir -p \
   "${RPM_TOPDIR}/BUILD" \
   "${RPM_TOPDIR}/BUILDROOT" \
   "${RPM_TOPDIR}/RPMS" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/bin" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/desktop" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/udev" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/icons" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/native-messaging/chromium" \
-  "${RPM_TOPDIR}/SOURCES/basepass-payload/native-messaging/firefox" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/bin" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/desktop" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/udev" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/icons" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/native-messaging/chromium" \
+  "${RPM_TOPDIR}/SOURCES/cipharx-payload/native-messaging/firefox" \
   "${RPM_TOPDIR}/SPECS" \
   "${RPM_TOPDIR}/SRPMS"
 
-PAYLOAD="${RPM_TOPDIR}/SOURCES/basepass-payload"
+PAYLOAD="${RPM_TOPDIR}/SOURCES/cipharx-payload"
 
 for bin in "${BINARIES[@]}"; do
   install -m 0755 "${BIN_DIR}/${bin}" "${PAYLOAD}/bin/${bin}"
 done
 
-install -m 0644 "${LINUX_DIR}/desktop/io.basepass.BasePass.desktop" "${PAYLOAD}/desktop/"
-install -m 0644 "${LINUX_DIR}/desktop/io.basepass.BasePass.metainfo.xml" "${PAYLOAD}/desktop/"
-install -m 0644 "${LINUX_DIR}/udev/70-basepass-fido2.rules" "${PAYLOAD}/udev/"
+install -m 0644 "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" "${PAYLOAD}/desktop/"
+install -m 0644 "${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml" "${PAYLOAD}/desktop/"
+install -m 0644 "${LINUX_DIR}/udev/70-cipharx-fido2.rules" "${PAYLOAD}/udev/"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${PAYLOAD}/icons/${size}/apps"
-  install -m 0644 "${ICON_SRC_ROOT}/${size}/apps/basepass.png" "${PAYLOAD}/icons/${size}/apps/basepass.png"
+  install -m 0644 "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" "${PAYLOAD}/icons/${size}/apps/cipharx.png"
 done
 install -d -m 0755 "${PAYLOAD}/icons/scalable/apps" "${PAYLOAD}/icons/symbolic/apps"
-install -m 0644 "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" "${PAYLOAD}/icons/scalable/apps/basepass.svg"
-install -m 0644 "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" "${PAYLOAD}/icons/symbolic/apps/basepass-symbolic.svg"
+install -m 0644 "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" "${PAYLOAD}/icons/scalable/apps/cipharx.svg"
+install -m 0644 "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" "${PAYLOAD}/icons/symbolic/apps/cipharx-symbolic.svg"
 
 install -m 0755 "${LINUX_DIR}/native-messaging/install-native-messaging.sh" "${PAYLOAD}/native-messaging/"
-install -m 0644 "${LINUX_DIR}/native-messaging/chromium/io.basepass.native_host.json.in" "${PAYLOAD}/native-messaging/chromium/"
-install -m 0644 "${LINUX_DIR}/native-messaging/firefox/io.basepass.native_host.json.in" "${PAYLOAD}/native-messaging/firefox/"
+install -m 0644 "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/chromium/"
+install -m 0644 "${LINUX_DIR}/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/firefox/"
 
 install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${PAYLOAD}/LICENSE-APACHE"
 install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${PAYLOAD}/LICENSE-MIT"
 
-SPEC_PATH="${RPM_TOPDIR}/SPECS/basepass.spec"
+SPEC_PATH="${RPM_TOPDIR}/SPECS/cipharx.spec"
 sed \
   -e "s|@VERSION@|${VERSION}|g" \
   -e "s|@CHROME_EXT_ID@|${CHROME_EXT_ID}|g" \
-  "${SCRIPT_DIR}/basepass.spec.in" > "${SPEC_PATH}"
+  "${SCRIPT_DIR}/cipharx.spec.in" > "${SPEC_PATH}"
 
 rpmbuild \
   --define "_topdir ${RPM_TOPDIR}" \

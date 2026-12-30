@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Real-browser Chromium & WebKit Playwright E2E spec for BasePass Send and Request
+ * Real-browser Chromium & WebKit Playwright E2E spec for CiphArx Send and Request
  * portals served over an ephemeral loopback `127.0.0.1` HTTP server with Private Base
  * `/s/*` & `/s/r/*` security headers.
  *
@@ -29,7 +29,7 @@ import {
 } from "../fixtures/portal_server.ts";
 import type { PortalFixtureServerHandle } from "../fixtures/portal_server.ts";
 
-test.describe("BasePass Send & Request Portals — Real Browser E2E", () => {
+test.describe("CiphArx Send & Request Portals — Real Browser E2E", () => {
   let server: PortalFixtureServerHandle;
 
   test.beforeAll(async () => {
@@ -90,8 +90,8 @@ test.describe("BasePass Send & Request Portals — Real Browser E2E", () => {
         const tokens = await page.evaluate(() => {
           const style = getComputedStyle(document.documentElement);
           return {
-            bg: style.getPropertyValue("--bp-bg").trim().toLowerCase(),
-            primary: style.getPropertyValue("--bp-primary").trim().toLowerCase(),
+            bg: style.getPropertyValue("--cx-bg").trim().toLowerCase(),
+            primary: style.getPropertyValue("--cx-primary").trim().toLowerCase(),
             localLen: window.localStorage.length,
             sessionLen: window.sessionStorage.length,
           };

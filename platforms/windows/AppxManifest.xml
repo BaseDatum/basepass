@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
-  BasePass Windows 11 Development MSIX Package Manifest (Dev-Only Identity).
+  CiphArx Windows 11 Development MSIX Package Manifest (Dev-Only Identity).
 
   Windows 11 24H2+ (build 26100+) requires MSIX package identity and a declarative
   out-of-process COM server registration (`windows.comServer`) before
@@ -19,13 +19,13 @@
   IgnorableNamespaces="uap rescap com">
 
   <Identity
-    Name="BaseDatum.BasePass"
+    Name="basedatum.cipharx"
     Publisher="CN=BaseDatum Dev"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>BasePass</DisplayName>
+    <DisplayName>CiphArx</DisplayName>
     <PublisherDisplayName>BaseDatum</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -43,12 +43,12 @@
 
   <Applications>
     <Application
-      Id="BasePass"
-      Executable="basepass-app.exe"
+      Id="Cipharx"
+      Executable="cipharx-app.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="BasePass"
-        Description="BasePass post-quantum password manager and Windows 11 passkey plugin"
+        DisplayName="CiphArx"
+        Description="CiphArx post-quantum password manager and Windows 11 passkey plugin"
         BackgroundColor="#12100e"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
@@ -57,12 +57,12 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer
-              Executable="basepass-win-plugin.exe"
+              Executable="cipharx-win-plugin.exe"
               Arguments="-Embedding"
-              DisplayName="BasePass Windows 11 Passkey Plugin">
+              DisplayName="CiphArx Windows 11 Passkey Plugin">
               <com:Class
                 Id="6e8b9c42-4f1a-4b7d-9a2e-3c5d7e9f1b04"
-                DisplayName="BasePass Passkey Authenticator" />
+                DisplayName="CiphArx Passkey Authenticator" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>

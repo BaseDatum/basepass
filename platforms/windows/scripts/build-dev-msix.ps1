@@ -4,11 +4,11 @@
 <#
 .SYNOPSIS
     Build an unsigned (or optional locally self-signed) development MSIX package for
-    BasePass on Windows 11 24H2+.
+    CiphArx on Windows 11 24H2+.
 
 .DESCRIPTION
     DEV-ONLY PACKAGING SCRIPT. DO NOT USE FOR PRODUCTION DISTRIBUTION.
-    Compiles `basepass-app.exe` and `basepass-win-plugin.exe` (unless `-SkipBuild` is
+    Compiles `cipharx-app.exe` and `cipharx-win-plugin.exe` (unless `-SkipBuild` is
     passed), stages `platforms/windows/AppxManifest.xml` and canonical Faience PNG logo
     assets (copying from `assets/brand/out/windows/` when present or synthesizing valid
     minimal Faience PNGs in the staging directory without ever modifying `assets/`),
@@ -24,11 +24,11 @@
 
 .PARAMETER OutputPath
     Optional explicit output path for the `.msix` archive. Defaults to
-    `<target_dir>\windows\BasePass-dev-<Arch>.msix`.
+    `<target_dir>\windows\Cipharx-dev-<Arch>.msix`.
 
 .PARAMETER SkipBuild
-    Skip `cargo build` and package already-built `basepass-app.exe` and
-    `basepass-win-plugin.exe` binaries.
+    Skip `cargo build` and package already-built `cipharx-app.exe` and
+    `cipharx-win-plugin.exe` binaries.
 
 .PARAMETER Sign
     Generate (or reuse) a local self-signed dev certificate in `Cert:\CurrentUser\My`
@@ -64,7 +64,7 @@ $ManifestSrc = Join-Path $PlatformDir "AppxManifest.xml"
 $BrandWinDir = Join-Path $RepoRoot "assets\brand\out\windows"
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $MsixPath = Join-Path $WinOutDir "BasePass-dev-$Arch.msix"
+    $MsixPath = Join-Path $WinOutDir "Cipharx-dev-$Arch.msix"
 } elseif ([System.IO.Path]::IsPathRooted($OutputPath)) {
     $MsixPath = $OutputPath
 } else {
@@ -171,7 +171,7 @@ function Write-FaiencePng {
         [Parameter(Mandatory = $true)][int]$Height
     )
 
-    # Synthesize a valid RFC 2083 24-bit RGB PNG using canonical BasePass Faience tokens:
+    # Synthesize a valid RFC 2083 24-bit RGB PNG using canonical CiphArx Faience tokens:
     # Dark Ink background (#12100e) with Faience turquoise (#44c4c0) centered emblem.
     $stride = 1 + ($Width * 3)
     $raw = New-Object byte[] ($Height * $stride)
@@ -282,7 +282,7 @@ function Stage-LogoAsset {
     }
 }
 
-Write-Host "=== BasePass Windows 11 Dev MSIX Packager (DEV-ONLY) ===" -ForegroundColor Cyan
+Write-Host "=== CiphArx Windows 11 Dev MSIX Packager (DEV-ONLY) ===" -ForegroundColor Cyan
 Write-Host "RepoRoot      : $RepoRoot"
 Write-Host "Configuration : $Configuration"
 Write-Host "Architecture  : $Arch"
@@ -298,8 +298,8 @@ if (-not $SkipBuild) {
 
     $cargoArgs = @(
         "build",
-        "-p", "basepass-app", "--bin", "basepass-app",
-        "-p", "basepass-win-plugin", "--bin", "basepass-win-plugin"
+        "-p", "cipharx-app", "--bin", "cipharx-app",
+        "-p", "cipharx-win-plugin", "--bin", "cipharx-win-plugin"
     )
     if ($Configuration -eq "release") {
         $cargoArgs += "--release"
@@ -317,8 +317,8 @@ if (-not $SkipBuild) {
     }
 }
 
-$AppExe = Join-Path $TargetDir "$Configuration\basepass-app.exe"
-$PluginExe = Join-Path $TargetDir "$Configuration\basepass-win-plugin.exe"
+$AppExe = Join-Path $TargetDir "$Configuration\cipharx-app.exe"
+$PluginExe = Join-Path $TargetDir "$Configuration\cipharx-win-plugin.exe"
 foreach ($exe in @($AppExe, $PluginExe)) {
     if (-not (Test-Path $exe)) {
         throw "Missing required executable at $exe"
@@ -335,8 +335,8 @@ if (-not [string]::IsNullOrWhiteSpace($MsixParent)) {
 }
 
 # Stage executables and manifest (updating ProcessorArchitecture to match -Arch).
-Copy-Item -Path $AppExe -Destination (Join-Path $StageDir "basepass-app.exe")
-Copy-Item -Path $PluginExe -Destination (Join-Path $StageDir "basepass-win-plugin.exe")
+Copy-Item -Path $AppExe -Destination (Join-Path $StageDir "cipharx-app.exe")
+Copy-Item -Path $PluginExe -Destination (Join-Path $StageDir "cipharx-win-plugin.exe")
 
 [xml]$manifestXml = Get-Content -Path $ManifestSrc -Raw -Encoding UTF8
 $manifestXml.Package.Identity.ProcessorArchitecture = $Arch
@@ -369,8 +369,8 @@ try {
     $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/').ToLowerInvariant() })
     $requiredEntries = @(
         "appxmanifest.xml",
-        "basepass-app.exe",
-        "basepass-win-plugin.exe",
+        "cipharx-app.exe",
+        "cipharx-win-plugin.exe",
         "assets/square44x44logo.png",
         "assets/square150x150logo.png",
         "assets/storelogo.png"
@@ -399,7 +399,7 @@ if ($Sign) {
             -Type Custom `
             -Subject $Publisher `
             -KeyUsage DigitalSignature `
-            -FriendlyName "BasePass Dev MSIX Signing (Local Only)" `
+            -FriendlyName "CiphArx Dev MSIX Signing (Local Only)" `
             -CertStoreLocation "Cert:\CurrentUser\My" `
             -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
     }
@@ -413,8 +413,8 @@ if ($Sign) {
     $CertDir = Split-Path -Parent $MsixPath
     Write-Host ""
     Write-Host "To trust this dev cert locally (elevated PowerShell):" -ForegroundColor Yellow
-    Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\BasePass-Dev.cer`""
-    Write-Host "  Import-Certificate -FilePath `"$CertDir\BasePass-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
+    Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\Cipharx-Dev.cer`""
+    Write-Host "  Import-Certificate -FilePath `"$CertDir\Cipharx-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
     Write-Host "  Add-AppxPackage -Path `"$MsixPath`""
 }
 

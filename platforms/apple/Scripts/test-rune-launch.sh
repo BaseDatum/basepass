@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# Build and verify BasePass's Rune GPU UI launch on macOS and/or iOS Simulator (BP-42 / Seam W6-S4).
+# Build and verify CiphArx's Rune GPU UI launch on macOS and/or iOS Simulator (BP-42 / Seam W6-S4).
 #
 # Usage:
 #   platforms/apple/Scripts/test-rune-launch.sh [--macos] [--ios-sim] [--profile debug|release] [--scene <name>]
@@ -22,7 +22,7 @@ RUN_IOS_SIM=0
 PROFILE="debug"
 LAUNCH_SCENE="responsive-phone-list"
 IOS_MIN_VERSION="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
-BUNDLE_ID="io.basepass.rune.sim"
+BUNDLE_ID="com.basedatum.cipharx.rune.sim"
 
 SIM_UDID=""
 SIM_CREATED=0
@@ -55,12 +55,12 @@ usage() {
     cat <<'EOF'
 Usage: platforms/apple/Scripts/test-rune-launch.sh [OPTIONS]
 
-Verifies BasePass Rune launch health on macOS and/or iOS Simulator:
-  --macos     Build `basepass-app` (`--features tooling`), run `apple_rune_launch` integration
+Verifies CiphArx Rune launch health on macOS and/or iOS Simulator:
+  --macos     Build `cipharx-app` (`--features tooling`), run `apple_rune_launch` integration
               tests, and verify `--list-scenes`, `--scene workspace-dark --tree`, and
               `--scene responsive-phone-list --tree` exit cleanly with 0 key warnings.
-  --ios-sim   Build standalone `basepass-ios-sim` (`--features ios-sim`, `aarch64-apple-ios-sim`),
-              assemble `target/apple/BasePassRuneSim.app` (`RuneIosSceneDelegate`), ad-hoc sign,
+  --ios-sim   Build standalone `cipharx-ios-sim` (`--features ios-sim`, `aarch64-apple-ios-sim`),
+              assemble `target/apple/CipharxRuneSim.app` (`RuneIosSceneDelegate`), ad-hoc sign,
               install & launch via `xcrun simctl`, verify process stays alive with zero crash
               reports, capture `target/apple/rune-ios-sim-launch.png`, and terminate cleanly.
 
@@ -70,7 +70,7 @@ Options:
   --macos                   Run macOS Rune launch verification
   --ios-sim                 Run iOS Simulator standalone Rune launch verification
   --profile <debug|release> Cargo build profile (default: debug)
-  --scene <name>            Initial `BASEPASS_LAUNCH_SCENE` for iOS Simulator (default: responsive-phone-list)
+  --scene <name>            Initial `CIPHARX_LAUNCH_SCENE` for iOS Simulator (default: responsive-phone-list)
   -h, --help                Show this help text
 EOF
 }
@@ -207,14 +207,14 @@ run_macos_launch() {
     local out_dir="${REPO_ROOT}/target/apple"
     mkdir -p "$out_dir"
 
-    local build_cmd=(cargo build -p basepass-app --bin basepass-app --features tooling)
-    local test_cmd=(cargo test -p basepass-app --features tooling --test apple_rune_launch)
+    local build_cmd=(cargo build -p cipharx-app --bin cipharx-app --features tooling)
+    local test_cmd=(cargo test -p cipharx-app --features tooling --test apple_rune_launch)
     if [ "$PROFILE" = "release" ]; then
         build_cmd+=(--release)
         test_cmd+=(--release)
     fi
 
-    log "building basepass-app for macOS (--features tooling, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
+    log "building cipharx-app for macOS (--features tooling, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
     (
         cd "$REPO_ROOT"
         unset SDKROOT
@@ -228,16 +228,16 @@ run_macos_launch() {
         "${test_cmd[@]}"
     )
 
-    local app_bin="${target_dir}/${PROFILE}/basepass-app"
+    local app_bin="${target_dir}/${PROFILE}/cipharx-app"
     [ -x "$app_bin" ] || die "expected macOS binary not found: ${app_bin}"
 
     local scenes_out="${out_dir}/macos-scenes.txt"
     local scenes_err="${out_dir}/macos-scenes.err"
-    log "verifying basepass-app --list-scenes..."
+    log "verifying cipharx-app --list-scenes..."
     RUNE_STRICT_KEYS=1 "$app_bin" --list-scenes >"$scenes_out" 2>"$scenes_err"
     if grep -Eq 'panicked at|duplicate sibling key' "$scenes_err"; then
         cat "$scenes_err" >&2
-        die "basepass-app --list-scenes emitted Rune warnings or panic"
+        die "cipharx-app --list-scenes emitted Rune warnings or panic"
     fi
     for req_scene in workspace-dark responsive-phone-list; do
         grep -q "$req_scene" "$scenes_out" || die "scene '${req_scene}' missing from --list-scenes output"
@@ -251,11 +251,11 @@ run_macos_launch() {
         err_file="${out_dir}/macos-${scene}.err"
         rm -f "$tree_file" "$err_file"
 
-        log "verifying basepass-app --scene ${scene} --size ${size} --tree ${tree_file}..."
+        log "verifying cipharx-app --scene ${scene} --size ${size} --tree ${tree_file}..."
         RUNE_STRICT_KEYS=1 "$app_bin" --scene "$scene" --size "$size" --tree "$tree_file" 2>"$err_file"
         if grep -Eq 'panicked at|duplicate sibling key' "$err_file"; then
             cat "$err_file" >&2
-            die "basepass-app --scene ${scene} emitted Rune warnings or panic"
+            die "cipharx-app --scene ${scene} emitted Rune warnings or panic"
         fi
         [ -s "$tree_file" ] || die "empty tree JSON output for scene ${scene}"
         python3 -m json.tool "$tree_file" >/dev/null || die "invalid JSON in ${tree_file}"
@@ -287,8 +287,8 @@ run_ios_sim_launch() {
 
     local build_cmd=(
         cargo build
-        -p basepass-app
-        --bin basepass-ios-sim
+        -p cipharx-app
+        --bin cipharx-ios-sim
         --features ios-sim
         --target "$sim_target"
     )
@@ -296,23 +296,23 @@ run_ios_sim_launch() {
         build_cmd+=(--release)
     fi
 
-    log "building basepass-ios-sim for ${sim_target} (--features ios-sim, profile=${PROFILE}, iOS >= ${IOS_MIN_VERSION})..."
+    log "building cipharx-ios-sim for ${sim_target} (--features ios-sim, profile=${PROFILE}, iOS >= ${IOS_MIN_VERSION})..."
     (
         cd "$REPO_ROOT"
         unset SDKROOT
         IPHONEOS_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" "${build_cmd[@]}"
     )
 
-    local exec_src="${target_dir}/${sim_target}/${PROFILE}/basepass-ios-sim"
+    local exec_src="${target_dir}/${sim_target}/${PROFILE}/cipharx-ios-sim"
     [ -s "$exec_src" ] || die "expected iOS Simulator binary missing or empty: ${exec_src}"
 
     local out_dir="${REPO_ROOT}/target/apple"
-    local app_dir="${out_dir}/BasePassRuneSim.app"
+    local app_dir="${out_dir}/CipharxRuneSim.app"
     rm -rf "$app_dir"
     mkdir -p "$app_dir"
 
-    cp "$exec_src" "${app_dir}/basepass-ios-sim"
-    chmod +x "${app_dir}/basepass-ios-sim"
+    cp "$exec_src" "${app_dir}/cipharx-ios-sim"
+    chmod +x "${app_dir}/cipharx-ios-sim"
     printf 'APPL????' >"${app_dir}/PkgInfo"
 
     local req_caps
@@ -331,15 +331,15 @@ run_ios_sim_launch() {
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>BasePass Rune Sim</string>
+    <string>CiphArx Rune Sim</string>
     <key>CFBundleExecutable</key>
-    <string>basepass-ios-sim</string>
+    <string>cipharx-ios-sim</string>
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>BasePassRuneSim</string>
+    <string>CipharxRuneSim</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -441,8 +441,8 @@ EOF
         CREATE)
             local rand_suffix
             rand_suffix="$(openssl rand -hex 6)"
-            log "creating ephemeral simulator basepass-rune-${rand_suffix} (${sim_arg}, ${SIM_RUNTIME})..."
-            SIM_UDID="$(xcrun simctl create "basepass-rune-${rand_suffix}" "$sim_arg" "$SIM_RUNTIME")"
+            log "creating ephemeral simulator cipharx-rune-${rand_suffix} (${sim_arg}, ${SIM_RUNTIME})..."
+            SIM_UDID="$(xcrun simctl create "cipharx-rune-${rand_suffix}" "$sim_arg" "$SIM_RUNTIME")"
             [ -n "$SIM_UDID" ] || die "xcrun simctl create returned empty UDID"
             SIM_CREATED=1
             xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true
@@ -459,10 +459,10 @@ EOF
     log "installing ${app_dir} on simulator ${SIM_UDID}..."
     xcrun simctl install "$SIM_UDID" "$app_dir"
 
-    log "launching ${BUNDLE_ID} (BASEPASS_LAUNCH_SCENE=${LAUNCH_SCENE})..."
+    log "launching ${BUNDLE_ID} (CIPHARX_LAUNCH_SCENE=${LAUNCH_SCENE})..."
     local launch_out
     launch_out="$(
-        SIMCTL_CHILD_BASEPASS_LAUNCH_SCENE="$LAUNCH_SCENE" \
+        SIMCTL_CHILD_CIPHARX_LAUNCH_SCENE="$LAUNCH_SCENE" \
         SIMCTL_CHILD_RUNE_STRICT_KEYS=1 \
             xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID"
     )"
@@ -477,7 +477,7 @@ EOF
     sleep 2
 
     if ! kill -0 "$launched_pid" 2>/dev/null; then
-        die "basepass-ios-sim (pid=${launched_pid}) exited prematurely after launch"
+        die "cipharx-ios-sim (pid=${launched_pid}) exited prematurely after launch"
     fi
 
     # Check DiagnosticReports for any crash report generated since launch.
@@ -488,7 +488,7 @@ EOF
 import os, sys
 crash_dir, epoch_s = sys.argv[1], int(sys.argv[2])
 for entry in sorted(os.listdir(crash_dir)):
-    if not entry.startswith("basepass-ios-sim"):
+    if not entry.startswith("cipharx-ios-sim"):
         continue
     full = os.path.join(crash_dir, entry)
     try:

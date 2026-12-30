@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build an unsigned AppImage for BasePass from pre-built Linux binaries.
+# Build an unsigned AppImage for CiphArx from pre-built Linux binaries.
 # Local packaging only: zero GPG signing and zero release upload.
 
 set -euo pipefail
@@ -21,12 +21,12 @@ usage() {
   cat <<'EOF'
 Usage: build-appimage.sh --bin-dir <dir> [OPTIONS]
 
-Assemble BasePass.AppDir and build an unsigned AppImage via appimagetool.
+Assemble CiphArx.AppDir and build an unsigned AppImage via appimagetool.
 
 Options:
   --version <ver>           Release version string (default: workspace version from Cargo.toml)
   --arch <x86_64|aarch64>   Target CPU architecture (default: host architecture)
-  --bin-dir <dir>           Directory containing basepass-app, bp, basepass, basepass-native-host
+  --bin-dir <dir>           Directory containing cipharx-app, bp, cipharx, cipharx-native-host
   --out-dir <dir>           Output directory for .AppImage and .sha256
                             (default: target/linux-packages/appimage)
   --appimagetool <path>     Path to appimagetool binary (default: appimagetool on PATH)
@@ -115,7 +115,7 @@ fi
 command -v "${APPIMAGETOOL}" >/dev/null 2>&1 || [ -x "${APPIMAGETOOL}" ] || \
   die "appimagetool not found (install appimagetool or pass --appimagetool <path>)"
 
-BINARIES=(basepass-app bp basepass basepass-native-host)
+BINARIES=(cipharx-app bp cipharx cipharx-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done
@@ -123,23 +123,23 @@ done
 ICON_SIZES=(16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
 ICON_SRC_ROOT="${REPO_ROOT}/assets/brand/out/linux/hicolor"
 for size in "${ICON_SIZES[@]}"; do
-  [ -f "${ICON_SRC_ROOT}/${size}/apps/basepass.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/basepass.png"
+  [ -f "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/cipharx.png"
 done
-[ -f "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" ] || die "missing scalable icon"
-[ -f "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" ] || die "missing symbolic icon"
+[ -f "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" ] || die "missing scalable icon"
+[ -f "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" ] || die "missing symbolic icon"
 
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "${TMP_ROOT}"' EXIT
-APPDIR="${TMP_ROOT}/BasePass.AppDir"
+APPDIR="${TMP_ROOT}/CiphArx.AppDir"
 
 install -d -m 0755 \
   "${APPDIR}/usr/bin" \
   "${APPDIR}/usr/share/applications" \
   "${APPDIR}/usr/share/metainfo" \
-  "${APPDIR}/usr/share/basepass/udev" \
-  "${APPDIR}/usr/share/basepass/native-messaging/chromium" \
-  "${APPDIR}/usr/share/basepass/native-messaging/firefox" \
-  "${APPDIR}/usr/share/licenses/basepass"
+  "${APPDIR}/usr/share/cipharx/udev" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/chromium" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/firefox" \
+  "${APPDIR}/usr/share/licenses/cipharx"
 
 install -m 0755 "${SCRIPT_DIR}/AppRun" "${APPDIR}/AppRun"
 
@@ -148,61 +148,61 @@ for bin in "${BINARIES[@]}"; do
 done
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/io.basepass.BasePass.desktop" \
-  "${APPDIR}/io.basepass.BasePass.desktop"
+  "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" \
+  "${APPDIR}/com.basedatum.cipharx.desktop"
 install -m 0644 \
-  "${LINUX_DIR}/desktop/io.basepass.BasePass.desktop" \
-  "${APPDIR}/usr/share/applications/io.basepass.BasePass.desktop"
+  "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" \
+  "${APPDIR}/usr/share/applications/com.basedatum.cipharx.desktop"
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/io.basepass.BasePass.metainfo.xml" \
-  "${APPDIR}/usr/share/metainfo/io.basepass.BasePass.metainfo.xml"
+  "${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml" \
+  "${APPDIR}/usr/share/metainfo/com.basedatum.cipharx.metainfo.xml"
 
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" \
-  "${APPDIR}/io.basepass.BasePass.svg"
-ln -s "io.basepass.BasePass.svg" "${APPDIR}/.DirIcon"
+  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
+  "${APPDIR}/com.basedatum.cipharx.svg"
+ln -s "com.basedatum.cipharx.svg" "${APPDIR}/.DirIcon"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/${size}/apps"
   install -m 0644 \
-    "${ICON_SRC_ROOT}/${size}/apps/basepass.png" \
-    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/io.basepass.BasePass.png"
+    "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" \
+    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/com.basedatum.cipharx.png"
 done
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/basepass.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/io.basepass.BasePass.svg"
+  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
+  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/com.basedatum.cipharx.svg"
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/symbolic/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/symbolic/apps/basepass-symbolic.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/io.basepass.BasePass-symbolic.svg"
+  "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" \
+  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/com.basedatum.cipharx-symbolic.svg"
 
 install -m 0644 \
-  "${LINUX_DIR}/udev/70-basepass-fido2.rules" \
-  "${APPDIR}/usr/share/basepass/udev/70-basepass-fido2.rules"
+  "${LINUX_DIR}/udev/70-cipharx-fido2.rules" \
+  "${APPDIR}/usr/share/cipharx/udev/70-cipharx-fido2.rules"
 
 install -m 0755 \
   "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
-  "${APPDIR}/usr/share/basepass/native-messaging/install-native-messaging.sh"
+  "${APPDIR}/usr/share/cipharx/native-messaging/install-native-messaging.sh"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/chromium/io.basepass.native_host.json.in" \
-  "${APPDIR}/usr/share/basepass/native-messaging/chromium/io.basepass.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/firefox/io.basepass.native_host.json.in" \
-  "${APPDIR}/usr/share/basepass/native-messaging/firefox/io.basepass.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in"
 
-install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${APPDIR}/usr/share/licenses/basepass/LICENSE-APACHE"
-install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${APPDIR}/usr/share/licenses/basepass/LICENSE-MIT"
+install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-APACHE"
+install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-MIT"
 
 if command -v appstreamcli >/dev/null 2>&1; then
-  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/io.basepass.BasePass.metainfo.xml"
+  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/com.basedatum.cipharx.metainfo.xml"
 fi
 
 mkdir -p "${OUT_DIR}"
-APPIMAGE_NAME="BasePass-${VERSION}-${ARCH}.AppImage"
+APPIMAGE_NAME="CiphArx-${VERSION}-${ARCH}.AppImage"
 APPIMAGE_PATH="${OUT_DIR}/${APPIMAGE_NAME}"
 
 ARCH="${ARCH}" "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE_PATH}"

@@ -4,8 +4,8 @@
 /**
  * MV3 Background Service Worker entrypoint (`extension/src/background/index.ts`).
  *
- * Instantiates the Paired Mode `basepass-wasm` bridge inside the service worker,
- * connects lazily to `io.basepass.native_host` via `NativeHostClient`, and registers
+ * Instantiates the Paired Mode `cipharx-wasm` bridge inside the service worker,
+ * connects lazily to `com.basedatum.cipharx.native_host` via `NativeHostClient`, and registers
  * runtime message, alarm, and keyboard command listeners.
  */
 
@@ -16,10 +16,10 @@ import { NativeHostClient } from "./native_host.ts";
 import { BackgroundService } from "./service.ts";
 import type { FillActiveTabResult } from "./service.ts";
 
-const HEALTH_ALARM_NAME = "basepass-health-check";
+const HEALTH_ALARM_NAME = "cipharx-health-check";
 
-export const COMMAND_FILL_ACTIVE = "basepass-fill-active" as const;
-export const COMMAND_LOCK_VAULT = "basepass-lock-vault" as const;
+export const COMMAND_FILL_ACTIVE = "cipharx-fill-active" as const;
+export const COMMAND_LOCK_VAULT = "cipharx-lock-vault" as const;
 
 interface RawActionGlobal {
   readonly browser?: { readonly action?: { openPopup?: () => Promise<void> } };
@@ -35,8 +35,8 @@ async function tryOpenActionPopup(): Promise<void> {
 }
 
 /**
- * Dispatch a registered MV3 keyboard shortcut command (`basepass-lock-vault` or
- * `basepass-fill-active`). Exported for unit testing.
+ * Dispatch a registered MV3 keyboard shortcut command (`cipharx-lock-vault` or
+ * `cipharx-fill-active`). Exported for unit testing.
  */
 export async function dispatchBackgroundCommand(
   command: string,
@@ -64,8 +64,8 @@ async function getService(): Promise<BackgroundService> {
     if (ext === null) {
       throw new Error("WebExtension runtime API is unavailable.");
     }
-    const wasmModuleUrl = ext.runtime.getURL("wasm/basepass_wasm.js");
-    const wasmBinaryUrl = ext.runtime.getURL("wasm/basepass_wasm_bg.wasm");
+    const wasmModuleUrl = ext.runtime.getURL("wasm/cipharx_wasm.js");
+    const wasmBinaryUrl = ext.runtime.getURL("wasm/cipharx_wasm_bg.wasm");
     const wasm = await loadPairedModeWasm({
       moduleUrl: wasmModuleUrl,
       wasmUrl: wasmBinaryUrl,

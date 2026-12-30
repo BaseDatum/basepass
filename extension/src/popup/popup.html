@@ -5,8 +5,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BasePass</title>
-    <link rel="stylesheet" href="tokens/basepass.css" />
+    <title>CiphArx</title>
+    <link rel="stylesheet" href="tokens/cipharx.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -15,7 +15,7 @@
         <div class="bp-brand">
           <img class="bp-mark" src="icons/icon.svg" alt="" width="24" height="24" />
           <div class="bp-brand-copy">
-            <h1 class="bp-title">BasePass</h1>
+            <h1 class="bp-title">CiphArx</h1>
             <span class="bp-subtitle" id="bp-status-label">Connecting…</span>
           </div>
         </div>
@@ -24,7 +24,7 @@
         </div>
       </header>
 
-      <nav class="bp-tabs" aria-label="BasePass sections" id="bp-nav-tabs" hidden>
+      <nav class="bp-tabs" aria-label="CiphArx sections" id="bp-nav-tabs" hidden>
         <button type="button" class="bp-tab bp-tab-active" data-tab="vault">Vault</button>
         <button type="button" class="bp-tab" data-tab="generator">Generator</button>
         <button type="button" class="bp-tab" data-tab="security">Security</button>
@@ -34,13 +34,13 @@
 
       <!-- Unpaired View -->
       <section class="bp-panel" id="bp-view-unpaired" hidden>
-        <h2 class="bp-heading">Pair with BasePass Desktop</h2>
+        <h2 class="bp-heading">Pair with CiphArx Desktop</h2>
         <p class="bp-copy">
-          BasePass pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
+          CiphArx pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
           XChaCha20-Poly1305. No secrets are stored in browser storage.
         </p>
         <div class="bp-sas-box" id="bp-sas-box" hidden>
-          <span class="bp-sas-caption">Confirm this 6-digit code in BasePass Desktop</span>
+          <span class="bp-sas-caption">Confirm this 6-digit code in CiphArx Desktop</span>
           <strong class="bp-sas-code" id="bp-sas-code">000-000</strong>
           <button type="button" class="bp-btn bp-btn-primary" id="bp-pair-finish-btn">
             I confirmed in Desktop
@@ -55,7 +55,7 @@
       <section class="bp-panel" id="bp-view-locked" hidden>
         <h2 class="bp-heading">Vault Locked</h2>
         <p class="bp-copy">
-          Unlock BasePass Desktop with biometrics or your master passphrase to autofill logins and
+          Unlock CiphArx Desktop with biometrics or your master passphrase to autofill logins and
           passkeys.
         </p>
         <div class="bp-stack">
@@ -108,7 +108,7 @@
           <dt>Session Cipher</dt>
           <dd id="bp-meta-aead">XChaCha20-Poly1305</dd>
           <dt>WASM Core</dt>
-          <dd id="bp-meta-wasm">basepass-wasm</dd>
+          <dd id="bp-meta-wasm">cipharx-wasm</dd>
           <dt>Desktop App</dt>
           <dd id="bp-meta-app">—</dd>
         </dl>

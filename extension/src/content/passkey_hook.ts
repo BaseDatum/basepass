@@ -7,16 +7,16 @@
  * Security invariants:
  *   - Runs in the page's MAIN world strictly to intercept `publicKey` calls on
  *     `navigator.credentials.create` / `navigator.credentials.get` and forward non-secret
- *     WebAuthn ceremony parameters to BasePass's isolated content script via `window.postMessage`.
+ *     WebAuthn ceremony parameters to CiphArx's isolated content script via `window.postMessage`.
  *   - Holds ZERO secrets, ZERO keys, and ZERO vault metadata.
  *   - Preserves every Relying Party `pubKeyCredParams` COSE algorithm (including post-quantum
- *     `ML-DSA-65 (-49)` and `ML-DSA-44 (-48)`) so BasePass Desktop selects PQ passkeys
+ *     `ML-DSA-65 (-49)` and `ML-DSA-44 (-48)`) so CiphArx Desktop selects PQ passkeys
  *     whenever the site supports them.
- *   - Falls back cleanly to the browser's native `navigator.credentials` when BasePass is
+ *   - Falls back cleanly to the browser's native `navigator.credentials` when CiphArx is
  *     unpaired, locked, declined, or has no matching passkey.
  */
 
-export const PASSKEY_BRIDGE_CHANNEL = "io.basepass.webauthn.bridge.v1" as const;
+export const PASSKEY_BRIDGE_CHANNEL = "com.basedatum.cipharx.webauthn.bridge.v1" as const;
 
 interface BridgeRequestEnvelope {
   readonly channel: typeof PASSKEY_BRIDGE_CHANNEL;
@@ -387,7 +387,7 @@ function sendBridgeRequest(
         requestId,
         ok: false,
         fallbackToBrowser: true,
-        error: "Timed out waiting for BasePass passkey bridge.",
+        error: "Timed out waiting for CiphArx passkey bridge.",
       });
     }, timeoutMs);
 
@@ -564,12 +564,12 @@ function installPasskeyHook(): void {
     return;
   }
   const container = navigator.credentials as CredentialsContainer & {
-    __basepassHooked?: boolean;
+    __cipharxHooked?: boolean;
   };
-  if (container.__basepassHooked) {
+  if (container.__cipharxHooked) {
     return;
   }
-  container.__basepassHooked = true;
+  container.__cipharxHooked = true;
 
   const nativeCreate = container.create.bind(container);
   const nativeGet = container.get.bind(container);
@@ -589,7 +589,7 @@ function installPasskeyHook(): void {
     if (reply.fallbackToBrowser) {
       return await nativeCreate(options);
     }
-    throw new DOMException(reply.error ?? "BasePass passkey creation rejected", "NotAllowedError");
+    throw new DOMException(reply.error ?? "CiphArx passkey creation rejected", "NotAllowedError");
   };
 
   container.get = async (options?: CredentialRequestOptions): Promise<Credential | null> => {
@@ -607,7 +607,7 @@ function installPasskeyHook(): void {
     if (reply.fallbackToBrowser) {
       return await nativeGet(options);
     }
-    throw new DOMException(reply.error ?? "BasePass passkey assertion rejected", "NotAllowedError");
+    throw new DOMException(reply.error ?? "CiphArx passkey assertion rejected", "NotAllowedError");
   };
 }
 

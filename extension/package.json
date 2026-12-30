@@ -1,10 +1,10 @@
 {
-  "name": "basepass-extension",
+  "name": "cipharx-extension",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0 OR MIT",
-  "description": "BasePass MV3 cross-browser WebExtension (Chrome, Firefox, Edge, Safari) powered by basepass-wasm and basepass-native-host.",
+  "description": "CiphArx MV3 cross-browser WebExtension (Chrome, Firefox, Edge, Safari) powered by cipharx-wasm and cipharx-native-host.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:chrome": "node scripts/build.mjs --target=chrome",

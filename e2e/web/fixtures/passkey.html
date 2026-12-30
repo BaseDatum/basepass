@@ -5,38 +5,38 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BasePass E2E Passkey Fixture</title>
-    <link rel="stylesheet" href="/tokens/basepass.css" />
+    <title>CiphArx E2E Passkey Fixture</title>
+    <link rel="stylesheet" href="/tokens/cipharx.css" />
     <style>
       body {
         margin: 0;
         padding: 32px;
-        background: var(--bp-bg);
-        color: var(--bp-text);
+        background: var(--cx-bg);
+        color: var(--cx-text);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
       main {
         max-width: 480px;
         margin: 0 auto;
         padding: 24px;
-        background: var(--bp-surface);
-        border: 1px solid var(--bp-border);
-        border-radius: var(--bp-radius-lg, 12px);
+        background: var(--cx-surface);
+        border: 1px solid var(--cx-border);
+        border-radius: var(--cx-radius-lg, 12px);
       }
       button {
         padding: 10px 16px;
         margin-right: 8px;
-        border-radius: var(--bp-radius-md, 8px);
-        border: 1px solid var(--bp-primary);
-        background: var(--bp-primary);
-        color: var(--bp-primary-fg);
+        border-radius: var(--cx-radius-md, 8px);
+        border: 1px solid var(--cx-primary);
+        background: var(--cx-primary);
+        color: var(--cx-primary-fg);
         cursor: pointer;
       }
       pre {
         margin-top: 16px;
         padding: 12px;
-        background: var(--bp-surface-well);
-        border-radius: var(--bp-radius-sm, 6px);
+        background: var(--cx-surface-well);
+        border-radius: var(--cx-radius-sm, 6px);
         overflow-x: auto;
       }
     </style>
@@ -44,7 +44,7 @@
   <body>
     <main>
       <h1>WebAuthn PQ Passkey Fixture</h1>
-      <p>Tests BasePass MAIN-world <code>passkey_hook.js</code> interception with ML-DSA-65 (-49), ES256 (-7), and PRF.</p>
+      <p>Tests CiphArx MAIN-world <code>passkey_hook.js</code> interception with ML-DSA-65 (-49), ES256 (-7), and PRF.</p>
       <div>
         <button id="btn-create-passkey" type="button">Register Passkey</button>
         <button id="btn-get-passkey" type="button">Sign In With Passkey</button>
@@ -66,7 +66,7 @@
           const prfFirst = new Uint8Array(32).fill(0x11);
           const cred = await navigator.credentials.create({
             publicKey: {
-              rp: { name: "BasePass E2E Fixture", id: window.location.hostname },
+              rp: { name: "CiphArx E2E Fixture", id: window.location.hostname },
               user: { id: userId, name: "alice@acme.example", displayName: "Alice" },
               challenge,
               pubKeyCredParams: [

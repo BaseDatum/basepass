@@ -7,9 +7,9 @@ import { describe, it } from "node:test";
 import {
   createPureTsWasmTestDouble,
   loadPairedModeWasm,
-  wrapBasePassWasmExports,
+  wrapCipharxWasmExports,
 } from "../src/wasm/loader.ts";
-import type { RawBasePassWasmExports } from "../src/wasm/loader.ts";
+import type { RawCipharxWasmExports } from "../src/wasm/loader.ts";
 
 describe("WASM Crypto Bridge, URI Matching & RP ID Validation", () => {
   const wasm = createPureTsWasmTestDouble();
@@ -117,9 +117,9 @@ describe("WASM Crypto Bridge, URI Matching & RP ID Validation", () => {
   });
 
   it("wraps real wasm-bindgen export objects when loaded", async () => {
-    const mockExports: RawBasePassWasmExports = {
+    const mockExports: RawCipharxWasmExports = {
       default: async () => undefined,
-      basepass_wasm_version: () => "0.1.0",
+      cipharx_wasm_version: () => "0.1.0",
       supported_item_kind_count: () => 7,
       match_uri: (s, t, m) => wasm.matchUri(s, t, m as "domain"),
       registrable_domain: (h) => wasm.registrableDomain(h) ?? undefined,
@@ -130,13 +130,13 @@ describe("WASM Crypto Bridge, URI Matching & RP ID Validation", () => {
       totp_code_from_uri: () => JSON.stringify({ code: "123456", remaining_secs: 20, period: 30 }),
     };
 
-    const wrapped = wrapBasePassWasmExports(mockExports);
+    const wrapped = wrapCipharxWasmExports(mockExports);
     assert.equal(wrapped.backend, "wasm");
     assert.equal(wrapped.version(), "0.1.0");
     assert.equal(wrapped.totpCodeFromUri("otpauth://totp/test?secret=AAAA", 1000).code, "123456");
 
     const loaded = await loadPairedModeWasm({
-      moduleUrl: "virtual://basepass_wasm.js",
+      moduleUrl: "virtual://cipharx_wasm.js",
       allowTsFallback: false,
       importer: async () => mockExports,
     });

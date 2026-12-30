@@ -32,7 +32,7 @@ export interface CopyGeneratedOutcome {
 }
 
 /**
- * Copy a freshly generated secret using BasePass Desktop's concealed auto-clearing clipboard
+ * Copy a freshly generated secret using CiphArx Desktop's concealed auto-clearing clipboard
  * (`POPUP_COPY_GENERATED` -> `clipboard_copy` with `concealed: true`). Falls back to
  * `navigator.clipboard.writeText` ONLY when desktop IPC is unavailable, reporting an honest
  * status message (never bypassing explicit user denial).
@@ -62,7 +62,7 @@ export async function copyGeneratedSecret(
         via: "desktop_ipc",
         message:
           reply.message ??
-          `Copied generated secret via BasePass Desktop (concealed, auto-clears in ${secs}s).`,
+          `Copied generated secret via CiphArx Desktop (concealed, auto-clears in ${secs}s).`,
         tone: "success",
       };
     }
@@ -311,7 +311,7 @@ async function bootstrapPopup(): Promise<void> {
     if (metaAead !== null) metaAead.textContent = state.aeadAlgorithm;
     if (metaWasm !== null) {
       metaWasm.textContent =
-        state.wasmBackend === "wasm" ? "basepass-wasm (Paired Mode)" : "TS fallback (build wasm)";
+        state.wasmBackend === "wasm" ? "cipharx-wasm (Paired Mode)" : "TS fallback (build wasm)";
     }
     if (metaApp !== null) metaApp.textContent = state.appVersion ?? "Not connected";
 
@@ -402,7 +402,7 @@ async function bootstrapPopup(): Promise<void> {
             sasBox.hidden = false;
             sasCode.textContent = reply.code;
           }
-          setBanner(reply.message ?? "Verify the code in BasePass Desktop.", "info");
+          setBanner(reply.message ?? "Verify the code in CiphArx Desktop.", "info");
         } else {
           setBanner(reply.error ?? "Pairing failed.", "error");
         }

@@ -106,11 +106,11 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
 
     const theme = JSON.parse(raw) as ThemeJson;
     assert.equal(theme.schema, 1);
-    assert.equal(theme.app_name, "BasePass");
+    assert.equal(theme.app_name, "CiphArx");
     assert.equal(theme.font, "system");
-    assert.equal(theme.logo?.alt, "BasePass");
-    assert.equal(theme.links?.home, "https://basepass.app");
-    assert.equal(theme.links?.help, "https://basepass.app/help");
+    assert.equal(theme.logo?.alt, "CiphArx");
+    assert.equal(theme.links?.home, "https://cipharx.com");
+    assert.equal(theme.links?.help, "https://cipharx.com/help");
 
     for (const schemeName of ["light", "dark"] as const) {
       const scheme = theme.tokens[schemeName];
@@ -195,7 +195,7 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
     assert.match(script, /viewer preview/);
     assert.match(script, /viewer publish/);
     assert.match(script, /viewer verify/);
-    assert.match(script, /BASEPASS_PRIVATEBASE_VIEWER_KEY_ID/);
+    assert.match(script, /CIPHARX_PRIVATEBASE_VIEWER_KEY_ID/);
     assert.doesNotMatch(script, /pb_sec_|BEGIN PRIVATE KEY/i);
   });
 
@@ -208,8 +208,8 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
       webcredentials: { apps: string[] };
       applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
     };
-    assert.deepEqual(aasa.webcredentials.apps, ["<TEAM_ID>.io.basepass.app"]);
-    assert.equal(aasa.applinks.details[0]?.appIDs[0], "<TEAM_ID>.io.basepass.app");
+    assert.deepEqual(aasa.webcredentials.apps, ["<TEAM_ID>.com.basedatum.cipharx.app"]);
+    assert.equal(aasa.applinks.details[0]?.appIDs[0], "<TEAM_ID>.com.basedatum.cipharx.app");
     assert.ok(
       aasa.applinks.details[0]?.components.some((c) => c["/"] === "/s/b/*"),
       "AASA must include /s/b/* branded viewer path",
@@ -229,7 +229,7 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
       "delegate_permission/common.get_login_creds",
     ]);
     assert.equal(assetLinks[0]?.target.namespace, "android_app");
-    assert.equal(assetLinks[0]?.target.package_name, "app.basepass.android");
+    assert.equal(assetLinks[0]?.target.package_name, "com.basedatum.cipharx");
     assert.deepEqual(assetLinks[0]?.target.sha256_cert_fingerprints, [
       "<SHA256_CERT_FINGERPRINT>",
     ]);

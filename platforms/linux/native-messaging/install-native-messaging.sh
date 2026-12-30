@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Install or uninstall BasePass Linux WebExtension native messaging manifests
-# (`io.basepass.native_host.json`) for Chromium-family browsers and Firefox.
+# Install or uninstall CiphArx Linux WebExtension native messaging manifests
+# (`com.basedatum.cipharx.native_host.json`) for Chromium-family browsers and Firefox.
 #
 # Supports:
 #   --system                Install to system-wide browser host directories
 #   --user                  Install to per-user ($HOME) browser host directories
 #   --destdir <root>        Staging root prefix (implies --system unless --user is passed)
-#   --binary-path <path>    Absolute path to `basepass-native-host`
+#   --binary-path <path>    Absolute path to `cipharx-native-host`
 #   --chrome-ext-id <id>    32-char Chrome extension ID (default: bapebapebapebapebapebapebapebape)
 #   --libdir <lib|lib64>    System Mozilla libdir (`lib` default; `lib64` also installs /usr/lib64/mozilla/...)
 #   --uninstall             Remove installed manifests for the selected scope
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MANIFEST_NAME="io.basepass.native_host.json"
+MANIFEST_NAME="com.basedatum.cipharx.native_host.json"
 DEFAULT_CHROME_EXT_ID="bapebapebapebapebapebapebapebape"
 CHROMIUM_TEMPLATE="${SCRIPT_DIR}/chromium/${MANIFEST_NAME}.in"
 FIREFOX_TEMPLATE="${SCRIPT_DIR}/firefox/${MANIFEST_NAME}.in"
@@ -34,15 +34,15 @@ usage() {
   cat <<'EOF'
 Usage: install-native-messaging.sh [OPTIONS]
 
-Install BasePass WebExtension native messaging host manifests on Linux.
+Install CiphArx WebExtension native messaging host manifests on Linux.
 
 Options:
   --system                Install system-wide (/etc/... and /usr/lib*/mozilla/...)
   --user                  Install for the current user ($HOME/.config/... and $HOME/.mozilla/...)
   --destdir <root>        Stage files under <root> (defaults to --system if no mode given)
-  --binary-path <path>    Absolute path to basepass-native-host binary
-                          (default: /usr/bin/basepass-native-host for --system,
-                           or PATH lookup / /usr/bin/basepass-native-host for --user)
+  --binary-path <path>    Absolute path to cipharx-native-host binary
+                          (default: /usr/bin/cipharx-native-host for --system,
+                           or PATH lookup / /usr/bin/cipharx-native-host for --user)
   --chrome-ext-id <id>    32-char Chromium extension ID [a-p] (or chrome-extension://<id>/)
                           (default: bapebapebapebapebapebapebapebape)
   --libdir <lib|lib64>    Mozilla system lib directory for --system installs (default: lib;
@@ -132,9 +132,9 @@ fi
 if [ "${UNINSTALL}" -eq 0 ]; then
   if [ -z "${BINARY_PATH}" ]; then
     if [ "${MODE}" = "system" ]; then
-      BINARY_PATH="/usr/bin/basepass-native-host"
+      BINARY_PATH="/usr/bin/cipharx-native-host"
     else
-      BINARY_PATH="$(command -v basepass-native-host 2>/dev/null || printf '/usr/bin/basepass-native-host')"
+      BINARY_PATH="$(command -v cipharx-native-host 2>/dev/null || printf '/usr/bin/cipharx-native-host')"
     fi
   fi
 

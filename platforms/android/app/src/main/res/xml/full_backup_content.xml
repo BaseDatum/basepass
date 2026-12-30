@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
     Android 8-11 (API 26-30) Auto Backup exclusion rules.
-    Excludes all BasePass vault SQLite databases (*.db, *.sqlite), WAL/SHM/journal sidecars
+    Excludes all CiphArx vault SQLite databases (*.db, *.sqlite), WAL/SHM/journal sidecars
     (*.db-wal, *.db-shm, *.db-journal), *.privatebase-lock, and account sidecars.
 -->
 <full-backup-content>

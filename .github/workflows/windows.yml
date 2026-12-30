@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-name: Windows 11 MSVC, Passkey Plugin & Unsigned Dev MSIX
+name: CiphArx — Windows 11 MSVC, Passkey Plugin & Unsigned Dev MSIX
 
 on:
   push:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   windows-msvc-and-msix:
-    name: Windows 11 MSVC, basepass-win-plugin & Unsigned Dev MSIX
+    name: Windows 11 MSVC, cipharx-win-plugin & Unsigned Dev MSIX
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -40,12 +40,12 @@ jobs:
         with:
           shared-key: windows-2025-msvc
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Clippy basepass-win-plugin
+      - name: Clippy cipharx-win-plugin
         shell: pwsh
-        run: cargo clippy -p basepass-win-plugin --all-targets -- -D warnings
-      - name: Test basepass-win-plugin
+        run: cargo clippy -p cipharx-win-plugin --all-targets -- -D warnings
+      - name: Test cipharx-win-plugin
         shell: pwsh
-        run: cargo test -p basepass-win-plugin --all-targets
+        run: cargo test -p cipharx-win-plugin --all-targets
       - name: Test full Rust workspace on Windows MSVC
         shell: pwsh
         run: cargo test --workspace --no-fail-fast
@@ -54,8 +54,8 @@ jobs:
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64
           $candidates = @(
-            "target/windows/BasePass-dev-x64.msix",
-            "target/windows-msix/x64-debug/BasePass-Dev-x64.msix"
+            "target/windows/Cipharx-dev-x64.msix",
+            "target/windows-msix/x64-debug/Cipharx-Dev-x64.msix"
           )
           $msix = $candidates | Where-Object { (Test-Path $_) -and ((Get-Item $_).Length -gt 0) } | Select-Object -First 1
           if (-not $msix) {

@@ -6,7 +6,7 @@
     ],
     "target": {
       "namespace": "android_app",
-      "package_name": "app.basepass.android",
+      "package_name": "com.basedatum.cipharx",
       "sha256_cert_fingerprints": [
         "<SHA256_CERT_FINGERPRINT>"
       ]
