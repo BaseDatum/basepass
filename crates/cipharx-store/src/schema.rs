@@ -335,16 +335,25 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
 /// policies.
 pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), StoreError> {
     // 0. Bound SQLite page cache on mobile/extension profiles to stay within iOS 30 MiB
-    // AutoFill extension Jetsam limits (Wave 7 Seam W7-S2).
+    // AutoFill extension Jetsam limits (Wave 7 Seam W7-S2, Wave 9 memory trim).
+    let db = pb.database().map_err(StoreError::from_privatebase)?;
     if profile == VaultProfile::Mobile {
-        let db = pb.database().map_err(StoreError::from_privatebase)?;
         db.with_connection(|conn| {
             conn.execute_batch(
-                "PRAGMA cache_size = -128; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
             )
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
+
+        if mobile_schema_already_initialized(&db, profile) {
+            db.with_connection(|conn| {
+                conn.execute_batch("PRAGMA shrink_memory;")
+                    .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            })
+            .map_err(|err| StoreError::Schema(err.to_string()))?;
+            return Ok(());
+        }
     }
 
     // 1. Create tables and non-unique indexes.
@@ -353,7 +362,6 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
     }
 
     // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
-    let db = pb.database().map_err(StoreError::from_privatebase)?;
     let sync_opts = SyncTableOptions::default();
     for &table in SYNCED_TABLES {
         let rules = merge_rules_for_table(table)?;
@@ -391,6 +399,51 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
     }
 
     Ok(())
+}
+
+/// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
+/// [`initialize_schema`] (all 14 tables exist and every blob column already carries the exact
+/// `Mobile` `OnDemand`/`Sealed` policy written at the end of initialization). Avoids 61 redundant
+/// DDL, CRDT trigger, secret-column, history, and policy writes on every AutoFill extension unlock.
+fn mobile_schema_already_initialized(
+    db: &privatebase::sync_engine::SyncedDatabase,
+    profile: VaultProfile,
+) -> bool {
+    let tables_ok = db
+        .with_connection(|conn| {
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master \
+                     WHERE type = 'table' AND name IN ( \
+                       'vault_meta','folders','vault_items','item_custom_fields',\
+                       'item_uris','item_passkeys','item_attachments','tags','item_tags',\
+                       'send_payloads','sends','data_requests','data_request_submissions',\
+                       'activity_events'\
+                     )",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+            Ok(count == i64::try_from(SYNCED_TABLES.len()).unwrap_or(i64::MAX))
+        })
+        .unwrap_or(false);
+    if !tables_ok {
+        return false;
+    }
+
+    let expected_blob = blob_settings_for_profile(profile);
+    let Ok(policies) = db.blob_policies() else {
+        return false;
+    };
+    BLOB_COLUMNS.iter().all(|&(table, col)| {
+        policies.iter().any(|(t, c, s)| {
+            t == table
+                && c == col
+                && s.fetch == expected_blob.fetch
+                && s.storage == expected_blob.storage
+                && s.inline_threshold == expected_blob.inline_threshold
+        })
+    })
 }
 
 /// Run [`sqlite_change_capture::validate_table_for_sync`] against every one of the 14 synced

@@ -12,19 +12,24 @@
 
 pub mod activity;
 pub mod attachments;
+#[cfg(feature = "full")]
 pub mod emergency;
 pub mod error;
 pub mod folders;
 pub mod history;
 pub mod items;
+#[cfg(feature = "full")]
 pub mod requests;
 pub mod schema;
 pub mod search;
+#[cfg(feature = "full")]
 pub mod sends;
+#[cfg(feature = "full")]
 pub mod shared;
 pub mod tags;
 pub mod traits;
 pub mod trash;
+#[cfg(feature = "full")]
 pub mod travel;
 pub(crate) mod util;
 pub mod vault;
@@ -35,6 +40,7 @@ pub use activity::{ActivityAction, ActivityEvent};
 pub use cipharx_core::ItemType;
 pub use cipharx_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
 pub use cipharx_core::item::{Folder, ItemMetadata, VaultItem};
+#[cfg(feature = "full")]
 pub use emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,
     EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
@@ -46,6 +52,7 @@ pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
 pub use privatebase;
 pub use search::{SearchHit, SearchQuery};
+#[cfg(feature = "full")]
 pub use shared::{
     EvictionRotationReport, EvidenceExportReport, MAX_SHARED_VAULT_MEMBERS, PERSONAL_VAULT_DB_NAME,
     SharedMemberInfo, SharedVaultManager, SharedVaultSummary, TenantAnchorOptions, VaultGroup,
@@ -54,6 +61,7 @@ pub use shared::{
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};
+#[cfg(feature = "full")]
 pub use travel::{
     ManagedLocalVault, PurgedVaultRecord, SignedTravelAuditManifest, TRAVEL_AUDIT_SIG_CONTEXT,
     TRAVEL_MODE_TABLE, TravelModeManager, TravelModeState, TravelPurgeReport, TravelRestoreReport,

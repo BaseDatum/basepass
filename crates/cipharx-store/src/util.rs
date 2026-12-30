@@ -9,6 +9,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "full")]
 use privatebase::sync_engine::EngineDatabaseAccess as _;
 use uuid::{Builder as UuidBuilder, Uuid};
 
@@ -35,6 +36,7 @@ pub(crate) fn i64_to_u64(value: i64, field: &'static str) -> Result<u64, StoreEr
 
 /// Convert `u64` to SQLite `INTEGER` (`i64`), clamping values above `i64::MAX` for non-critical
 /// timestamps and counters.
+#[cfg(feature = "full")]
 #[must_use]
 pub(crate) fn u64_to_i64_clamped(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
@@ -51,6 +53,7 @@ pub(crate) fn system_now_ms() -> u64 {
 
 /// Return the hex-encoded local Private Base device ID string, or an empty string if the
 /// underlying database handle is locked or unavailable.
+#[cfg(feature = "full")]
 #[must_use]
 pub(crate) fn local_device_id_string(pb: &privatebase::PrivateBase) -> String {
     pb.database()
@@ -85,8 +88,11 @@ mod tests {
         assert_eq!(i64_to_u64(42, "ts").expect("42"), 42);
         assert!(matches!(i64_to_u64(-1, "ts"), Err(StoreError::Schema(_))));
 
-        assert_eq!(u64_to_i64_clamped(123), 123);
-        assert_eq!(u64_to_i64_clamped(u64::MAX), i64::MAX);
+        #[cfg(feature = "full")]
+        {
+            assert_eq!(u64_to_i64_clamped(123), 123);
+            assert_eq!(u64_to_i64_clamped(u64::MAX), i64::MAX);
+        }
         assert!(system_now_ms() > 0);
     }
 }

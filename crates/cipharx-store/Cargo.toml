@@ -14,16 +14,22 @@ description = "Encrypted local-first persistence and CRDT sync layer backed by P
 [lints]
 workspace = true
 
+[features]
+default = ["full"]
+# Full desktop/CLI vault features (Sends, Data Requests, Shared Vaults, Travel Mode, Emergency Access).
+# Disabled by mobile AutoFill extensions (`cipharx-ffi`) to reduce binary size and dirty memory footprint.
+full = ["dep:link-core", "dep:evidence-verify"]
+
 [dependencies]
-cipharx-core.workspace = true
+cipharx-core = { workspace = true, default-features = false, features = ["pq-passkeys"] }
 cipharx-crypto.workspace = true
 
-# Pinned Private Base workspace crates (rev 7cb9c50df873b018cdfe46c2f99a5d2838f62b18)
+# Pinned Private Base workspace crates (single rev in root Cargo.toml)
 privatebase.workspace = true
 privatebase-crdt-merge.workspace = true
 sqlite-change-capture.workspace = true
-link-core.workspace = true
-evidence-verify.workspace = true
+link-core = { workspace = true, optional = true }
+evidence-verify = { workspace = true, optional = true }
 
 # Runtime, serialization, crypto & utilities (exact Wave 3 contract versions)
 async-trait = "0.1.92"

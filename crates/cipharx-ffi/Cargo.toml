@@ -41,10 +41,10 @@ workspace = true
 [dependencies]
 async-trait = "0.1.92"
 base64.workspace = true
-cipharx-core.workspace = true
+cipharx-core = { workspace = true, default-features = false, features = ["pq-passkeys"] }
 cipharx-crypto.workspace = true
 cipharx-platform = { workspace = true, default-features = false }
-cipharx-store.workspace = true
+cipharx-store = { workspace = true, default-features = false }
 device-keys.workspace = true
 encrypted-sqlite.workspace = true
 getrandom.workspace = true

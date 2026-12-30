@@ -461,17 +461,103 @@ pub fn record_item_use(vault: &CipharxVault, id: ItemId, now_ms: u64) -> Result<
 }
 
 /// Match active vault items against `target_uri` using per-URI modes or `default_mode`.
+///
+/// Uses the `idx_item_uris_domain` SQLite index to load only candidate items rather than
+/// scanning or hydrating the entire vault index into RAM (critical for the 30 MiB iOS AutoFill
+/// extension budget).
 pub(crate) fn match_uri(
     vault: &CipharxVault,
     target_uri: &str,
     default_mode: MatchMode,
 ) -> Result<Vec<ItemMetadata>, StoreError> {
     vault.ensure_unlocked()?;
-    let all_active = load_all_metadata(vault)?
-        .into_iter()
-        .filter(|meta| !meta.is_deleted() && meta.matches_uri(target_uri, default_mode))
-        .collect::<Vec<_>>();
-    Ok(all_active)
+    let pb = vault.privatebase();
+
+    let candidate_ids: Vec<ItemId> = match default_mode {
+        MatchMode::Never => {
+            // Only URIs with an explicit non-Never per-URI override (0..=4) can match.
+            let res = pb
+                .query(
+                    "SELECT DISTINCT v.id, v.updated_at_ms \
+                     FROM item_uris AS u \
+                     INNER JOIN vault_items AS v ON v.id = u.item_id \
+                     WHERE v.trashed_at_ms = 0 AND u.match_type BETWEEN 0 AND 4 \
+                     ORDER BY v.updated_at_ms DESC, v.id ASC",
+                    (),
+                )
+                .map_err(StoreError::from_privatebase)?;
+            decode_candidate_item_ids(&res.rows)?
+        }
+        MatchMode::Domain | MatchMode::Host => {
+            if let Some(target_domain) = extract_primary_domain(target_uri) {
+                let res = pb
+                    .query(
+                        "SELECT DISTINCT v.id, v.updated_at_ms \
+                         FROM item_uris AS u \
+                         INNER JOIN vault_items AS v ON v.id = u.item_id \
+                         WHERE v.trashed_at_ms = 0 \
+                           AND (u.registered_domain = ?1 \
+                                OR u.registered_domain = '' \
+                                OR u.match_type IN (2, 3, 4)) \
+                         ORDER BY v.updated_at_ms DESC, v.id ASC",
+                        (&target_domain,),
+                    )
+                    .map_err(StoreError::from_privatebase)?;
+                decode_candidate_item_ids(&res.rows)?
+            } else {
+                // IP addresses, localhost, app schemes, or custom hosts have empty registered_domain.
+                let res = pb
+                    .query(
+                        "SELECT DISTINCT v.id, v.updated_at_ms \
+                         FROM item_uris AS u \
+                         INNER JOIN vault_items AS v ON v.id = u.item_id \
+                         WHERE v.trashed_at_ms = 0 \
+                           AND (u.registered_domain = '' OR u.match_type IN (2, 3, 4)) \
+                         ORDER BY v.updated_at_ms DESC, v.id ASC",
+                        (),
+                    )
+                    .map_err(StoreError::from_privatebase)?;
+                decode_candidate_item_ids(&res.rows)?
+            }
+        }
+        MatchMode::StartsWith | MatchMode::Exact | MatchMode::RegularExpression => {
+            let res = pb
+                .query(
+                    "SELECT DISTINCT v.id, v.updated_at_ms \
+                     FROM item_uris AS u \
+                     INNER JOIN vault_items AS v ON v.id = u.item_id \
+                     WHERE v.trashed_at_ms = 0 AND u.match_type != 5 \
+                     ORDER BY v.updated_at_ms DESC, v.id ASC",
+                    (),
+                )
+                .map_err(StoreError::from_privatebase)?;
+            decode_candidate_item_ids(&res.rows)?
+        }
+    };
+
+    let mut matched = Vec::new();
+    for id in candidate_ids {
+        if let Some(meta) = load_item_metadata(vault, id)?
+            && !meta.is_deleted()
+            && meta.matches_uri(target_uri, default_mode)
+        {
+            matched.push(meta);
+        }
+    }
+    Ok(matched)
+}
+
+fn decode_candidate_item_ids(rows: &[QueryRow]) -> Result<Vec<ItemId>, StoreError> {
+    let mut ids = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id_str = row
+            .as_str(0)
+            .ok_or_else(|| StoreError::Schema("vault_items.id is not TEXT".to_owned()))?;
+        let id = ItemId::parse_str(id_str)
+            .map_err(|e| StoreError::Schema(format!("invalid vault_items.id '{id_str}': {e}")))?;
+        ids.push(id);
+    }
+    Ok(ids)
 }
 
 /// List stored WebAuthn passkeys bound to `rp_id` (case-insensitive), newest first.

@@ -577,6 +577,7 @@ impl CipharxVault {
 
     fn initialize_unlocked(&self, eager_init_meta: bool) -> Result<(), StoreError> {
         schema::initialize_schema(&self.pb, self.profile)?;
+        #[cfg(feature = "full")]
         if let Ok(mut link_cfg) = self.pb.link_config()
             && link_cfg.hosted_viewer_host.is_none()
             && (link_cfg.link_base.is_empty() || link_cfg.link_base == link_core::DEFAULT_LINK_BASE)

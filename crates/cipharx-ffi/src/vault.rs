@@ -12,7 +12,7 @@
 
 use std::fmt;
 use std::future::Future;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cipharx_core::ids::ItemId;
@@ -132,41 +132,39 @@ fn shrink_mobile_sqlite_memory(vault: &CipharxVault) {
     }
 }
 
-/// Dedicated mobile worker runtime with a bounded per-thread stack (`512 KiB` in release /
-/// `release-small`, `1 MiB` in debug).
+/// Execute a PQ-heavy passkey ceremony future on a short-lived OS thread with an explicit stack
+/// size (`512 KiB` in release / `release-small`, `1 MiB` in debug) and a lightweight
+/// `current_thread` Tokio runtime that is dropped immediately when the call completes.
 ///
-/// `privatebase@54a8e176` (`ml-dsa 0.1.3`) boxes its signing matrix and completes hybrid
-/// `ML-DSA-65` signing within ~160 KiB stack in release (~260 KiB in debug), verified on a
-/// 512 KiB worker thread. Offloading PQ-heavy FFI futures onto this single-worker runtime
-/// (`worker_threads(1)`, `max_blocking_threads(2)`) isolates caller Swift/JNI stacks while
-/// preventing excess Tokio worker stacks inside the 30 MiB iOS AutoFill extension budget.
-fn mobile_pq_runtime() -> Result<&'static tokio::runtime::Runtime, FfiError> {
-    static RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-    RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .max_blocking_threads(2)
-            .thread_name("cipharx-ffi-pq")
-            .thread_stack_size(MOBILE_PQ_WORKER_STACK_BYTES)
-            .enable_all()
-            .build()
-            .map_err(|err| err.to_string())
-    })
-    .as_ref()
-    .map_err(|detail| FfiError::Platform {
-        detail: format!("failed to initialize mobile PQ worker runtime: {detail}"),
-    })
-}
-
+/// Unlike a permanent `static OnceLock<Runtime>`, this leaves zero resident worker threads,
+/// thread stacks, or malloc magazines alive during Argon2id unlock or after `close()`.
 async fn run_on_pq_stack<F, T>(fut: F) -> Result<T, FfiError>
 where
     F: Future<Output = Result<T, FfiError>> + Send + 'static,
     T: Send + 'static,
 {
-    let rt = mobile_pq_runtime()?;
-    rt.spawn(fut).await.map_err(|err| FfiError::Internal {
-        detail: format!("mobile PQ worker task failed: {err}"),
-    })?
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = std::thread::Builder::new()
+        .name("cipharx-ffi-pq".to_owned())
+        .stack_size(MOBILE_PQ_WORKER_STACK_BYTES)
+        .spawn(move || {
+            let outcome = match tokio::runtime::Builder::new_current_thread().build() {
+                Ok(rt) => rt.block_on(fut),
+                Err(err) => Err(FfiError::Platform {
+                    detail: format!("failed to build mobile PQ current-thread runtime: {err}"),
+                }),
+            };
+            let _ = tx.send(outcome);
+        })
+        .map_err(|err| FfiError::Platform {
+            detail: format!("failed to spawn mobile PQ worker thread: {err}"),
+        })?;
+
+    let result = rx.await.map_err(|err| FfiError::Internal {
+        detail: format!("mobile PQ worker thread terminated unexpectedly: {err}"),
+    })?;
+    let _ = handle.join();
+    result
 }
 
 fn biometric_prompt_options(prompt: String) -> BiometricPromptOptions {
@@ -229,12 +227,12 @@ impl FfiVaultHandle {
         };
         let owned_path = trimmed_path.to_owned();
 
-        let vault = run_on_pq_stack(async move {
-            CipharxVault::open(&owned_path, open_options)
-                .await
-                .map_err(map_store_error)
-        })
-        .await?;
+        // Open directly on the caller's runtime so no extra worker thread or runtime is
+        // allocated prior to Argon2id unlock (existing sealed vaults perform no ML-DSA signing
+        // during open, and ml-dsa 0.1.3's boxed signing matrix fits cleanly in ~160 KiB).
+        let vault = CipharxVault::open(&owned_path, open_options)
+            .await
+            .map_err(map_store_error)?;
 
         release_apple_malloc_pressure();
         Ok(Self::from_vault(Arc::new(vault)))
@@ -588,6 +586,7 @@ impl FfiVaultHandle {
         }
 
         let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
+        let vault_for_shrink = Arc::clone(&vault);
         let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(now_ms_u64);
@@ -595,6 +594,7 @@ impl FfiVaultHandle {
             run_make_credential(storage, req, now_ms).await
         })
         .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
         release_apple_malloc_pressure();
         result
     }
@@ -610,6 +610,7 @@ impl FfiVaultHandle {
             return Err(FfiError::Locked);
         }
 
+        let vault_for_shrink = Arc::clone(&vault);
         let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(current_unix_ms());
@@ -617,6 +618,7 @@ impl FfiVaultHandle {
             run_get_assertion(storage, req).await
         })
         .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
         release_apple_malloc_pressure();
         result
     }
@@ -634,6 +636,7 @@ impl FfiVaultHandle {
         }
 
         let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
+        let vault_for_shrink = Arc::clone(&vault);
         let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(now_ms_u64);
@@ -641,6 +644,7 @@ impl FfiVaultHandle {
             run_make_credential_with_client_data_hash(storage, req, now_ms).await
         })
         .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
         release_apple_malloc_pressure();
         result
     }
@@ -656,6 +660,7 @@ impl FfiVaultHandle {
             return Err(FfiError::Locked);
         }
 
+        let vault_for_shrink = Arc::clone(&vault);
         let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(current_unix_ms());
@@ -663,6 +668,7 @@ impl FfiVaultHandle {
             run_get_assertion_with_client_data_hash(storage, req).await
         })
         .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
         release_apple_malloc_pressure();
         result
     }

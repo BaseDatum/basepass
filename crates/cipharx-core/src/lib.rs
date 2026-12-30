@@ -17,8 +17,11 @@ pub mod ids;
 pub mod item;
 pub mod uri;
 
+#[cfg(feature = "generator")]
 pub mod generator;
+#[cfg(feature = "qr")]
 pub mod qr;
+#[cfg(feature = "strength")]
 pub mod strength;
 pub mod totp;
 

@@ -167,11 +167,13 @@ universal-hash = { opt-level = 2 }
 num-bigint = { opt-level = 2 }
 cbc = { opt-level = 2 }
 
-# Opt-in size-optimised release profile for mobile extensions and WASM.
-# Preserves `panic = "unwind"` so UniFFI panic boundaries remain intact.
+# Opt-in size-optimised release profile for mobile AutoFill extensions and WASM.
+# Uses `panic = "abort"` to drop `.eh_frame`/`.gcc_except_tab` unwind tables (~2.6 MiB)
+# while staying compatible with UniFFI's C-ABI boundary.
 [profile.release-small]
 inherits = "release"
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
+panic = "abort"
 strip = "symbols"

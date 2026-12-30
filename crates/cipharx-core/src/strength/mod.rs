@@ -158,7 +158,7 @@ pub fn estimate_str_strength(password: &str, user_inputs: &[&str]) -> StrengthRe
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "generator"))]
 mod tests {
     use super::*;
     use crate::generator::{
