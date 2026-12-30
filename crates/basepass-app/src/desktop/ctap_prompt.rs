@@ -297,6 +297,36 @@ impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
     }
 }
 
+/// Map a vault unlock [`basepass_store::StoreError`] from a Passkey PRF ceremony to a clear,
+/// user-facing passkey failure message (explicitly handling Private Base `E2006` for
+/// mismatched or all-zero PRF outputs).
+#[must_use]
+pub(crate) fn format_passkey_unlock_error(err: &basepass_store::StoreError) -> String {
+    use privatebase::error_codes;
+
+    match err.privatebase_code() {
+        Some(error_codes::PASSKEY_PRF_MISMATCH) => {
+            "Passkey unlock failed: authenticator returned an invalid, all-zero, or mismatched PRF output (E2006). Try another passkey or unlock with your master password.".to_owned()
+        }
+        Some(error_codes::PASSKEY_SOLE_FACTOR_FORBIDDEN) => {
+            "Passkey configuration failed: a passkey cannot be the sole unlock factor (E2007).".to_owned()
+        }
+        Some(error_codes::BIOMETRIC_AUTH_FAILED) => {
+            "Passkey unlock failed or was cancelled on the authenticator (E7205).".to_owned()
+        }
+        Some(error_codes::BIOMETRIC_UNAVAILABLE) => {
+            "Passkey PRF unlock is unavailable on this authenticator (E7204).".to_owned()
+        }
+        Some(error_codes::UNLOCK_METHOD_NOT_CONFIGURED) => {
+            "No passkey unlock method is configured for this vault (E7206).".to_owned()
+        }
+        _ => match err {
+            basepass_store::StoreError::Passkey(inner) => format!("Passkey unlock failed: {inner}"),
+            other => format!("Passkey unlock failed: {other}"),
+        },
+    }
+}
+
 /// Execute a live Passkey PRF hardware security key unlock off the UI thread.
 ///
 /// When compiled with `--features fido2` on Linux or macOS, drives `CtapPasskeyAuthenticator`
@@ -322,7 +352,7 @@ pub async fn run_passkey_prf_unlock(
             vault
                 .unlock_with_key_gate(&gate)
                 .map(|_| ())
-                .map_err(|err| err.to_string())
+                .map_err(|err| format_passkey_unlock_error(&err))
         })
         .await;
         bridge_for_clear.clear_prompt();
@@ -659,4 +689,32 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
         .footer(footer)
         .on_close_tx(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
         .build(k, layer);
+}
+
+#[cfg(test)]
+mod tests {
+    use basepass_store::StoreError;
+    use privatebase::error_codes;
+
+    use super::format_passkey_unlock_error;
+
+    #[test]
+    fn maps_e2006_and_passkey_app_lock_errors_to_passkey_failures() {
+        let e2006 = StoreError::PrivateBase {
+            code: error_codes::PASSKEY_PRF_MISMATCH,
+            message: "all-zero PRF output".to_owned(),
+        };
+        let msg = format_passkey_unlock_error(&e2006);
+        assert!(msg.contains("Passkey unlock failed"), "msg={msg}");
+        assert!(msg.contains("E2006"), "msg={msg}");
+        assert!(msg.contains("PRF"), "msg={msg}");
+
+        let e2007 = StoreError::PrivateBase {
+            code: error_codes::PASSKEY_SOLE_FACTOR_FORBIDDEN,
+            message: "sole factor".to_owned(),
+        };
+        let sole_msg = format_passkey_unlock_error(&e2007);
+        assert!(sole_msg.contains("Passkey"), "sole_msg={sole_msg}");
+        assert!(sole_msg.contains("E2007"), "sole_msg={sole_msg}");
+    }
 }

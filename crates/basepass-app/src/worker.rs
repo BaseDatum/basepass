@@ -1062,6 +1062,36 @@ async fn handle_open_vault(
     }
 }
 
+/// Map an [`UnlockError`] from app-lock unlock attempts to `(user_message, rate_limited)`.
+///
+/// Explicitly surfaces Private Base `E2006` (`PASSKEY_PRF_MISMATCH`, including all-zero PRF
+/// outputs) as a passkey failure.
+pub(crate) fn format_unlock_error(err: &UnlockError) -> (String, bool) {
+    match err {
+        UnlockError::WrongMasterPassword => (
+            "Incorrect master password. Try again.".to_owned(),
+            false,
+        ),
+        UnlockError::RateLimited { retry_after_secs } => (
+            format!("Too many attempts. Retry in {retry_after_secs}s."),
+            true,
+        ),
+        UnlockError::PasskeyPrfMismatch
+        | UnlockError::PrivateBase {
+            code: privatebase::error_codes::PASSKEY_PRF_MISMATCH,
+            ..
+        } => (
+            "Passkey unlock failed: authenticator returned an invalid, all-zero, or mismatched PRF output (E2006). Try another passkey or unlock with your master password.".to_owned(),
+            false,
+        ),
+        UnlockError::PasskeySoleFactorForbidden => (
+            "Passkey configuration failed: a passkey cannot be the sole unlock factor (E2007).".to_owned(),
+            false,
+        ),
+        other => (other.to_string(), false),
+    }
+}
+
 async fn handle_unlock_password(
     state: &mut WorkerState,
     password: &SecretString,
@@ -1115,20 +1145,13 @@ async fn handle_unlock_password(
                 }),
             }
         }
-        Err(UnlockError::WrongMasterPassword) => inbox.push(WorkerEvent::UnlockRejected {
-            message: "Incorrect master password. Try again.".to_owned(),
-            rate_limited: false,
-        }),
-        Err(UnlockError::RateLimited { retry_after_secs }) => {
+        Err(err) => {
+            let (message, rate_limited) = format_unlock_error(&err);
             inbox.push(WorkerEvent::UnlockRejected {
-                message: format!("Too many attempts. Retry in {retry_after_secs}s."),
-                rate_limited: true,
+                message,
+                rate_limited,
             });
         }
-        Err(err) => inbox.push(WorkerEvent::UnlockRejected {
-            message: err.to_string(),
-            rate_limited: false,
-        }),
     }
 }
 
@@ -1172,10 +1195,13 @@ async fn handle_unlock_biometric(state: &mut WorkerState, inbox: &WorkerInbox) {
                 }),
             }
         }
-        Err(err) => inbox.push(WorkerEvent::UnlockRejected {
-            message: err.to_string(),
-            rate_limited: false,
-        }),
+        Err(err) => {
+            let (message, rate_limited) = format_unlock_error(&err);
+            inbox.push(WorkerEvent::UnlockRejected {
+                message,
+                rate_limited,
+            });
+        }
     }
 }
 
@@ -1323,4 +1349,37 @@ async fn load_snapshot(
         watchtower_summary,
         now_unix_secs: now_ms / 1_000,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use basepass_platform::unlock::UnlockError;
+    use privatebase::error_codes;
+
+    use super::format_unlock_error;
+
+    #[test]
+    fn format_unlock_error_surfaces_e2006_as_passkey_failure() {
+        let (msg, rate_limited) = format_unlock_error(&UnlockError::PasskeyPrfMismatch);
+        assert!(!rate_limited);
+        assert!(msg.contains("Passkey unlock failed"), "msg={msg}");
+        assert!(msg.contains("E2006"), "msg={msg}");
+
+        let (raw_msg, raw_rl) = format_unlock_error(&UnlockError::PrivateBase {
+            code: error_codes::PASSKEY_PRF_MISMATCH,
+            message: "all-zero PRF".to_owned(),
+        });
+        assert!(!raw_rl);
+        assert!(
+            raw_msg.contains("Passkey unlock failed"),
+            "raw_msg={raw_msg}"
+        );
+        assert!(raw_msg.contains("E2006"), "raw_msg={raw_msg}");
+
+        let (rl_msg, rl_flag) = format_unlock_error(&UnlockError::RateLimited {
+            retry_after_secs: 5,
+        });
+        assert!(rl_flag);
+        assert!(rl_msg.contains("5s"), "rl_msg={rl_msg}");
+    }
 }

@@ -571,10 +571,7 @@ async fn mobile_passkey_prf_enroll_unlock_e2006_and_e2007() {
         .expect_err("non-reproducible PRF output must fail (E2006)");
     assert!(matches!(mismatch_err, FfiError::Passkey { .. }));
 
-    // All-zero 32-byte PRF output MUST be rejected and never enrolled.
-    // Note: Private Base `f51b6f8f` `parse_and_strip_credential_json` discards all-zero PRF
-    // output as absent (`None`), which `PasskeyPrfKeyGate` rejects with `E7204`
-    // (`BiometricUnavailable` -> `FfiError::Platform`) before reaching `E2006`.
+    // All-zero 32-byte PRF output MUST be rejected with E2006 -> FfiError::Passkey and never enrolled.
     let (zero_auth, _) = MockPasskeyPrfAuthenticator::new(
         true,
         cred_id,
@@ -589,14 +586,10 @@ async fn mobile_passkey_prf_enroll_unlock_e2006_and_e2007() {
             Box::new(zero_auth),
             Some(master_pw.to_owned()),
         )
-        .expect_err("all-zero PRF output must fail");
+        .expect_err("all-zero PRF output must fail with E2006");
     assert!(
-        match &zero_err {
-            FfiError::Passkey { .. } => true,
-            FfiError::Platform { detail } => detail.contains("no PRF output"),
-            _ => false,
-        },
-        "unexpected error for all-zero PRF output: {zero_err:?}"
+        matches!(zero_err, FfiError::Passkey { .. }),
+        "expected FfiError::Passkey (E2006) for all-zero PRF output, got: {zero_err:?}"
     );
 
     // Invalid gate_id format rejected before touching authenticator.

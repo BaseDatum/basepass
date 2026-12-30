@@ -23,7 +23,7 @@ basepass-wasm = { path = "../crates/basepass-wasm" }
 basepass-win-plugin = { path = "../crates/basepass-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "9ad18789e12e7ff8739926d3b8c96e4a4879fa7e" }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 

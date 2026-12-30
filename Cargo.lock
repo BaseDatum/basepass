@@ -89,7 +89,7 @@ dependencies = [
 [[package]]
 name = "agent-seat"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "axum",
@@ -333,30 +333,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-broadcast"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
-dependencies = [
- "event-listener",
- "event-listener-strategy",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-channel"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "924ed96dd52d1b75e9c1a3e6275715fd320f5f9439fb5a4a11fa51f4221158d2"
-dependencies = [
- "concurrent-queue",
- "event-listener-strategy",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
 name = "async-compat"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -370,24 +346,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-io"
-version = "2.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2e652d45e3db18e801f4895dee115f87caeffee0b3b991606756c2c8a950087"
-dependencies = [
- "autocfg",
- "cfg-if",
- "concurrent-queue",
- "futures-io",
- "futures-lite",
- "parking",
- "polling",
- "rustix",
- "slab",
- "windows-sys 0.101.0",
-]
-
-[[package]]
 name = "async-lock"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -396,53 +354,6 @@ dependencies = [
  "event-listener",
  "event-listener-strategy",
  "pin-project-lite",
-]
-
-[[package]]
-name = "async-process"
-version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
-dependencies = [
- "async-channel",
- "async-io",
- "async-lock",
- "async-signal",
- "async-task",
- "blocking",
- "cfg-if",
- "event-listener",
- "futures-lite",
- "rustix",
-]
-
-[[package]]
-name = "async-recursion"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.12",
-]
-
-[[package]]
-name = "async-signal"
-version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b"
-dependencies = [
- "async-io",
- "async-lock",
- "atomic-waker",
- "cfg-if",
- "futures-core",
- "futures-io",
- "rustix",
- "signal-hook-registry",
- "slab",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -466,12 +377,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "async-task"
-version = "4.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-trait"
@@ -513,7 +418,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "audit-export"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1064,7 +969,7 @@ dependencies = [
  "getrandom 0.4.4",
  "interprocess",
  "libc",
- "nix 0.32.0",
+ "nix",
  "privatebase",
  "privatebase-native",
  "serde",
@@ -1092,7 +997,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "interprocess",
- "nix 0.32.0",
+ "nix",
  "privatebase",
  "rsa",
  "serde",
@@ -1182,7 +1087,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha1 0.11.0",
+ "sha1",
  "subtle",
  "thiserror 2.0.27",
  "tokio",
@@ -1356,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "blind-token"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -1380,7 +1285,7 @@ dependencies = [
 [[package]]
 name = "blob-chunks"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1440,19 +1345,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2",
-]
-
-[[package]]
-name = "blocking"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
-dependencies = [
- "async-channel",
- "async-task",
- "futures-io",
- "futures-lite",
- "piper",
 ]
 
 [[package]]
@@ -1801,7 +1693,7 @@ dependencies = [
 [[package]]
 name = "collab-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "automerge",
  "postcard",
@@ -1825,15 +1717,6 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
-]
-
-[[package]]
-name = "concurrent-queue"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
-dependencies = [
- "crossbeam-utils",
 ]
 
 [[package]]
@@ -2078,7 +1961,7 @@ dependencies = [
  "rsa",
  "sec1",
  "serde",
- "sha1 0.11.0",
+ "sha1",
  "sha2 0.11.3",
  "signature",
  "spki",
@@ -2409,7 +2292,7 @@ dependencies = [
 [[package]]
 name = "device-keys"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -2435,7 +2318,7 @@ dependencies = [
 [[package]]
 name = "diagnostics-log"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "blake3",
  "hex",
@@ -2661,10 +2544,11 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "encrypted-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "blake3",
  "chacha20poly1305",
+ "dbus-secret-service",
  "getrandom 0.4.4",
  "hex",
  "hkdf 0.13.0",
@@ -2688,12 +2572,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "endi"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
-
-[[package]]
 name = "enum-assoc"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2703,27 +2581,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
-]
-
-[[package]]
-name = "enumflags2"
-version = "0.7.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
-dependencies = [
- "enumflags2_derive",
- "serde",
-]
-
-[[package]]
-name = "enumflags2_derive"
-version = "0.7.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -2780,7 +2637,7 @@ dependencies = [
 [[package]]
 name = "evidence-verify"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "audit-export",
  "base64 0.23.1",
@@ -3327,12 +3184,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hermit-abi"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
-
-[[package]]
 name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3866,7 +3717,7 @@ dependencies = [
 [[package]]
 name = "insight-dp"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "getrandom 0.4.4",
  "rand_core 0.10.1",
@@ -3877,7 +3728,7 @@ dependencies = [
 [[package]]
 name = "insight-query"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "blake3",
  "hex",
@@ -3891,7 +3742,7 @@ dependencies = [
 [[package]]
 name = "insight-report"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4399,7 +4250,6 @@ dependencies = [
  "byteorder",
  "dbus-secret-service",
  "log",
- "secret-service",
  "security-framework 2.11.1",
  "security-framework 3.7.0",
  "windows-sys 0.60.2",
@@ -4495,7 +4345,7 @@ dependencies = [
 [[package]]
 name = "link-core"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4520,12 +4370,12 @@ dependencies = [
 [[package]]
 name = "link-viewer-assets"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 
 [[package]]
 name = "link-web"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "blake3",
@@ -5006,19 +4856,6 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.29.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
-dependencies = [
- "bitflags 2.13.3",
- "cfg-if",
- "cfg_aliases",
- "libc",
- "memoffset",
-]
-
-[[package]]
-name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
@@ -5386,7 +5223,7 @@ dependencies = [
 [[package]]
 name = "object-store-s3"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "aws-credential-types",
@@ -5448,16 +5285,6 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
-
-[[package]]
-name = "ordered-stream"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
-dependencies = [
- "futures-core",
- "pin-project-lite",
-]
 
 [[package]]
 name = "os_pipe"
@@ -5651,7 +5478,7 @@ dependencies = [
 [[package]]
 name = "peer-transport"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "blake3",
@@ -5673,7 +5500,7 @@ dependencies = [
 [[package]]
 name = "peer-transport-iroh"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5768,17 +5595,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
-name = "piper"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1"
-dependencies = [
- "atomic-waker",
- "fastrand",
- "futures-io",
-]
-
-[[package]]
 name = "pkcs1"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5853,20 +5669,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "polling"
-version = "3.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ef68681b8567f8908e84dbaf3e0ca8d6200671d9c4b6b791b6ced20341465bb"
-dependencies = [
- "cfg-if",
- "concurrent-queue",
- "hermit-abi",
- "pin-project-lite",
- "rustix",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -6054,7 +5856,7 @@ dependencies = [
 [[package]]
 name = "privatebase"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "agent-seat",
  "async-trait",
@@ -6079,7 +5881,7 @@ dependencies = [
 [[package]]
 name = "privatebase-atomic-write"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "tempfile",
 ]
@@ -6087,7 +5889,7 @@ dependencies = [
 [[package]]
 name = "privatebase-auth"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -6109,7 +5911,7 @@ dependencies = [
 [[package]]
 name = "privatebase-crdt-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "postcard",
  "serde",
@@ -6119,7 +5921,7 @@ dependencies = [
 [[package]]
 name = "privatebase-native"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -6144,11 +5946,10 @@ dependencies = [
 [[package]]
 name = "privatebase-sync-engine"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "audit-export",
- "axum",
  "base64 0.23.1",
  "bip39",
  "blake3",
@@ -6166,6 +5967,7 @@ dependencies = [
  "getrandom 0.4.4",
  "gloo-timers",
  "hex",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "if-addrs",
@@ -6209,7 +6011,7 @@ dependencies = [
 [[package]]
 name = "privatebase-wasm"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "audit-export",
@@ -6353,7 +6155,7 @@ checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 [[package]]
 name = "push-wake"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -6650,9 +6452,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relay-server"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
- "axum",
  "base64 0.23.1",
  "blake3",
  "blind-token",
@@ -6664,8 +6465,6 @@ dependencies = [
  "ed25519-dalek",
  "futures",
  "hex",
- "hyper",
- "hyper-util",
  "ipnet",
  "peer-transport",
  "postcard",
@@ -7851,7 +7650,7 @@ dependencies = [
 [[package]]
 name = "sealed-envelope"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "aes-gcm-siv",
  "blake3",
@@ -7899,25 +7698,6 @@ checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
 dependencies = [
  "serde",
  "zeroize",
-]
-
-[[package]]
-name = "secret-service"
-version = "4.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4d35ad99a181be0a60ffcbe85d680d98f87bdc4d7644ade319b87076b9dbfd4"
-dependencies = [
- "aes 0.8.4",
- "cbc 0.1.2",
- "futures-util",
- "generic-array",
- "hkdf 0.12.4",
- "num",
- "once_cell",
- "rand 0.8.8",
- "serde",
- "sha2 0.10.9",
- "zbus",
 ]
 
 [[package]]
@@ -8069,17 +7849,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_repr"
-version = "0.1.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.12",
-]
-
-[[package]]
 name = "serde_spanned"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8144,7 +7913,7 @@ dependencies = [
 [[package]]
 name = "set-reconcile"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "blake3",
  "postcard",
@@ -8153,17 +7922,6 @@ dependencies = [
  "serde",
  "sqlite-change-capture",
  "thiserror 2.0.27",
-]
-
-[[package]]
-name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
 ]
 
 [[package]]
@@ -8455,7 +8213,7 @@ dependencies = [
 [[package]]
 name = "sqlite-change-capture"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "blake3",
  "getrandom 0.4.4",
@@ -9112,7 +8870,7 @@ dependencies = [
  "hmac 0.13.0",
  "percent-encoding",
  "serde",
- "sha1 0.11.0",
+ "sha1",
  "sha2 0.11.3",
  "url",
  "zeroize",
@@ -9265,7 +9023,7 @@ dependencies = [
  "rand 0.10.5",
  "rustls",
  "rustls-pki-types",
- "sha1 0.11.0",
+ "sha1",
  "thiserror 2.0.27",
 ]
 
@@ -9300,17 +9058,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "uds_windows"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
-dependencies = [
- "memoffset",
- "tempfile",
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "unarray"
@@ -9622,7 +9369,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "virtual-device-protocol"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "async-trait",
  "blake3",
@@ -9919,7 +9666,7 @@ dependencies = [
 [[package]]
 name = "webhook-inbox"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c#f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=9ad18789e12e7ff8739926d3b8c96e4a4879fa7e#9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -10187,15 +9934,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]
@@ -10603,7 +10341,7 @@ checksum = "f475459b263c01a885f4bae7ebff1d4a936bc24a82e0e96188e4c4c70b92704d"
 dependencies = [
  "const-oid",
  "der",
- "sha1 0.11.0",
+ "sha1",
  "signature",
  "spki",
  "tls_codec",
@@ -10624,16 +10362,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.27",
  "time",
-]
-
-[[package]]
-name = "xdg-home"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec1cdab258fb55c0da61328dc52c8764709b249011b2cad0454c72f0bf10a1f6"
-dependencies = [
- "libc",
- "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10704,62 +10432,6 @@ dependencies = [
  "smallstr",
  "smallvec",
  "thiserror 2.0.27",
-]
-
-[[package]]
-name = "zbus"
-version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb97012beadd29e654708a0fdb4c84bc046f537aecfde2c3ee0a9e4b4d48c725"
-dependencies = [
- "async-broadcast",
- "async-process",
- "async-recursion",
- "async-trait",
- "enumflags2",
- "event-listener",
- "futures-core",
- "futures-sink",
- "futures-util",
- "hex",
- "nix 0.29.0",
- "ordered-stream",
- "rand 0.8.8",
- "serde",
- "serde_repr",
- "sha1 0.10.7",
- "static_assertions",
- "tracing",
- "uds_windows",
- "windows-sys 0.52.0",
- "xdg-home",
- "zbus_macros",
- "zbus_names",
- "zvariant",
-]
-
-[[package]]
-name = "zbus_macros"
-version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "267db9407081e90bbfa46d841d3cbc60f59c0351838c4bc65199ecd79ab1983e"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "zvariant_utils",
-]
-
-[[package]]
-name = "zbus_names"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b9b1fef7d021261cc16cba64c351d291b715febe0fa10dc3a443ac5a5022e6c"
-dependencies = [
- "serde",
- "static_assertions",
- "zvariant",
 ]
 
 [[package]]
@@ -10870,7 +10542,7 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix",
  "typed-path",
  "windows-sys 0.101.0",
  "zeroize",
@@ -10914,43 +10586,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
-]
-
-[[package]]
-name = "zvariant"
-version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2084290ab9a1c471c38fc524945837734fbf124487e105daec2bb57fd48c81fe"
-dependencies = [
- "endi",
- "enumflags2",
- "serde",
- "static_assertions",
- "zvariant_derive",
-]
-
-[[package]]
-name = "zvariant_derive"
-version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73e2ba546bda683a90652bac4a279bc146adad1386f25379cf73200d2002c449"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "zvariant_utils",
-]
-
-[[package]]
-name = "zvariant_utils"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c51bcff7cc3dbb5055396bcf774748c3dab426b4b8659046963523cee4808340"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]

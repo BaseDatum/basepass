@@ -350,8 +350,8 @@ async fn passkey_prf_enroll_unlock_and_m22_double_ceremony_rejection() {
     assert!(matches!(flaky_err, UnlockError::PasskeyPrfMismatch));
     assert_eq!(flaky_err.privatebase_code(), Some(2006));
 
-    // 2. All-zero PRF is rejected by Private Base's `parse_and_strip_credential_json`
-    //    as missing/unusable PRF output -> BiometricUnavailable (E7204).
+    // 2. All-zero PRF output is rejected by Private Base (>= 9ad18789) with
+    //    PasskeyPrfMismatch (E2006) so callers surface a clean passkey failure.
     let zero_auth = Arc::new(ScriptedPrfAuthenticator::new(PrfBehavior::AllZero));
     let zero_cred =
         provision_prf_credential(zero_auth.as_ref(), RP_ID, "Zero Key").expect("provision zero");
@@ -365,9 +365,12 @@ async fn passkey_prf_enroll_unlock_and_m22_double_ceremony_rejection() {
     .with_credential_id(zero_cred);
 
     let zero_err = UnlockController::enroll_passkey_prf(&db, &zero_gate, Some(&pw))
-        .expect_err("all-zero PRF must fail E7204");
-    assert!(matches!(zero_err, UnlockError::BiometricUnavailable(_)));
-    assert_eq!(zero_err.privatebase_code(), Some(7204));
+        .expect_err("all-zero PRF must fail E2006");
+    assert!(
+        matches!(zero_err, UnlockError::PasskeyPrfMismatch),
+        "expected PasskeyPrfMismatch (E2006), got {zero_err:?}"
+    );
+    assert_eq!(zero_err.privatebase_code(), Some(2006));
 
     // 3. Reproducible PRF enrolls cleanly and unlocks the locked vault.
     let good_auth = Arc::new(ScriptedPrfAuthenticator::new(PrfBehavior::Reproducible));

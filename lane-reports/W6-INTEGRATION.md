@@ -134,3 +134,32 @@ All Rust builds ran sequentially (one `cargo` command at a time, `CARGO_BUILD_JO
 3. **Heap-allocate `ML-DSA-65` keygen/signing temporaries (`Box<...>`):** Allows retiring `basepass-ffi::vault::mobile_pq_runtime`'s dedicated 4 MiB worker thread stack on mobile extensions (saving additional `phys_footprint` headroom).
 4. **Harmonize all-zero passkey PRF rejection (`E2006` vs `E7204`):** `PrivateBase::unlock_with_passkey_prf` currently returns `E7204` before `E2006`.
 5. **Custom-domain `ViewerReleaseKind::Bundle` (v1.1) + `/.well-known/{apple-app-site-association,assetlinks.json}` hosting + Wave 3/4 engine ergonomics:** Carried forward from Wave 5 Contract §4.2.
+
+---
+
+## 7. Repin to `9ad18789`
+
+Following the initial Wave 6 push (`2f834dc`), `BaseDatum/privatebase` `main` advanced from `f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c` to **`9ad18789e12e7ff8739926d3b8c96e4a4879fa7e`** (dropping the `zbus 4` / `zvariant 4` dependency graph, harmonizing all-zero passkey PRF rejection to `E2006`, adding a 512 KiB-thread hybrid signing test, and keeping `axum` out of `privatebase-sync-engine` / `ffi-bindings` behind a `relay-server` feature).
+
+### Changes Applied
+- **Repinned all Private Base git dependencies** in `Cargo.toml` (all 11 crates) and `fuzz/Cargo.toml` (`link-core`) to `rev = "9ad18789e12e7ff8739926d3b8c96e4a4879fa7e"`, running `cargo update -p` strictly on the Private Base crates (0 `f51b6f8f` entries remain in `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.toml`, or `fuzz/Cargo.lock`).
+- **Removed obsolete `zbus 4` / `zvariant 4` advisory ignores** (`RUSTSEC-2026-0740`, `RUSTSEC-2026-0724`, `RUSTSEC-2026-0741`) from `deny.toml` and `.cargo/audit.toml` (leaving `ignore = []` in `.cargo/audit.toml` — zero vulnerability ignores).
+- **Explicit `E2006` app-lock passkey failure mapping & tests:**
+  - `crates/basepass-app/src/desktop/ctap_prompt.rs`: added `format_passkey_unlock_error` mapping `E2006` (`PASSKEY_PRF_MISMATCH`, including all-zero PRF outputs) to a clear passkey failure message, wired into `run_passkey_prf_unlock`, with unit test `maps_e2006_and_passkey_app_lock_errors_to_passkey_failures`.
+  - `crates/basepass-app/src/worker.rs`: added `format_unlock_error` surfacing `UnlockError::PasskeyPrfMismatch` / `E2006` as a passkey failure, with unit test `format_unlock_error_surfaces_e2006_as_passkey_failure`.
+  - `crates/basepass-platform/tests/unlock_multi_method.rs` & `crates/basepass-ffi/tests/e2e_mobile_ffi.rs`: tightened all-zero PRF assertions to expect `UnlockError::PasskeyPrfMismatch` (`E2006`) and `FfiError::Passkey`.
+
+### Dependency Tree & Gate Results (`9ad18789`)
+- **`cargo tree -e normal` (`zbus 4` / `zvariant`):** **PASS** — `zbus` and `zvariant` are **100% absent** from both `cargo tree -e normal` and `Cargo.lock` (total locked crates dropped from 956 to 927).
+- **`cargo tree -e normal` (`axum`):** **PASS (client/mobile/engine)** — `basepass-ffi`, `basepass-app`, `basepass-store`, and `privatebase-sync-engine` have **zero `axum`**. In the whole-workspace graph, `axum v0.8.9` appears only in `basepass-mcp` (local loopback HTTP MCP transport, via `agent-seat/mcp`).
+- **`cargo fmt --all -- --check`:** **PASS**
+- **`cargo audit` (with `ignore = []`):** **PASS** (exit 0; 0 vulnerabilities, 0 vulnerability ignores, 15 allowed informational/unsound warnings)
+- **`cargo check --workspace --all-targets`:** **PASS**
+- **`cargo clippy --workspace --all-targets -- -D warnings`** (+ `basepass-ffi --features rss-bench`, `basepass-app --features ios-sim`, `basepass-agent --features mcp`): **PASS** (0 warnings across all 4)
+- **`cargo test --workspace --no-fail-fast < /dev/null`:** **PASS** — **518 passed, 0 failed, 0 ignored** summed across 92 `test result:` lines *(+2 new `E2006` unit tests; 516 unique test cases + 2 inner child-process lines in `ipc_cross_process`)*
+- **`cargo test -p basepass-agent --features mcp`:** **PASS** — **21 passed, 0 failed, 0 ignored**
+- **`cargo check --manifest-path fuzz/Cargo.toml`:** **PASS**
+
+### Private Base Compatibility Notes
+- **Nothing broke on the Private Base side.** All 11 workspace crates and `fuzz/` compiled and passed with zero API breakage; the only behavior change was the requested harmonization of all-zero passkey PRF rejection from `E7204` to `E2006` (Upstream Ask #3, now closed along with Upstream Ask #1 `zbus 4` removal). Note that `relay-server` (without its `axum` HTTP feature) is still a transitive dependency of `privatebase-sync-engine` in `basepass-ffi`.
+

@@ -13,12 +13,10 @@ version = 2
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 # BasePass-owned advisories RUSTSEC-2026-0387 (crypto-bigint 0.5.5) and RUSTSEC-2023-0071
-# (rsa 0.9.10) are remediated locally in crates/basepass-ssh (ssh-key 0.7.1, rsa 0.10.0,
-# ssh-agent-lib 0.7.0-rc.0, sha2 0.11.3) and MUST NOT be ignored here.
+# (rsa 0.9.10) are remediated locally in crates/basepass-ssh, and upstream Linux D-Bus
+# advisories RUSTSEC-2026-0740 / RUSTSEC-2026-0724 / RUSTSEC-2026-0741 (zbus 4 / zvariant 4)
+# were eliminated by BaseDatum/privatebase@9ad18789. Zero vulnerability ignores remain.
 ignore = [
-    { id = "RUSTSEC-2026-0740", reason = "Unfixable locally: transitive via BaseDatum/privatebase@f51b6f8f -> encrypted-sqlite -> keyring 3.6.3 -> secret-service 4.0.0 -> zbus 4.4.0. Linux local session D-Bus (org.freedesktop.secrets, same-UID) DoS only; no remote surface; macOS/Windows/iOS/Android/wasm32 unaffected. Remove once BaseDatum/privatebase bumps keyring/secret-service to zbus >= 5.19.2 (or migrates to oo7)." },
-    { id = "RUSTSEC-2026-0724", reason = "Unfixable locally: transitive via BaseDatum/privatebase@f51b6f8f -> encrypted-sqlite -> keyring 3.6.3 -> secret-service 4.0.0 -> zbus 4.4.0. Unknown D-Bus header disconnects client fail-closed on Linux local session bus only; no secret disclosure. Remove once BaseDatum/privatebase bumps keyring/secret-service to zbus >= 5.19.1 (or migrates to oo7)." },
-    { id = "RUSTSEC-2026-0741", reason = "Unfixable locally: transitive via BaseDatum/privatebase@f51b6f8f -> encrypted-sqlite -> keyring 3.6.3 -> secret-service 4.0.0 -> zbus 4.4.0 -> zvariant 4.2.0. Untrusted GVariant Value memory/panic DoS on Linux local session org.freedesktop.secrets bus only; no remote surface. Remove once BaseDatum/privatebase bumps keyring/secret-service to zvariant >= 5.15.2 (or migrates to oo7)." },
     { id = "RUSTSEC-2026-0206", reason = "Informational unmaintained notice on rustybuzz 0.20.1, used strictly by offline developer build-tool xtask (publish = false) to outline SVG brand masters; never compiled or linked into any shipping BasePass binary. Remove once xtask migrates to harfrust." },
 ]
 
