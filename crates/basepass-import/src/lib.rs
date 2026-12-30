@@ -23,6 +23,8 @@ pub mod keepass;
 pub mod model;
 pub mod onepassword;
 pub mod proton;
+pub(crate) mod util;
+pub(crate) mod zip_guard;
 
 pub use commit::commit_import;
 pub use error::{BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE, ImportError};

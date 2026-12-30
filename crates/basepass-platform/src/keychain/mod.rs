@@ -45,6 +45,11 @@ pub fn configure_apple_keychain_group(
 
 /// Return the currently active Apple Keychain sharing configuration without freezing the global
 /// state, or `None` if unset.
+///
+/// Mirrors Private Base commit `9b335402` (`ffi-bindings` UniFFI getter renamed to
+/// `current_apple_keychain_sharing()` to avoid Go binding collisions with the
+/// `AppleKeychainSharing` record name), while delegating to the unchanged Rust symbol
+/// [`privatebase::apple_keychain_sharing`].
 #[must_use]
 pub fn current_apple_keychain_sharing() -> Option<AppleKeychainSharing> {
     apple_keychain_sharing()

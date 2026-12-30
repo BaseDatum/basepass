@@ -15,12 +15,9 @@
 pub(crate) mod crypto;
 mod csv;
 mod json;
-pub(crate) mod time;
 mod zip;
 
 pub use crate::error::BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE;
 pub use csv::parse_bitwarden_csv;
 pub use json::{parse_bitwarden_encrypted_json, parse_bitwarden_json};
 pub use zip::parse_bitwarden_zip;
-
-pub(crate) use json::parse_totp_field;

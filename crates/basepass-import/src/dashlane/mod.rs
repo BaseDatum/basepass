@@ -10,14 +10,13 @@
 use std::collections::{HashMap, HashSet};
 
 use basepass_core::ItemType;
-use basepass_core::ids::{ItemId, VaultId};
+use basepass_core::ids::VaultId;
 use basepass_core::item::{
     CardItem, CustomField, IdentityItem, ItemContent, ItemMetadata, ItemPayload, LoginItem,
     LoginUri, NoteFormat, SecureNoteItem, VaultItem,
 };
-use basepass_core::totp::{TotpAlgorithm, TotpSecret};
 use basepass_core::uri::MatchMode;
-use basepass_crypto::{keyed_domain_digest, secret_string};
+use basepass_crypto::secret_string;
 use csv::ReaderBuilder;
 use serde_json::Value as JsonValue;
 
@@ -25,6 +24,7 @@ use crate::error::ImportError;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedFolder, ImportedItem, ImportedVaultBundle, SkippedItem,
 };
+use crate::util::{derive_item_id, parse_totp, strip_utf8_bom};
 
 /// Import a Dashlane JSON export from in-memory bytes.
 ///
@@ -116,9 +116,9 @@ pub fn import_dashlane_json(
 
                 let mut totp = None;
                 if let Some(otp_raw) = json_str(entry, &["otpUrl", "otpSecret", "totp"]) {
-                    match parse_totp_flexible(&otp_raw, Some(&title), username.as_deref()) {
-                        Some(parsed) => totp = Some(parsed),
-                        None => {
+                    match parse_totp(&otp_raw, Some(&title), username.as_deref()) {
+                        Ok(parsed) => totp = Some(parsed),
+                        Err(_) => {
                             warnings.push(ImportWarning {
                                 code: "dashlane_unparsed_totp".to_owned(),
                                 message: format!(
@@ -488,9 +488,9 @@ pub fn import_dashlane_csv(
 
                 let mut totp = None;
                 if let Some(otp) = otp_raw {
-                    match parse_totp_flexible(&otp, Some(&resolved_title), username.as_deref()) {
-                        Some(parsed) => totp = Some(parsed),
-                        None => {
+                    match parse_totp(&otp, Some(&resolved_title), username.as_deref()) {
+                        Ok(parsed) => totp = Some(parsed),
+                        Err(_) => {
                             warnings.push(ImportWarning {
                                 code: "dashlane_csv_unparsed_totp".to_owned(),
                                 message: format!(
@@ -735,52 +735,4 @@ fn json_u16(obj: &JsonValue, keys: &[&str]) -> Option<u16> {
         }
     }
     None
-}
-
-fn parse_totp_flexible(
-    raw: &str,
-    issuer_hint: Option<&str>,
-    account_hint: Option<&str>,
-) -> Option<TotpSecret> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("otpauth://") {
-        TotpSecret::from_otpauth_uri(trimmed).ok()
-    } else {
-        let issuer = issuer_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        let account = account_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        TotpSecret::from_base32(trimmed, TotpAlgorithm::Sha1, 6, 30, issuer, account).ok()
-    }
-}
-
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
 }

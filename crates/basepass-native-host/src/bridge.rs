@@ -268,7 +268,8 @@ impl fmt::Debug for StoredPairingFile {
 ///   file created atomically with mode `0600` (`O_CREAT | O_EXCL`), syncs to disk, and
 ///   atomically renames into place.
 /// - On Windows: writes via a sibling temp file, restricts file permissions to the current
-///   user ACL (best-effort via `icacls.exe`, zero `unsafe`), and renames into place.
+///   user ACL via `icacls.exe` (failing closed on ACL error, zero `unsafe`), and renames into
+///   place.
 pub fn save_pairing_credentials(path: &Path, creds: &ClientCredentials) -> Result<(), BridgeError> {
     let parent = path
         .parent()
@@ -326,7 +327,7 @@ pub fn save_pairing_credentials(path: &Path, creds: &ClientCredentials) -> Resul
     }
 
     #[cfg(windows)]
-    apply_windows_user_only_acl(path);
+    apply_windows_user_only_acl(path)?;
 
     Ok(())
 }
@@ -475,23 +476,54 @@ fn write_owner_only_temp_file(tmp_path: &Path, content: &[u8]) -> Result<(), Bri
     file.sync_all()?;
 
     #[cfg(windows)]
-    apply_windows_user_only_acl(tmp_path);
+    apply_windows_user_only_acl(tmp_path)?;
 
     Ok(())
 }
 
-#[cfg(windows)]
-fn apply_windows_user_only_acl(path: &Path) {
-    // Restrict ACL to the current user without requiring `unsafe` Win32 calls.
-    if let Ok(username) = std::env::var("USERNAME")
-        && !username.trim().is_empty()
-    {
-        let grant = format!("{username}:(F)");
-        let _ = std::process::Command::new("icacls.exe")
-            .arg(path)
-            .args(["/inheritance:r", "/grant:r", &grant])
-            .status();
+/// Format a Windows `icacls.exe` principal from `USERDOMAIN` and `USERNAME`.
+///
+/// Produces `"{domain}\\{username}"` when `domain` is non-empty after trimming, `"{username}"`
+/// when `domain` is absent or blank, and `None` when `username` is absent or blank.
+#[must_use]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn format_windows_acl_principal(
+    domain: Option<&str>,
+    username: Option<&str>,
+) -> Option<String> {
+    let user = username.map(str::trim).filter(|u| !u.is_empty())?;
+    match domain.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(dom) => Some(format!("{dom}\\{user}")),
+        None => Some(user.to_owned()),
     }
+}
+
+#[cfg(windows)]
+fn apply_windows_user_only_acl(path: &Path) -> io::Result<()> {
+    // Restrict ACL to the current user without requiring `unsafe` Win32 calls.
+    let domain = std::env::var("USERDOMAIN").ok();
+    let username = std::env::var("USERNAME").ok();
+    let principal = format_windows_acl_principal(domain.as_deref(), username.as_deref())
+        .ok_or_else(|| {
+            io::Error::other(
+                "unable to determine current Windows user (USERNAME) for pairing credentials ACL",
+            )
+        })?;
+    let grant = format!("{principal}:(F)");
+    let output = std::process::Command::new("icacls.exe")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", &grant])
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(format!(
+            "icacls.exe failed to restrict pairing credentials ACL on '{}' for '{principal}' (status: {}): {}",
+            path.display(),
+            output.status,
+            stderr.trim()
+        )));
+    }
+    Ok(())
 }
 
 /// Configuration for [`NativeHostBridge`].
@@ -1186,5 +1218,31 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn format_windows_acl_principal_handles_domain_whitespace_and_missing_user() {
+        assert_eq!(
+            format_windows_acl_principal(Some("CORP"), Some("alice")),
+            Some("CORP\\alice".to_owned())
+        );
+        assert_eq!(
+            format_windows_acl_principal(Some("  WORKGROUP  "), Some("  bob  ")),
+            Some("WORKGROUP\\bob".to_owned())
+        );
+        assert_eq!(
+            format_windows_acl_principal(None, Some("alice")),
+            Some("alice".to_owned())
+        );
+        assert_eq!(
+            format_windows_acl_principal(Some("   "), Some("alice")),
+            Some("alice".to_owned())
+        );
+        assert_eq!(format_windows_acl_principal(Some("CORP"), None), None);
+        assert_eq!(
+            format_windows_acl_principal(Some("CORP"), Some("   ")),
+            None
+        );
+        assert_eq!(format_windows_acl_principal(None, Some("")), None);
     }
 }

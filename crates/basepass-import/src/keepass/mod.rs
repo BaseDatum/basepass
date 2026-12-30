@@ -25,9 +25,7 @@ use basepass_core::item::{
 use basepass_core::passkey::StoredPasskey;
 use basepass_core::totp::{TotpAlgorithm, TotpSecret};
 use basepass_core::uri::MatchMode;
-use basepass_crypto::{
-    ExposeSecret, SecretBytes, SecretString, keyed_domain_digest, secret_bytes, secret_string,
-};
+use basepass_crypto::{ExposeSecret, SecretBytes, SecretString, secret_bytes, secret_string};
 use keepass::DatabaseKey;
 use keepass::db::{Database, Entry, EntryRef, GroupRef, Times, Value, fields};
 use keepass::error::{DatabaseKeyError, DatabaseOpenError};
@@ -38,6 +36,7 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedAttachment, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
 };
+use crate::util::{derive_item_id, infer_mime_type, parse_totp, sanitize_totp_label};
 
 /// Maximum cumulative decoded attachment bytes allowed from a single KeePass database (256 MiB).
 const MAX_TOTAL_ATTACHMENT_BYTES: usize = 256 * 1024 * 1024;
@@ -529,7 +528,7 @@ fn import_entry(
             att_name.to_owned()
         };
         attachments.push(ImportedAttachment {
-            mime_type: guess_mime_from_filename(&file_name),
+            mime_type: infer_mime_type(&file_name).map(str::to_owned),
             file_name,
             bytes: secret_bytes(raw_bytes.clone()),
         });
@@ -1027,7 +1026,7 @@ fn extract_totp(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if let Some(totp) = parse_totp_value(raw_otp, entry.get_title(), entry.get_username()) {
+        if let Ok(totp) = parse_totp(raw_otp, entry.get_title(), entry.get_username()) {
             consumed.insert(fields::OTP.to_owned());
             return Some(totp);
         }
@@ -1117,36 +1116,6 @@ fn extract_totp(
     None
 }
 
-fn parse_totp_value(
-    raw: &str,
-    issuer_hint: Option<&str>,
-    account_hint: Option<&str>,
-) -> Option<TotpSecret> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("otpauth://") {
-        TotpSecret::from_otpauth_uri(trimmed).ok()
-    } else {
-        TotpSecret::from_base32(
-            trimmed,
-            TotpAlgorithm::Sha1,
-            6,
-            30,
-            sanitize_totp_label(issuer_hint),
-            sanitize_totp_label(account_hint),
-        )
-        .ok()
-    }
-}
-
-fn sanitize_totp_label(raw: Option<&str>) -> Option<String> {
-    raw.map(str::trim)
-        .filter(|s| !s.is_empty() && !s.contains(':'))
-        .map(str::to_owned)
-}
-
 fn extract_custom_fields(entry: &EntryRef<'_>, consumed: &HashSet<String>) -> Vec<CustomField> {
     let mut keys: Vec<&String> = entry.fields.keys().collect();
     keys.sort();
@@ -1233,39 +1202,4 @@ fn set_modification_time(times: &mut Times, updated_ms: u64) {
     let updated =
         Times::epoch() + Duration::from_secs(updated_ms.min(MAX_SAFE_TIMESTAMP_MS) / 1000);
     times.last_modification = Some(updated);
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
-}
-
-fn guess_mime_from_filename(name: &str) -> Option<String> {
-    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "txt" | "log" | "csv" => "text/plain",
-        "json" => "application/json",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "pem" | "key" | "pub" => "application/x-pem-file",
-        "zip" => "application/zip",
-        _ => return None,
-    };
-    Some(mime.to_owned())
 }

@@ -6,30 +6,20 @@
 //! Operates strictly in RAM over [`std::io::Cursor`] — never extracts or writes decrypted
 //! files to disk — and enforces strict zip-bomb and path-traversal limits.
 
-use std::io::{Cursor, Read as _};
-use std::path::{Component, Path};
-
 use basepass_core::ids::VaultId;
-use basepass_crypto::secret::{SecretString, secret_bytes};
-use zeroize::Zeroizing;
-use zip::ZipArchive;
+use basepass_crypto::secret::{ExposeSecret as _, SecretBytes, SecretString};
 
 use crate::error::ImportError;
 use crate::model::{ImportFormat, ImportWarning, ImportedAttachment, ImportedVaultBundle};
+use crate::util::infer_mime_type;
+use crate::zip_guard::{
+    MAX_ZIP_ENTRIES, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES, SafeZipContents, ZipLimits,
+};
 
 use super::json::{
     BitwardenJsonKind, parse_bitwarden_encrypted_json_with_source_map,
     parse_bitwarden_json_with_source_map, probe_json_kind,
 };
-
-/// Maximum number of entries allowed in a Bitwarden ZIP archive.
-pub(crate) const MAX_ZIP_ENTRIES: usize = 10_000;
-
-/// Maximum uncompressed byte size allowed for any single ZIP entry (64 MiB).
-pub(crate) const MAX_ZIP_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
-
-/// Maximum total uncompressed bytes allowed across the entire ZIP archive (256 MiB).
-pub(crate) const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Parse a Bitwarden `.zip` export (`data.json` + `attachments/<item_id>/<file>`) in memory.
 ///
@@ -38,7 +28,7 @@ pub(crate) const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 ///   [`ImportError::PasswordRequired`].
 /// - If `data.json` is account-restricted, returns [`ImportError::BitwardenAccountRestricted`].
 /// - Enforces zip-bomb caps ([`MAX_ZIP_ENTRIES`], [`MAX_ZIP_ENTRY_BYTES`],
-///   [`MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES`]) and rejects path-traversal entries.
+///   [`MAX_ZIP_TOTAL_BYTES`]), skips symlinks, and rejects path-traversal entries.
 pub fn parse_bitwarden_zip(
     bytes: &[u8],
     password: Option<&SecretString>,
@@ -52,7 +42,7 @@ pub fn parse_bitwarden_zip(
         now_ms,
         MAX_ZIP_ENTRIES,
         MAX_ZIP_ENTRY_BYTES,
-        MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
+        MAX_ZIP_TOTAL_BYTES,
     )
 }
 
@@ -65,86 +55,23 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
     max_entry_bytes: u64,
     max_total_bytes: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    let cursor = Cursor::new(bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|err| ImportError::MalformedInput {
-        format: ImportFormat::BitwardenZip,
-        detail: format!("invalid or truncated ZIP archive: {err}"),
-    })?;
+    let zip_contents = SafeZipContents::read_all_with_limits(
+        bytes,
+        ImportFormat::BitwardenZip,
+        ZipLimits {
+            max_entries,
+            max_entry_bytes,
+            max_total_bytes,
+        },
+    )?;
 
-    if archive.len() > max_entries {
-        return Err(ImportError::ArchiveLimitExceeded(format!(
-            "Bitwarden ZIP contains {} entries (limit {max_entries})",
-            archive.len()
-        )));
-    }
-
-    let mut data_json_bytes: Option<Zeroizing<Vec<u8>>> = None;
+    let mut data_json_bytes: Option<SecretBytes> = None;
     let mut raw_attachments: Vec<(String, ImportedAttachment)> = Vec::new();
-    let mut total_uncompressed: u64 = 0;
 
-    for idx in 0..archive.len() {
-        let mut entry = archive
-            .by_index(idx)
-            .map_err(|err| ImportError::MalformedInput {
-                format: ImportFormat::BitwardenZip,
-                detail: format!("failed to read ZIP entry #{idx}: {err}"),
-            })?;
-
-        let enclosed = entry
-            .enclosed_name()
-            .ok_or_else(|| ImportError::MalformedInput {
-                format: ImportFormat::BitwardenZip,
-                detail: format!("ZIP entry #{idx} contains unsafe or traversal path"),
-            })?;
-
-        if entry.is_dir() || entry.is_symlink() {
-            continue;
-        }
-
-        if entry.size() > max_entry_bytes {
-            return Err(ImportError::ArchiveLimitExceeded(format!(
-                "ZIP entry '{}' declared uncompressed size {} exceeds limit {} bytes",
-                enclosed.display(),
-                entry.size(),
-                max_entry_bytes
-            )));
-        }
-
-        // Read with an explicit upper cap (+1 byte sentinel) so spoofed ZIP headers cannot
-        // exhaust memory during decompression.
-        let cap_plus_one = max_entry_bytes.saturating_add(1);
-        let mut buf = Zeroizing::new(Vec::new());
-        let mut limited = (&mut entry).take(cap_plus_one);
-        limited
-            .read_to_end(&mut buf)
-            .map_err(|err| ImportError::MalformedInput {
-                format: ImportFormat::BitwardenZip,
-                detail: format!(
-                    "corrupted or truncated ZIP entry '{}': {err}",
-                    enclosed.display()
-                ),
-            })?;
-
-        let actual_len = buf.len() as u64;
-        if actual_len > max_entry_bytes {
-            return Err(ImportError::ArchiveLimitExceeded(format!(
-                "ZIP entry '{}' decompressed size exceeds limit {} bytes",
-                enclosed.display(),
-                max_entry_bytes
-            )));
-        }
-
-        total_uncompressed = total_uncompressed.saturating_add(actual_len);
-        if total_uncompressed > max_total_bytes {
-            return Err(ImportError::ArchiveLimitExceeded(format!(
-                "total uncompressed Bitwarden ZIP size exceeds limit {} bytes",
-                max_total_bytes
-            )));
-        }
-
-        let components = normal_path_components(&enclosed);
+    for (path, entry_bytes) in zip_contents.into_ordered_entries() {
+        let components: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         if components.len() == 1 && components[0].eq_ignore_ascii_case("data.json") {
-            data_json_bytes = Some(buf);
+            data_json_bytes = Some(entry_bytes);
             continue;
         }
 
@@ -152,8 +79,8 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
         // - `attachments/<item_id>/<file_name>`
         // - `attachments/<item_id>/<attachment_id>/<file_name>`
         if components.len() >= 3 && components[0].eq_ignore_ascii_case("attachments") {
-            let item_source_id = components[1].clone();
-            let file_name = components[components.len() - 1].clone();
+            let item_source_id = components[1].to_owned();
+            let file_name = components[components.len() - 1].to_owned();
             if !item_source_id.is_empty() && !file_name.is_empty() {
                 let mime_type = infer_mime_type(&file_name).map(str::to_owned);
                 raw_attachments.push((
@@ -161,7 +88,7 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
                     ImportedAttachment {
                         file_name,
                         mime_type,
-                        bytes: secret_bytes(std::mem::take(&mut *buf)),
+                        bytes: entry_bytes,
                     },
                 ));
             }
@@ -172,25 +99,30 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
         format: ImportFormat::BitwardenZip,
         detail: "Bitwarden ZIP archive is missing required data.json".to_owned(),
     })?;
+    let data_json_slice = data_json.expose_secret();
 
-    let (mut bundle, source_map) = match probe_json_kind(&data_json, ImportFormat::BitwardenZip)? {
-        BitwardenJsonKind::Unencrypted => {
-            parse_bitwarden_json_with_source_map(&data_json, vault_id, now_ms)?
-        }
-        BitwardenJsonKind::PasswordProtected => match password {
-            Some(pw) => {
-                parse_bitwarden_encrypted_json_with_source_map(&data_json, pw, vault_id, now_ms)?
+    let (mut bundle, source_map) =
+        match probe_json_kind(data_json_slice, ImportFormat::BitwardenZip)? {
+            BitwardenJsonKind::Unencrypted => {
+                parse_bitwarden_json_with_source_map(data_json_slice, vault_id, now_ms)?
             }
-            None => {
-                return Err(ImportError::PasswordRequired {
-                    format: ImportFormat::BitwardenZip,
-                });
+            BitwardenJsonKind::PasswordProtected => match password {
+                Some(pw) => parse_bitwarden_encrypted_json_with_source_map(
+                    data_json_slice,
+                    pw,
+                    vault_id,
+                    now_ms,
+                )?,
+                None => {
+                    return Err(ImportError::PasswordRequired {
+                        format: ImportFormat::BitwardenZip,
+                    });
+                }
+            },
+            BitwardenJsonKind::AccountRestricted => {
+                return Err(ImportError::BitwardenAccountRestricted);
             }
-        },
-        BitwardenJsonKind::AccountRestricted => {
-            return Err(ImportError::BitwardenAccountRestricted);
-        }
-    };
+        };
 
     bundle.format = ImportFormat::BitwardenZip;
 
@@ -209,35 +141,6 @@ pub(crate) fn parse_bitwarden_zip_with_limits(
     }
 
     Ok(bundle)
-}
-
-fn normal_path_components(path: &Path) -> Vec<String> {
-    path.components()
-        .filter_map(|c| match c {
-            Component::Normal(os) => os.to_str().map(str::to_owned),
-            _ => None,
-        })
-        .collect()
-}
-
-fn infer_mime_type(file_name: &str) -> Option<&'static str> {
-    let (_, ext) = file_name.rsplit_once('.')?;
-    match ext.to_ascii_lowercase().as_str() {
-        "txt" | "log" => Some("text/plain"),
-        "md" => Some("text/markdown"),
-        "csv" => Some("text/csv"),
-        "json" => Some("application/json"),
-        "pdf" => Some("application/pdf"),
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
-        "svg" => Some("image/svg+xml"),
-        "pem" | "crt" | "cer" => Some("application/x-pem-file"),
-        "key" => Some("application/octet-stream"),
-        "zip" => Some("application/zip"),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ use basepass_native_host::bridge::{
 use basepass_native_host::framing::{read_native_frame, write_native_frame};
 use basepass_native_host::manifest::{
     BrowserTarget, ManifestInstallConfig, install_manifests, render_windows_reg_script,
-    uninstall_manifests,
+    render_windows_uninstall_reg_script, uninstall_manifests,
 };
 use basepass_platform::ipc::{
     AuthenticatedServerChannel, IpcEndpoint, IpcListener, IpcTransportError, ServerPairingTransport,
@@ -472,4 +472,22 @@ fn desktop_installer_manifest_lifecycle_and_windows_reg_script() {
 
     let removed = uninstall_manifests(BrowserTarget::ALL, Some(dir.path())).unwrap();
     assert_eq!(removed.len(), 5);
+
+    let uninstall_reg = render_windows_uninstall_reg_script(BrowserTarget::ALL);
+    assert!(uninstall_reg.starts_with("Windows Registry Editor Version 5.00\r\n"));
+    assert!(uninstall_reg.contains(
+        "[-HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\io.basepass.native_host]\r\n"
+    ));
+    assert!(uninstall_reg.contains(
+        "[-HKEY_CURRENT_USER\\Software\\Chromium\\NativeMessagingHosts\\io.basepass.native_host]\r\n"
+    ));
+    assert!(uninstall_reg.contains(
+        "[-HKEY_CURRENT_USER\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\io.basepass.native_host]\r\n"
+    ));
+    assert!(uninstall_reg.contains(
+        "[-HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\io.basepass.native_host]\r\n"
+    ));
+    assert!(uninstall_reg.contains(
+        "[-HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\io.basepass.native_host]\r\n"
+    ));
 }

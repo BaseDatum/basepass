@@ -5,14 +5,14 @@
 //! sharing (`group.io.basepass.vault` / `io.basepass.shared`), and platform recovery key
 //! store registration.
 
-// UniFFI 0.31 `#[derive(uniffi::Enum)]` and `#[uniffi::export]` expand to sibling
-// `unsafe impl FfiConverter` and `unsafe extern "C" fn` items; this module contains zero
-// handwritten `unsafe` code.
+// UniFFI 0.31 `#[derive(uniffi::Enum)]`, `#[derive(uniffi::Record)]`, and `#[uniffi::export]`
+// expand to sibling `unsafe impl FfiConverter` and `unsafe extern "C" fn` items; this module
+// contains zero handwritten `unsafe` code.
 #![allow(unsafe_code)]
 
 use std::sync::Arc;
 
-use privatebase::KeychainSharingRole;
+use privatebase::{AppleKeychainSharing, KeychainSharingRole};
 
 use crate::adapters::{ForeignPlatformKeyStore, set_registered_platform_key_store};
 use crate::callbacks::FfiPlatformKeyStore;
@@ -38,6 +38,34 @@ impl From<FfiKeychainSharingRole> for KeychainSharingRole {
         match role {
             FfiKeychainSharingRole::Owner => Self::Owner,
             FfiKeychainSharingRole::Reader => Self::Reader,
+        }
+    }
+}
+
+impl From<KeychainSharingRole> for FfiKeychainSharingRole {
+    fn from(role: KeychainSharingRole) -> Self {
+        match role {
+            KeychainSharingRole::Owner => Self::Owner,
+            KeychainSharingRole::Reader => Self::Reader,
+        }
+    }
+}
+
+/// Process-wide Apple Keychain access group sharing configuration returned by
+/// [`current_apple_keychain_sharing`] (matching Private Base `9b335402` FFI parity).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAppleKeychainSharing {
+    /// Resolved Apple Keychain access group identifier (for example `"ABCDE12345.io.basepass.shared"`).
+    pub access_group: String,
+    /// Whether this process acts as the [`FfiKeychainSharingRole::Owner`] or a [`FfiKeychainSharingRole::Reader`].
+    pub role: FfiKeychainSharingRole,
+}
+
+impl From<AppleKeychainSharing> for FfiAppleKeychainSharing {
+    fn from(sharing: AppleKeychainSharing) -> Self {
+        Self {
+            access_group: sharing.access_group.as_str().to_owned(),
+            role: sharing.role.into(),
         }
     }
 }
@@ -74,6 +102,17 @@ pub fn configure_apple_keychain_sharing(
             detail: err.to_string(),
         },
     )
+}
+
+/// Return the currently configured Apple Keychain access group sharing configuration without
+/// freezing global state, or `None` if unset.
+///
+/// Named `current_apple_keychain_sharing` to match Private Base commit `9b335402` (avoiding
+/// foreign binding collisions with the `AppleKeychainSharing` record type).
+#[uniffi::export]
+#[must_use]
+pub fn current_apple_keychain_sharing() -> Option<FfiAppleKeychainSharing> {
+    basepass_platform::keychain::current_apple_keychain_sharing().map(FfiAppleKeychainSharing::from)
 }
 
 /// Register (or clear with `None`) the host OS end-to-end encrypted platform recovery key
@@ -122,5 +161,29 @@ mod tests {
             err,
             FfiError::Platform { .. } | FfiError::Internal { .. }
         ));
+        assert_eq!(current_apple_keychain_sharing(), None);
+    }
+
+    #[test]
+    fn apple_keychain_sharing_record_converts_both_roles() {
+        let group = privatebase::KeychainAccessGroup::new("ABCDE12345.io.basepass.shared")
+            .expect("valid access group");
+        let owner = FfiAppleKeychainSharing::from(AppleKeychainSharing::owner(group.clone()));
+        assert_eq!(
+            owner,
+            FfiAppleKeychainSharing {
+                access_group: "ABCDE12345.io.basepass.shared".to_owned(),
+                role: FfiKeychainSharingRole::Owner,
+            }
+        );
+
+        let reader = FfiAppleKeychainSharing::from(AppleKeychainSharing::reader(group));
+        assert_eq!(
+            reader,
+            FfiAppleKeychainSharing {
+                access_group: "ABCDE12345.io.basepass.shared".to_owned(),
+                role: FfiKeychainSharingRole::Reader,
+            }
+        );
     }
 }

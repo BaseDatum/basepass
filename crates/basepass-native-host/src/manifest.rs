@@ -388,7 +388,9 @@ pub fn install_manifests(
 
 /// Remove previously installed native messaging manifests for `targets`.
 ///
-/// Missing files are ignored cleanly. Returns the paths that were actually removed.
+/// Missing files are ignored cleanly. On Windows, when `override_root` is `None`, also removes
+/// each browser's `HKEY_CURRENT_USER` registry key via [`unregister_windows_hkcu_key`].
+/// Returns the manifest file paths that were actually removed.
 pub fn uninstall_manifests(
     targets: &[BrowserTarget],
     override_root: Option<&Path>,
@@ -412,6 +414,11 @@ pub fn uninstall_manifests(
             Ok(()) => removed.push(manifest_path),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(err),
+        }
+
+        #[cfg(windows)]
+        if override_root.is_none() {
+            unregister_windows_hkcu_key(browser)?;
         }
     }
 
@@ -442,6 +449,23 @@ pub fn render_windows_reg_script(installed: &[InstalledManifest]) -> String {
     out
 }
 
+/// Render a Windows Registry Editor (`.reg`) script deleting HKCU native messaging keys
+/// for every browser in `targets` using `[-HKEY_CURRENT_USER\...]` removal syntax.
+///
+/// Suitable for Windows uninstallers (MSI / WiX / NSIS) and offline verification on any OS.
+#[must_use]
+pub fn render_windows_uninstall_reg_script(targets: &[BrowserTarget]) -> String {
+    let mut out = String::from("Windows Registry Editor Version 5.00\r\n");
+
+    for &browser in targets {
+        out.push_str("\r\n[-HKEY_CURRENT_USER\\");
+        out.push_str(browser.windows_registry_key());
+        out.push_str("]\r\n");
+    }
+
+    out
+}
+
 /// Register the `HKEY_CURRENT_USER` native messaging registry key for `browser` on Windows
 /// using `reg.exe` without `unsafe` Win32 bindings.
 #[cfg(windows)]
@@ -467,6 +491,37 @@ pub fn register_windows_hkcu_key(browser: BrowserTarget, manifest_path: &Path) -
     }
 
     Ok(())
+}
+
+/// Delete the `HKEY_CURRENT_USER` native messaging registry key for `browser` on Windows
+/// using `reg.exe` without `unsafe` Win32 bindings.
+///
+/// Missing keys are ignored cleanly so repeated uninstall calls remain idempotent.
+#[cfg(windows)]
+pub fn unregister_windows_hkcu_key(browser: BrowserTarget) -> io::Result<()> {
+    let full_key = format!("HKCU\\{}", browser.windows_registry_key());
+    let output = std::process::Command::new("reg.exe")
+        .args(["delete", &full_key, "/f"])
+        .output()?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    // Verify whether the key is simply absent (locale-independent check).
+    let query = std::process::Command::new("reg.exe")
+        .args(["query", &full_key])
+        .output()?;
+    if !query.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(io::Error::other(format!(
+        "reg.exe failed to delete native messaging key '{full_key}' (status: {}): {}",
+        output.status,
+        stderr.trim()
+    )))
 }
 
 #[cfg(test)]
@@ -685,6 +740,22 @@ mod tests {
         assert!(script.contains(
             r#"@="C:\\Users\\Alice\\AppData\\Local\\BasePass\\NativeMessagingHosts\\chrome\\io.basepass.native_host.json""#
         ));
+    }
+
+    #[test]
+    fn render_windows_uninstall_reg_script_emits_hkcu_key_deletions() {
+        let script = render_windows_uninstall_reg_script(BrowserTarget::ALL);
+        assert!(script.starts_with("Windows Registry Editor Version 5.00\r\n"));
+        for &browser in BrowserTarget::ALL {
+            let expected = format!(
+                "[-HKEY_CURRENT_USER\\{}]\r\n",
+                browser.windows_registry_key()
+            );
+            assert!(
+                script.contains(&expected),
+                "uninstall script missing deletion entry for {browser}"
+            );
+        }
     }
 
     #[test]

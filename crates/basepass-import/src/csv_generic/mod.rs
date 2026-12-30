@@ -15,12 +15,12 @@ use basepass_core::item::{
 use basepass_core::uri::extract_primary_domain;
 use basepass_crypto::secret::SecretString;
 
-use crate::bitwarden::parse_totp_field;
 use crate::error::ImportError;
 use crate::model::{
     ImportFormat, ImportWarning, ImportedFolder, ImportedItem, ImportedVaultBundle, SkippedItem,
     new_item_id,
 };
+use crate::util::{parse_totp, strip_utf8_bom};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ColumnKind {
@@ -47,7 +47,7 @@ pub fn parse_generic_csv(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    let data = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let data = strip_utf8_bom(bytes);
     if data.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
             format: ImportFormat::GenericCsv,
@@ -246,7 +246,7 @@ pub fn parse_generic_csv(
             )
         } else {
             let totp = raw_totp.as_deref().and_then(|s| {
-                match parse_totp_field(s, &resolved_title, username.as_deref()) {
+                match parse_totp(s, Some(&resolved_title), username.as_deref()) {
                     Ok(secret) => Some(secret),
                     Err(err) => {
                         warnings.push(ImportWarning {

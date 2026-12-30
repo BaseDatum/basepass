@@ -6,21 +6,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
-};
 use basepass_core::ItemType;
 use basepass_core::ids::VaultId;
 use basepass_core::item::{
     CardItem, CustomField, IdentityItem, ItemContent, ItemMetadata, ItemPayload, LinkedFieldTarget,
-    LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry, SecureNoteItem, SshKeyItem, SshKeyType,
-    VaultItem,
+    LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry, SecureNoteItem, SshKeyItem, VaultItem,
 };
 use basepass_core::passkey::{BackupFlags, PasskeyAlgorithm, StoredPasskey};
-use basepass_core::totp::{
-    DEFAULT_DIGITS, DEFAULT_PERIOD_SECS, STEAM_DIGITS, TotpAlgorithm, TotpError, TotpSecret,
-};
 use basepass_core::uri::MatchMode;
 use basepass_crypto::secret::{ExposeSecret, SecretString, secret_bytes};
 use passkey_crypto::coset::{
@@ -37,9 +29,12 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem, new_item_id,
 };
+use crate::util::{
+    decode_base64_flexible, parse_iso8601_ms, parse_openssh_public_key_meta, parse_totp,
+    strip_utf8_bom,
+};
 
 use super::crypto::{BitwardenKdfConfig, decrypt_enc_string, derive_and_stretch_key};
-use super::time::parse_iso8601_ms;
 
 /// Parse an unencrypted Bitwarden personal or organization `.json` export in memory.
 ///
@@ -676,7 +671,7 @@ fn map_login(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(
-            |totp_str| match parse_totp_field(totp_str, title, username.as_deref()) {
+            |totp_str| match parse_totp(totp_str, Some(title), username.as_deref()) {
                 Ok(secret) => Some(secret),
                 Err(err) => {
                     warnings.push(ImportWarning {
@@ -804,19 +799,6 @@ fn decode_credential_id(raw: &str) -> Result<Vec<u8>, String> {
     Ok(raw.as_bytes().to_vec())
 }
 
-fn decode_base64_flexible(raw: &str) -> Option<Vec<u8>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    URL_SAFE_NO_PAD
-        .decode(trimmed)
-        .or_else(|_| URL_SAFE.decode(trimmed))
-        .or_else(|_| STANDARD.decode(trimmed))
-        .or_else(|_| STANDARD_NO_PAD.decode(trimmed))
-        .ok()
-}
-
 fn zeroize_cose_key(key: &mut CoseKey) {
     key.key_id.zeroize();
     key.base_iv.zeroize();
@@ -931,32 +913,6 @@ fn map_ssh_key(raw: RawSshKey) -> SshKeyItem {
     }
 }
 
-fn parse_openssh_public_key_meta(public_key: &str) -> (Option<SshKeyType>, Option<String>) {
-    let mut parts = public_key.split_whitespace();
-    let Some(alg) = parts.next() else {
-        return (None, None);
-    };
-    let key_type = match alg {
-        "ssh-ed25519" => Some(SshKeyType::Ed25519),
-        "ssh-rsa" => Some(SshKeyType::Rsa),
-        "ecdsa-sha2-nistp256" => Some(SshKeyType::EcdsaP256),
-        "ecdsa-sha2-nistp384" => Some(SshKeyType::EcdsaP384),
-        "ecdsa-sha2-nistp521" => Some(SshKeyType::EcdsaP521),
-        "sk-ssh-ed25519@openssh.com" => Some(SshKeyType::SkEd25519),
-        "sk-ecdsa-sha2-nistp256@openssh.com" => Some(SshKeyType::SkEcdsaP256),
-        other => Some(SshKeyType::Other(other.to_owned())),
-    };
-    // Skip base64 key blob; remaining tokens form the comment.
-    let _blob = parts.next();
-    let comment_parts: Vec<&str> = parts.collect();
-    let comment = if comment_parts.is_empty() {
-        None
-    } else {
-        Some(comment_parts.join(" "))
-    };
-    (key_type, comment)
-}
-
 fn map_custom_fields(
     raw_fields: Vec<RawCustomField>,
     item_idx: usize,
@@ -1020,62 +976,6 @@ fn map_password_history(
             Some(PasswordHistoryEntry::new(SecretString::from(pw), ts))
         })
         .collect()
-}
-
-/// Parse a Bitwarden or generic CSV TOTP string (`otpauth://...`, `steam://...`, or raw Base32).
-pub(crate) fn parse_totp_field(
-    raw: &str,
-    default_issuer: &str,
-    default_account: Option<&str>,
-) -> Result<TotpSecret, TotpError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(TotpError::EmptySecret);
-    }
-
-    if trimmed.len() >= 10 && trimmed[..10].eq_ignore_ascii_case("otpauth://") {
-        let normalized = if trimmed.starts_with("otpauth://") {
-            Zeroizing::new(trimmed.to_owned())
-        } else {
-            Zeroizing::new(format!("otpauth://{}", &trimmed[10..]))
-        };
-        return TotpSecret::from_otpauth_uri(&normalized);
-    }
-
-    if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("steam://") {
-        let seed = trimmed[8..].trim();
-        return TotpSecret::from_base32(
-            seed,
-            TotpAlgorithm::Steam,
-            STEAM_DIGITS,
-            DEFAULT_PERIOD_SECS,
-            Some("Steam".to_owned()),
-            sanitize_totp_label(default_account),
-        );
-    }
-
-    TotpSecret::from_base32(
-        trimmed,
-        TotpAlgorithm::Sha1,
-        DEFAULT_DIGITS,
-        DEFAULT_PERIOD_SECS,
-        sanitize_totp_label(Some(default_issuer)),
-        sanitize_totp_label(default_account),
-    )
-}
-
-fn sanitize_totp_label(label: Option<&str>) -> Option<String> {
-    let cleaned: String = label?.trim().replace(':', " ");
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
-}
-
-pub(crate) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
 }
 
 fn clean_opt_string(opt: Option<String>) -> Option<String> {

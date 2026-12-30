@@ -20,9 +20,10 @@ use basepass_crypto::secret::{REDACTED, SecretString, secret_bytes};
 use basepass_ffi::{
     DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT,
     DEFAULT_PRIVATEBASE_JWKS_URL, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION,
-    FfiBiometricProvider, FfiError, FfiKeychainSharingRole, FfiPasskeyAssertionRequest,
-    FfiPasskeyCreateRequest, FfiPlatformKeyStore, FfiVaultHandle, basepass_ffi_version,
-    configure_apple_keychain_sharing, default_client_config, register_platform_key_store,
+    FfiAppleKeychainSharing, FfiBiometricProvider, FfiError, FfiKeychainSharingRole,
+    FfiPasskeyAssertionRequest, FfiPasskeyCreateRequest, FfiPlatformKeyStore, FfiVaultHandle,
+    basepass_ffi_version, configure_apple_keychain_sharing, current_apple_keychain_sharing,
+    default_client_config, register_platform_key_store,
 };
 use basepass_store::{BasePassVault, VaultOpenOptions, VaultProfile, VaultStore};
 use passkey_crypto::hash::Sha256Backend;
@@ -466,7 +467,7 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
     assert_eq!(stored_after_2[0].sign_count, 2);
 
     // Register & clear platform key store callback without panicking, and verify invalid
-    // Apple keychain access group validation.
+    // Apple keychain access group validation alongside `current_apple_keychain_sharing` parity.
     register_platform_key_store(Some(Box::new(InMemoryPlatformStoreCallback::default())));
     register_platform_key_store(None);
     assert!(matches!(
@@ -476,6 +477,8 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
         ),
         Err(FfiError::Platform { .. })
     ));
+    let current_sharing: Option<FfiAppleKeychainSharing> = current_apple_keychain_sharing();
+    assert_eq!(current_sharing, None);
 
     // Verify real BasePass Private Base project client defaults (no placeholder IDs or secrets).
     let client_cfg = default_client_config();

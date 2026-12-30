@@ -23,7 +23,9 @@ use crate::model::{
     ImportedVaultBundle, SkippedItem, new_item_id,
 };
 
-use super::json::{extract_nested_parent, parse_totp_field, strip_utf8_bom};
+use crate::util::{parse_totp, strip_utf8_bom};
+
+use super::json::extract_nested_parent;
 
 /// Parse a Bitwarden personal or organization `.csv` export strictly in memory.
 pub fn parse_bitwarden_csv(
@@ -186,7 +188,7 @@ pub fn parse_bitwarden_csv(
                 let totp = cell_trimmed(&record, idx_login_totp)
                     .filter(|s| !s.is_empty())
                     .and_then(|raw_totp| {
-                        match parse_totp_field(raw_totp, &title, username.as_deref()) {
+                        match parse_totp(raw_totp, Some(&title), username.as_deref()) {
                             Ok(secret) => Some(secret),
                             Err(err) => {
                                 warnings.push(ImportWarning {

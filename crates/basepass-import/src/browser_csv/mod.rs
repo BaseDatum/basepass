@@ -10,19 +10,19 @@
 use std::collections::HashMap;
 
 use basepass_core::ItemType;
-use basepass_core::ids::{ItemId, VaultId};
+use basepass_core::ids::VaultId;
 use basepass_core::item::{
     CustomField, ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, VaultItem,
 };
-use basepass_core::totp::{TotpAlgorithm, TotpSecret};
 use basepass_core::uri::{MatchMode, extract_primary_domain};
-use basepass_crypto::{keyed_domain_digest, secret_string};
+use basepass_crypto::secret_string;
 use csv::ReaderBuilder;
 
 use crate::error::ImportError;
 use crate::model::{
     BrowserFlavor, ImportFormat, ImportWarning, ImportedItem, ImportedVaultBundle, SkippedItem,
 };
+use crate::util::{derive_item_id, parse_totp, strip_utf8_bom};
 
 /// Import a browser password CSV export (Chrome, Safari, Firefox, Edge, or AutoDetect) from
 /// in-memory bytes.
@@ -175,9 +175,9 @@ pub fn import_browser_csv(
         // Safari OTPAuth column (or any browser CSV with otpauth/totp)
         let mut totp = None;
         if let Some(otp) = otp_raw {
-            match parse_totp_flexible(&otp, Some(&title), username.as_deref()) {
-                Some(parsed) => totp = Some(parsed),
-                None => {
+            match parse_totp(&otp, Some(&title), username.as_deref()) {
+                Ok(parsed) => totp = Some(parsed),
+                Err(_) => {
                     warnings.push(ImportWarning {
                         code: "browser_csv_unparsed_totp".to_owned(),
                         message: format!(
@@ -262,52 +262,4 @@ fn detect_browser_flavor(cols: &HashMap<String, usize>) -> Option<BrowserFlavor>
         return Some(BrowserFlavor::Chrome);
     }
     None
-}
-
-fn parse_totp_flexible(
-    raw: &str,
-    issuer_hint: Option<&str>,
-    account_hint: Option<&str>,
-) -> Option<TotpSecret> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("otpauth://") {
-        TotpSecret::from_otpauth_uri(trimmed).ok()
-    } else {
-        let issuer = issuer_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        let account = account_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        TotpSecret::from_base32(trimmed, TotpAlgorithm::Sha1, 6, 30, issuer, account).ok()
-    }
-}
-
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
 }

@@ -6,21 +6,16 @@
 //! Reads `export.data` and embedded `files/` binary attachments strictly in memory using `zip`
 //! with ZIP-bomb and path-traversal guards. Never writes decrypted export data to disk.
 
-pub(crate) mod zip_guard;
-
 use std::collections::HashSet;
 
 use basepass_core::ItemType;
-use basepass_core::ids::{ItemId, VaultId};
+use basepass_core::ids::VaultId;
 use basepass_core::item::{
     ApiCredentialItem, CardItem, CustomField, IdentityItem, ItemContent, ItemMetadata, ItemPayload,
-    LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry, SecureNoteItem, SshKeyItem, SshKeyType,
-    VaultItem,
+    LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry, SecureNoteItem, SshKeyItem, VaultItem,
 };
-use basepass_core::totp::{TotpAlgorithm, TotpSecret};
-use basepass_crypto::{
-    ExposeSecret, SecretString, keyed_domain_digest, secret_bytes, secret_string,
-};
+use basepass_core::totp::TotpSecret;
+use basepass_crypto::{ExposeSecret, SecretString, secret_bytes, secret_string};
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 
@@ -29,8 +24,11 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedAttachment, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
 };
-
-use self::zip_guard::SafeZipContents;
+use crate::util::{
+    derive_item_id, infer_mime_type, parse_card_expiry, parse_openssh_public_key_meta,
+    parse_ssh_key_type, parse_totp, strip_utf8_bom,
+};
+use crate::zip_guard::SafeZipContents;
 
 /// Import a 1Password `.1pux` ZIP archive from in-memory bytes.
 ///
@@ -181,9 +179,7 @@ fn convert_1pux_item(
                 && !totp_raw.trim().is_empty()
             {
                 if totp.is_none() {
-                    if let Some(parsed) =
-                        parse_totp_flexible(totp_raw, raw.overview.title.as_deref(), None)
-                    {
+                    if let Ok(parsed) = parse_totp(totp_raw, raw.overview.title.as_deref(), None) {
                         totp = Some(parsed);
                         continue;
                     }
@@ -316,7 +312,7 @@ fn convert_1pux_item(
                     "cvv" | "cvc" => card.security_code = Some(secret_string(ff.value)),
                     "pin" => card.pin = Some(secret_string(ff.value)),
                     "expiry" => {
-                        let (m, y) = parse_1pux_month_year(&ff.value);
+                        let (m, y) = parse_card_expiry(&ff.value);
                         if m.is_some() {
                             card.exp_month = m;
                         }
@@ -398,13 +394,13 @@ fn convert_1pux_item(
                     "private_key" => private_key = ff.value,
                     "public_key" => public_key = ff.value,
                     "fingerprint" => fingerprint = ff.value,
-                    "key_type" => key_type = Some(parse_ssh_key_type(&ff.value)),
+                    "key_type" => key_type = parse_ssh_key_type(&ff.value),
                     "passphrase" => passphrase = Some(secret_string(ff.value)),
                     _ => push_flat_custom_field(&mut custom_fields, ff),
                 }
             }
             if key_type.is_none() && !public_key.is_empty() {
-                key_type = infer_ssh_key_type_from_pubkey(&public_key);
+                key_type = parse_openssh_public_key_meta(&public_key).0;
             }
             let ssh = SshKeyItem {
                 private_key: secret_string(private_key),
@@ -512,7 +508,7 @@ fn find_1pux_attachment(
         if let Some(bytes) = zip_contents.get(&exact) {
             return Some(ImportedAttachment {
                 file_name: fname.to_owned(),
-                mime_type: guess_mime(fname),
+                mime_type: infer_mime_type(fname).map(str::to_owned),
                 bytes: secret_bytes(bytes.expose_secret().to_vec()),
             });
         }
@@ -522,7 +518,7 @@ fn find_1pux_attachment(
             if path.starts_with(&prefix) {
                 return Some(ImportedAttachment {
                     file_name: fname.to_owned(),
-                    mime_type: guess_mime(fname),
+                    mime_type: infer_mime_type(fname).map(str::to_owned),
                     bytes: secret_bytes(bytes.expose_secret().to_vec()),
                 });
             }
@@ -532,7 +528,7 @@ fn find_1pux_attachment(
     if let Some((_, bytes)) = zip_contents.find_by_suffix(&format!("/{fname}")) {
         return Some(ImportedAttachment {
             file_name: fname.to_owned(),
-            mime_type: guess_mime(fname),
+            mime_type: infer_mime_type(fname).map(str::to_owned),
             bytes: secret_bytes(bytes.expose_secret().to_vec()),
         });
     }
@@ -634,114 +630,6 @@ fn extract_1pux_field_value(val: &JsonValue) -> Option<(String, bool)> {
         }
     }
     None
-}
-
-fn parse_1pux_month_year(raw: &str) -> (Option<u8>, Option<u16>) {
-    let trimmed = raw.trim();
-    // 1PUX monthYear is often YYYYMM (e.g. 203012)
-    if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_digit()) {
-        let year = trimmed[..4].parse::<u16>().ok();
-        let month = trimmed[4..]
-            .parse::<u8>()
-            .ok()
-            .filter(|m| (1..=12).contains(m));
-        return (month, year);
-    }
-    // Or MM/YYYY or YYYY-MM
-    if let Some((a, b)) = trimmed.split_once('/').or_else(|| trimmed.split_once('-')) {
-        let a_n = a.trim().parse::<u16>().ok();
-        let b_n = b.trim().parse::<u16>().ok();
-        if let (Some(first), Some(second)) = (a_n, b_n) {
-            if first > 31 {
-                let month = u8::try_from(second).ok().filter(|m| (1..=12).contains(m));
-                return (month, Some(first));
-            }
-            let year = if second < 100 { 2000 + second } else { second };
-            let month = u8::try_from(first).ok().filter(|m| (1..=12).contains(m));
-            return (month, Some(year));
-        }
-    }
-    (None, None)
-}
-
-fn parse_totp_flexible(
-    raw: &str,
-    issuer_hint: Option<&str>,
-    account_hint: Option<&str>,
-) -> Option<TotpSecret> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("otpauth://") {
-        TotpSecret::from_otpauth_uri(trimmed).ok()
-    } else {
-        let issuer = issuer_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        let account = account_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        TotpSecret::from_base32(trimmed, TotpAlgorithm::Sha1, 6, 30, issuer, account).ok()
-    }
-}
-
-fn parse_ssh_key_type(raw: &str) -> SshKeyType {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "ed25519" | "ssh-ed25519" => SshKeyType::Ed25519,
-        "rsa" | "ssh-rsa" => SshKeyType::Rsa,
-        "ecdsa-p256" | "ecdsa-sha2-nistp256" => SshKeyType::EcdsaP256,
-        "ecdsa-p384" | "ecdsa-sha2-nistp384" => SshKeyType::EcdsaP384,
-        "ecdsa-p521" | "ecdsa-sha2-nistp521" => SshKeyType::EcdsaP521,
-        "sk-ssh-ed25519@openssh.com" => SshKeyType::SkEd25519,
-        "sk-ecdsa-sha2-nistp256@openssh.com" => SshKeyType::SkEcdsaP256,
-        other => SshKeyType::Other(other.to_owned()),
-    }
-}
-
-fn infer_ssh_key_type_from_pubkey(pubkey: &str) -> Option<SshKeyType> {
-    let prefix = pubkey.split_whitespace().next()?;
-    Some(parse_ssh_key_type(prefix))
-}
-
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
-}
-
-fn guess_mime(name: &str) -> Option<String> {
-    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "txt" | "log" | "csv" => "text/plain",
-        "json" => "application/json",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "pem" | "key" | "pub" => "application/x-pem-file",
-        _ => return None,
-    };
-    Some(mime.to_owned())
 }
 
 #[derive(Deserialize)]

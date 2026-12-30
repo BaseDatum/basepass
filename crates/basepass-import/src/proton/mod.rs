@@ -10,17 +10,15 @@
 
 use std::collections::BTreeMap;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use basepass_core::ItemType;
-use basepass_core::ids::{ItemId, VaultId};
+use basepass_core::ids::VaultId;
 use basepass_core::item::{
     CardItem, CustomField, IdentityItem, ItemContent, ItemMetadata, ItemPayload, LoginItem,
-    LoginUri, NoteFormat, SecureNoteItem, SshKeyItem, SshKeyType, VaultItem,
+    LoginUri, NoteFormat, SecureNoteItem, SshKeyItem, VaultItem,
 };
 use basepass_core::passkey::{BackupFlags, PasskeyAlgorithm, StoredPasskey};
-use basepass_core::totp::{TotpAlgorithm, TotpSecret};
-use basepass_crypto::{ExposeSecret, keyed_domain_digest, secret_bytes, secret_string};
+use basepass_core::totp::TotpSecret;
+use basepass_crypto::{ExposeSecret, secret_bytes, secret_string};
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use zeroize::Zeroizing;
@@ -30,7 +28,11 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedAttachment, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
 };
-use crate::onepassword::zip_guard::SafeZipContents;
+use crate::util::{
+    decode_base64_flexible, derive_item_id, infer_mime_type, parse_card_expiry,
+    parse_openssh_public_key_meta, parse_totp, strip_utf8_bom,
+};
+use crate::zip_guard::SafeZipContents;
 
 const PROTON_PGP_MESSAGE: &str = "This Proton Pass export is OpenPGP-encrypted (.pgp). Decrypt the archive locally with your PGP key or re-export from Proton Pass as an unencrypted ZIP/JSON, then import again.";
 
@@ -207,7 +209,7 @@ fn convert_proton_item(
                     .unwrap_or("");
                 if !uri_val.is_empty() {
                     if extra_totp.is_none()
-                        && let Some(parsed) = parse_totp_flexible(uri_val, Some(raw_title), None)
+                        && let Ok(parsed) = parse_totp(uri_val, Some(raw_title), None)
                     {
                         extra_totp = Some(parsed);
                         continue;
@@ -285,9 +287,9 @@ fn convert_proton_item(
 
             let mut totp = extra_totp;
             if let Some(totp_raw) = json_str(content_obj, "totpUri") {
-                match parse_totp_flexible(&totp_raw, Some(raw_title), username.as_deref()) {
-                    Some(parsed) => totp = Some(parsed),
-                    None => {
+                match parse_totp(&totp_raw, Some(raw_title), username.as_deref()) {
+                    Ok(parsed) => totp = Some(parsed),
+                    Err(_) => {
                         warnings.push(ImportWarning {
                             code: "proton_unparsed_totp".to_owned(),
                             message: format!(
@@ -394,7 +396,7 @@ fn convert_proton_item(
             let public_key = json_str(content_obj, "publicKey").unwrap_or_default();
             let private_key =
                 secret_string(json_str(content_obj, "privateKey").unwrap_or_default());
-            let key_type = infer_ssh_key_type(&public_key);
+            let key_type = parse_openssh_public_key_meta(&public_key).0;
             let ssh = SshKeyItem {
                 private_key,
                 public_key,
@@ -503,7 +505,7 @@ fn find_proton_attachment(
             .unwrap_or("attachment.bin")
             .to_owned();
         Some(ImportedAttachment {
-            mime_type: guess_mime(&file_name),
+            mime_type: infer_mime_type(&file_name).map(str::to_owned),
             file_name,
             bytes: secret_bytes(bytes.expose_secret().to_vec()),
         })
@@ -527,13 +529,13 @@ fn parse_proton_passkeys(
     let mut out = Vec::new();
     for entry in arr {
         let cred_id = json_str(entry, "credentialId")
-            .and_then(|s| decode_b64_any(&s))
+            .and_then(|s| decode_base64_flexible(&s))
             .unwrap_or_default();
         let rp_id = json_str(entry, "rpId")
             .or_else(|| json_str(entry, "domain"))
             .unwrap_or_default();
         let key_bytes = json_str(entry, "key")
-            .and_then(|s| decode_b64_any(&s))
+            .and_then(|s| decode_base64_flexible(&s))
             .unwrap_or_default();
 
         if cred_id.is_empty() || rp_id.is_empty() || key_bytes.is_empty() {
@@ -558,7 +560,7 @@ fn parse_proton_passkeys(
             credential_id: cred_id,
             rp_id: rp_id.to_ascii_lowercase(),
             rp_name: json_str(entry, "rpName"),
-            user_handle: json_str(entry, "userHandle").and_then(|s| decode_b64_any(&s)),
+            user_handle: json_str(entry, "userHandle").and_then(|s| decode_base64_flexible(&s)),
             user_name: json_str(entry, "userName"),
             display_name: json_str(entry, "userDisplayName"),
             algorithm: PasskeyAlgorithm::from_cose_alg_id(alg_id),
@@ -611,114 +613,12 @@ fn json_str_verbatim(obj: &JsonValue, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn parse_card_expiry(raw: &str) -> (Option<u8>, Option<u16>) {
-    let trimmed = raw.trim();
-    if let Some((a, b)) = trimmed.split_once('-').or_else(|| trimmed.split_once('/'))
-        && let (Ok(first), Ok(second)) = (a.trim().parse::<u16>(), b.trim().parse::<u16>())
-    {
-        if first > 31 {
-            let month = u8::try_from(second).ok().filter(|m| (1..=12).contains(m));
-            return (month, Some(first));
-        }
-        let year = if second < 100 { 2000 + second } else { second };
-        let month = u8::try_from(first).ok().filter(|m| (1..=12).contains(m));
-        return (month, Some(year));
-    }
-    (None, None)
-}
-
-fn parse_totp_flexible(
-    raw: &str,
-    issuer_hint: Option<&str>,
-    account_hint: Option<&str>,
-) -> Option<TotpSecret> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if trimmed.starts_with("otpauth://") {
-        TotpSecret::from_otpauth_uri(trimmed).ok()
-    } else {
-        let issuer = issuer_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        let account = account_hint
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.contains(':'))
-            .map(str::to_owned);
-        TotpSecret::from_base32(trimmed, TotpAlgorithm::Sha1, 6, 30, issuer, account).ok()
-    }
-}
-
-fn infer_ssh_key_type(pubkey: &str) -> Option<SshKeyType> {
-    let prefix = pubkey.split_whitespace().next()?;
-    let kt = match prefix {
-        "ssh-ed25519" => SshKeyType::Ed25519,
-        "ssh-rsa" => SshKeyType::Rsa,
-        "ecdsa-sha2-nistp256" => SshKeyType::EcdsaP256,
-        "ecdsa-sha2-nistp384" => SshKeyType::EcdsaP384,
-        "ecdsa-sha2-nistp521" => SshKeyType::EcdsaP521,
-        "sk-ssh-ed25519@openssh.com" => SshKeyType::SkEd25519,
-        "sk-ecdsa-sha2-nistp256@openssh.com" => SshKeyType::SkEcdsaP256,
-        other => SshKeyType::Other(other.to_owned()),
-    };
-    Some(kt)
-}
-
-fn decode_b64_any(raw: &str) -> Option<Vec<u8>> {
-    let trimmed = raw.trim();
-    URL_SAFE_NO_PAD
-        .decode(trimmed)
-        .or_else(|_| URL_SAFE.decode(trimmed))
-        .or_else(|_| STANDARD.decode(trimmed))
-        .ok()
-}
-
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
 fn trim_leading_ws(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()
         .position(|b| !b.is_ascii_whitespace())
         .unwrap_or(bytes.len());
     &bytes[start..]
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
-}
-
-fn guess_mime(name: &str) -> Option<String> {
-    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "txt" | "log" | "csv" => "text/plain",
-        "json" => "application/json",
-        "pdf" => "application/pdf",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "pem" | "key" | "pub" => "application/x-pem-file",
-        _ => return None,
-    };
-    Some(mime.to_owned())
 }
 
 #[derive(Deserialize)]

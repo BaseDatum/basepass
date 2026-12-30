@@ -45,8 +45,9 @@ pub use config::{
 };
 pub use error::FfiError;
 pub use keychain::{
-    APPLE_APP_GROUP_ID, APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX, FfiKeychainSharingRole,
-    basepass_ffi_version, configure_apple_keychain_sharing, register_platform_key_store,
+    APPLE_APP_GROUP_ID, APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX, FfiAppleKeychainSharing,
+    FfiKeychainSharingRole, basepass_ffi_version, configure_apple_keychain_sharing,
+    current_apple_keychain_sharing, register_platform_key_store,
 };
 pub use types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,

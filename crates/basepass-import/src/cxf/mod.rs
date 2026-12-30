@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use basepass_core::ItemType;
 use basepass_core::ids::{ItemId, VaultId};
 use basepass_core::item::{
@@ -26,9 +26,7 @@ use basepass_core::item::{
 use basepass_core::passkey::{BackupFlags, PasskeyAlgorithm, PrfSeeds, StoredPasskey};
 use basepass_core::totp::{TotpAlgorithm, TotpSecret};
 use basepass_core::uri::MatchMode;
-use basepass_crypto::{
-    ExposeSecret, SecretBytes, keyed_domain_digest, secret_bytes, secret_string,
-};
+use basepass_crypto::{ExposeSecret, SecretBytes, secret_bytes, secret_string};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use zeroize::Zeroize;
@@ -38,6 +36,7 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedCollection, ImportedFolder, ImportedItem,
     ImportedVaultBundle, SkippedItem,
 };
+use crate::util::{decode_base64_flexible, derive_item_id, parse_card_expiry, strip_utf8_bom};
 
 /// Import a FIDO Credential Exchange Format (CXF) JSON document from in-memory bytes.
 pub fn import_cxf_json(
@@ -728,7 +727,7 @@ fn convert_cxf_item(
                 let (mut exp_month, mut exp_year) = cred
                     .get("expiryDate")
                     .and_then(JsonValue::as_str)
-                    .map(parse_expiry_date)
+                    .map(parse_card_expiry)
                     .unwrap_or((None, None));
                 if exp_month.is_none() {
                     exp_month = cred
@@ -1058,8 +1057,8 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         .get("credentialId")
         .and_then(JsonValue::as_str)
         .ok_or_else(|| "missing credentialId".to_owned())?;
-    let credential_id =
-        decode_b64_any(cred_id_b64).ok_or_else(|| "invalid base64 credentialId".to_owned())?;
+    let credential_id = decode_base64_flexible(cred_id_b64)
+        .ok_or_else(|| "invalid base64 credentialId".to_owned())?;
     if credential_id.is_empty() {
         return Err("empty credentialId".to_owned());
     }
@@ -1076,7 +1075,8 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         .get("key")
         .and_then(JsonValue::as_str)
         .ok_or_else(|| "missing private key".to_owned())?;
-    let key_bytes = decode_b64_any(key_b64).ok_or_else(|| "invalid base64 key".to_owned())?;
+    let key_bytes =
+        decode_base64_flexible(key_b64).ok_or_else(|| "invalid base64 key".to_owned())?;
     if key_bytes.is_empty() {
         return Err("empty private key".to_owned());
     }
@@ -1090,7 +1090,7 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
     let user_handle = cred
         .get("userHandle")
         .and_then(JsonValue::as_str)
-        .and_then(decode_b64_any);
+        .and_then(decode_base64_flexible);
     let rp_name = cred
         .get("rpName")
         .and_then(JsonValue::as_str)
@@ -1134,12 +1134,12 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         let with_uv = prf_obj
             .get("credWithUv")
             .and_then(JsonValue::as_str)
-            .and_then(decode_b64_any)
+            .and_then(decode_base64_flexible)
             .ok_or_else(|| "invalid prfSeeds.credWithUv".to_owned())?;
         let without_uv = prf_obj
             .get("credWithoutUv")
             .and_then(JsonValue::as_str)
-            .and_then(decode_b64_any)
+            .and_then(decode_base64_flexible)
             .map(secret_bytes);
         let seeds = PrfSeeds::new(secret_bytes(with_uv), without_uv)
             .map_err(|err| format!("invalid prfSeeds: {err}"))?;
@@ -1249,55 +1249,6 @@ fn cxf_extract_str_verbatim(cred: &JsonValue, key: &str) -> Option<String> {
         return (!s.is_empty()).then(|| s.to_owned());
     }
     None
-}
-
-fn parse_expiry_date(raw: &str) -> (Option<u8>, Option<u16>) {
-    let trimmed = raw.trim();
-    if let Some((a, b)) = trimmed.split_once('-').or_else(|| trimmed.split_once('/'))
-        && let (Ok(first), Ok(second)) = (a.trim().parse::<u16>(), b.trim().parse::<u16>())
-    {
-        if first > 31 {
-            let month = u8::try_from(second).ok().filter(|m| (1..=12).contains(m));
-            return (month, Some(first));
-        }
-        let year = if second < 100 { 2000 + second } else { second };
-        let month = u8::try_from(first).ok().filter(|m| (1..=12).contains(m));
-        return (month, Some(year));
-    }
-    (None, None)
-}
-
-fn decode_b64_any(raw: &str) -> Option<Vec<u8>> {
-    let trimmed = raw.trim();
-    URL_SAFE_NO_PAD
-        .decode(trimmed)
-        .or_else(|_| URL_SAFE.decode(trimmed))
-        .or_else(|_| STANDARD.decode(trimmed))
-        .ok()
-}
-
-fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
-}
-
-fn derive_item_id(
-    vault_id: VaultId,
-    format_tag: &str,
-    index: usize,
-    source_seed: &str,
-    now_ms: u64,
-) -> ItemId {
-    let mut input = Vec::with_capacity(64 + source_seed.len());
-    input.extend_from_slice(vault_id.as_uuid().as_bytes());
-    input.extend_from_slice(format_tag.as_bytes());
-    input.extend_from_slice(&(index as u64).to_be_bytes());
-    input.extend_from_slice(&now_ms.to_be_bytes());
-    input.extend_from_slice(source_seed.as_bytes());
-
-    let digest = keyed_domain_digest("BasePass 2026 import item id v1", &input);
-    let mut rand = [0u8; 10];
-    rand.copy_from_slice(&digest[..10]);
-    ItemId::new_v7(now_ms, rand)
 }
 
 #[derive(Deserialize)]
