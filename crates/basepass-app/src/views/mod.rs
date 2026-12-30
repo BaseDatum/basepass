@@ -8,12 +8,17 @@ pub mod attachments;
 pub mod audit;
 pub mod detail;
 pub mod generator;
+pub mod import_export;
 pub mod lock_screen;
+pub mod passkeys;
 pub mod requests;
+pub mod responsive;
 pub mod seats;
 pub mod sends;
+pub mod shared_vaults;
 pub mod sidebar;
 pub mod totp_well;
+pub mod watchtower;
 pub mod workspace;
 
 use basepass_theme::{BasePassExt, KitCx};

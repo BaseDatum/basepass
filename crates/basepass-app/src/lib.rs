@@ -18,10 +18,13 @@ use rune::{App, AppSpec, Cx, El, Key, KeyEvent, PowerEvent, Tx, Waker};
 pub mod config;
 pub mod desktop;
 pub mod desktop_state;
+pub mod responsive_state;
 pub mod state;
 pub mod views;
 pub mod views_state;
 pub mod views_worker;
+pub mod w4_views_state;
+pub mod w4_views_worker;
 pub mod worker;
 
 pub use config::{
@@ -37,8 +40,8 @@ pub use state::{AppState, LockedState, NavSection, VaultSession, ZeroizingVaultS
 /// Default logical desktop window dimensions in points.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1180.0, 740.0);
 
-/// Minimum logical desktop window dimensions in points (accommodates 3-pane SplitView).
-pub const MIN_WINDOW_SIZE: (f32, f32) = (720.0, 480.0);
+/// Minimum logical window dimensions in points (supports Compact phone >= 320 pt up to desktop).
+pub const MIN_WINDOW_SIZE: (f32, f32) = (320.0, 480.0);
 
 thread_local! {
     /// One-shot slot allowing `build_app_spec(initial)` to satisfy `AppSpec::init: fn() -> AppState`
@@ -87,11 +90,16 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("f"))
         && state.session.is_unlocked()
     {
+        state.responsive.mobile_search_open = true;
         tx.focus("workspace/search", true);
+        tx.focus_when_shown("workspace/search", true);
         return true;
     }
 
     if ev.key == Key::Escape {
+        if state.responsive.dismiss_overlays() {
+            return true;
+        }
         if let Some(locked) = state.locked_mut()
             && locked.recovery_modal.open
         {
@@ -99,6 +107,9 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(unlocked) = state.unlocked_mut() {
+            if crate::w4_views_state::dismiss_open_overlay(unlocked) {
+                return true;
+            }
             if crate::views_state::dismiss_open_overlay(unlocked) {
                 return true;
             }

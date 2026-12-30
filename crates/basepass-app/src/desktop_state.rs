@@ -414,6 +414,8 @@ pub struct DesktopState {
     pub ctap_prompt: Option<CtapPromptState>,
     pub tray_host_shown: Option<bool>,
     pub ipc_listening: bool,
+    pub ssh_agent_listening: bool,
+    pub ssh_agent_endpoint: Option<String>,
 }
 
 impl DesktopState {
@@ -453,6 +455,8 @@ impl fmt::Debug for DesktopState {
             .field("ctap_prompt", &self.ctap_prompt)
             .field("tray_host_shown", &self.tray_host_shown)
             .field("ipc_listening", &self.ipc_listening)
+            .field("ssh_agent_listening", &self.ssh_agent_listening)
+            .field("ssh_agent_endpoint", &self.ssh_agent_endpoint)
             .finish()
     }
 }
@@ -461,6 +465,8 @@ impl fmt::Debug for DesktopState {
 pub enum DesktopCommand {
     StartIpcServer,
     StopIpcServer,
+    StartSshAgent,
+    StopSshAgent,
     RespondIpcApproval {
         request_id: Uuid,
         approved: bool,
@@ -483,6 +489,8 @@ impl fmt::Debug for DesktopCommand {
         match self {
             Self::StartIpcServer => f.write_str("StartIpcServer"),
             Self::StopIpcServer => f.write_str("StopIpcServer"),
+            Self::StartSshAgent => f.write_str("StartSshAgent"),
+            Self::StopSshAgent => f.write_str("StopSshAgent"),
             Self::RespondIpcApproval {
                 request_id,
                 approved,
@@ -529,6 +537,17 @@ pub enum DesktopEvent {
     IpcApprovalCleared {
         request_id: Uuid,
     },
+    IpcClipboardCopy {
+        label: String,
+        value: SecretString,
+        concealed: bool,
+        clear_after_secs: u64,
+    },
+    SshAgentStatus {
+        listening: bool,
+        endpoint_display: Option<String>,
+        detail: Option<String>,
+    },
     CtapPromptUpdated(Option<CtapPromptState>),
     TrayHostChanged {
         shown: bool,
@@ -550,6 +569,28 @@ impl fmt::Debug for DesktopEvent {
             Self::IpcApprovalCleared { request_id } => f
                 .debug_struct("IpcApprovalCleared")
                 .field("request_id", request_id)
+                .finish(),
+            Self::IpcClipboardCopy {
+                label,
+                value: _,
+                concealed,
+                clear_after_secs,
+            } => f
+                .debug_struct("IpcClipboardCopy")
+                .field("label", label)
+                .field("value", &REDACTED)
+                .field("concealed", concealed)
+                .field("clear_after_secs", clear_after_secs)
+                .finish(),
+            Self::SshAgentStatus {
+                listening,
+                endpoint_display,
+                detail,
+            } => f
+                .debug_struct("SshAgentStatus")
+                .field("listening", listening)
+                .field("endpoint_display", endpoint_display)
+                .field("detail", detail)
                 .finish(),
             Self::CtapPromptUpdated(prompt) => {
                 f.debug_tuple("CtapPromptUpdated").field(prompt).finish()

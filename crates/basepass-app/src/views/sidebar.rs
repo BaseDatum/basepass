@@ -73,14 +73,30 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         ));
 
     let category_rows = ItemType::ALL.iter().copied().map(|kind| {
-        let target = NavSection::ItemType(kind);
-        nav_row(
-            target,
-            icon_for_item_type(kind),
-            unlocked.count_by_type(kind),
-            unlocked.nav == target,
-            k,
-        )
+        if kind == ItemType::Passkey {
+            let count = unlocked
+                .w4_views
+                .passkeys
+                .entries
+                .len()
+                .max(unlocked.count_by_type(ItemType::Passkey));
+            nav_row(
+                NavSection::Passkeys,
+                &icons::raw::FINGERPRINT_PATTERN,
+                count,
+                unlocked.nav == NavSection::Passkeys,
+                k,
+            )
+        } else {
+            let target = NavSection::ItemType(kind);
+            nav_row(
+                target,
+                icon_for_item_type(kind),
+                unlocked.count_by_type(kind),
+                unlocked.nav == target,
+                k,
+            )
+        }
     });
     let categories_section = SidebarSection::new("Categories")
         .key("sidebar/section/categories")
@@ -157,6 +173,13 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
     let sharing_section = SidebarSection::new("Sharing")
         .key("sidebar/section/sharing")
         .row(nav_row(
+            NavSection::SharedVaults,
+            &icons::raw::USERS,
+            unlocked.w4_views.shared_vaults.vaults.len(),
+            unlocked.nav == NavSection::SharedVaults,
+            k,
+        ))
+        .row(nav_row(
             NavSection::Sends,
             &icons::raw::SEND,
             unlocked.views.sends.sends.len(),
@@ -176,6 +199,12 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         .iter()
         .filter(|s| s.status == "active")
         .count();
+    let watchtower_findings = unlocked
+        .w4_views
+        .watchtower
+        .report
+        .as_ref()
+        .map_or(0, |r| r.findings.len());
     let security_section = SidebarSection::new("Security & Agents")
         .key("sidebar/section/security")
         .collapsed(unlocked.security_collapsed)
@@ -184,6 +213,20 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
                 u.security_collapsed = !u.security_collapsed;
             }
         })
+        .row(nav_row(
+            NavSection::Watchtower,
+            &icons::raw::SHIELD_ALERT,
+            watchtower_findings,
+            unlocked.nav == NavSection::Watchtower,
+            k,
+        ))
+        .row(nav_row(
+            NavSection::ImportExport,
+            &icons::raw::UPLOAD,
+            0,
+            unlocked.nav == NavSection::ImportExport,
+            k,
+        ))
         .row(nav_row(
             NavSection::AgentSeats,
             &icons::raw::BOT,

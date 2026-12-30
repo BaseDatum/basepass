@@ -21,7 +21,7 @@ use crate::state::{AppState, LockedState, RecoveryModalMode};
 pub fn view(
     state: &AppState,
     locked: &LockedState,
-    _cx: &mut Cx<AppState>,
+    cx: &mut Cx<AppState>,
     k: &Kit,
     ext: &BasePassExt,
     layer: &mut Vec<El>,
@@ -176,7 +176,10 @@ pub fn view(
 
     let card = col()
         .key("lock/card")
-        .w(420.0)
+        .w(crate::responsive_state::adapt_lock_screen_width(
+            cx.window_width(),
+            cx.safe_area(),
+        ))
         .max_w(440.0)
         .padding(28.0)
         .gap(16.0)

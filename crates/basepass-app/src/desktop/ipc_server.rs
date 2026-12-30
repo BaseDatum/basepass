@@ -19,26 +19,47 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use basepass_core::ids::{FolderId, ItemId};
 use basepass_core::item::{
     CustomFieldValue, ItemContent, ItemMetadata, LinkedFieldTarget, VaultItem,
+};
+use basepass_core::passkey::{
+    BasePassCredentialStore, PasskeyAuthenticator, PasskeyAuthenticatorConfig, PasskeyError,
+    StaticUserValidation, prf_inputs_from_raw_salts, validate_rp_id,
 };
 use basepass_core::uri::MatchMode;
 use basepass_crypto::secret::{SecretString, secret_string};
 use basepass_ipc::{
     AgentDisclosureField, DEFAULT_PAIRING_TTL_SECS, InMemoryPairedClientStore, IpcErrorCode,
     IpcRequest, IpcResponse, ItemField, ItemPayload, ItemSummary, PROTOCOL_VERSION,
-    PairedClientRecord, ServerHandshake, ServerPairing, UnlockMethod, WireFrame, WirePayload,
-    XWingKeypair, generate_client_id,
+    PairedClientRecord, ServerHandshake, ServerPairing, UnlockMethod, UserVerificationRequirement,
+    WireFrame, WirePayload, XWingKeypair, generate_client_id,
 };
 use basepass_platform::ipc::{
-    IpcConnection, IpcEndpoint, IpcListener, IpcTransportError, default_ipc_endpoint,
+    IpcConnection, IpcEndpoint, IpcListener, IpcTransportError, PersistentIpcServerStore,
+    default_ipc_endpoint,
 };
-use basepass_store::{BasePassVault, ItemFilter, VaultStore};
+use basepass_ssh::{
+    SshAgentError, SshSignPurpose, classify_ssh_sign_payload, compute_ssh_fingerprint,
+    sign_ssh_payload,
+};
+use basepass_store::{BasePassVault, ItemFilter, StoreError, VaultPasskeyStorage, VaultStore};
 use basepass_theme::{BasePassExt, Kit, icons};
+use passkey_crypto::PublicKeyT;
+use passkey_crypto::coset::RegisteredLabelWithPrivate;
+use passkey_crypto::hash::Sha256Backend;
+use passkey_crypto::iana::{self, EnumI64};
+use passkey_crypto::rust_crypto::{RustCryptoPublicKey, RustCryptoSha2};
+use passkey_types::Bytes as PasskeyBytes;
+use passkey_types::ctap2::{Ctap2Error, StatusCode, get_assertion, make_credential};
+use passkey_types::webauthn;
 use rune::{El, LiveRegion, Tx, col, row, text};
 use rune_kit_core::{Badge, BadgeVariant, Button, ButtonVariant, Callout, Dialog};
+use serde::Serialize;
 use tokio::sync::{oneshot, watch};
+use url::Url;
 use uuid::Uuid;
 
 use crate::desktop_state::{DesktopCommand, DesktopEvent, IpcApprovalPrompt};
@@ -47,6 +68,15 @@ use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
 
 /// Timeout for an interactive secret-access approval modal before failing closed.
 pub const SECRET_APPROVAL_TIMEOUT_SECS: u64 = 60;
+
+/// Default auto-clear countdown for IPC-initiated clipboard copies (seconds).
+const DEFAULT_IPC_CLIPBOARD_CLEAR_SECS: u32 = 30;
+/// Minimum allowed IPC clipboard auto-clear countdown (seconds).
+const MIN_IPC_CLIPBOARD_CLEAR_SECS: u32 = 1;
+/// Maximum allowed IPC clipboard auto-clear countdown (seconds).
+const MAX_IPC_CLIPBOARD_CLEAR_SECS: u32 = 300;
+/// Maximum decoded SSH signing payload size accepted over IPC (1 MiB).
+const MAX_SSH_SIGN_DATA_BYTES: usize = 1024 * 1024;
 
 /// Thread-safe bridge correlating pending desktop IPC approval modals with awaiting IPC handler
 /// tasks on the background Tokio worker.
@@ -125,6 +155,56 @@ impl IpcApprovalBridge {
     }
 }
 
+/// Backing paired-client store for the running local IPC server.
+#[derive(Clone)]
+enum ServerClientStore {
+    InMemory(Arc<RwLock<InMemoryPairedClientStore>>),
+    Persistent {
+        persistent: Arc<RwLock<PersistentIpcServerStore>>,
+        mirror: Arc<RwLock<InMemoryPairedClientStore>>,
+    },
+}
+
+impl ServerClientStore {
+    fn snapshot(&self) -> Result<InMemoryPairedClientStore, IpcTransportError> {
+        match self {
+            Self::InMemory(store) => store.read().map(|guard| guard.clone()).map_err(|_| {
+                IpcTransportError::Credentials("paired client store lock poisoned".into())
+            }),
+            Self::Persistent { persistent, .. } => persistent
+                .read()
+                .map(|guard| guard.snapshot())
+                .map_err(|_| {
+                    IpcTransportError::Credentials("persistent IPC store lock poisoned".into())
+                }),
+        }
+    }
+
+    fn insert(&self, record: PairedClientRecord) -> Result<(), IpcTransportError> {
+        match self {
+            Self::InMemory(store) => {
+                let mut guard = store.write().map_err(|_| {
+                    IpcTransportError::Credentials("paired client store lock poisoned".into())
+                })?;
+                guard.insert(record);
+                Ok(())
+            }
+            Self::Persistent { persistent, mirror } => {
+                {
+                    let mut guard = persistent.write().map_err(|_| {
+                        IpcTransportError::Credentials("persistent IPC store lock poisoned".into())
+                    })?;
+                    guard.insert_and_persist(record.clone())?;
+                }
+                if let Ok(mut guard) = mirror.write() {
+                    guard.insert(record);
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Handle to a running background local IPC server task.
 pub struct IpcServerHandle {
     endpoint: IpcEndpoint,
@@ -163,16 +243,68 @@ impl IpcServerHandle {
         approvals: Arc<IpcApprovalBridge>,
         paired_clients: Arc<RwLock<InMemoryPairedClientStore>>,
     ) -> Result<Self, IpcTransportError> {
+        let server_identity = Arc::new(XWingKeypair::generate()?);
+        let store_backend = ServerClientStore::InMemory(Arc::clone(&paired_clients));
+        Self::spawn_server(
+            endpoint,
+            server_identity,
+            store_backend,
+            paired_clients,
+            vault,
+            inbox,
+            approvals,
+        )
+    }
+
+    /// Start the local IPC server using a persistent OS-keystore-backed
+    /// [`PersistentIpcServerStore`] so paired CLI/browser/MCP clients survive desktop
+    /// restarts (`S1`).
+    pub fn start_persistent(
+        endpoint: Option<IpcEndpoint>,
+        vault: Arc<RwLock<Option<Arc<BasePassVault>>>>,
+        inbox: WorkerInbox,
+        approvals: Arc<IpcApprovalBridge>,
+        store: Arc<RwLock<PersistentIpcServerStore>>,
+    ) -> Result<Self, IpcTransportError> {
+        let (server_identity, initial_snapshot) = {
+            let guard = store.read().map_err(|_| {
+                IpcTransportError::Credentials("persistent IPC store lock poisoned".into())
+            })?;
+            (Arc::new(guard.server_identity()), guard.snapshot())
+        };
+        let mirror = Arc::new(RwLock::new(initial_snapshot));
+        let store_backend = ServerClientStore::Persistent {
+            persistent: store,
+            mirror: Arc::clone(&mirror),
+        };
+        Self::spawn_server(
+            endpoint,
+            server_identity,
+            store_backend,
+            mirror,
+            vault,
+            inbox,
+            approvals,
+        )
+    }
+
+    fn spawn_server(
+        endpoint: Option<IpcEndpoint>,
+        server_identity: Arc<XWingKeypair>,
+        store_backend: ServerClientStore,
+        paired_clients: Arc<RwLock<InMemoryPairedClientStore>>,
+        vault: Arc<RwLock<Option<Arc<BasePassVault>>>>,
+        inbox: WorkerInbox,
+        approvals: Arc<IpcApprovalBridge>,
+    ) -> Result<Self, IpcTransportError> {
         let resolved = match endpoint {
             Some(ep) => ep,
             None => default_ipc_endpoint()?,
         };
         let listener = IpcListener::bind(&resolved)?;
-        let server_identity = Arc::new(XWingKeypair::generate()?);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
         let loop_inbox = inbox.clone();
-        let loop_store = Arc::clone(&paired_clients);
         let loop_approvals = Arc::clone(&approvals);
 
         let task = tokio::spawn(async move {
@@ -193,7 +325,7 @@ impl IpcServerHandle {
                 };
 
                 let conn_identity = Arc::clone(&server_identity);
-                let conn_store = Arc::clone(&loop_store);
+                let conn_store = store_backend.clone();
                 let conn_vault = Arc::clone(&vault);
                 let conn_inbox = loop_inbox.clone();
                 let conn_approvals = Arc::clone(&loop_approvals);
@@ -266,10 +398,17 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
 async fn handle_connection(
     mut conn: IpcConnection,
     server_identity: Arc<XWingKeypair>,
-    paired_clients: Arc<RwLock<InMemoryPairedClientStore>>,
+    paired_clients: ServerClientStore,
     vault_slot: Arc<RwLock<Option<Arc<BasePassVault>>>>,
     inbox: WorkerInbox,
     approvals: Arc<IpcApprovalBridge>,
@@ -317,7 +456,7 @@ async fn handle_pairing_connection(
     mut conn: IpcConnection,
     start_frame: WireFrame,
     server_identity: &XWingKeypair,
-    paired_clients: &Arc<RwLock<InMemoryPairedClientStore>>,
+    paired_clients: &ServerClientStore,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
 ) {
@@ -392,30 +531,30 @@ async fn handle_pairing_connection(
         }
     };
 
-    insert_paired_record(paired_clients, record);
-    let _ = conn.send_wire(&complete_frame).await;
-}
-
-fn insert_paired_record(
-    store: &Arc<RwLock<InMemoryPairedClientStore>>,
-    record: PairedClientRecord,
-) {
-    if let Ok(mut guard) = store.write() {
-        guard.insert(record);
+    if let Err(err) = paired_clients.insert(record) {
+        let _ = conn
+            .send_wire(&WireFrame::error(
+                IpcErrorCode::Internal,
+                format!("failed to persist paired client record: {err}"),
+            ))
+            .await;
+        return;
     }
+    let _ = conn.send_wire(&complete_frame).await;
 }
 
 async fn handle_authenticated_connection(
     mut conn: IpcConnection,
     hello_frame: WireFrame,
-    paired_clients: &Arc<RwLock<InMemoryPairedClientStore>>,
+    paired_clients: &ServerClientStore,
     vault_slot: &Arc<RwLock<Option<Arc<BasePassVault>>>>,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
 ) {
     // Take a short-lived snapshot of the paired-client store so we never hold a lock across `.await`.
-    let store_snapshot = {
-        let Ok(guard) = paired_clients.read() else {
+    let store_snapshot = match paired_clients.snapshot() {
+        Ok(snap) => snap,
+        Err(_) => {
             let _ = conn
                 .send_wire(&WireFrame::error(
                     IpcErrorCode::Internal,
@@ -423,8 +562,7 @@ async fn handle_authenticated_connection(
                 ))
                 .await;
             return;
-        };
-        guard.clone()
+        }
     };
 
     let (handshake, server_hello) =
@@ -890,14 +1028,971 @@ async fn dispatch_rpc_request(
                 },
             }
         }
-        IpcRequest::ClipboardCopy { .. }
-        | IpcRequest::PasskeyCreate { .. }
-        | IpcRequest::PasskeyGet { .. }
-        | IpcRequest::SshSign { .. } => IpcResponse::Error {
-            code: IpcErrorCode::PermissionDenied,
-            message: "operation requires an explicit desktop policy handler".to_owned(),
+        IpcRequest::ClipboardCopy {
+            value,
+            concealed,
+            clear_after_secs,
+        } => {
+            handle_clipboard_copy(
+                value,
+                concealed,
+                clear_after_secs,
+                client_label,
+                inbox,
+                approvals,
+            )
+            .await
+        }
+        IpcRequest::PasskeyCreate {
+            origin,
+            rp_id,
+            rp_name,
+            user_id_b64,
+            user_name,
+            user_display_name,
+            challenge_b64,
+            pub_key_cred_params,
+            exclude_credential_ids_b64,
+            user_verification,
+            discoverable,
+            prf_eval_first_b64,
+        } => {
+            handle_passkey_create(
+                PasskeyCreateInput {
+                    origin,
+                    rp_id,
+                    rp_name,
+                    user_id_b64,
+                    user_name,
+                    user_display_name,
+                    challenge_b64,
+                    pub_key_cred_params,
+                    exclude_credential_ids_b64,
+                    user_verification,
+                    discoverable,
+                    prf_eval_first_b64,
+                },
+                client_label,
+                vault_slot,
+                inbox,
+                approvals,
+            )
+            .await
+        }
+        IpcRequest::PasskeyGet {
+            origin,
+            rp_id,
+            challenge_b64,
+            allow_credential_ids_b64,
+            user_verification,
+            prf_eval_first_b64,
+            prf_eval_second_b64,
+        } => {
+            handle_passkey_get(
+                PasskeyGetInput {
+                    origin,
+                    rp_id,
+                    challenge_b64,
+                    allow_credential_ids_b64,
+                    user_verification,
+                    prf_eval_first_b64,
+                    prf_eval_second_b64,
+                },
+                client_label,
+                vault_slot,
+                inbox,
+                approvals,
+            )
+            .await
+        }
+        IpcRequest::SshSign {
+            vault_id: _,
+            item_id,
+            key_fingerprint,
+            data_b64,
+            flags,
+            reason,
+        } => {
+            handle_ssh_sign(
+                item_id,
+                key_fingerprint,
+                data_b64,
+                flags,
+                reason,
+                client_label,
+                vault_slot,
+                inbox,
+                approvals,
+            )
+            .await
+        }
+    }
+}
+
+/// Canonical WebAuthn §5.8.1.1 `CollectedClientData` serialized in specification field order.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebAuthnClientData<'a> {
+    #[serde(rename = "type")]
+    ty: &'a str,
+    challenge: &'a str,
+    origin: &'a str,
+    cross_origin: bool,
+}
+
+struct PasskeyCreateInput {
+    origin: String,
+    rp_id: String,
+    rp_name: Option<String>,
+    user_id_b64: String,
+    user_name: String,
+    user_display_name: Option<String>,
+    challenge_b64: String,
+    pub_key_cred_params: Vec<i32>,
+    exclude_credential_ids_b64: Vec<String>,
+    user_verification: UserVerificationRequirement,
+    discoverable: bool,
+    prf_eval_first_b64: Option<String>,
+}
+
+struct PasskeyGetInput {
+    origin: String,
+    rp_id: String,
+    challenge_b64: String,
+    allow_credential_ids_b64: Vec<String>,
+    user_verification: UserVerificationRequirement,
+    prf_eval_first_b64: Option<String>,
+    prf_eval_second_b64: Option<String>,
+}
+
+/// Decode base64url (preferred by WebAuthn/extensions) or standard base64 without accepting garbage.
+fn decode_base64_flexible(raw: &str) -> Result<Vec<u8>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("base64 field must not be empty");
+    }
+    URL_SAFE_NO_PAD
+        .decode(trimmed)
+        .or_else(|_| URL_SAFE.decode(trimmed))
+        .or_else(|_| STANDARD_NO_PAD.decode(trimmed))
+        .or_else(|_| STANDARD.decode(trimmed))
+        .map_err(|_| "invalid base64 encoding")
+}
+
+fn require_unlocked_vault(
+    vault_slot: &Arc<RwLock<Option<Arc<BasePassVault>>>>,
+) -> Result<Arc<BasePassVault>, Box<IpcResponse>> {
+    let Some(vault) = current_vault(vault_slot) else {
+        return Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::VaultLocked,
+            message: "vault is not open".to_owned(),
+        }));
+    };
+    if vault.is_locked() {
+        return Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::VaultLocked,
+            message: "vault is locked".to_owned(),
+        }));
+    }
+    Ok(vault)
+}
+
+fn parse_and_validate_webauthn_origin(
+    origin: &str,
+    rp_id: &str,
+) -> Result<(Url, String, String), Box<IpcResponse>> {
+    let origin_url = Url::parse(origin).map_err(|_| {
+        Box::new(IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "invalid WebAuthn origin URL".to_owned(),
+        })
+    })?;
+    if validate_rp_id(rp_id, &origin_url).is_err() {
+        return Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: format!("RP ID \"{rp_id}\" is not valid for origin \"{origin}\""),
+        }));
+    }
+    let canonical_origin = origin_url.origin().ascii_serialization();
+    if canonical_origin == "null" {
+        return Err(Box::new(IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "opaque WebAuthn origin is not permitted".to_owned(),
+        }));
+    }
+    Ok((origin_url, canonical_origin, rp_id.to_ascii_lowercase()))
+}
+
+fn build_client_data_json(
+    ceremony_type: &str,
+    challenge_bytes: &[u8],
+    canonical_origin: &str,
+) -> Result<(Vec<u8>, [u8; 32]), Box<IpcResponse>> {
+    let challenge_b64url = URL_SAFE_NO_PAD.encode(challenge_bytes);
+    let data = WebAuthnClientData {
+        ty: ceremony_type,
+        challenge: &challenge_b64url,
+        origin: canonical_origin,
+        cross_origin: false,
+    };
+    let json_bytes = serde_json::to_vec(&data).map_err(|_| {
+        Box::new(IpcResponse::Error {
+            code: IpcErrorCode::Internal,
+            message: "failed to serialize WebAuthn clientDataJSON".to_owned(),
+        })
+    })?;
+    let hash = RustCryptoSha2::sha256(&json_bytes);
+    Ok((json_bytes, hash))
+}
+
+fn map_passkey_error_to_ipc(err: &PasskeyError) -> IpcResponse {
+    match err {
+        PasskeyError::InvalidRpId { .. } => IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: err.to_string(),
+        },
+        PasskeyError::Ctap2(StatusCode::Known(Ctap2Error::NoCredentials)) => IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            message: "no matching passkey found in vault".to_owned(),
+        },
+        PasskeyError::Ctap2(StatusCode::Known(Ctap2Error::CredentialExcluded)) => {
+            IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "a passkey for this account already exists in the vault".to_owned(),
+            }
+        }
+        PasskeyError::Ctap2(StatusCode::Known(Ctap2Error::UnsupportedAlgorithm)) => {
+            IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "none of the requested passkey algorithms are supported".to_owned(),
+            }
+        }
+        PasskeyError::Ctap2(StatusCode::Known(
+            Ctap2Error::OperationDenied | Ctap2Error::UserActionTimeout,
+        )) => IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "passkey operation denied".to_owned(),
+        },
+        PasskeyError::SignCountOverflow => IpcResponse::Error {
+            code: IpcErrorCode::Internal,
+            message: "passkey signature counter overflow".to_owned(),
+        },
+        _ => IpcResponse::Error {
+            code: IpcErrorCode::Internal,
+            message: "passkey operation failed".to_owned(),
         },
     }
+}
+
+async fn handle_clipboard_copy(
+    value: SecretString,
+    concealed: bool,
+    clear_after_secs: Option<u32>,
+    client_label: &str,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> IpcResponse {
+    let secs = clear_after_secs
+        .unwrap_or(DEFAULT_IPC_CLIPBOARD_CLEAR_SECS)
+        .clamp(MIN_IPC_CLIPBOARD_CLEAR_SECS, MAX_IPC_CLIPBOARD_CLEAR_SECS);
+    let summary = format!("Copy secret to concealed clipboard (auto-clear in {secs}s)");
+
+    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+        // Explicit drop immediately zeroizes `SecretString` without touching the clipboard.
+        drop(value);
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "clipboard copy denied by user".to_owned(),
+        };
+    }
+
+    inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcClipboardCopy {
+        label: format!("{client_label} secret"),
+        value,
+        concealed,
+        clear_after_secs: u64::from(secs),
+    }));
+
+    IpcResponse::ClipboardCopied {
+        clear_after_secs: Some(secs),
+    }
+}
+
+async fn handle_passkey_create(
+    input: PasskeyCreateInput,
+    client_label: &str,
+    vault_slot: &Arc<RwLock<Option<Arc<BasePassVault>>>>,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> IpcResponse {
+    if let Err(err_resp) = require_unlocked_vault(vault_slot) {
+        return *err_resp;
+    }
+
+    let (origin_url, canonical_origin, rp_id_lower) =
+        match parse_and_validate_webauthn_origin(&input.origin, &input.rp_id) {
+            Ok(parts) => parts,
+            Err(err_resp) => return *err_resp,
+        };
+
+    if input.user_name.trim().is_empty() {
+        return IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "passkey user_name must not be empty".to_owned(),
+        };
+    }
+
+    let user_id_bytes = match decode_base64_flexible(&input.user_id_b64) {
+        Ok(b) if !b.is_empty() && b.len() <= 64 => b,
+        Ok(_) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "passkey user_id must be between 1 and 64 bytes".to_owned(),
+            };
+        }
+        Err(msg) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: format!("invalid user_id_b64: {msg}"),
+            };
+        }
+    };
+
+    let challenge_bytes = match decode_base64_flexible(&input.challenge_b64) {
+        Ok(b) => b,
+        Err(msg) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: format!("invalid challenge_b64: {msg}"),
+            };
+        }
+    };
+
+    let mut exclude_descriptors = Vec::with_capacity(input.exclude_credential_ids_b64.len());
+    for raw_id in &input.exclude_credential_ids_b64 {
+        match decode_base64_flexible(raw_id) {
+            Ok(id_bytes) => exclude_descriptors.push(webauthn::PublicKeyCredentialDescriptor {
+                ty: webauthn::PublicKeyCredentialType::PublicKey,
+                id: PasskeyBytes::from(id_bytes),
+                transports: None,
+            }),
+            Err(msg) => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: format!("invalid exclude_credential_ids_b64 entry: {msg}"),
+                };
+            }
+        }
+    }
+
+    let prf_first_bytes = match &input.prf_eval_first_b64 {
+        Some(raw) => match decode_base64_flexible(raw) {
+            Ok(bytes) => Some(bytes),
+            Err(msg) => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: format!("invalid prf_eval_first_b64: {msg}"),
+                };
+            }
+        },
+        None => None,
+    };
+
+    let default_config = PasskeyAuthenticatorConfig::default();
+    let requested_params: Vec<webauthn::PublicKeyCredentialParameters> =
+        if input.pub_key_cred_params.is_empty() {
+            default_config
+                .algorithms
+                .iter()
+                .copied()
+                .map(webauthn::PublicKeyCredentialParameters::from)
+                .collect()
+        } else {
+            let mut recognized: Vec<iana::Algorithm> = input
+                .pub_key_cred_params
+                .iter()
+                .filter_map(|&alg| iana::Algorithm::from_i64(i64::from(alg)))
+                .collect();
+            // Prefer post-quantum ML-DSA algorithms first when the relying party offers them.
+            recognized.sort_by_key(|alg| match alg {
+                iana::Algorithm::ML_DSA_65 => 0u8,
+                iana::Algorithm::ML_DSA_44 => 1u8,
+                iana::Algorithm::ML_DSA_87 => 2u8,
+                _ => 3u8,
+            });
+            if recognized.is_empty() {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: "no recognized COSE algorithm in pub_key_cred_params".to_owned(),
+                };
+            }
+            recognized
+                .into_iter()
+                .map(webauthn::PublicKeyCredentialParameters::from)
+                .collect()
+        };
+
+    let summary = format!(
+        "Create passkey for \"{rp_id_lower}\" ({}) on {}",
+        input.user_name, input.origin
+    );
+    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+        if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
+            return IpcResponse::Error {
+                code: IpcErrorCode::VaultLocked,
+                message: "vault locked while awaiting passkey creation approval".to_owned(),
+            };
+        }
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "passkey creation denied by user".to_owned(),
+        };
+    }
+
+    let vault_after = match require_unlocked_vault(vault_slot) {
+        Ok(v) => v,
+        Err(err_resp) => return *err_resp,
+    };
+
+    let (client_data_json, client_data_hash) =
+        match build_client_data_json("webauthn.create", &challenge_bytes, &canonical_origin) {
+            Ok(pair) => pair,
+            Err(err_resp) => return *err_resp,
+        };
+
+    let now_ms = now_unix_ms();
+    let mut storage = VaultPasskeyStorage::new(Arc::clone(&vault_after));
+    storage.set_now_ms(now_ms);
+    storage.set_origin(Some(canonical_origin));
+
+    let mut authenticator = match PasskeyAuthenticator::new(
+        BasePassCredentialStore::new(storage),
+        StaticUserValidation::verified(),
+        default_config,
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_passkey_error_to_ipc(&err),
+    };
+
+    let extensions = prf_first_bytes.map(|first| make_credential::ExtensionInputs {
+        hmac_secret: Some(true),
+        hmac_secret_mc: None,
+        prf: Some(prf_inputs_from_raw_salts(&first, None)),
+    });
+
+    let uv = !matches!(
+        input.user_verification,
+        UserVerificationRequirement::Discouraged
+    );
+    let make_req = make_credential::Request {
+        client_data_hash: PasskeyBytes::from(client_data_hash.as_slice()),
+        rp: make_credential::PublicKeyCredentialRpEntity {
+            id: rp_id_lower,
+            name: input.rp_name,
+        },
+        user: webauthn::PublicKeyCredentialUserEntity {
+            id: PasskeyBytes::from(user_id_bytes),
+            name: input.user_name.clone(),
+            display_name: input.user_display_name.unwrap_or(input.user_name),
+        },
+        pub_key_cred_params: requested_params,
+        exclude_list: if exclude_descriptors.is_empty() {
+            None
+        } else {
+            Some(exclude_descriptors)
+        },
+        extensions,
+        options: make_credential::Options {
+            rk: input.discoverable,
+            up: true,
+            uv,
+        },
+        pin_auth: None,
+        pin_protocol: None,
+    };
+
+    let now_ms_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let response = match authenticator
+        .make_credential(&origin_url, make_req, now_ms_i64)
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) => return map_passkey_error_to_ipc(&err),
+    };
+
+    let Some(attested) = response.auth_data.attested_credential_data.as_ref() else {
+        return IpcResponse::Error {
+            code: IpcErrorCode::Internal,
+            message: "passkey authenticator response omitted attested credential data".to_owned(),
+        };
+    };
+
+    let algorithm = match attested.key.alg {
+        Some(RegisteredLabelWithPrivate::Assigned(alg)) => match i32::try_from(alg.to_i64()) {
+            Ok(v) => v,
+            Err(_) => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::Internal,
+                    message: "COSE algorithm identifier out of i32 range".to_owned(),
+                };
+            }
+        },
+        Some(RegisteredLabelWithPrivate::PrivateUse(v)) => match i32::try_from(v) {
+            Ok(val) => val,
+            Err(_) => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::Internal,
+                    message: "private COSE algorithm identifier out of i32 range".to_owned(),
+                };
+            }
+        },
+        _ => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::Internal,
+                message: "passkey credential missing numeric COSE algorithm".to_owned(),
+            };
+        }
+    };
+
+    let public_key_der = match RustCryptoPublicKey::der_from_cose_key(&attested.key) {
+        Ok(der) => der,
+        Err(_) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::Internal,
+                message: "failed to encode passkey public key as SubjectPublicKeyInfo DER"
+                    .to_owned(),
+            };
+        }
+    };
+
+    let (prf_enabled, prf_first_b64) = match response
+        .unsigned_extension_outputs
+        .as_ref()
+        .and_then(|ext| ext.prf.as_ref())
+    {
+        Some(prf_out) => {
+            let first = prf_out
+                .results
+                .as_ref()
+                .map(|vals| secret_string(URL_SAFE_NO_PAD.encode(vals.first)));
+            (prf_out.enabled, first)
+        }
+        None => (false, None),
+    };
+
+    let attestation_bytes = response.as_webauthn_bytes();
+
+    IpcResponse::PasskeyCreated {
+        credential_id_b64: URL_SAFE_NO_PAD.encode(attested.credential_id()),
+        attestation_object_b64: URL_SAFE_NO_PAD.encode(attestation_bytes.as_slice()),
+        client_data_json_b64: URL_SAFE_NO_PAD.encode(&client_data_json),
+        public_key_b64: URL_SAFE_NO_PAD.encode(&public_key_der),
+        algorithm,
+        transports: vec!["internal".to_owned(), "hybrid".to_owned()],
+        prf_enabled,
+        prf_first_b64,
+    }
+}
+
+async fn handle_passkey_get(
+    input: PasskeyGetInput,
+    client_label: &str,
+    vault_slot: &Arc<RwLock<Option<Arc<BasePassVault>>>>,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> IpcResponse {
+    let vault = match require_unlocked_vault(vault_slot) {
+        Ok(v) => v,
+        Err(err_resp) => return *err_resp,
+    };
+
+    let (origin_url, canonical_origin, rp_id_lower) =
+        match parse_and_validate_webauthn_origin(&input.origin, &input.rp_id) {
+            Ok(parts) => parts,
+            Err(err_resp) => return *err_resp,
+        };
+
+    let challenge_bytes = match decode_base64_flexible(&input.challenge_b64) {
+        Ok(b) => b,
+        Err(msg) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: format!("invalid challenge_b64: {msg}"),
+            };
+        }
+    };
+
+    let mut allow_ids: Vec<Vec<u8>> = Vec::with_capacity(input.allow_credential_ids_b64.len());
+    for raw_id in &input.allow_credential_ids_b64 {
+        match decode_base64_flexible(raw_id) {
+            Ok(bytes) => allow_ids.push(bytes),
+            Err(msg) => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::InvalidRequest,
+                    message: format!("invalid allow_credential_ids_b64 entry: {msg}"),
+                };
+            }
+        }
+    }
+
+    let prf_inputs = match (&input.prf_eval_first_b64, &input.prf_eval_second_b64) {
+        (Some(first_raw), second_opt) => {
+            let first = match decode_base64_flexible(first_raw) {
+                Ok(b) => b,
+                Err(msg) => {
+                    return IpcResponse::Error {
+                        code: IpcErrorCode::InvalidRequest,
+                        message: format!("invalid prf_eval_first_b64: {msg}"),
+                    };
+                }
+            };
+            let second = match second_opt {
+                Some(sec_raw) => match decode_base64_flexible(sec_raw) {
+                    Ok(b) => Some(b),
+                    Err(msg) => {
+                        return IpcResponse::Error {
+                            code: IpcErrorCode::InvalidRequest,
+                            message: format!("invalid prf_eval_second_b64: {msg}"),
+                        };
+                    }
+                },
+                None => None,
+            };
+            Some(prf_inputs_from_raw_salts(&first, second.as_deref()))
+        }
+        (None, Some(_)) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "prf_eval_second_b64 requires prf_eval_first_b64".to_owned(),
+            };
+        }
+        (None, None) => None,
+    };
+
+    // Verify at least one matching passkey exists before prompting the vault owner.
+    let candidates = match vault.list_passkeys_for_rp(&rp_id_lower).await {
+        Ok(list) => list,
+        Err(StoreError::Locked) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::VaultLocked,
+                message: "vault is locked".to_owned(),
+            };
+        }
+        Err(_) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::Internal,
+                message: "failed to query passkeys from vault".to_owned(),
+            };
+        }
+    };
+
+    let has_matching = if allow_ids.is_empty() {
+        !candidates.is_empty()
+    } else {
+        candidates.iter().any(|cand| {
+            allow_ids
+                .iter()
+                .any(|id| cand.credential_id.as_slice() == id.as_slice())
+        })
+    };
+    if !has_matching {
+        return IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            message: format!("no matching passkey found for \"{rp_id_lower}\""),
+        };
+    }
+
+    let summary = format!(
+        "Sign in with passkey for \"{rp_id_lower}\" on {}",
+        input.origin
+    );
+    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+        if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
+            return IpcResponse::Error {
+                code: IpcErrorCode::VaultLocked,
+                message: "vault locked while awaiting passkey sign-in approval".to_owned(),
+            };
+        }
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "passkey sign-in denied by user".to_owned(),
+        };
+    }
+
+    let vault_after = match require_unlocked_vault(vault_slot) {
+        Ok(v) => v,
+        Err(err_resp) => return *err_resp,
+    };
+
+    let (client_data_json, client_data_hash) =
+        match build_client_data_json("webauthn.get", &challenge_bytes, &canonical_origin) {
+            Ok(pair) => pair,
+            Err(err_resp) => return *err_resp,
+        };
+
+    let mut storage = VaultPasskeyStorage::new(Arc::clone(&vault_after));
+    storage.set_now_ms(now_unix_ms());
+    storage.set_origin(Some(canonical_origin));
+
+    let mut authenticator = match PasskeyAuthenticator::new(
+        BasePassCredentialStore::new(storage),
+        StaticUserValidation::verified(),
+        PasskeyAuthenticatorConfig::default(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_passkey_error_to_ipc(&err),
+    };
+
+    let single_allow_id = if allow_ids.len() == 1 {
+        allow_ids.first().cloned()
+    } else {
+        None
+    };
+
+    let allow_list = if allow_ids.is_empty() {
+        None
+    } else {
+        Some(
+            allow_ids
+                .into_iter()
+                .map(|id| webauthn::PublicKeyCredentialDescriptor {
+                    ty: webauthn::PublicKeyCredentialType::PublicKey,
+                    id: PasskeyBytes::from(id),
+                    transports: None,
+                })
+                .collect(),
+        )
+    };
+
+    let extensions = prf_inputs.map(|prf| get_assertion::ExtensionInputs {
+        hmac_secret: None,
+        prf: Some(prf),
+    });
+
+    let uv = !matches!(
+        input.user_verification,
+        UserVerificationRequirement::Discouraged
+    );
+    let get_req = get_assertion::Request {
+        rp_id: rp_id_lower,
+        client_data_hash: PasskeyBytes::from(client_data_hash.as_slice()),
+        allow_list,
+        extensions,
+        options: get_assertion::Options { up: true, uv },
+        pin_auth: None,
+        pin_protocol: None,
+    };
+
+    let response = match authenticator.get_assertion(&origin_url, get_req).await {
+        Ok(resp) => resp,
+        Err(err) => return map_passkey_error_to_ipc(&err),
+    };
+
+    let credential_id_bytes: Vec<u8> = match response.credential.as_ref() {
+        Some(desc) => desc.id.to_vec(),
+        None => match single_allow_id {
+            Some(id) => id,
+            None => {
+                return IpcResponse::Error {
+                    code: IpcErrorCode::Internal,
+                    message: "passkey assertion response omitted credential identifier".to_owned(),
+                };
+            }
+        },
+    };
+
+    let (prf_first_b64, prf_second_b64) = match response
+        .unsigned_extension_outputs
+        .as_ref()
+        .and_then(|ext| ext.prf.as_ref())
+    {
+        Some(prf_out) => (
+            Some(secret_string(URL_SAFE_NO_PAD.encode(prf_out.results.first))),
+            prf_out
+                .results
+                .second
+                .map(|sec| secret_string(URL_SAFE_NO_PAD.encode(sec))),
+        ),
+        None => (None, None),
+    };
+
+    IpcResponse::PasskeyAssertion {
+        credential_id_b64: URL_SAFE_NO_PAD.encode(&credential_id_bytes),
+        authenticator_data_b64: URL_SAFE_NO_PAD.encode(response.auth_data.to_vec()),
+        client_data_json_b64: URL_SAFE_NO_PAD.encode(&client_data_json),
+        signature_b64: URL_SAFE_NO_PAD.encode(response.signature.as_slice()),
+        user_handle_b64: response
+            .user
+            .as_ref()
+            .map(|u| URL_SAFE_NO_PAD.encode(u.id.as_slice())),
+        prf_first_b64,
+        prf_second_b64,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_ssh_sign(
+    item_id: Uuid,
+    key_fingerprint: String,
+    data_b64: String,
+    flags: u32,
+    reason: Option<String>,
+    client_label: &str,
+    vault_slot: &Arc<RwLock<Option<Arc<BasePassVault>>>>,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> IpcResponse {
+    let vault = match require_unlocked_vault(vault_slot) {
+        Ok(v) => v,
+        Err(err_resp) => return *err_resp,
+    };
+
+    let item = match vault.get_item(ItemId::from_uuid(item_id)).await {
+        Ok(item) if !item.metadata.is_deleted() => item,
+        _ => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::NotFound,
+                message: "SSH key item not found".to_owned(),
+            };
+        }
+    };
+
+    let ItemContent::SshKey(ssh) = &item.payload.content else {
+        return IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            message: "vault item is not an SSH key".to_owned(),
+        };
+    };
+
+    let expected_fp = key_fingerprint.trim();
+    if expected_fp.is_empty() || !ssh_fingerprint_matches(ssh, expected_fp) {
+        return IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "SSH key fingerprint does not match requested vault item".to_owned(),
+        };
+    }
+
+    let data_bytes = match decode_base64_flexible(&data_b64) {
+        Ok(bytes) if bytes.len() <= MAX_SSH_SIGN_DATA_BYTES => bytes,
+        Ok(_) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "SSH signing payload exceeds maximum allowed size".to_owned(),
+            };
+        }
+        Err(msg) => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: format!("invalid data_b64: {msg}"),
+            };
+        }
+    };
+
+    let purpose_label = match classify_ssh_sign_payload(&data_bytes) {
+        SshSignPurpose::GitSigning => "Git commit/tag signing (SSHSIG)".to_owned(),
+        SshSignPurpose::SshSig { namespace } => format!("SSHSIG ({namespace})"),
+        SshSignPurpose::SshAuthentication => "SSH authentication".to_owned(),
+        SshSignPurpose::Unknown => "SSH signature".to_owned(),
+    };
+
+    let reason_clean = reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let summary = match reason_clean {
+        Some(why) => format!(
+            "Sign {purpose_label} with SSH key \"{}\" ({expected_fp}). Reason: {why}",
+            item.metadata.title
+        ),
+        None => format!(
+            "Sign {purpose_label} with SSH key \"{}\" ({expected_fp}).",
+            item.metadata.title
+        ),
+    };
+
+    // Drop the decrypted SSH item before waiting on owner interaction.
+    drop(item);
+
+    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+        if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
+            return IpcResponse::Error {
+                code: IpcErrorCode::VaultLocked,
+                message: "vault locked while awaiting SSH signing approval".to_owned(),
+            };
+        }
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "SSH signing denied by user".to_owned(),
+        };
+    }
+
+    let vault_after = match require_unlocked_vault(vault_slot) {
+        Ok(v) => v,
+        Err(err_resp) => return *err_resp,
+    };
+
+    let fresh_item = match vault_after.get_item(ItemId::from_uuid(item_id)).await {
+        Ok(item) if !item.metadata.is_deleted() => item,
+        _ => {
+            return IpcResponse::Error {
+                code: IpcErrorCode::NotFound,
+                message: "SSH key item not found".to_owned(),
+            };
+        }
+    };
+
+    let ItemContent::SshKey(fresh_ssh) = &fresh_item.payload.content else {
+        return IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            message: "vault item is not an SSH key".to_owned(),
+        };
+    };
+
+    if !ssh_fingerprint_matches(fresh_ssh, expected_fp) {
+        return IpcResponse::Error {
+            code: IpcErrorCode::InvalidRequest,
+            message: "SSH key fingerprint changed before signing".to_owned(),
+        };
+    }
+
+    match sign_ssh_payload(fresh_ssh, &data_bytes, flags) {
+        Ok(signed) => IpcResponse::SshSigned {
+            algorithm: signed.algorithm,
+            signature_b64: STANDARD_NO_PAD.encode(&signed.wire_signature),
+        },
+        Err(SshAgentError::VaultLocked) => IpcResponse::Error {
+            code: IpcErrorCode::VaultLocked,
+            message: "vault is locked".to_owned(),
+        },
+        Err(SshAgentError::KeyNotFound) => IpcResponse::Error {
+            code: IpcErrorCode::NotFound,
+            message: "SSH key not found".to_owned(),
+        },
+        Err(SshAgentError::UserDenied) => IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "SSH signing denied".to_owned(),
+        },
+        Err(SshAgentError::InvalidKey(_) | SshAgentError::PassphraseRequired) => {
+            IpcResponse::Error {
+                code: IpcErrorCode::InvalidRequest,
+                message: "SSH key cannot sign this request (invalid key or missing passphrase)"
+                    .to_owned(),
+            }
+        }
+        Err(
+            SshAgentError::SigningFailed(_) | SshAgentError::Transport(_) | SshAgentError::Io(_),
+        ) => IpcResponse::Error {
+            code: IpcErrorCode::Internal,
+            message: "SSH signing failed".to_owned(),
+        },
+    }
+}
+
+fn ssh_fingerprint_matches(ssh: &basepass_core::item::SshKeyItem, expected_fp: &str) -> bool {
+    let stored = ssh.fingerprint.trim();
+    if !stored.is_empty() {
+        return stored == expected_fp;
+    }
+    compute_ssh_fingerprint(&ssh.public_key)
+        .map(|computed| computed.trim() == expected_fp)
+        .unwrap_or(false)
 }
 
 fn metadata_to_summary(meta: &ItemMetadata) -> ItemSummary {
@@ -1244,7 +2339,7 @@ pub fn approval_dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer:
         body = body.child(
             Callout::warning()
                 .title("Verify Request Origin")
-                .description("Approving releases ONLY the requested field to this local process over an encrypted X-Wing session.")
+                .description("Approving authorizes ONLY this single requested operation for this local process over an encrypted X-Wing session.")
                 .build(k)
                 .key("desktop/ipc-secret-warning"),
         );

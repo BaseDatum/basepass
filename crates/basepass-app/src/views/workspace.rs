@@ -14,7 +14,10 @@ use rune_kit_core::{
 };
 
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
-use crate::views::{audit, detail, requests, seats, sends, sidebar};
+use crate::views::{
+    audit, detail, import_export, passkeys, requests, responsive, seats, sends, shared_vaults,
+    sidebar, watchtower,
+};
 
 /// Fixed row height in points for virtualized vault list items (`El::virtual_rows`).
 pub const ITEM_ROW_HEIGHT: f32 = 56.0;
@@ -35,6 +38,10 @@ pub fn view(
         NavSection::AuditTrail => audit::view(state, unlocked, k, ext),
         NavSection::Sends => sends::main_view(unlocked, k, ext, layer),
         NavSection::Requests => requests::main_view(unlocked, k, ext, layer),
+        NavSection::Watchtower => watchtower::main_view(unlocked, k, ext),
+        NavSection::SharedVaults => shared_vaults::main_view(unlocked, k, ext, layer),
+        NavSection::ImportExport => import_export::main_view(unlocked, k, ext, layer),
+        NavSection::Passkeys => passkeys::main_view(unlocked, k, ext),
         _ => item_list_view(unlocked, k, ext),
     };
     let detail_el = match unlocked.nav {
@@ -42,6 +49,10 @@ pub fn view(
         NavSection::AuditTrail => audit::inspector_view(unlocked, k, ext),
         NavSection::Sends => sends::inspector_view(unlocked, k, ext),
         NavSection::Requests => requests::inspector_view(unlocked, k, ext),
+        NavSection::Watchtower => watchtower::inspector_view(unlocked, k, ext),
+        NavSection::SharedVaults => shared_vaults::inspector_view(unlocked, k, ext),
+        NavSection::ImportExport => import_export::inspector_view(unlocked, k, ext),
+        NavSection::Passkeys => passkeys::inspector_view(unlocked, k, ext),
         _ => detail::view(unlocked, k, ext, layer),
     };
 
@@ -147,6 +158,17 @@ pub fn view(
     }
 
     crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
+
+    if crate::responsive_state::effective_layout_class(
+        cx.window_width(),
+        state.responsive.forced_class,
+    ) != crate::responsive_state::LayoutClass::Expanded
+    {
+        return responsive::workspace_shell(
+            state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
+        )
+        .unwrap_or_else(|| col().key("workspace/responsive-empty").w_full().h_full());
+    }
 
     SplitView::new(main_pane)
         .key("workspace/split")

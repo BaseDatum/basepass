@@ -268,7 +268,7 @@ fn cancel_waiter(waiter: Option<PendingCtapWaiter>) {
     }
 }
 
-#[cfg(all(feature = "fido2", any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
 impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
     fn request_pin(&self, rp_id: &str, retries_left: Option<u32>) -> Option<Zeroizing<String>> {
         self.request_pin_sync(rp_id, retries_left)
@@ -307,7 +307,7 @@ pub async fn run_passkey_prf_unlock(
     bridge: Arc<CtapPromptBridge>,
     rp_id: String,
 ) -> Result<(), String> {
-    #[cfg(all(feature = "fido2", any(target_os = "linux", target_os = "macos")))]
+    #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
     {
         let bridge_for_clear = Arc::clone(&bridge);
         let join_res = tokio::task::spawn_blocking(move || {
@@ -332,7 +332,7 @@ pub async fn run_passkey_prf_unlock(
         }
     }
 
-    #[cfg(not(all(feature = "fido2", any(target_os = "linux", target_os = "macos"))))]
+    #[cfg(not(any(target_os = "macos", all(feature = "fido2", target_os = "linux"))))]
     {
         let _ = (vault, bridge, rp_id);
         Err(

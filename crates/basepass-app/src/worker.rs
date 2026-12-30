@@ -124,6 +124,8 @@ pub enum WorkerCommand {
     },
     /// Wave 3 feature views command (attachments, Sends, Requests).
     Views(crate::views_state::ViewsCommand),
+    /// Wave 4 feature views command (Watchtower, Shared Vaults, Import/Export, Passkeys).
+    W4Views(crate::w4_views_state::W4ViewsCommand),
     /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
     Desktop(crate::desktop_state::DesktopCommand),
     /// Shut down the background worker cleanly.
@@ -212,6 +214,7 @@ impl fmt::Debug for WorkerCommand {
                 .field("reason", reason)
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
+            Self::W4Views(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
             Self::Desktop(cmd) => f.debug_tuple("Desktop").field(cmd).finish(),
             Self::Shutdown => f.write_str("Shutdown"),
         }
@@ -255,6 +258,8 @@ pub enum WorkerEvent {
     ProposalResolved { proposal_id: String, merged: bool },
     /// Wave 3 feature views event (attachments, Sends, Requests).
     Views(crate::views_state::ViewsEvent),
+    /// Wave 4 feature views event (Watchtower, Shared Vaults, Import/Export, Passkeys).
+    W4Views(crate::w4_views_state::W4ViewsEvent),
     /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
     Desktop(crate::desktop_state::DesktopEvent),
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
@@ -325,6 +330,7 @@ impl fmt::Debug for WorkerEvent {
                 .field("merged", merged)
                 .finish(),
             Self::Views(ev) => f.debug_tuple("Views").field(ev).finish(),
+            Self::W4Views(ev) => f.debug_tuple("W4Views").field(ev).finish(),
             Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
             Self::Error { message } => f.debug_struct("Error").field("message", message).finish(),
         }
@@ -493,6 +499,7 @@ struct WorkerState {
     refresh_pending: Arc<AtomicBool>,
     ipc_approvals: Arc<crate::desktop::ipc_server::IpcApprovalBridge>,
     ipc_server: Option<crate::desktop::ipc_server::IpcServerHandle>,
+    ssh_agent: Option<crate::desktop::ssh_agent::DesktopSshAgentHandle>,
     ctap_bridge: Arc<crate::desktop::ctap_prompt::CtapPromptBridge>,
 }
 
@@ -521,6 +528,7 @@ async fn run_worker_loop(
         refresh_pending: Arc::new(AtomicBool::new(false)),
         ipc_approvals: Arc::new(crate::desktop::ipc_server::IpcApprovalBridge::new()),
         ipc_server: None,
+        ssh_agent: None,
         ctap_bridge: Arc::new(crate::desktop::ctap_prompt::CtapPromptBridge::new(
             inbox.clone(),
         )),
@@ -531,8 +539,12 @@ async fn run_worker_loop(
             WorkerCommand::Shutdown => {
                 state.ipc_approvals.cancel_all();
                 state.ctap_bridge.cancel_all();
+                crate::w4_views_worker::clear_pending_import_bytes();
                 if let Some(mut srv) = state.ipc_server.take() {
                     srv.stop(&inbox);
+                }
+                if let Some(mut ssh) = state.ssh_agent.take() {
+                    ssh.stop(&inbox);
                 }
                 if let Some(task) = state.change_task.take() {
                     task.abort();
@@ -629,6 +641,7 @@ async fn run_worker_loop(
             WorkerCommand::Lock => {
                 state.ipc_approvals.cancel_all();
                 state.pending_recovery_kit = None;
+                crate::w4_views_worker::clear_pending_import_bytes();
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
                         Ok(_) => {
@@ -829,17 +842,38 @@ async fn run_worker_loop(
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
             }
+            WorkerCommand::W4Views(w4_cmd) => {
+                if crate::w4_views_worker::handle_w4_views_command(
+                    state.vault.as_ref(),
+                    w4_cmd,
+                    &inbox,
+                )
+                .await
+                {
+                    schedule_refresh(&cmd_tx, &state.refresh_pending);
+                }
+            }
             WorkerCommand::Desktop(desktop_cmd) => {
                 use crate::desktop_state::{DesktopCommand, DesktopEvent};
                 match desktop_cmd {
                     DesktopCommand::StartIpcServer => {
                         if state.ipc_server.is_none() {
-                            match crate::desktop::ipc_server::IpcServerHandle::start(
-                                None,
-                                Arc::clone(&state.shared_vault),
-                                inbox.clone(),
-                                Arc::clone(&state.ipc_approvals),
-                            ) {
+                            let server_res = match basepass_platform::ipc::PersistentIpcServerStore::load_or_create_default() {
+                                Ok(store) => crate::desktop::ipc_server::IpcServerHandle::start_persistent(
+                                    None,
+                                    Arc::clone(&state.shared_vault),
+                                    inbox.clone(),
+                                    Arc::clone(&state.ipc_approvals),
+                                    Arc::new(RwLock::new(store)),
+                                ),
+                                Err(_) => crate::desktop::ipc_server::IpcServerHandle::start(
+                                    None,
+                                    Arc::clone(&state.shared_vault),
+                                    inbox.clone(),
+                                    Arc::clone(&state.ipc_approvals),
+                                ),
+                            };
+                            match server_res {
                                 Ok(handle) => {
                                     state.ipc_server = Some(handle);
                                 }
@@ -859,6 +893,36 @@ async fn run_worker_loop(
                     DesktopCommand::StopIpcServer => {
                         if let Some(mut srv) = state.ipc_server.take() {
                             srv.stop(&inbox);
+                        }
+                    }
+                    DesktopCommand::StartSshAgent => {
+                        if state.ssh_agent.is_none() {
+                            match crate::desktop::ssh_agent::DesktopSshAgentHandle::start(
+                                None,
+                                Arc::clone(&state.shared_vault),
+                                inbox.clone(),
+                                Arc::clone(&state.ipc_approvals),
+                            ) {
+                                Ok(handle) => {
+                                    state.ssh_agent = Some(handle);
+                                }
+                                Err(err) => {
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::SshAgentStatus {
+                                            listening: false,
+                                            endpoint_display: None,
+                                            detail: Some(format!(
+                                                "OpenSSH agent failed to start: {err}"
+                                            )),
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    DesktopCommand::StopSshAgent => {
+                        if let Some(mut handle) = state.ssh_agent.take() {
+                            handle.stop(&inbox);
                         }
                     }
                     DesktopCommand::RespondIpcApproval {

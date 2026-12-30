@@ -93,6 +93,10 @@ pub enum NavSection {
     AuditTrail,
     Sends,
     Requests,
+    Watchtower,
+    SharedVaults,
+    ImportExport,
+    Passkeys,
 }
 
 impl NavSection {
@@ -109,13 +113,17 @@ impl NavSection {
             Self::ItemType(ItemType::Identity) => "identities",
             Self::ItemType(ItemType::SshKey) => "ssh-keys",
             Self::ItemType(ItemType::ApiCredential) => "api-credentials",
-            Self::ItemType(ItemType::Passkey) => "passkeys",
+            Self::ItemType(ItemType::Passkey) => "item-passkeys",
             Self::Folder(_) => "folder",
             Self::Tag(_) => "tag",
             Self::AgentSeats => "seats",
             Self::AuditTrail => "audit",
             Self::Sends => "sends",
             Self::Requests => "requests",
+            Self::Watchtower => "watchtower",
+            Self::SharedVaults => "shared-vaults",
+            Self::ImportExport => "import-export",
+            Self::Passkeys => "passkeys",
         }
     }
 
@@ -139,6 +147,10 @@ impl NavSection {
             Self::AuditTrail => "Audit Trail",
             Self::Sends => "Sends",
             Self::Requests => "Requests",
+            Self::Watchtower => "Watchtower",
+            Self::SharedVaults => "Shared Vaults",
+            Self::ImportExport => "Import & Export",
+            Self::Passkeys => "Passkeys",
         }
     }
 }
@@ -673,6 +685,7 @@ pub struct ZeroizingVaultState {
     pub toast_message: Option<String>,
     pub toast_until: Option<f64>,
     pub views: crate::views_state::ViewsState,
+    pub w4_views: crate::w4_views_state::W4ViewsState,
 }
 
 impl ZeroizingVaultState {
@@ -713,6 +726,7 @@ impl ZeroizingVaultState {
             toast_message: None,
             toast_until: None,
             views: crate::views_state::ViewsState::default(),
+            w4_views: crate::w4_views_state::W4ViewsState::default(),
         }
     }
 
@@ -806,7 +820,11 @@ impl ZeroizingVaultState {
                 NavSection::AgentSeats
                 | NavSection::AuditTrail
                 | NavSection::Sends
-                | NavSection::Requests => false,
+                | NavSection::Requests
+                | NavSection::Watchtower
+                | NavSection::SharedVaults
+                | NavSection::ImportExport
+                | NavSection::Passkeys => false,
             };
             if !matches_nav {
                 continue;
@@ -933,6 +951,7 @@ impl Drop for ZeroizingVaultState {
         self.audit_rows.clear();
         self.toast_message = None;
         self.views.clear_and_zeroize();
+        self.w4_views.clear_and_zeroize();
     }
 }
 
@@ -950,6 +969,7 @@ impl fmt::Debug for ZeroizingVaultState {
             .field("audit_rows_len", &self.audit_rows.len())
             .field("last_invite", &self.last_invite.as_ref().map(|_| REDACTED))
             .field("views", &self.views)
+            .field("w4_views", &self.w4_views)
             .finish()
     }
 }
@@ -991,6 +1011,7 @@ pub struct AppState {
     pub search_latest: Latest<Vec<usize>>,
     pub clock: f64,
     pub desktop: crate::desktop_state::DesktopState,
+    pub responsive: crate::responsive_state::ResponsiveState,
     biometric_available: bool,
     biometric_label: String,
     keystore_status: KeystoreBackendStatus,
@@ -1010,6 +1031,7 @@ impl fmt::Debug for AppState {
             .field("theme_override", &self.theme_override)
             .field("session", &self.session)
             .field("desktop", &self.desktop)
+            .field("responsive", &self.responsive)
             .field("has_worker", &self.worker.is_some())
             .field("clock", &self.clock)
             .finish()
@@ -1034,6 +1056,7 @@ impl AppState {
             search_latest: Latest::default(),
             clock: 0.0,
             desktop: crate::desktop_state::DesktopState::default(),
+            responsive: crate::responsive_state::ResponsiveState::default(),
             biometric_available: true,
             biometric_label: "Touch ID".to_owned(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
@@ -1058,6 +1081,7 @@ impl AppState {
             search_latest: Latest::default(),
             clock: 0.0,
             desktop: crate::desktop_state::DesktopState::default(),
+            responsive: crate::responsive_state::ResponsiveState::default(),
             biometric_available: true,
             biometric_label: "Touch ID".to_owned(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
@@ -1143,6 +1167,7 @@ impl AppState {
         // `ZeroizingVaultState::drop`, zeroizing every in-memory secret buffer.
         self.session = VaultSession::Locked(locked);
         self.desktop.on_vault_locked(tx);
+        self.responsive.reset_on_lock();
         tx.clear_secret_clipboard();
         tx.blur();
         tx.instant();
@@ -1347,6 +1372,7 @@ impl AppState {
 
     /// Switch active sidebar navigation section in the unlocked workspace.
     pub fn select_nav(&mut self, nav: NavSection) {
+        self.responsive.on_nav_selected(nav);
         if let Some(unlocked) = self.unlocked_mut() {
             unlocked.nav = nav;
             unlocked.recompute_filtered();
@@ -1361,6 +1387,21 @@ impl AppState {
                 NavSection::Requests => {
                     let _ = worker.send(WorkerCommand::Views(
                         crate::views_state::ViewsCommand::RefreshRequests,
+                    ));
+                }
+                NavSection::Watchtower => {
+                    let _ = worker.send(WorkerCommand::W4Views(
+                        crate::w4_views_state::W4ViewsCommand::RunOfflineWatchtower,
+                    ));
+                }
+                NavSection::SharedVaults => {
+                    let _ = worker.send(WorkerCommand::W4Views(
+                        crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+                    ));
+                }
+                NavSection::Passkeys => {
+                    let _ = worker.send(WorkerCommand::W4Views(
+                        crate::w4_views_state::W4ViewsCommand::RefreshPasskeys,
                     ));
                 }
                 _ => {}
@@ -1909,6 +1950,9 @@ impl AppState {
             WorkerEvent::Views(ev) => {
                 crate::views_state::apply_views_event(self, ev, now, tx);
             }
+            WorkerEvent::W4Views(ev) => {
+                crate::w4_views_state::apply_w4_views_event(self, ev, now, tx);
+            }
             WorkerEvent::Desktop(ev) => {
                 crate::desktop::apply_desktop_event(self, ev, now, tx);
             }
@@ -1934,6 +1978,11 @@ fn activity_action_label(action: ActivityAction) -> &'static str {
         ActivityAction::VaultUnlocked => "unlocked vault",
         ActivityAction::AgentSeatRead => "agent read",
         ActivityAction::AgentSeatProposal => "agent proposal",
+        ActivityAction::TravelModeEnabled => "enabled travel mode",
+        ActivityAction::TravelModeDisabled => "disabled travel mode",
+        ActivityAction::EmergencyAccessRequested => "requested emergency access",
+        ActivityAction::EmergencyAccessResolved => "resolved emergency access",
+        ActivityAction::EmergencyAccessCompleted => "completed emergency access",
     }
 }
 
@@ -1957,7 +2006,7 @@ fn format_relative_timestamp(event_ms: u64, now_ms: u64) -> String {
 /// Named scene setup entry matching `AppSpec::scenes`.
 pub type SceneEntry = (&'static str, fn(&mut AppState));
 
-/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` = 18).
+/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` = 26).
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
     ("lock-light", scene_lock_light),
@@ -1991,6 +2040,38 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "desktop-ipc-approval",
         crate::desktop_state::scene_desktop_ipc_approval,
+    ),
+    (
+        "views-watchtower",
+        crate::w4_views_state::scene_views_watchtower,
+    ),
+    (
+        "views-shared-vaults",
+        crate::w4_views_state::scene_views_shared_vaults,
+    ),
+    (
+        "views-import-export",
+        crate::w4_views_state::scene_views_import_export,
+    ),
+    (
+        "views-passkeys",
+        crate::w4_views_state::scene_views_passkeys,
+    ),
+    (
+        "responsive-phone-list",
+        crate::responsive_state::scene_responsive_phone_list,
+    ),
+    (
+        "responsive-phone-detail",
+        crate::responsive_state::scene_responsive_phone_detail,
+    ),
+    (
+        "responsive-phone-drawer",
+        crate::responsive_state::scene_responsive_phone_drawer,
+    ),
+    (
+        "responsive-tablet-split",
+        crate::responsive_state::scene_responsive_tablet_split,
     ),
 ];
 

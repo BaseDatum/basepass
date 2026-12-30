@@ -14,6 +14,7 @@ pub mod ipc_server;
 pub mod quick_access;
 pub mod security;
 pub mod shortcuts;
+pub mod ssh_agent;
 pub mod tray;
 
 use basepass_theme::{BasePassExt, Kit};
@@ -88,6 +89,34 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
                 .is_some_and(|p| p.request_id == request_id)
             {
                 state.desktop.pending_ipc_approval = None;
+            }
+        }
+        DesktopEvent::IpcClipboardCopy {
+            label,
+            value,
+            concealed: _,
+            clear_after_secs,
+        } => {
+            use basepass_crypto::secret::ExposeSecret;
+            security::copy_secret_with_countdown(
+                state,
+                &label,
+                value.expose_secret(),
+                clear_after_secs,
+                tx,
+            );
+        }
+        DesktopEvent::SshAgentStatus {
+            listening,
+            endpoint_display,
+            detail,
+        } => {
+            state.desktop.ssh_agent_listening = listening;
+            state.desktop.ssh_agent_endpoint = endpoint_display;
+            if let Some(msg) = detail
+                && let Some(unlocked) = state.unlocked_mut()
+            {
+                unlocked.set_toast(msg, now, tx);
             }
         }
         DesktopEvent::CtapPromptUpdated(prompt) => {

@@ -88,6 +88,8 @@ fn main() {
                 client_config: state.client_config.clone(),
             });
             let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::StartIpcServer));
+            #[cfg(any(unix, windows))]
+            let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::StartSshAgent));
             state.attach_worker(worker);
         }
         if let Ok(tray) = DesktopTrayHandle::spawn(
