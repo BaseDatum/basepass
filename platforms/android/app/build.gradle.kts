@@ -56,17 +56,18 @@ val androidTestExtJunitVersion = providers.gradleProperty("androidTestExtJunitVe
 val defaultAndroidAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
 fun resolveCargoTargetDir(): File {
-    val envTarget = System.getenv("CARGO_TARGET_DIR")
+    val envTarget = providers.environmentVariable("CARGO_TARGET_DIR").orNull
     return if (!envTarget.isNullOrBlank()) {
         File(envTarget).canonicalFile
     } else {
-        rootProject.projectDir.resolve("../../target").canonicalFile
+        layout.projectDirectory.dir("../../../target").asFile.canonicalFile
     }
 }
 
 fun resolveBindingsDir(): File {
-    val override = providers.gradleProperty("basePassBindingsDir").orNull
-        ?: System.getenv("BASEPASS_BINDINGS_DIR")
+    val override = providers.gradleProperty("basepass.bindingsDir").orNull
+        ?: providers.gradleProperty("basePassBindingsDir").orNull
+        ?: providers.environmentVariable("BASEPASS_BINDINGS_DIR").orNull
     return if (!override.isNullOrBlank()) {
         File(override).canonicalFile
     } else {
@@ -75,8 +76,9 @@ fun resolveBindingsDir(): File {
 }
 
 fun resolveAndroidJniLibsDir(): File {
-    val override = providers.gradleProperty("basePassAndroidJniLibsDir").orNull
-        ?: System.getenv("BASEPASS_ANDROID_JNILIBS_DIR")
+    val override = providers.gradleProperty("basepass.androidJniLibsDir").orNull
+        ?: providers.gradleProperty("basePassAndroidJniLibsDir").orNull
+        ?: providers.environmentVariable("BASEPASS_ANDROID_JNILIBS_DIR").orNull
     return if (!override.isNullOrBlank()) {
         File(override).canonicalFile
     } else {
@@ -85,8 +87,9 @@ fun resolveAndroidJniLibsDir(): File {
 }
 
 fun resolveConfiguredAbis(): List<String> {
-    val raw = providers.gradleProperty("basePassAndroidAbis").orNull
-        ?: System.getenv("BASEPASS_ANDROID_ABIS")
+    val raw = providers.gradleProperty("basepass.androidAbis").orNull
+        ?: providers.gradleProperty("basePassAndroidAbis").orNull
+        ?: providers.environmentVariable("BASEPASS_ANDROID_ABIS").orNull
     if (raw.isNullOrBlank()) {
         return defaultAndroidAbis
     }
@@ -110,13 +113,15 @@ val resolvedBindingsFile = File(resolvedBindingsDir, "io/basepass/ffi/basepass_f
 val resolvedJniLibsDir = resolveAndroidJniLibsDir()
 val configuredAbis = resolveConfiguredAbis()
 val requireAllAbisFlag = (
-    providers.gradleProperty("basePassRequireAllAbis").orNull
-        ?: System.getenv("BASEPASS_REQUIRE_ALL_ABIS")
+    providers.gradleProperty("basepass.requireAllAbis").orNull
+        ?: providers.gradleProperty("basePassRequireAllAbis").orNull
+        ?: providers.environmentVariable("BASEPASS_REQUIRE_ALL_ABIS").orNull
         ?: "false"
     ).equals("true", ignoreCase = true)
 val allowMissingJniLibsFlag = (
-    providers.gradleProperty("basePassAllowMissingJniLibs").orNull
-        ?: System.getenv("BASEPASS_ALLOW_MISSING_JNILIBS")
+    providers.gradleProperty("basepass.allowMissingJniLibs").orNull
+        ?: providers.gradleProperty("basePassAllowMissingJniLibs").orNull
+        ?: providers.environmentVariable("BASEPASS_ALLOW_MISSING_JNILIBS").orNull
         ?: "false"
     ).equals("true", ignoreCase = true)
 
@@ -217,7 +222,7 @@ abstract class StageBasePassJniLibsTask : DefaultTask() {
             throw GradleException(
                 "No Android libbasepass_ffi.so libraries found under ${srcRoot.absolutePath} " +
                     "for ABIs $abis. Run `bash platforms/android/scripts/build-rust-android.sh` first " +
-                    "(or pass `-PbasePassAllowMissingJniLibs=true` for pure JVM unit test runs)."
+                    "(or pass `-Pbasepass.allowMissingJniLibs=true` for pure JVM unit test runs)."
             )
         }
     }
@@ -244,20 +249,20 @@ android {
     // Never copy or modify `BasePassTokens.kt` — import `app.basepass.tokens.BasePassTokens`.
     sourceSets {
         getByName("main") {
-            kotlin.srcDir(rootProject.file("tokens"))
+            kotlin.srcDir(layout.projectDirectory.dir("../tokens"))
         }
     }
 
-    // Release signing stays an explicit environment-variable placeholder in Wave 5
+    // Release signing stays an explicit environment-variable placeholder in Wave 7
     // (distribution and store submission are out of scope; never commit real keystores).
     signingConfigs {
         create("releasePlaceholder") {
-            val keystorePath = System.getenv("BASEPASS_ANDROID_KEYSTORE_PATH")
+            val keystorePath = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PATH").orNull
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("BASEPASS_ANDROID_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("BASEPASS_ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("BASEPASS_ANDROID_KEY_PASSWORD")
+                storePassword = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("BASEPASS_ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("BASEPASS_ANDROID_KEY_PASSWORD").orNull
             }
         }
     }
@@ -273,7 +278,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            val releaseKeystore = System.getenv("BASEPASS_ANDROID_KEYSTORE_PATH")
+            val releaseKeystore = providers.environmentVariable("BASEPASS_ANDROID_KEYSTORE_PATH").orNull
             if (!releaseKeystore.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("releasePlaceholder")
             }

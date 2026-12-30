@@ -40,8 +40,6 @@ import androidx.credentials.provider.PendingIntentHandler
 import app.basepass.adapters.BasePassAndroidBiometricProvider
 import app.basepass.android.R
 import app.basepass.android.vault.FfiVaultGateway
-import app.basepass.android.vault.PasskeyAssertionWithHashInput
-import app.basepass.android.vault.PasskeyCreateWithHashInput
 import app.basepass.android.vault.VaultSessionManager
 import app.basepass.tokens.BasePassTokens
 import java.security.MessageDigest
@@ -57,17 +55,20 @@ import kotlinx.coroutines.withContext
  * `FLAG_SECURE` Android 14+ (API 34+) activity handling Credential Manager `PendingIntent`
  * ceremonies dispatched by [BasePassCredentialProviderService].
  *
+ * All API 34+ `PendingIntentHandler` and `SigningInfo` calls are guarded behind runtime
+ * `Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE` checks so the APK and
+ * Robolectric tests execute cleanly on API 26–33 without `NoClassDefFoundError`/`VerifyError`.
+ *
  * Executes:
  * - [ACTION_UNLOCK]: unlocks vault and returns populated `BeginGetCredentialResponse`.
  * - [ACTION_GET_PASSWORD]: reveals selected password credential (`revealCredential`).
- * - [ACTION_GET_PASSKEY]: signs WebAuthn assertion (`passkeyGetAssertion`) and returns
- *   `GetCredentialResponse(PublicKeyCredential(...))`.
- * - [ACTION_CREATE_PASSKEY]: generates & persists synced WebAuthn passkey (`passkeyMakeCredential`,
- *   preferring post-quantum ML-DSA-65/44 when advertised by the RP) and returns
- *   `CreatePublicKeyCredentialResponse`.
+ * - [ACTION_GET_PASSKEY]: signs WebAuthn assertion (`passkeyGetAssertion` or pre-hashed
+ *   `passkeyGetAssertionWithClientDataHash`) and returns `GetCredentialResponse(PublicKeyCredential(...))`.
+ * - [ACTION_CREATE_PASSKEY]: generates & persists synced WebAuthn passkey (`passkeyMakeCredential`
+ *   or pre-hashed `passkeyMakeCredentialWithClientDataHash`, preferring post-quantum ML-DSA-65/44
+ *   when advertised by the RP) and returns `CreatePublicKeyCredentialResponse`.
  * - [ACTION_CREATE_PASSWORD]: fails honestly pending the future `FfiVaultHandle` write seam.
  */
-@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class CredentialProviderActivity : AppCompatActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -83,7 +84,8 @@ class CredentialProviderActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            finishWithCancel()
+            setResult(Activity.RESULT_CANCELED)
+            finish()
             return
         }
 
@@ -205,7 +207,11 @@ class CredentialProviderActivity : AppCompatActivity() {
                 gateway
             }
             outcome.onSuccess { gateway ->
-                executeCredentialAction(gateway)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    executeCredentialAction(gateway)
+                } else {
+                    finishWithCancel()
+                }
             }.onFailure { err ->
                 statusLabel.text = err.message ?: "Unlock failed"
             }
@@ -221,13 +227,18 @@ class CredentialProviderActivity : AppCompatActivity() {
                 gateway
             }
             outcome.onSuccess { gateway ->
-                executeCredentialAction(gateway)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    executeCredentialAction(gateway)
+                } else {
+                    finishWithCancel()
+                }
             }.onFailure { err ->
                 statusLabel.text = err.message ?: "Biometric unlock failed"
             }
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun executeCredentialAction(gateway: FfiVaultGateway) {
         when (actionKind) {
             ACTION_UNLOCK -> handleBeginGetUnlock(gateway)
@@ -243,6 +254,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun handleBeginGetUnlock(gateway: FfiVaultGateway) {
         val beginRequest = PendingIntentHandler.retrieveBeginGetCredentialRequest(intent)
         if (beginRequest == null) {
@@ -271,6 +283,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun handleGetPassword(gateway: FfiVaultGateway) {
         val providerRequest = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
         val itemId = selectedItemId
@@ -308,6 +321,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun handleGetPasskey(gateway: FfiVaultGateway) {
         val providerRequest = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent)
         if (providerRequest == null) {
@@ -331,23 +345,20 @@ class CredentialProviderActivity : AppCompatActivity() {
         uiScope.launch {
             val outcome = runCatching {
                 val rpId = WebAuthnJsonCodec.extractRpId(publicKeyOption.requestJson)
-                    ?: error("Missing rpId in passkey assertion request")
+                    ?: error("Missing or invalid rpId in passkey assertion request")
                 val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(rpId, nativeOrigin)
-                val assertionInput = WebAuthnJsonCodec.parseAssertionRequest(
-                    requestJson = publicKeyOption.requestJson,
-                    resolvedOrigin = canonicalOrigin,
-                )
                 val assertionOutput = if (preHashedClientData != null) {
-                    gateway.passkeyGetAssertionWithClientDataHash(
-                        PasskeyAssertionWithHashInput(
-                            origin = assertionInput.origin,
-                            rpId = assertionInput.rpId,
-                            clientDataHash = preHashedClientData,
-                            allowCredentialIds = assertionInput.allowCredentialIds,
-                            userVerificationRequired = assertionInput.userVerificationRequired,
-                        ),
+                    val withHashInput = WebAuthnJsonCodec.parseAssertionWithHashRequest(
+                        requestJson = publicKeyOption.requestJson,
+                        resolvedOrigin = canonicalOrigin,
+                        clientDataHash = preHashedClientData,
                     )
+                    gateway.passkeyGetAssertionWithClientDataHash(withHashInput)
                 } else {
+                    val assertionInput = WebAuthnJsonCodec.parseAssertionRequest(
+                        requestJson = publicKeyOption.requestJson,
+                        resolvedOrigin = canonicalOrigin,
+                    )
                     gateway.passkeyGetAssertion(assertionInput)
                 }
                 WebAuthnJsonCodec.encodeAssertionResponse(assertionOutput)
@@ -366,6 +377,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun handleCreatePasskey(gateway: FfiVaultGateway) {
         val providerRequest = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
         val createRequest = providerRequest?.callingRequest as? CreatePublicKeyCredentialRequest
@@ -383,28 +395,23 @@ class CredentialProviderActivity : AppCompatActivity() {
         uiScope.launch {
             val outcome = runCatching {
                 val rpId = WebAuthnJsonCodec.extractRpId(createRequest.requestJson)
-                    ?: error("Missing rp.id in passkey creation request")
+                    ?: error("Missing or invalid rp.id in passkey creation request")
                 val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(rpId, nativeOrigin)
-                val createInput = WebAuthnJsonCodec.parseCreateRequest(
-                    requestJson = createRequest.requestJson,
-                    resolvedOrigin = canonicalOrigin,
-                )
                 val createOutput = if (preHashedClientData != null) {
+                    val withHashInput = WebAuthnJsonCodec.parseCreateWithHashRequest(
+                        requestJson = createRequest.requestJson,
+                        resolvedOrigin = canonicalOrigin,
+                        clientDataHash = preHashedClientData,
+                    )
                     gateway.passkeyMakeCredentialWithClientDataHash(
-                        req = PasskeyCreateWithHashInput(
-                            origin = createInput.origin,
-                            rpId = createInput.rpId,
-                            rpName = createInput.rpName,
-                            userId = createInput.userId,
-                            userName = createInput.userName,
-                            userDisplayName = createInput.userDisplayName,
-                            clientDataHash = preHashedClientData,
-                            pubKeyCredParams = createInput.pubKeyCredParams,
-                            userVerificationRequired = createInput.userVerificationRequired,
-                        ),
+                        req = withHashInput,
                         nowMs = System.currentTimeMillis(),
                     )
                 } else {
+                    val createInput = WebAuthnJsonCodec.parseCreateRequest(
+                        requestJson = createRequest.requestJson,
+                        resolvedOrigin = canonicalOrigin,
+                    )
                     gateway.passkeyMakeCredential(
                         req = createInput,
                         nowMs = System.currentTimeMillis(),
@@ -426,6 +433,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun extractNativeAppOrigin(
         callingAppInfo: androidx.credentials.provider.CallingAppInfo,
     ): String? {
@@ -437,6 +445,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         return WebAuthnJsonCodec.resolveNativeAndroidOrigin(digest)
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun finishWithGetError(exception: GetCredentialException) {
         val resultIntent = Intent()
         PendingIntentHandler.setGetCredentialException(resultIntent, exception)
@@ -444,6 +453,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         finish()
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun finishWithCreateError(exception: CreateCredentialException) {
         val resultIntent = Intent()
         PendingIntentHandler.setCreateCredentialException(resultIntent, exception)
@@ -452,6 +462,11 @@ class CredentialProviderActivity : AppCompatActivity() {
     }
 
     private fun finishWithCancel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+            return
+        }
         val isCreate = actionKind == ACTION_CREATE_PASSKEY || actionKind == ACTION_CREATE_PASSWORD
         if (isCreate) {
             finishWithCreateError(CreateCredentialCancellationException("Cancelled by user"))

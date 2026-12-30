@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<resources>
+    <item name="basepass_lock_root" type="id" />
+    <item name="basepass_password_input" type="id" />
+    <item name="basepass_unlock_button" type="id" />
+    <item name="basepass_status_text" type="id" />
+</resources>

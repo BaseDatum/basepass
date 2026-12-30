@@ -10,14 +10,15 @@
 #   platforms/android/scripts/build-rust-android.sh [OPTIONS]
 #
 # Options:
-#   --profile <debug|release>  Cargo profile (default: debug)
-#   --abi <abi>                Android ABI to build; repeatable
-#                              (arm64-v8a, armeabi-v7a, x86_64; default: all three)
-#   --bindings-only            Skip cargo-ndk cross-compilation and generate Kotlin bindings
-#                              from the host `basepass-ffi` cdylib (works without Android NDK)
-#   --out-dir <dir>            jniLibs output root (default: target/android/jniLibs)
-#   --bindings-dir <dir>       Kotlin bindings output root (default: target/bindings/kotlin)
-#   -h, --help                 Show this help text
+#   --profile <debug|release|release-small>  Cargo profile (default: debug)
+#   --abi <abi>                              Android ABI to build; repeatable
+#                                            (arm64-v8a, armeabi-v7a, x86_64; default: all three)
+#   --bindings-only                          Skip cargo-ndk cross-compilation and generate Kotlin bindings
+#                                            from the host `basepass-ffi` cdylib (works without Android NDK)
+#   --target-dir <dir>                       Override CARGO_TARGET_DIR (default: $CARGO_TARGET_DIR or target)
+#   --out-dir <dir>                          jniLibs output root (default: <target-dir>/android/jniLibs)
+#   --bindings-dir <dir>                     Kotlin bindings output root (default: <target-dir>/bindings/kotlin)
+#   -h, --help                               Show this help text
 
 set -euo pipefail
 
@@ -28,15 +29,11 @@ ANDROID_MIN_SDK=26
 PROFILE="debug"
 BINDINGS_ONLY="false"
 ABIS=()
+TARGET_DIR_ARG=""
 OUT_DIR=""
 BINDINGS_DIR=""
 
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-case "${CARGO_TARGET_DIR}" in
-    /*) ;;
-    *) CARGO_TARGET_DIR="${REPO_ROOT}/${CARGO_TARGET_DIR}" ;;
-esac
 
 log() { printf 'build-rust-android: %s\n' "$*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -46,32 +43,53 @@ usage() {
 Usage: platforms/android/scripts/build-rust-android.sh [OPTIONS]
 
 Options:
-  --profile <debug|release>  Cargo profile (default: debug)
-  --abi <abi>                Android ABI to build; repeatable
-                             (arm64-v8a, armeabi-v7a, x86_64; default: all three)
-  --bindings-only            Generate Kotlin UniFFI bindings from host cdylib only
-  --out-dir <dir>            jniLibs output root (default: target/android/jniLibs)
-  --bindings-dir <dir>       Kotlin bindings output root (default: target/bindings/kotlin)
-  -h, --help                 Show this help text
+  --profile <debug|release|release-small>  Cargo profile (default: debug)
+  --abi <abi>                              Android ABI to build; repeatable
+                                           (arm64-v8a, armeabi-v7a, x86_64; default: all three)
+  --bindings-only                          Generate Kotlin UniFFI bindings from host cdylib only
+  --target-dir <dir>                       Override CARGO_TARGET_DIR (default: $CARGO_TARGET_DIR or target)
+  --out-dir <dir>                          jniLibs output root (default: <target-dir>/android/jniLibs)
+  --bindings-dir <dir>                     Kotlin bindings output root (default: <target-dir>/bindings/kotlin)
+  -h, --help                               Show this help text
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --profile) [ "$#" -ge 2 ] || die "--profile requires a value"; PROFILE="$2"; shift 2 ;;
+        --profile=*) PROFILE="${1#--profile=}"; shift 1 ;;
         --abi) [ "$#" -ge 2 ] || die "--abi requires a value"; ABIS+=("$2"); shift 2 ;;
+        --abi=*) ABIS+=("${1#--abi=}"); shift 1 ;;
         --bindings-only) BINDINGS_ONLY="true"; shift 1 ;;
+        --target-dir) [ "$#" -ge 2 ] || die "--target-dir requires a value"; TARGET_DIR_ARG="$2"; shift 2 ;;
+        --target-dir=*) TARGET_DIR_ARG="${1#--target-dir=}"; shift 1 ;;
         --out-dir) [ "$#" -ge 2 ] || die "--out-dir requires a value"; OUT_DIR="$2"; shift 2 ;;
+        --out-dir=*) OUT_DIR="${1#--out-dir=}"; shift 1 ;;
         --bindings-dir) [ "$#" -ge 2 ] || die "--bindings-dir requires a value"; BINDINGS_DIR="$2"; shift 2 ;;
+        --bindings-dir=*) BINDINGS_DIR="${1#--bindings-dir=}"; shift 1 ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1 (try --help)" ;;
     esac
 done
 
 case "$PROFILE" in
-    debug|release) ;;
-    *) die "invalid --profile '${PROFILE}' (expected debug or release)" ;;
+    debug|release|release-small) ;;
+    *) die "invalid --profile '${PROFILE}' (expected debug, release, or release-small)" ;;
 esac
+
+if [ -n "$TARGET_DIR_ARG" ]; then
+    case "$TARGET_DIR_ARG" in
+        /*) CARGO_TARGET_DIR="$TARGET_DIR_ARG" ;;
+        *) CARGO_TARGET_DIR="${PWD}/${TARGET_DIR_ARG}" ;;
+    esac
+else
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+    case "${CARGO_TARGET_DIR}" in
+        /*) ;;
+        *) CARGO_TARGET_DIR="${REPO_ROOT}/${CARGO_TARGET_DIR}" ;;
+    esac
+fi
+export CARGO_TARGET_DIR
 
 [ "${#ABIS[@]}" -gt 0 ] || ABIS=(arm64-v8a armeabi-v7a x86_64)
 [ -n "$OUT_DIR" ] || OUT_DIR="${CARGO_TARGET_DIR}/android/jniLibs"
@@ -85,6 +103,14 @@ rust_target_for_abi() {
         armeabi-v7a) echo armv7-linux-androideabi ;;
         x86_64) echo x86_64-linux-android ;;
         *) die "unsupported ABI '$1' (expected arm64-v8a, armeabi-v7a, or x86_64)" ;;
+    esac
+}
+
+profile_cargo_flags() {
+    case "$PROFILE" in
+        debug) ;;
+        release) printf '%s\n' "--release" ;;
+        release-small) printf '%s\n' "--profile" "release-small" ;;
     esac
 }
 
@@ -102,11 +128,22 @@ FIRST_ANDROID_SO=""
 
 if [ "$BINDINGS_ONLY" = "false" ]; then
     ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-${HOME}/Library/Android/sdk}}"
-    if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    # Priority order (Wave 7 Contract W7-S3):
+    # 1. ANDROID_NDK_HOME (set by nttld/setup-ndk)
+    # 2. ANDROID_NDK_ROOT
+    # 3. ANDROID_NDK_LATEST_HOME
+    # 4. Newest installed version under $ANDROID_HOME/ndk/*
+    if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "${ANDROID_NDK_HOME}" ]; then
+        :
+    elif [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
+        ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
+    elif [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
+        ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+    else
         ANDROID_NDK_HOME="$(ls -d "${ANDROID_HOME}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
     fi
     [ -n "${ANDROID_NDK_HOME}" ] && [ -d "${ANDROID_NDK_HOME}" ] \
-        || die "Android NDK not found; set ANDROID_NDK_HOME or install one under \$ANDROID_HOME/ndk"
+        || die "Android NDK not found; set ANDROID_NDK_HOME / ANDROID_NDK_ROOT or install one under \$ANDROID_HOME/ndk"
     export ANDROID_NDK_HOME
 
     command -v cargo-ndk >/dev/null 2>&1 \
@@ -126,7 +163,9 @@ if [ "$BINDINGS_ONLY" = "false" ]; then
         rust_target="$(rust_target_for_abi "$abi")"
         log "building basepass-ffi for ${abi} (${rust_target}, API ${ANDROID_MIN_SDK}, ${PROFILE}, MCP disabled)..."
         build_cmd=(cargo ndk -t "$abi" -P "$ANDROID_MIN_SDK" build -p basepass-ffi --lib)
-        [ "$PROFILE" = "release" ] && build_cmd+=(--release)
+        while IFS= read -r flag; do
+            [ -n "$flag" ] && build_cmd+=("$flag")
+        done < <(profile_cargo_flags)
         (cd "$REPO_ROOT" && "${build_cmd[@]}")
 
         so="${CARGO_TARGET_DIR}/${rust_target}/${PROFILE}/libbasepass_ffi.so"
@@ -151,12 +190,20 @@ if [ "$BINDINGS_ONLY" = "false" ]; then
 fi
 
 BINDGEN_LIB="$FIRST_ANDROID_SO"
-if [ -z "$BINDGEN_LIB" ]; then
-    log "building host basepass-ffi cdylib for UniFFI Kotlin codegen (${PROFILE})..."
+if [ -z "$BINDGEN_LIB" ] || [ "$PROFILE" = "release-small" ]; then
+    # `release-small` enables `strip = "symbols"`, which strips UniFFI scaffolding metadata;
+    # always generate Kotlin bindings from an unstripped host debug cdylib in that case.
+    BINDGEN_PROFILE="$PROFILE"
+    if [ "$BINDGEN_PROFILE" = "release-small" ]; then
+        BINDGEN_PROFILE="debug"
+    fi
+    log "building host basepass-ffi cdylib for UniFFI Kotlin codegen (${BINDGEN_PROFILE})..."
     host_build=(cargo build -p basepass-ffi --lib)
-    [ "$PROFILE" = "release" ] && host_build+=(--release)
+    if [ "$BINDGEN_PROFILE" = "release" ]; then
+        host_build+=(--release)
+    fi
     (cd "$REPO_ROOT" && "${host_build[@]}")
-    BINDGEN_LIB="$(host_cdylib_path)"
+    BINDGEN_LIB="$(PROFILE="$BINDGEN_PROFILE" host_cdylib_path)"
     [ -s "$BINDGEN_LIB" ] || die "missing host cdylib ${BINDGEN_LIB}"
 fi
 

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.service.autofill.Dataset
 import android.service.autofill.FillResponse
@@ -338,11 +339,16 @@ class AutofillAuthActivity : AppCompatActivity() {
                 passwordIds = passwordIds,
                 otpIds = otpIds,
             )
+            val pendingIntentFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_CANCEL_CURRENT
+            } else {
+                PendingIntent.FLAG_CANCEL_CURRENT
+            }
             val pendingIntent = PendingIntent.getActivity(
                 this,
                 requestCodeCounter.incrementAndGet(),
                 itemIntent,
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_CANCEL_CURRENT,
+                pendingIntentFlags,
             )
             @Suppress("DEPRECATION")
             val datasetBuilder = Dataset.Builder(presentation)

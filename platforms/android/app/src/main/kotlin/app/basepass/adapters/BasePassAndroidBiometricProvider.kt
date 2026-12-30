@@ -59,15 +59,7 @@ class BasePassAndroidBiometricProvider @JvmOverloads constructor(
             return false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val manager = appContext.getSystemService(BiometricManager::class.java)
-                ?: return false
-            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            } else {
-                @Suppress("DEPRECATION")
-                manager.canAuthenticate()
-            }
-            return status == BiometricManager.BIOMETRIC_SUCCESS
+            return Api29BiometricManagerHelper.canAuthenticateStrong(appContext)
         }
         return appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
     }
@@ -253,83 +245,114 @@ class BasePassAndroidBiometricProvider @JvmOverloads constructor(
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun authenticateCipher(cipher: Cipher, prompt: String): Cipher {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            throw FfiException.InvalidCredentials(
-                "biometric unlock must be invoked off the Android main UI thread",
-            )
+    private fun authenticateCipher(cipher: Cipher, prompt: String): Cipher =
+        Api28BiometricPromptHelper.authenticateCipher(
+            appContext = appContext,
+            callbackExecutor = callbackExecutor,
+            cipher = cipher,
+            prompt = prompt,
+        )
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object Api29BiometricManagerHelper {
+        fun canAuthenticateStrong(context: Context): Boolean {
+            val manager = context.getSystemService(BiometricManager::class.java)
+                ?: return false
+            val status = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.canAuthenticate()
+            }
+            return status == BiometricManager.BIOMETRIC_SUCCESS
         }
+    }
 
-        val future = CompletableFuture<Cipher>()
-        val mainHandler = Handler(Looper.getMainLooper())
-        val executor: Executor = callbackExecutor ?: appContext.mainExecutor
-        val cancellationSignal = CancellationSignal()
-        val description = prompt.trim().ifEmpty { "Verify your identity to unlock BasePass" }
-
-        mainHandler.post {
-            try {
-                val builder = BiometricPrompt.Builder(appContext)
-                    .setTitle("Unlock BasePass")
-                    .setDescription(description)
-                    .setNegativeButton("Cancel", executor) { _, _ ->
-                        future.completeExceptionally(
-                            FfiException.InvalidCredentials("biometric authentication cancelled by user"),
-                        )
-                    }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                }
-
-                val callback = object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        val unlockedCipher = result.cryptoObject?.cipher
-                        if (unlockedCipher != null) {
-                            future.complete(unlockedCipher)
-                        } else {
-                            future.completeExceptionally(
-                                FfiException.InvalidCredentials("BiometricPrompt returned no CryptoObject cipher"),
-                            )
-                        }
-                    }
-
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        val isUnavailable =
-                            errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
-                                errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
-                                errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
-                        val exception = if (isUnavailable) {
-                            FfiException.Platform("Android BiometricPrompt unavailable ($errorCode): $errString")
-                        } else {
-                            FfiException.InvalidCredentials("Android BiometricPrompt error ($errorCode): $errString")
-                        }
-                        future.completeExceptionally(exception)
-                    }
-                }
-
-                builder.build().authenticate(
-                    BiometricPrompt.CryptoObject(cipher),
-                    cancellationSignal,
-                    executor,
-                    callback,
-                )
-            } catch (t: Throwable) {
-                future.completeExceptionally(
-                    FfiException.InvalidCredentials("failed to present Android BiometricPrompt: ${t.message}"),
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object Api28BiometricPromptHelper {
+        fun authenticateCipher(
+            appContext: Context,
+            callbackExecutor: Executor?,
+            cipher: Cipher,
+            prompt: String,
+        ): Cipher {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                throw FfiException.InvalidCredentials(
+                    "biometric unlock must be invoked off the Android main UI thread",
                 )
             }
-        }
 
-        return try {
-            future.get()
-        } catch (e: ExecutionException) {
-            val cause = e.cause
-            if (cause is FfiException) throw cause
-            throw FfiException.InvalidCredentials(cause?.message ?: "biometric authentication failed")
-        } catch (_: InterruptedException) {
-            cancellationSignal.cancel()
-            Thread.currentThread().interrupt()
-            throw FfiException.InvalidCredentials("biometric authentication interrupted")
+            val future = CompletableFuture<Cipher>()
+            val mainHandler = Handler(Looper.getMainLooper())
+            val executor: Executor = callbackExecutor ?: appContext.mainExecutor
+            val cancellationSignal = CancellationSignal()
+            val description = prompt.trim().ifEmpty { "Verify your identity to unlock BasePass" }
+
+            mainHandler.post {
+                try {
+                    val builder = BiometricPrompt.Builder(appContext)
+                        .setTitle("Unlock BasePass")
+                        .setDescription(description)
+                        .setNegativeButton("Cancel", executor) { _, _ ->
+                            future.completeExceptionally(
+                                FfiException.InvalidCredentials("biometric authentication cancelled by user"),
+                            )
+                        }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    }
+
+                    val callback = object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            val unlockedCipher = result.cryptoObject?.cipher
+                            if (unlockedCipher != null) {
+                                future.complete(unlockedCipher)
+                            } else {
+                                future.completeExceptionally(
+                                    FfiException.InvalidCredentials("BiometricPrompt returned no CryptoObject cipher"),
+                                )
+                            }
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            val isUnavailable =
+                                errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                                    errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                                    errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                            val exception = if (isUnavailable) {
+                                FfiException.Platform("Android BiometricPrompt unavailable ($errorCode): $errString")
+                            } else {
+                                FfiException.InvalidCredentials("Android BiometricPrompt error ($errorCode): $errString")
+                            }
+                            future.completeExceptionally(exception)
+                        }
+                    }
+
+                    builder.build().authenticate(
+                        BiometricPrompt.CryptoObject(cipher),
+                        cancellationSignal,
+                        executor,
+                        callback,
+                    )
+                } catch (t: Throwable) {
+                    future.completeExceptionally(
+                        FfiException.InvalidCredentials("failed to present Android BiometricPrompt: ${t.message}"),
+                    )
+                }
+            }
+
+            return try {
+                future.get()
+            } catch (e: ExecutionException) {
+                val cause = e.cause
+                if (cause is FfiException) throw cause
+                throw FfiException.InvalidCredentials(cause?.message ?: "biometric authentication failed")
+            } catch (_: InterruptedException) {
+                cancellationSignal.cancel()
+                Thread.currentThread().interrupt()
+                throw FfiException.InvalidCredentials("biometric authentication interrupted")
+            }
         }
     }
 }

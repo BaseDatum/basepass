@@ -77,13 +77,21 @@ class BasePassCredentialProviderService : CredentialProviderService() {
             return
         }
 
+        // Fail closed synchronously when locked so no vault lookup or coroutine hop runs while
+        // locked, and Robolectric/instrumented tests observe deterministic locked responses.
+        val gateway = VaultSessionManager.currentOrNull()
+        if (gateway == null || runCatching { gateway.isLocked() }.getOrDefault(true)) {
+            if (!cancellationSignal.isCanceled) {
+                callback.onResult(buildLockedGetResponse())
+            }
+            return
+        }
+
         val job = serviceScope.launch {
             try {
-                val gateway = VaultSessionManager.currentOrNull()
-                if (gateway == null || gateway.isLocked()) {
-                    val response = buildLockedGetResponse()
+                if (gateway.isLocked()) {
                     if (!cancellationSignal.isCanceled) {
-                        callback.onResult(response)
+                        callback.onResult(buildLockedGetResponse())
                     }
                     return@launch
                 }
@@ -198,17 +206,32 @@ class BasePassCredentialProviderService : CredentialProviderService() {
 
     companion object {
         /**
-         * Valid empty FIDO privileged browser allowlist JSON for `CallingAppInfo.getOrigin(...)`.
-         * Production deployments populate browser signing-certificate digests via app configuration.
+         * FIDO / AndroidX Credential Manager privileged browser allowlist JSON passed to
+         * `CallingAppInfo.getOrigin(...)`.
+         *
+         * Pins verified official release APK SHA-256 signing-certificate fingerprints for
+         * Google Chrome (`com.android.chrome`) and Mozilla Firefox (`org.mozilla.firefox`) so
+         * only cryptographically authenticated browsers can assert web origins on behalf of
+         * Relying Parties; any unpinned caller attempting to pass an origin fails closed.
          */
-        const val PRIVILEGED_BROWSER_ALLOWLIST_JSON: String = """{"apps":[]}"""
+        const val PRIVILEGED_BROWSER_ALLOWLIST_JSON: String =
+            """{"apps":[""" +
+                """{"type":"android","info":{"package_name":"com.android.chrome","signatures":[{"build":"release","cert_fingerprint_sha256":"F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83"}]}},""" +
+                """{"type":"android","info":{"package_name":"org.mozilla.firefox","signatures":[{"build":"release","cert_fingerprint_sha256":"A7:8B:62:A5:16:5B:44:94:B2:FE:AD:9E:76:A2:80:D2:2D:93:7F:EE:62:51:AE:CE:59:94:46:B2:EA:31:9B:04"}]}}""" +
+                """]}"""
 
-        /** Safely query verified browser origin from [CallingAppInfo] without crashing on native callers. */
+        /**
+         * Safely query and validate a privileged browser origin from [CallingAppInfo] without
+         * crashing on native callers or untrusted origin-spoofing attempts.
+         */
         fun extractVerifiedOriginOrNull(callingAppInfo: CallingAppInfo?): String? {
             if (callingAppInfo == null) return null
-            return runCatching {
+            val origin = runCatching {
                 callingAppInfo.getOrigin(PRIVILEGED_BROWSER_ALLOWLIST_JSON)
-            }.getOrNull()
+            }.getOrNull()?.trim() ?: return null
+            return origin.takeIf {
+                it.startsWith("https://") || it.startsWith("http://localhost")
+            }
         }
 
         /**

@@ -152,6 +152,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val root = LinearLayout(this).apply {
+            id = R.id.basepass_lock_root
+            tag = "basepass_lock_root"
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(32))
             layoutParams = ViewGroup.LayoutParams(
@@ -211,6 +213,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
         }
         statusTextView = TextView(this).apply {
+            id = R.id.basepass_status_text
+            tag = "basepass_status_text"
             text = getString(R.string.status_locked)
             setTextColor(textColor)
             textSize = 16f
@@ -241,6 +245,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         passwordInput = EditText(this).apply {
+            id = R.id.basepass_password_input
+            tag = "basepass_password_input"
+            contentDescription = "basepass_password_input"
             hint = getString(R.string.hint_master_password)
             setHintTextColor(secondaryColor)
             setTextColor(textColor)
@@ -257,7 +264,11 @@ class MainActivity : AppCompatActivity() {
             bgColor = primaryColor,
             fgColor = primaryFgColor,
             strokeColor = primaryColor,
-        ) { performPasswordUnlock() }
+        ) { performPasswordUnlock() }.apply {
+            id = R.id.basepass_unlock_button
+            tag = "basepass_unlock_button"
+            contentDescription = "basepass_unlock_button"
+        }
         unlockCard.addView(unlockButton)
 
         configurePasswordButton = styledButton(
@@ -382,6 +393,15 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         statusIconView.contentDescription = statusTextView.text
+        if (::lockButton.isInitialized) {
+            lockButton.isEnabled = !locked
+        }
+        if (::lookupUriInput.isInitialized) {
+            lookupUriInput.isEnabled = !locked
+        }
+        if (::lookupButton.isInitialized) {
+            lookupButton.isEnabled = !locked
+        }
 
         val app = application as? BasePassApplication
         val keystoreLabel = if (AndroidKeystoreInit.isInitialized()) {

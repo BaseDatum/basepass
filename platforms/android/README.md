@@ -22,7 +22,7 @@ Native Android host application, Android 8.0+ (`API 26+`) `AutofillService`, and
 - **JDK 17+** (`JvmTarget.JVM_17`)
 - **Gradle 9.1+** (`gradle/wrapper/gradle-wrapper.properties` targets `9.9.1`)
 - **Android SDK** (`compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`)
-- **Android NDK r26+/r27+** (`ANDROID_NDK_HOME` or `$ANDROID_HOME/ndk/*`)
+- **Android NDK r27c (`27.2.12479018`):** Resolved in priority order `ANDROID_NDK_HOME` -> `ANDROID_NDK_ROOT` -> `ANDROID_NDK_LATEST_HOME` -> newest `$ANDROID_HOME/ndk/*`.
 - **`cargo-ndk`** (`cargo install cargo-ndk --locked`) and Rust targets:
   ```bash
   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
@@ -34,6 +34,10 @@ Native Android host application, Android 8.0+ (`API 26+`) `AutofillService`, and
 # Build all three Android ABIs (arm64-v8a, armeabi-v7a, x86_64) + UniFFI Kotlin bindings:
 CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
   bash platforms/android/scripts/build-rust-android.sh --profile debug
+
+# Build size-optimized mobile release libraries (`[profile.release-small]`):
+CARGO_BUILD_JOBS=4 bash platforms/android/scripts/build-rust-android.sh \
+  --profile release-small --target-dir /Users/sky/Develop/skymoore/basepass/target
 
 # On hosts without Android NDK, generate Kotlin bindings only from the host cdylib:
 CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop/skymoore/basepass/target \
@@ -54,11 +58,11 @@ bash platforms/android/scripts/bootstrap-wrapper.sh
 cd platforms/android
 ./gradlew :app:assembleDebug
 
-# Run JVM unit tests (owned by W5-E2E-MOBILE under app/src/test)
-./gradlew :app:testDebugUnitTest
+# Run Robolectric 4.14.1 JVM unit tests (can run without native .so via -Pbasepass.allowMissingJniLibs=true)
+./gradlew :app:testDebugUnitTest -Pbasepass.allowMissingJniLibs=true
 
-# Run instrumented tests on API 26 / API 34 emulator (owned by W5-E2E-MOBILE under app/src/androidTest)
+# Run instrumented tests on API 26 / API 34 emulator
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-Release signing is intentionally left as environment-variable placeholders (`BASEPASS_ANDROID_KEYSTORE_PATH`, `BASEPASS_ANDROID_KEYSTORE_PASSWORD`, `BASEPASS_ANDROID_KEY_ALIAS`, `BASEPASS_ANDROID_KEY_PASSWORD`). Distribution and Play Store submission are out of scope for Wave 5.
+Release signing is intentionally left as environment-variable placeholders (`BASEPASS_ANDROID_KEYSTORE_PATH`, `BASEPASS_ANDROID_KEYSTORE_PASSWORD`, `BASEPASS_ANDROID_KEY_ALIAS`, `BASEPASS_ANDROID_KEY_PASSWORD`). Distribution and Play Store submission are out of scope for Wave 7.

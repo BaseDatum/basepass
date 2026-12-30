@@ -17,5 +17,5 @@ command -v gradle >/dev/null 2>&1 || {
 
 (
     cd "${ANDROID_DIR}"
-    gradle wrapper --gradle-version 9.9.1 --distribution-type bin
+    gradle wrapper --gradle-version 9.9.1 --distribution-type bin --no-configuration-cache
 )
