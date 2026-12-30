@@ -281,7 +281,38 @@ pub(crate) fn load_state_file(state_file_path: &Path) -> Result<TravelModeState,
         )));
     }
 
-    let raw = fs::read(state_file_path)?;
+    const MAX_TRAVEL_STATE_FILE_BYTES: u64 = 1024 * 1024;
+    if meta.len() > MAX_TRAVEL_STATE_FILE_BYTES {
+        return Err(StoreError::Validation(format!(
+            "travel mode state file '{}' exceeds maximum size of {MAX_TRAVEL_STATE_FILE_BYTES} bytes",
+            state_file_path.display()
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return Err(StoreError::Validation(format!(
+                "travel mode state file '{}' has insecure permissions 0o{mode:03o} (expected 0o600)",
+                state_file_path.display()
+            )));
+        }
+    }
+
+    let mut raw = Vec::new();
+    let file = fs::File::open(state_file_path)?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, MAX_TRAVEL_STATE_FILE_BYTES + 1),
+        &mut raw,
+    )?;
+    if (raw.len() as u64) > MAX_TRAVEL_STATE_FILE_BYTES {
+        return Err(StoreError::Validation(format!(
+            "travel mode state file '{}' exceeds maximum size of {MAX_TRAVEL_STATE_FILE_BYTES} bytes",
+            state_file_path.display()
+        )));
+    }
     serde_json::from_slice(&raw)
         .map_err(|err| StoreError::Schema(format!("invalid travel mode state JSON: {err}")))
 }
@@ -735,9 +766,12 @@ fn count_files_recursive(dir: &Path) -> Result<usize, StoreError> {
     let mut count = 0usize;
     for entry_res in fs::read_dir(dir)? {
         let entry = entry_res?;
-        let meta = entry.metadata()?;
-        if meta.is_dir() {
-            count = count.saturating_add(count_files_recursive(&entry.path())?);
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            count = count.saturating_add(1);
+        } else if meta.file_type().is_dir() {
+            count = count.saturating_add(count_files_recursive(&path)?);
         } else {
             count = count.saturating_add(1);
         }

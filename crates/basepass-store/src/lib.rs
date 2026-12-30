@@ -28,6 +28,7 @@ pub mod trash;
 pub mod travel;
 pub(crate) mod util;
 pub mod vault;
+pub mod viewer_branding;
 pub mod watch;
 
 pub use activity::{ActivityAction, ActivityEvent};
@@ -65,5 +66,8 @@ pub use vault::{
     ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_JWKS_URL,
     ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION, PrivateBaseProjectConfig,
     VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
+};
+pub use viewer_branding::{
+    BrandedViewerConfig, ENV_PRIVATEBASE_VIEWER_HOST, ENV_PRIVATEBASE_VIEWER_KEY_ID,
 };
 pub use watch::ItemChangeEvent;

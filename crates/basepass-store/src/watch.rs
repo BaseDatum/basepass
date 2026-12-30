@@ -117,14 +117,17 @@ pub(crate) fn install_internal_items_watch(
     let mut seen_initial = false;
     let guard = watch.on_event(move |event| match event {
         WatchEvent::Rows(_) => {
-            if !seen_initial {
-                seen_initial = true;
-                return;
-            }
+            // Always mark the RAM search index dirty even on the initial snapshot so rows
+            // synced between `initialize_unlocked` and watch activation are never missed.
             let mut idx = search_index
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             idx.mark_dirty();
+            drop(idx);
+            if !seen_initial {
+                seen_initial = true;
+                return;
+            }
             let rev = revision.fetch_add(1, Ordering::AcqRel) + 1;
             let _ = changes_tx.send(ItemChangeEvent::ItemsChanged { revision: rev });
         }

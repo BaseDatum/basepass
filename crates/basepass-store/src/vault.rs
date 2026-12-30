@@ -51,48 +51,13 @@ use crate::watch::{
 /// Binary format version byte for encoded [`WrappedItemKey`] and [`SealedPayload`] blobs.
 const CRYPTO_BLOB_VERSION_V1: u8 = 0x01;
 
-/// Canonical production Private Base project ID (hex) for BasePass.
-pub const DEFAULT_PRIVATEBASE_APP_ID: &str = "16b298ce987a15b1100107555f7a8ca2";
-
-/// Canonical production Private Base project ID as 16 raw bytes.
-pub const DEFAULT_PRIVATEBASE_APP_ID_BYTES: [u8; 16] = [
-    0x16, 0xb2, 0x98, 0xce, 0x98, 0x7a, 0x15, 0xb1, 0x10, 0x01, 0x07, 0x55, 0x5f, 0x7a, 0x8c, 0xa2,
-];
-
-/// Canonical production Private Base publishable key for BasePass (public, client-safe).
-pub const DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY: &str =
-    "pb_pub_live_9d8f2bccd9bfd2dbf0d1155d3b82892e";
-
-/// Canonical Private Base region for BasePass production.
-pub const DEFAULT_PRIVATEBASE_REGION: &str = "eu-central";
-
-/// Canonical Private Base deployment environment for BasePass.
-pub const DEFAULT_PRIVATEBASE_ENVIRONMENT: &str = "production";
-
-/// Canonical Private Base hosted-auth issuer URL for BasePass.
-pub const DEFAULT_PRIVATEBASE_AUTH_ISSUER: &str =
-    "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2";
-
-/// Canonical Private Base hosted-auth JWKS endpoint URL for BasePass.
-pub const DEFAULT_PRIVATEBASE_JWKS_URL: &str = "https://api.privatebase.io/v1/auth/apps/16b298ce987a15b1100107555f7a8ca2/.well-known/jwks.json";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_APP_ID`].
-pub const ENV_PRIVATEBASE_APP_ID: &str = "BASEPASS_PRIVATEBASE_APP_ID";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY`].
-pub const ENV_PRIVATEBASE_PUBLISHABLE_KEY: &str = "BASEPASS_PRIVATEBASE_PUBLISHABLE_KEY";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_REGION`].
-pub const ENV_PRIVATEBASE_REGION: &str = "BASEPASS_PRIVATEBASE_REGION";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_ENVIRONMENT`].
-pub const ENV_PRIVATEBASE_ENVIRONMENT: &str = "BASEPASS_PRIVATEBASE_ENVIRONMENT";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_AUTH_ISSUER`].
-pub const ENV_PRIVATEBASE_AUTH_ISSUER: &str = "BASEPASS_PRIVATEBASE_AUTH_ISSUER";
-
-/// Environment variable overriding [`DEFAULT_PRIVATEBASE_JWKS_URL`].
-pub const ENV_PRIVATEBASE_JWKS_URL: &str = "BASEPASS_PRIVATEBASE_JWKS_URL";
+pub use basepass_core::project::{
+    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_AUTH_ISSUER,
+    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
+    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_PRIVATEBASE_APP_ID,
+    ENV_PRIVATEBASE_AUTH_ISSUER, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_JWKS_URL,
+    ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION,
+};
 
 /// Public client-side Private Base project configuration for BasePass.
 ///

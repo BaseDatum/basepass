@@ -44,9 +44,13 @@ use codec::{
     to_pb_field, validate_create_data_request, validate_submission_size,
 };
 
-/// Default branded web portal base URL for BasePass Requests (fragment `#1<base64url>`,
+/// Default Private Base hosted link viewer base URL for BasePass Requests (fragment `#1<base64url>`,
 /// `LINK_FLAG_COLLECT = 0x10`).
-pub const DEFAULT_REQUEST_LINK_BASE: &str = "https://request.basepass.app";
+///
+/// BasePass ships no server; when `CreateDataRequest::link_base` is `None`, Private Base
+/// resolves the effective viewer URL from `LinkConfig` (`branded_viewer`, `hosted_viewer_host`,
+/// or `link_core::DEFAULT_LINK_BASE` = `https://privatebase.io/s/`).
+pub const DEFAULT_REQUEST_LINK_BASE: &str = link_core::DEFAULT_LINK_BASE;
 
 /// Maximum plaintext submission payload bytes supported in v1 (`link_core::LINK_COLLECT_MAX_SUBMISSION_BYTES`).
 ///
@@ -270,7 +274,7 @@ impl<'a> RequestService<'a> {
             password: req.password_mode.clone(),
             max_submissions: req.max_submissions,
             reach: LinkReach::Auto,
-            link_base: Some(link_base),
+            link_base,
         };
 
         let pb_link = pb

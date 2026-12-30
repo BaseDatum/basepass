@@ -59,8 +59,12 @@ use payload::{
 /// Default Send expiry duration: 7 days in seconds.
 pub const DEFAULT_SEND_EXPIRY_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// Default branded web viewer base URL for BasePass Sends (fragment `#1<base64url>`).
-pub const DEFAULT_SEND_LINK_BASE: &str = "https://send.basepass.app";
+/// Default Private Base hosted link viewer base URL for BasePass Sends (fragment `#1<base64url>`).
+///
+/// BasePass ships no server; when `CreateSendRequest::link_base` is `None`, Private Base
+/// resolves the effective viewer URL from `LinkConfig` (`branded_viewer`, `hosted_viewer_host`,
+/// or `link_core::DEFAULT_LINK_BASE` = `https://privatebase.io/s/`).
+pub const DEFAULT_SEND_LINK_BASE: &str = link_core::DEFAULT_LINK_BASE;
 
 /// Kind of ephemeral payload carried by a BasePass Send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,10 +224,11 @@ impl<'a> SendService<'a> {
         self.vault.ensure_unlocked()?;
 
         let (payload_doc, resolved_expires_ms) = build_and_validate_payload(&req, now_ms)?;
-        let link_base = match req.link_base.as_deref() {
-            Some(base) => validate_link_base_url(base)?,
-            None => DEFAULT_SEND_LINK_BASE.to_owned(),
-        };
+        let link_base = req
+            .link_base
+            .as_deref()
+            .map(validate_link_base_url)
+            .transpose()?;
 
         let pb = self.vault.privatebase();
         let send_id = new_uuid_v7(now_ms)?;
@@ -316,7 +321,7 @@ impl<'a> SendService<'a> {
             allow_join: Some(false),
             reach: initial_reach,
             title: Some(req.name.clone()),
-            link_base: Some(link_base),
+            link_base,
         };
 
         let share_link_res = match self

@@ -157,7 +157,7 @@ pub(crate) fn decode_stored_submission(
 pub(crate) fn validate_create_data_request(
     req: &CreateDataRequest,
     now_ms: u64,
-) -> Result<(String, u64), StoreError> {
+) -> Result<(Option<String>, u64), StoreError> {
     let title_chars = req.title.chars().count();
     if title_chars == 0
         || title_chars > link_core::LINK_COLLECT_MAX_TITLE_CHARS
@@ -255,10 +255,11 @@ pub(crate) fn validate_create_data_request(
         ));
     }
 
-    let link_base = match req.link_base.as_deref() {
-        Some(base) => validate_link_base_url(base)?,
-        None => super::DEFAULT_REQUEST_LINK_BASE.to_owned(),
-    };
+    let link_base = req
+        .link_base
+        .as_deref()
+        .map(validate_link_base_url)
+        .transpose()?;
 
     Ok((link_base, expires_at_ms))
 }
