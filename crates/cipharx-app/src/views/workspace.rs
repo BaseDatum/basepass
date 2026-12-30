@@ -532,7 +532,10 @@ fn item_list_view(
 
     let count = unlocked.filtered_indices.len();
     let list_body = if count == 0 {
-        col()
+        let is_empty_vault = crate::views::detail::vault_has_no_active_items(unlocked)
+            && unlocked.search_edit.text.trim().is_empty()
+            && !matches!(unlocked.nav, NavSection::Trash);
+        let mut empty_col = col()
             .key("list/empty")
             .role("status")
             .live_region(LiveRegion::Polite)
@@ -548,14 +551,30 @@ fn item_list_view(
                     .a11y_hidden(),
             )
             .child(
-                text("No vault items match this view")
-                    .key("list/empty-title")
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_muted)
+                text(if is_empty_vault {
+                    "No items yet"
+                } else {
+                    "No vault items match this view"
+                })
+                .key("list/empty-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_muted)
+                .align(Align::Center)
+                .wrap()
+                .w_full(),
+            );
+        if is_empty_vault {
+            empty_col = empty_col.child(
+                text("Use the quick actions on the right or press + above to add your first item.")
+                    .key("list/empty-hint")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
                     .align(Align::Center)
                     .wrap()
                     .w_full(),
-            )
+            );
+        }
+        empty_col
     } else {
         let row_kit = Rc::clone(k);
         let row_ext = *ext;

@@ -171,6 +171,20 @@ pub fn view(
             .max_w_full(),
         );
 
+    if locked.pending_recovery_kit_resume {
+        meta_col = meta_col.child(
+            components::status_pill(
+                "lock/recovery-resume-badge",
+                "Unlock to finish confirming your Recovery Kit",
+                Some(&icons::raw::SHIELD_ALERT),
+                PillTone::Warning,
+                k,
+                ext,
+            )
+            .max_w_full(),
+        );
+    }
+
     if locked.parked_updates_count > 0 {
         let count = locked.parked_updates_count;
         let label = format!(

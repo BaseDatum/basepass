@@ -255,7 +255,9 @@ fn compact_phone_shell(
             let search_visible = is_list_nav
                 || state.responsive.mobile_search_open
                 || !unlocked.search_edit.text.is_empty();
-            shell = shell.child(phone_list_topbar(search_visible, safe, k, ext));
+            let search_dismissible =
+                state.responsive.mobile_search_open || !unlocked.search_edit.text.is_empty();
+            shell = shell.child(phone_list_topbar(search_dismissible, safe, k, ext));
             if search_visible {
                 shell = shell.child(phone_search_bar(unlocked, safe, k));
             }
@@ -819,7 +821,7 @@ fn mobile_item_list_view(
             .collect();
 
         if matching_indices.is_empty() {
-            mobile_empty_list_state(safe, k)
+            mobile_empty_list_state(unlocked, safe, k, ext)
         } else {
             let count = matching_indices.len();
             let key_indices = Rc::clone(&matching_indices);
@@ -869,7 +871,7 @@ fn mobile_item_list_view(
     } else {
         let count = unlocked.filtered_indices.len();
         if count == 0 {
-            mobile_empty_list_state(safe, k)
+            mobile_empty_list_state(unlocked, safe, k, ext)
         } else {
             let row_kit = Rc::clone(k);
             let row_ext = *ext;
@@ -914,7 +916,38 @@ fn mobile_item_list_view(
     wrapper.child(body)
 }
 
-fn mobile_empty_list_state(safe: [f32; 4], k: &Kit) -> El {
+fn mobile_empty_list_state(
+    unlocked: &ZeroizingVaultState,
+    safe: [f32; 4],
+    k: &Kit,
+    ext: &CipharxExt,
+) -> El {
+    let show_guide = crate::views::detail::vault_has_no_active_items(unlocked)
+        && unlocked.search_edit.text.trim().is_empty()
+        && !matches!(unlocked.nav, NavSection::Trash);
+
+    if show_guide {
+        return col()
+            .key("responsive/phone-list-empty")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .key("responsive/phone-list-empty-inner")
+                    .w_full()
+                    .min_h_frac(1.0)
+                    .pl(safe[3] + 20.0)
+                    .pr(safe[1] + 20.0)
+                    .py(24.0)
+                    .center()
+                    .child(crate::views::detail::empty_vault_guide(true, k, ext)),
+            );
+    }
+
     col()
         .key("responsive/phone-list-empty")
         .role("status")
@@ -2916,6 +2949,19 @@ fn tablet_detail_view(
     layer: &mut Vec<El>,
 ) -> El {
     let Some(item) = &unlocked.selected_item else {
+        if crate::views::detail::vault_has_no_active_items(unlocked) {
+            return col()
+                .key("detail/empty")
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .center()
+                .padding(28.0)
+                .fill(k.c.layer_01)
+                .child(crate::views::detail::empty_vault_guide(false, k, ext));
+        }
         return col()
             .key("detail/empty")
             .role("status")

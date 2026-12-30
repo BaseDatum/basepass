@@ -12,6 +12,7 @@ pub mod emergency_access;
 pub mod generator;
 pub mod import_export;
 pub mod lock_screen;
+pub mod onboarding;
 pub mod passkeys;
 pub mod recovery_center;
 pub mod requests;
@@ -45,6 +46,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         let mut layer: Vec<El> = Vec::new();
 
         let body = match &state.session {
+            VaultSession::Onboarding(ob) => onboarding::view(state, ob, cx, &kit, &ext, &mut layer),
             VaultSession::Locked(locked) => {
                 lock_screen::view(state, locked, cx.titlebar_inset(), &kit, &ext, &mut layer)
             }

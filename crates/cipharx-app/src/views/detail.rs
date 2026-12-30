@@ -30,7 +30,9 @@ use rune_kit_core::{
     Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, TextArea, TextInput,
 };
 
-use crate::state::{AppState, ZeroizingVaultState, item_type_short_label};
+use crate::state::{
+    AppState, NavSection, SettingsSection, ZeroizingVaultState, item_type_short_label,
+};
 use crate::views::components::field_card::{micro_action_btn, strength_bar};
 use crate::views::components::{
     AvatarSize, FieldCard, FieldRow, PillTone, monogram_avatar, status_pill, tag_chips_row,
@@ -147,7 +149,7 @@ fn classify_secret_char(ch: char) -> CharClass {
 #[must_use]
 pub fn view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt, layer: &mut Vec<El>) -> El {
     let Some(item) = &unlocked.selected_item else {
-        return empty_detail_view(k, ext);
+        return empty_detail_view(unlocked, k, ext);
     };
 
     let header = detail_header(unlocked, item, unlocked.detail_draft.editing, k, ext, layer);
@@ -181,7 +183,159 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt, layer: &m
         )
 }
 
-fn empty_detail_view(k: &Kit, ext: &CipharxExt) -> El {
+/// Returns `true` when the vault has zero non-trashed items (freshly onboarded empty vault).
+#[must_use]
+pub(crate) fn vault_has_no_active_items(unlocked: &ZeroizingVaultState) -> bool {
+    unlocked.items.iter().all(|e| e.metadata.is_deleted())
+}
+
+/// Guiding empty-state card rendered when the unlocked vault has zero active items (Step 7 of
+/// onboarding) across desktop, tablet, and phone layouts.
+#[must_use]
+pub(crate) fn empty_vault_guide(compact: bool, k: &Kit, ext: &CipharxExt) -> El {
+    let mark_size = if compact { 48.0 } else { 56.0 };
+    let btn_size = if compact {
+        ControlSize::Large
+    } else {
+        ControlSize::Regular
+    };
+
+    let new_login_btn = Button::new("New login")
+        .variant(ButtonVariant::Contrast)
+        .control_size(btn_size)
+        .icon(&icons::raw::PLUS)
+        .press_on_return(true)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            crate::views::workspace::create_new_vault_item_of_type(s, ItemType::Login, tx);
+            if compact {
+                s.responsive.open_detail();
+            }
+        })
+        .build(k)
+        .key("empty-guide/new-login-btn");
+
+    let gen_btn = Button::new("Generate password")
+        .variant(ButtonVariant::Outline)
+        .control_size(btn_size)
+        .icon(&icons::raw::KEY_ROUND)
+        .press_on_return(true)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.select_nav(NavSection::Generator);
+            tx.announce("Opened password generator", LiveRegion::Polite);
+        })
+        .build(k)
+        .key("empty-guide/generate-password-btn");
+
+    let import_btn = Button::new("Import")
+        .variant(ButtonVariant::Outline)
+        .control_size(btn_size)
+        .icon(&icons::raw::DOWNLOAD)
+        .press_on_return(true)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.set_settings_section(SettingsSection::ImportExport);
+            tx.announce("Opened Import & Export", LiveRegion::Polite);
+        })
+        .build(k)
+        .key("empty-guide/import-btn");
+
+    let actions = if compact {
+        col()
+            .key("empty-guide/actions")
+            .w_full()
+            .max_w(280.0)
+            .gap(8.0)
+            .pt(6.0)
+            .child(new_login_btn.w_full())
+            .child(gen_btn.w_full())
+            .child(import_btn.w_full())
+    } else {
+        row()
+            .key("empty-guide/actions")
+            .flex_wrap()
+            .justify_center()
+            .items_center()
+            .gap(8.0)
+            .pt(8.0)
+            .child(new_login_btn)
+            .child(gen_btn)
+            .child(import_btn)
+    };
+
+    let card_border = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_muted
+    };
+
+    col()
+        .key("workspace/empty-guide")
+        .w_full()
+        .max_w(440.0)
+        .px(if compact { 18.0 } else { 28.0 })
+        .py(if compact { 22.0 } else { 28.0 })
+        .radius(14.0)
+        .fill(k.c.layer_01)
+        .border(1.0, card_border)
+        .items_center()
+        .gap(10.0)
+        .child(
+            brand::mark_l(k.dark, mark_size)
+                .key("detail/empty-icon")
+                .a11y_hidden(),
+        )
+        .child(
+            text("Your encrypted vault is ready")
+                .key("detail/empty-title")
+                .role("heading")
+                .font(ext.display_h2)
+                .color(k.c.text_strong)
+                .align(rune::Align::Center)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text("Add your first login, generate a strong password, or import an existing vault. Everything stays local and end-to-end encrypted.")
+                .key("detail/empty-desc")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .align(rune::Align::Center)
+                .wrap()
+                .w_full()
+                .max_w(360.0),
+        )
+        .child(actions)
+}
+
+fn empty_detail_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt) -> El {
+    let inner = if vault_has_no_active_items(unlocked) {
+        empty_vault_guide(false, k, ext)
+    } else {
+        col()
+            .key("detail/empty-copy")
+            .items_center()
+            .gap(10.0)
+            .child(
+                brand::mark_mono_l(36.0, k.c.icon_faint)
+                    .key("detail/empty-icon")
+                    .a11y_hidden(),
+            )
+            .child(
+                text("Select an item to inspect")
+                    .key("detail/empty-title")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                text("Secrets stay concealed until revealed or copied to the auto-clearing clipboard.")
+                    .key("detail/empty-desc")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .align(rune::Align::Center)
+                    .wrap()
+                    .max_w(320.0),
+            )
+    };
+
     col()
         .key("detail/empty")
         .w_full()
@@ -201,26 +355,7 @@ fn empty_detail_view(k: &Kit, ext: &CipharxExt) -> El {
                 .min_h(0.0)
                 .center()
                 .padding(32.0)
-                .gap(10.0)
-                .child(
-                    brand::mark_mono_l(36.0, k.c.icon_faint)
-                        .key("detail/empty-icon")
-                        .a11y_hidden(),
-                )
-                .child(
-                    text("Select an item to inspect")
-                        .key("detail/empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    text("Secrets stay concealed until revealed or copied to the auto-clearing clipboard.")
-                        .key("detail/empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .max_w(320.0),
-                ),
+                .child(inner),
         )
 }
 
