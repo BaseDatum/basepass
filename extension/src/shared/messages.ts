@@ -35,6 +35,24 @@ export interface SingleUseFillInstruction {
   readonly totpCode: string | null;
 }
 
+/** Editable login draft exchanged strictly between popup and background worker. */
+export interface PopupLoginDraft {
+  readonly vaultId?: string;
+  readonly itemId?: string;
+  readonly title: string;
+  readonly username: string;
+  readonly password: string;
+  readonly uri: string;
+  readonly notes?: string;
+}
+
+/** Non-secret summary of a login form submission candidate awaiting save confirmation. */
+export interface PendingAutosaveSummary {
+  readonly title: string;
+  readonly username: string;
+  readonly uri: string;
+}
+
 export interface SerializedPasskeyCreateOptions {
   readonly rpId: string;
   readonly rpName?: string;
@@ -170,6 +188,23 @@ export type ContentToBackgroundMessage =
       readonly origin: string;
       readonly options: SerializedPasskeyGetOptions;
       readonly userGesture: boolean;
+    }
+  | {
+      readonly type: "AUTOSAVE_LOGIN_CANDIDATE";
+      readonly pageUrl: string;
+      readonly frameUrl: string;
+      readonly isTopFrame: boolean;
+      readonly title: string;
+      readonly username: string;
+      readonly password: string;
+    }
+  | {
+      readonly type: "AUTOSAVE_CONFIRM_SAVE";
+      readonly pageUrl: string;
+      readonly title: string;
+      readonly username: string;
+      readonly password: string;
+      readonly userGesture: boolean;
     };
 
 /** Messages sent from the extension popup to the background service worker. */
@@ -213,6 +248,34 @@ export type PopupToBackgroundMessage =
       readonly type: "POPUP_GET_TOTP";
       readonly vaultId: string;
       readonly itemId: string;
+    }
+  | {
+      readonly type: "POPUP_GET_ITEM_FOR_EDIT";
+      readonly vaultId: string;
+      readonly itemId: string;
+    }
+  | {
+      readonly type: "POPUP_SAVE_LOGIN";
+      readonly draft: PopupLoginDraft;
+    }
+  | {
+      readonly type: "POPUP_SAVE_PENDING_AUTOSAVE";
+    }
+  | {
+      readonly type: "POPUP_DISMISS_PENDING_AUTOSAVE";
+    }
+  | {
+      readonly type: "POPUP_ENABLE_STANDALONE";
+      readonly vaultName?: string;
+      readonly relayUrl?: string;
+    }
+  | {
+      readonly type: "POPUP_DISABLE_STANDALONE";
+    }
+  | {
+      readonly type: "POPUP_SYNC_STANDALONE";
+      readonly relayUrl?: string;
+      readonly peerAccountId?: string;
     };
 
 export type ExtensionMessage = ContentToBackgroundMessage | PopupToBackgroundMessage;
@@ -253,6 +316,10 @@ export interface PopupStateReply {
   readonly wasmBackend: "wasm" | "ts_fallback";
   readonly pendingPairingCode: string | null;
   readonly matches: readonly MatchCandidate[];
+  readonly mode?: "paired" | "standalone";
+  readonly standaloneAvailable?: boolean;
+  readonly standaloneSyncStatus?: string;
+  readonly pendingAutosave?: PendingAutosaveSummary | null;
   readonly error?: string;
 }
 
@@ -267,6 +334,8 @@ export interface PopupActionReply {
   readonly generated?: GeneratedSecretResult;
   readonly strength?: StrengthReportResult;
   readonly totp?: TotpCodeResult;
+  readonly editDraft?: PopupLoginDraft;
+  readonly savedItem?: MatchCandidate;
 }
 
 /** Type guard verifying a runtime message carries a non-empty `type` string. */

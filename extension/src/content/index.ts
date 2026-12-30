@@ -335,6 +335,77 @@ function bootstrapContentScript(): void {
   };
 
   document.addEventListener("focusin", handleFieldFocus, true);
+
+  // Detect login form submission on secure top-frame pages and offer a Closed Shadow DOM
+  // save prompt requiring explicit trusted user confirmation (zero browser storage).
+  document.addEventListener(
+    "submit",
+    (ev: SubmitEvent) => {
+      const pageUrl = getTopPageUrl();
+      const frameUrl = window.location.href;
+      const isTopFrame = isTopFrameContext();
+      const sec = classifyPageSecurity(pageUrl, frameUrl, isTopFrame);
+      if (!sec.eligible || !sec.secure || sec.isCrossOriginFrame) {
+        return;
+      }
+
+      const formEl = ev.target instanceof HTMLFormElement ? ev.target : null;
+      const scopedInputs =
+        formEl !== null
+          ? (Array.from(formEl.querySelectorAll("input")) as unknown as InputElementLike[])
+          : collectPageInputs();
+      const groups = detectCredentialGroups(scopedInputs);
+      const loginGroup = groups.find(
+        (group) =>
+          group.passwordInput !== null && group.passwordInput.value.trim().length > 0,
+      );
+      if (loginGroup === undefined || loginGroup.passwordInput === null) {
+        return;
+      }
+
+      const capturedUsername = loginGroup.usernameInput?.value.trim() ?? "";
+      const capturedPassword = loginGroup.passwordInput.value;
+      const siteTitle =
+        (document.title || "").trim() ||
+        (() => {
+          try {
+            return new URL(pageUrl).hostname;
+          } catch {
+            return "Website Login";
+          }
+        })();
+
+      void ext.runtime.sendMessage({
+        type: "AUTOSAVE_LOGIN_CANDIDATE",
+        pageUrl,
+        frameUrl,
+        isTopFrame,
+        title: siteTitle,
+        username: capturedUsername,
+        password: capturedPassword,
+      });
+
+      overlay.showSavePrompt({
+        title: siteTitle,
+        username: capturedUsername,
+        onConfirmSave: () => {
+          void ext.runtime.sendMessage({
+            type: "AUTOSAVE_CONFIRM_SAVE",
+            pageUrl,
+            title: siteTitle,
+            username: capturedUsername,
+            password: capturedPassword,
+            userGesture: true,
+          });
+        },
+        onDismiss: () => {
+          void ext.runtime.sendMessage({ type: "POPUP_DISMISS_PENDING_AUTOSAVE" });
+        },
+      });
+    },
+    true,
+  );
+
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       overlay.hide();

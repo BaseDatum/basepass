@@ -7,6 +7,8 @@
   "description": "CiphArx Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero CiphArx server).",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:all": "npm run build:wasm && npm run build",
     "build:send": "node scripts/build.mjs --target=send",
     "build:request": "node scripts/build.mjs --target=request",
     "typecheck": "tsc --noEmit -p tsconfig.json",

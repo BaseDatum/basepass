@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "app_name": "CiphArx",
+  "font": "system",
+  "tokens": {
+    "light": {
+      "--bg": "#e8dcc8",
+      "--surface": "#f2eadb",
+      "--surface-alt": "#dfd2bc",
+      "--border": "#cbbba0",
+      "--text": "#1a1612",
+      "--muted": "#574c3f",
+      "--accent": "#0b5d63",
+      "--accent-hover": "#08494e",
+      "--accent-active": "#064449",
+      "--accent-fg": "#f2eadb",
+      "--ok-fg": "#246334",
+      "--ok-bg": "#2463341c",
+      "--info-fg": "#435366",
+      "--info-bg": "#4353661c",
+      "--err-fg": "#a32428",
+      "--err-bg": "#a324281c",
+      "--radius-lg": "12px",
+      "--radius-md": "8px",
+      "--radius-sm": "6px"
+    },
+    "dark": {
+      "--bg": "#12100e",
+      "--surface": "#1a1612",
+      "--surface-alt": "#211c17",
+      "--border": "#332b24",
+      "--text": "#e8dcc8",
+      "--muted": "#a99982",
+      "--accent": "#44c4c0",
+      "--accent-hover": "#63d2ce",
+      "--accent-active": "#35aba7",
+      "--accent-fg": "#12100e",
+      "--ok-fg": "#5bc277",
+      "--ok-bg": "#5bc27724",
+      "--info-fg": "#8fa8c2",
+      "--info-bg": "#8fa8c224",
+      "--err-fg": "#eb5e63",
+      "--err-bg": "#eb5e6326",
+      "--radius-lg": "12px",
+      "--radius-md": "8px",
+      "--radius-sm": "6px"
+    }
+  },
+  "logo": {
+    "alt": "CiphArx"
+  },
+  "links": {
+    "home": "https://cipharx.com",
+    "help": "https://cipharx.com/help"
+  },
+  "copy": {
+    "en": {
+      "send.title": "Shared securely with CiphArx",
+      "send.subtitle": "End-to-end encrypted in your browser. The decryption key stays in the link fragment and is never sent to any server.",
+      "send.open_button": "Decrypt and view",
+      "send.gone_title": "This CiphArx Send is no longer available",
+      "request.title": "Securely share requested details",
+      "request.subtitle": "Your response is encrypted in your browser to the requester's post-quantum X-Wing key before anything is sent.",
+      "request.submit_button": "Encrypt and send",
+      "request.success_title": "Encrypted response sent",
+      "request.success_message": "Only the requester's CiphArx vault can decrypt what you submitted. You may safely close this tab.",
+      "footer.text": "CiphArx — local-first, post-quantum encrypted sharing with zero CiphArx servers."
+    }
+  }
+}

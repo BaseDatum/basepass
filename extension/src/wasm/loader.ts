@@ -51,8 +51,70 @@ export interface DirectIpcClientHandle {
   open_response_json(responseFrameJson: string): string;
 }
 
+/** Tagged SQL parameter value matching `privatebase-wasm`'s `BrowserSqlValue`. */
+export type BrowserSqlValue =
+  | { readonly kind: "Null" }
+  | { readonly kind: "Integer"; readonly integerValue: number }
+  | { readonly kind: "Real"; readonly realValue: number }
+  | { readonly kind: "Text"; readonly textValue: string }
+  | { readonly kind: "Blob"; readonly blobValue: readonly number[] };
+
+/** Minimal handle shape for `privatebase-wasm`'s `#[wasm_bindgen(js_name = "Database")]`. */
+export interface PrivateBaseBrowserDatabaseHandle {
+  execute?(sql: string, params: readonly BrowserSqlValue[]): number | Promise<number>;
+  syncTable?(table: string, options?: unknown): unknown;
+  declareSecretColumn?(table: string, column: string): void | Promise<void>;
+  getSecret?(
+    table: string,
+    pk: readonly BrowserSqlValue[],
+    column: string,
+  ): { readonly token: string; readonly kind: "text" | "blob" } | null;
+  setSecretText?(
+    table: string,
+    pk: readonly BrowserSqlValue[],
+    column: string,
+    value: string,
+  ): void;
+  revealSecretText?(token: string): string;
+  closeSecretHandle?(token: string): void;
+}
+
 /**
- * Exact raw wasm-bindgen exports exposed by `crates/cipharx-wasm` (default Paired Mode features).
+ * Optional Standalone Mode exports exposed when `crates/cipharx-wasm` is built with
+ * `--features standalone-sync` (`privatebase-wasm` OPFS database + relay sync + CiphArx AEAD).
+ */
+export interface StandaloneWasmExports {
+  standalone_schema_ddl_json(): string;
+  standalone_seal_item_json(vaultItemKeyHex: string, itemJson: string): string;
+  standalone_open_item_json(vaultItemKeyHex: string, wrappedRowJson: string): string;
+  initOpfsPool?: (config?: unknown) => Promise<unknown>;
+  createNewAccount?: (displayName?: string) => string;
+  Database?: {
+    open?: (
+      credentialsJson: string,
+      config: {
+        readonly path: string;
+        readonly databaseName: string;
+        readonly encryptionMode?: "Encrypted" | "PlaintextOptOut";
+        readonly keySlot?: string;
+        readonly keyMode?: unknown;
+      },
+    ) => Promise<PrivateBaseBrowserDatabaseHandle>;
+  };
+  Blobs?: unknown;
+  LiveConnection?: unknown;
+  syncBrowserWithRelayPeer?: (
+    db: unknown,
+    relayWsUrl: string,
+    remotePeerIdHex: string,
+    relayToken?: Uint8Array,
+    timeoutMs?: number,
+  ) => Promise<unknown>;
+}
+
+/**
+ * Exact raw wasm-bindgen exports exposed by `crates/cipharx-wasm` (default Paired Mode features,
+ * plus optional `standalone-sync` exports when enabled).
  */
 export interface RawCipharxWasmExports {
   default?(moduleOrPath?: unknown): Promise<unknown>;
@@ -65,6 +127,15 @@ export interface RawCipharxWasmExports {
   estimate_strength_json(password: string, userInputsJson: string): string;
   totp_code_from_uri(otpauthUri: string, unixSecs: bigint): string;
   WasmIpcClient?: new () => DirectIpcClientHandle;
+  standalone_schema_ddl_json?: () => string;
+  standalone_seal_item_json?: (vaultItemKeyHex: string, itemJson: string) => string;
+  standalone_open_item_json?: (vaultItemKeyHex: string, wrappedRowJson: string) => string;
+  initOpfsPool?: StandaloneWasmExports["initOpfsPool"];
+  createNewAccount?: StandaloneWasmExports["createNewAccount"];
+  Database?: StandaloneWasmExports["Database"];
+  Blobs?: unknown;
+  LiveConnection?: unknown;
+  syncBrowserWithRelayPeer?: StandaloneWasmExports["syncBrowserWithRelayPeer"];
 }
 
 /** High-level typed bridge consumed by `BackgroundService`. */
@@ -79,10 +150,32 @@ export interface WasmCryptoBridge {
   estimateStrength(password: string, userInputs?: readonly string[]): StrengthReportResult;
   totpCodeFromUri(otpauthUri: string, unixSecs: number): TotpCodeResult;
   createDirectIpcClient(): DirectIpcClientHandle | null;
+  standaloneExports(): StandaloneWasmExports | null;
 }
 
 /** Wrap initialized `cipharx-wasm` wasm-bindgen exports into a typed `WasmCryptoBridge`. */
 export function wrapCipharxWasmExports(exports: RawCipharxWasmExports): WasmCryptoBridge {
+  const standalone: StandaloneWasmExports | null =
+    typeof exports.standalone_schema_ddl_json === "function" &&
+    typeof exports.standalone_seal_item_json === "function" &&
+    typeof exports.standalone_open_item_json === "function"
+      ? {
+          standalone_schema_ddl_json: exports.standalone_schema_ddl_json,
+          standalone_seal_item_json: exports.standalone_seal_item_json,
+          standalone_open_item_json: exports.standalone_open_item_json,
+          ...(exports.initOpfsPool ? { initOpfsPool: exports.initOpfsPool } : {}),
+          ...(exports.createNewAccount ? { createNewAccount: exports.createNewAccount } : {}),
+          ...(exports.Database ? { Database: exports.Database } : {}),
+          ...(exports.Blobs !== undefined ? { Blobs: exports.Blobs } : {}),
+          ...(exports.LiveConnection !== undefined
+            ? { LiveConnection: exports.LiveConnection }
+            : {}),
+          ...(exports.syncBrowserWithRelayPeer
+            ? { syncBrowserWithRelayPeer: exports.syncBrowserWithRelayPeer }
+            : {}),
+        }
+      : null;
+
   return {
     backend: "wasm",
     version() {
@@ -118,6 +211,9 @@ export function wrapCipharxWasmExports(exports: RawCipharxWasmExports): WasmCryp
         return null;
       }
       return new exports.WasmIpcClient();
+    },
+    standaloneExports() {
+      return standalone;
     },
   };
 }
@@ -766,6 +862,9 @@ export function createPureTsWasmTestDouble(): WasmCryptoBridge {
       );
     },
     createDirectIpcClient() {
+      return null;
+    },
+    standaloneExports() {
       return null;
     },
   };

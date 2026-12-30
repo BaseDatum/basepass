@@ -26,7 +26,9 @@ import type {
   MatchCandidate,
   PasskeyCreateReply,
   PasskeyGetReply,
+  PendingAutosaveSummary,
   PopupActionReply,
+  PopupLoginDraft,
   PopupStateReply,
   QueryMatchesReply,
   RequestFillReply,
@@ -42,10 +44,12 @@ import type { ItemSummary } from "../shared/protocol.ts";
 import { classifyPageSecurity } from "../shared/uri_policy.ts";
 import type { WasmCryptoBridge } from "../wasm/loader.ts";
 import { NativeHostClient, NativeHostError } from "./native_host.ts";
+import { StandaloneVaultController } from "./standalone.ts";
 
 export interface BackgroundServiceOptions {
   readonly nativeHost: NativeHostClient;
   readonly wasm: WasmCryptoBridge;
+  readonly standalone?: StandaloneVaultController;
   readonly tabs?: TabsApiLike;
   readonly storage?: StorageAreaLike;
   readonly defaultClientLabel?: string;
@@ -96,6 +100,7 @@ function isPqCoseAlgorithm(alg: number): boolean {
 export class BackgroundService {
   private readonly nativeHost: NativeHostClient;
   private readonly wasm: WasmCryptoBridge;
+  private readonly standalone: StandaloneVaultController;
   private readonly tabs: TabsApiLike | null;
   private readonly storage: StorageAreaLike | null;
   private readonly defaultClientLabel: string;
@@ -103,9 +108,13 @@ export class BackgroundService {
   /** Non-secret 6-digit SAS code while an interactive pairing ceremony is awaiting desktop approval. */
   private pendingPairingCode: string | null = null;
 
+  /** Transient RAM-only submitted login candidate awaiting explicit user confirmation (never stored). */
+  private pendingAutosaveDraft: PopupLoginDraft | null = null;
+
   constructor(options: BackgroundServiceOptions) {
     this.nativeHost = options.nativeHost;
     this.wasm = options.wasm;
+    this.standalone = options.standalone ?? new StandaloneVaultController(options.wasm);
     this.tabs = options.tabs ?? null;
     this.storage = options.storage ?? null;
     this.defaultClientLabel = options.defaultClientLabel ?? DEFAULT_CLIENT_LABEL;
@@ -158,6 +167,25 @@ export class BackgroundService {
         return this.handleEstimateStrength(message.password, message.userInputs);
       case "POPUP_GET_TOTP":
         return await this.handlePopupGetTotp(message.vaultId, message.itemId);
+      case "AUTOSAVE_LOGIN_CANDIDATE":
+        return this.handleAutosaveCandidate(message);
+      case "AUTOSAVE_CONFIRM_SAVE":
+        return await this.handleAutosaveConfirm(message);
+      case "POPUP_GET_ITEM_FOR_EDIT":
+        return await this.handlePopupGetItemForEdit(message.vaultId, message.itemId);
+      case "POPUP_SAVE_LOGIN":
+        return await this.handlePopupSaveLogin(message.draft);
+      case "POPUP_SAVE_PENDING_AUTOSAVE":
+        return await this.handlePopupSavePendingAutosave();
+      case "POPUP_DISMISS_PENDING_AUTOSAVE":
+        this.pendingAutosaveDraft = null;
+        return { ok: true, message: "Dismissed pending login save." };
+      case "POPUP_ENABLE_STANDALONE":
+        return await this.handleEnableStandalone(message.vaultName, message.relayUrl);
+      case "POPUP_DISABLE_STANDALONE":
+        return this.handleDisableStandalone();
+      case "POPUP_SYNC_STANDALONE":
+        return await this.handleSyncStandalone(message.relayUrl, message.peerAccountId);
     }
   }
 
@@ -375,6 +403,18 @@ export class BackgroundService {
     // are never leaked to a third-party embedded iframe!
     const matchTargetUrl = security.isCrossOriginFrame ? frameUrl : pageUrl;
 
+    if (this.standalone.isEnabled()) {
+      const locked = this.standalone.isLocked();
+      return {
+        ok: true,
+        paired: true,
+        locked,
+        hostAvailable: true,
+        security,
+        matches: locked ? [] : this.standalone.queryCandidates(undefined, matchTargetUrl),
+      };
+    }
+
     try {
       const info = await this.nativeHost.hostInfo();
       if (!info.paired) {
@@ -447,6 +487,25 @@ export class BackgroundService {
           security.warning ??
           "Refusing to fill credentials on an unencrypted HTTP page without explicit confirmation.",
       };
+    }
+
+    if (this.standalone.isEnabled()) {
+      try {
+        const draft = this.standalone.openLoginDraft(msg.itemId);
+        return {
+          ok: true,
+          instruction: {
+            username: draft.username || null,
+            secret: msg.targetKind === "login" ? (draft.password || null) : null,
+            totpCode: null,
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to fetch standalone fill credentials.",
+        };
+      }
     }
 
     try {
@@ -673,7 +732,45 @@ export class BackgroundService {
 
   // --- Popup Handlers ---
 
+  private pendingAutosaveSummary(): PendingAutosaveSummary | null {
+    if (this.pendingAutosaveDraft === null) {
+      return null;
+    }
+    return {
+      title: this.pendingAutosaveDraft.title,
+      username: this.pendingAutosaveDraft.username,
+      uri: this.pendingAutosaveDraft.uri,
+    };
+  }
+
   private async handlePopupGetState(activeTabUrl?: string): Promise<PopupStateReply> {
+    const standaloneStatus = this.standalone.status();
+    if (standaloneStatus.enabled) {
+      const matches =
+        !standaloneStatus.locked && activeTabUrl !== undefined
+          ? this.standalone.queryCandidates(undefined, activeTabUrl)
+          : !standaloneStatus.locked
+            ? this.standalone.queryCandidates()
+            : [];
+      return {
+        ok: true,
+        hostAvailable: true,
+        paired: true,
+        locked: standaloneStatus.locked,
+        clientLabel: standaloneStatus.vaultName,
+        appVersion: "Standalone OPFS",
+        kemAlgorithm: kemAlgorithmLabel(KEM_ALG_XWING_V1),
+        aeadAlgorithm: aeadAlgorithmLabel(AEAD_ALG_XCHACHA20_POLY1305_V1),
+        wasmBackend: this.wasm.backend,
+        pendingPairingCode: null,
+        matches,
+        mode: "standalone",
+        standaloneAvailable: standaloneStatus.available,
+        standaloneSyncStatus: standaloneStatus.syncStatus,
+        pendingAutosave: this.pendingAutosaveSummary(),
+      };
+    }
+
     try {
       const info = await this.nativeHost.hostInfo();
       if (!info.paired) {
@@ -689,6 +786,10 @@ export class BackgroundService {
           wasmBackend: this.wasm.backend,
           pendingPairingCode: this.pendingPairingCode,
           matches: [],
+          mode: "paired",
+          standaloneAvailable: standaloneStatus.available,
+          standaloneSyncStatus: standaloneStatus.syncStatus,
+          pendingAutosave: this.pendingAutosaveSummary(),
         };
       }
 
@@ -717,6 +818,10 @@ export class BackgroundService {
         wasmBackend: this.wasm.backend,
         pendingPairingCode: null,
         matches,
+        mode: "paired",
+        standaloneAvailable: standaloneStatus.available,
+        standaloneSyncStatus: standaloneStatus.syncStatus,
+        pendingAutosave: this.pendingAutosaveSummary(),
       };
     } catch (err) {
       return {
@@ -731,6 +836,10 @@ export class BackgroundService {
         wasmBackend: this.wasm.backend,
         pendingPairingCode: this.pendingPairingCode,
         matches: [],
+        mode: "paired",
+        standaloneAvailable: standaloneStatus.available,
+        standaloneSyncStatus: standaloneStatus.syncStatus,
+        pendingAutosave: this.pendingAutosaveSummary(),
         error:
           err instanceof Error
             ? err.message
@@ -797,6 +906,17 @@ export class BackgroundService {
   }
 
   private async handleUnlock(method: "biometric" | "interactive"): Promise<PopupActionReply> {
+    if (this.standalone.isEnabled()) {
+      try {
+        await this.standalone.unlock();
+        return { ok: true, message: "Standalone OPFS vault unlocked." };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to unlock Standalone vault.",
+        };
+      }
+    }
     try {
       const unlockMethod =
         method === "biometric"
@@ -813,6 +933,11 @@ export class BackgroundService {
   }
 
   private async handleLock(): Promise<PopupActionReply> {
+    this.pendingAutosaveDraft = null;
+    if (this.standalone.isEnabled()) {
+      this.standalone.lock();
+      return { ok: true, message: "Standalone OPFS vault locked." };
+    }
     try {
       await this.nativeHost.lock();
       return { ok: true, message: "Vault locked." };
@@ -825,6 +950,12 @@ export class BackgroundService {
   }
 
   private async handleSearchItems(query: string, uri?: string): Promise<PopupActionReply> {
+    if (this.standalone.isEnabled()) {
+      return {
+        ok: true,
+        items: this.standalone.queryCandidates(query, uri),
+      };
+    }
     try {
       const filter: { text?: string; uri?: string; limit: number } = { limit: 30 };
       if (query.trim().length > 0) filter.text = query.trim();
@@ -850,6 +981,27 @@ export class BackgroundService {
   ): Promise<PopupActionReply> {
     if (this.tabs === null) {
       return { ok: false, error: "Tabs API unavailable." };
+    }
+    if (this.standalone.isEnabled()) {
+      try {
+        const draft = this.standalone.openLoginDraft(itemId);
+        const payload: ContentApplyFillMessage = {
+          type: "APPLY_FILL_FROM_POPUP",
+          instruction: {
+            username: draft.username || null,
+            secret: draft.password || null,
+            totpCode: null,
+          },
+          allowInsecureHttp,
+        };
+        await this.tabs.sendMessage(tabId, payload);
+        return { ok: true, message: `Filled "${draft.title}".` };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to autofill active tab.",
+        };
+      }
     }
     try {
       const detail = await this.nativeHost.itemGet(vaultId, itemId, true);
@@ -1001,6 +1153,157 @@ export class BackgroundService {
       return {
         ok: false,
         error: err instanceof Error ? err.message : "Failed to fetch TOTP code.",
+      };
+    }
+  }
+
+  private handleAutosaveCandidate(
+    msg: Extract<ExtensionMessage, { readonly type: "AUTOSAVE_LOGIN_CANDIDATE" }>,
+  ): PopupActionReply {
+    const sec = classifyPageSecurity(msg.pageUrl, msg.frameUrl, msg.isTopFrame);
+    if (!sec.eligible || !sec.secure || sec.isCrossOriginFrame || msg.password.length === 0) {
+      return { ok: false, error: "Ignored insecure or empty login candidate." };
+    }
+    this.pendingAutosaveDraft = {
+      title: msg.title.trim() || "Website Login",
+      username: msg.username.trim(),
+      password: msg.password,
+      uri: msg.pageUrl,
+    };
+    return { ok: true, message: "Captured login candidate awaiting confirmation." };
+  }
+
+  private async handleAutosaveConfirm(
+    msg: Extract<ExtensionMessage, { readonly type: "AUTOSAVE_CONFIRM_SAVE" }>,
+  ): Promise<PopupActionReply> {
+    if (!msg.userGesture) {
+      return { ok: false, error: "Saving a login requires an explicit user click." };
+    }
+    const reply = await this.handlePopupSaveLogin({
+      title: msg.title.trim() || "Website Login",
+      username: msg.username.trim(),
+      password: msg.password,
+      uri: msg.pageUrl,
+    });
+    if (reply.ok) {
+      this.pendingAutosaveDraft = null;
+    }
+    return reply;
+  }
+
+  private async handlePopupSavePendingAutosave(): Promise<PopupActionReply> {
+    const draft = this.pendingAutosaveDraft;
+    if (draft === null) {
+      return { ok: false, error: "No pending login submission to save." };
+    }
+    const reply = await this.handlePopupSaveLogin(draft);
+    if (reply.ok) {
+      this.pendingAutosaveDraft = null;
+    }
+    return reply;
+  }
+
+  private async handlePopupGetItemForEdit(
+    vaultId: string,
+    itemId: string,
+  ): Promise<PopupActionReply> {
+    if (this.standalone.isEnabled()) {
+      try {
+        const editDraft = this.standalone.openLoginDraft(itemId);
+        return { ok: true, editDraft };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to open Standalone login.",
+        };
+      }
+    }
+    try {
+      const detail = await this.nativeHost.itemGet(vaultId, itemId, true);
+      const editDraft: PopupLoginDraft = {
+        vaultId: detail.item.summary.vault_id,
+        itemId: detail.item.summary.item_id,
+        title: detail.item.summary.title,
+        username: detail.item.username ?? "",
+        password: detail.item.password ?? "",
+        uri: detail.item.summary.uris?.[0] ?? "",
+        ...(detail.item.notes ? { notes: detail.item.notes } : {}),
+      };
+      return { ok: true, editDraft };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to load item from Desktop.",
+      };
+    }
+  }
+
+  private async handlePopupSaveLogin(draft: PopupLoginDraft): Promise<PopupActionReply> {
+    if (draft.title.trim().length === 0) {
+      return { ok: false, error: "Login title must not be empty." };
+    }
+
+    if (this.standalone.isEnabled()) {
+      try {
+        const savedItem = await this.standalone.saveLogin(draft);
+        return {
+          ok: true,
+          savedItem,
+          message: `Saved "${savedItem.title}" to Standalone OPFS vault.`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to save login to Standalone vault.",
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      error:
+        "Creating or editing logins in Paired Mode requires CiphArx Desktop IPC `item_upsert` (not available yet) — save in CiphArx Desktop or opt into Standalone Mode.",
+    };
+  }
+
+  private async handleEnableStandalone(
+    vaultName?: string,
+    relayUrl?: string,
+  ): Promise<PopupActionReply> {
+    try {
+      await this.standalone.enable({
+        ...(vaultName ? { vaultName } : {}),
+        ...(relayUrl ? { relayUrl } : {}),
+      });
+      return {
+        ok: true,
+        message: "Browser Standalone Mode enabled over Private Base OPFS.",
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Standalone Mode is unavailable in this build.",
+      };
+    }
+  }
+
+  private handleDisableStandalone(): PopupActionReply {
+    this.standalone.disable();
+    this.pendingAutosaveDraft = null;
+    return { ok: true, message: "Switched back to Paired Desktop Mode." };
+  }
+
+  private async handleSyncStandalone(
+    relayUrl?: string,
+    peerAccountId?: string,
+  ): Promise<PopupActionReply> {
+    try {
+      const status = await this.standalone.syncWithRelay(relayUrl, peerAccountId);
+      return { ok: true, message: status };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Standalone relay sync failed.",
       };
     }
   }

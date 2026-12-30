@@ -4,9 +4,11 @@
 /**
  * MV3 Background Service Worker entrypoint (`extension/src/background/index.ts`).
  *
- * Instantiates the Paired Mode `cipharx-wasm` bridge inside the service worker,
- * connects lazily to `com.basedatum.cipharx.native_host` via `NativeHostClient`, and registers
- * runtime message, alarm, and keyboard command listeners.
+ * Instantiates the compiled `cipharx-wasm` bridge inside the service worker (failing closed
+ * without silent TS-double fallback in production builds), connects lazily to
+ * `com.basedatum.cipharx.native_host` via `NativeHostClient`, optionally attaches Standalone
+ * Mode (`privatebase-wasm` OPFS backend when compiled with `--features standalone-sync`), and
+ * registers runtime message, alarm, and keyboard command listeners.
  */
 
 import { getWebExtensionApi } from "../shared/browser_api.ts";
@@ -15,6 +17,7 @@ import { loadPairedModeWasm } from "../wasm/loader.ts";
 import { NativeHostClient } from "./native_host.ts";
 import { BackgroundService } from "./service.ts";
 import type { FillActiveTabResult } from "./service.ts";
+import { StandaloneVaultController } from "./standalone.ts";
 
 const HEALTH_ALARM_NAME = "cipharx-health-check";
 
@@ -66,21 +69,26 @@ async function getService(): Promise<BackgroundService> {
     }
     const wasmModuleUrl = ext.runtime.getURL("wasm/cipharx_wasm.js");
     const wasmBinaryUrl = ext.runtime.getURL("wasm/cipharx_wasm_bg.wasm");
+    // Production extension builds must load real compiled `cipharx-wasm` — never silently
+    // fall back to the Node unit-test double.
     const wasm = await loadPairedModeWasm({
       moduleUrl: wasmModuleUrl,
       wasmUrl: wasmBinaryUrl,
-      allowTsFallback: true,
+      allowTsFallback: false,
     });
 
     const nativeHost = NativeHostClient.fromRuntime(ext.runtime);
+    const standalone = new StandaloneVaultController(wasm);
     const serviceOpts: {
       nativeHost: NativeHostClient;
       wasm: typeof wasm;
+      standalone: StandaloneVaultController;
       tabs?: NonNullable<typeof ext.tabs>;
       storage?: NonNullable<NonNullable<typeof ext.storage>["local"]>;
     } = {
       nativeHost,
       wasm,
+      standalone,
     };
     if (ext.tabs !== undefined) {
       serviceOpts.tabs = ext.tabs;
@@ -89,7 +97,10 @@ async function getService(): Promise<BackgroundService> {
       serviceOpts.storage = ext.storage.local;
     }
     return new BackgroundService(serviceOpts);
-  })();
+  })().catch((err) => {
+    servicePromise = null;
+    throw err;
+  });
 
   return await servicePromise;
 }
@@ -111,7 +122,10 @@ function bootstrapBackground(): void {
       .catch((err) => {
         sendResponse({
           ok: false,
-          error: err instanceof Error ? err.message : "Background handler error",
+          error:
+            err instanceof Error
+              ? err.message
+              : "CiphArx WASM core failed to load. Run `npm run build:wasm` in extension/.",
         });
       });
 

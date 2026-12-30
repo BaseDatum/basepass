@@ -1,0 +1,364 @@
+{
+  "schema": 1,
+  "palette": {
+    "card-edge": {
+      "light": "#cbbba0",
+      "dark": "#332b24"
+    },
+    "hero-accent": {
+      "light": "#d4f5f3",
+      "dark": "#44c4c0"
+    },
+    "hero-band": {
+      "light": "#0b5d63",
+      "dark": "#1a2928"
+    },
+    "hero-ink": {
+      "light": "#f7f2e7",
+      "dark": "#e8dcc8"
+    }
+  },
+  "images": {
+    "eclipse-mark": {
+      "file": "images/eclipse-mark.png"
+    },
+    "hero-lockup": {
+      "file": "images/hero-lockup.png"
+    }
+  },
+  "fonts": {
+    "display-grotesk": {
+      "file": "fonts/SpaceGrotesk-Variable.woff2",
+      "weight": 700,
+      "style": "normal"
+    },
+    "mono-label": {
+      "file": "fonts/JetBrainsMono-Variable.woff2",
+      "weight": 600,
+      "style": "normal"
+    }
+  },
+  "strings": {
+    "en": {
+      "brand.lockup-alt": "CiphArx post-quantum password vault lockup",
+      "brand.mark-alt": "CiphArx solar eclipse emblem",
+      "footer.note": "Zero CiphArx servers. Keys remain strictly inside your browser and the sender's encrypted vault.",
+      "hero.request-body": "Fill out only what you intend to share. Your browser encrypts every answer to the requester's ephemeral X-Wing key before upload.",
+      "hero.request-eyebrow": "CIPHARX REQUEST",
+      "hero.request-title": "Protected intake for sensitive details",
+      "hero.send-body": "Open this link to verify its hybrid signature and decrypt the shared secret locally in your browser.",
+      "hero.send-eyebrow": "CIPHARX SEND",
+      "hero.send-title": "Sealed vault item shared with you",
+      "links.help": "Security & help",
+      "links.home": "About CiphArx",
+      "pillar.pq-body": "Signed with ML-DSA-65 + Ed25519 and sealed with hybrid X-Wing (X25519 + ML-KEM-768).",
+      "pillar.pq-eyebrow": "POST-QUANTUM CRYPTO",
+      "pillar.zk-body": "The bearer key lives only in the URL fragment and is scrubbed before interaction.",
+      "pillar.zk-eyebrow": "ZERO-KNOWLEDGE"
+    }
+  },
+  "page": {
+    "width": "medium",
+    "background": "bg",
+    "gap": "lg"
+  },
+  "body": [
+    {
+      "type": "brand_header"
+    },
+    {
+      "type": "stack",
+      "direction": "vertical",
+      "gap": "md",
+      "style": {
+        "padding": "xl",
+        "background": "palette.hero-band",
+        "border": "thin",
+        "border_color": "palette.card-edge",
+        "radius": "lg",
+        "shadow": "md"
+      },
+      "children": [
+        {
+          "type": "stack",
+          "direction": "horizontal",
+          "gap": "md",
+          "align": "center",
+          "justify": "between",
+          "children": [
+            {
+              "type": "stack",
+              "direction": "vertical",
+              "gap": "xs",
+              "children": [
+                {
+                  "type": "text",
+                  "role": "eyebrow",
+                  "text": "hero.send-eyebrow",
+                  "visible_in": {
+                    "pages": ["send"]
+                  },
+                  "style": {
+                    "font": "mono-label",
+                    "color": "palette.hero-accent",
+                    "tracking": "wide",
+                    "transform": "uppercase"
+                  }
+                },
+                {
+                  "type": "text",
+                  "role": "eyebrow",
+                  "text": "hero.request-eyebrow",
+                  "visible_in": {
+                    "pages": ["request"]
+                  },
+                  "style": {
+                    "font": "mono-label",
+                    "color": "palette.hero-accent",
+                    "tracking": "wide",
+                    "transform": "uppercase"
+                  }
+                },
+                {
+                  "type": "text",
+                  "role": "heading",
+                  "text": "hero.send-title",
+                  "visible_in": {
+                    "pages": ["send"]
+                  },
+                  "style": {
+                    "font": "display-grotesk",
+                    "size": "xl",
+                    "weight": "bold",
+                    "color": "palette.hero-ink",
+                    "line_height": "tight"
+                  }
+                },
+                {
+                  "type": "text",
+                  "role": "heading",
+                  "text": "hero.request-title",
+                  "visible_in": {
+                    "pages": ["request"]
+                  },
+                  "style": {
+                    "font": "display-grotesk",
+                    "size": "xl",
+                    "weight": "bold",
+                    "color": "palette.hero-ink",
+                    "line_height": "tight"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "image",
+              "image": "eclipse-mark",
+              "alt": "brand.mark-alt",
+              "size": "icon",
+              "radius": "md"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "role": "body",
+          "text": "hero.send-body",
+          "visible_in": {
+            "pages": ["send"]
+          },
+          "style": {
+            "color": "palette.hero-ink",
+            "line_height": "normal"
+          }
+        },
+        {
+          "type": "text",
+          "role": "body",
+          "text": "hero.request-body",
+          "visible_in": {
+            "pages": ["request"]
+          },
+          "style": {
+            "color": "palette.hero-ink",
+            "line_height": "normal"
+          }
+        }
+      ]
+    },
+    {
+      "type": "page_heading"
+    },
+    {
+      "type": "link_badges"
+    },
+    {
+      "type": "status_messages"
+    },
+    {
+      "type": "stack",
+      "direction": "vertical",
+      "gap": "md",
+      "style": {
+        "padding": "lg",
+        "background": "surface",
+        "border": "thin",
+        "border_color": "palette.card-edge",
+        "radius": "lg",
+        "shadow": "sm"
+      },
+      "children": [
+        {
+          "type": "open_panel"
+        },
+        {
+          "type": "request_panel"
+        },
+        {
+          "type": "gone_panel"
+        },
+        {
+          "type": "content",
+          "style": {
+            "max_width": "full"
+          }
+        }
+      ]
+    },
+    {
+      "type": "grid",
+      "min_column": "md",
+      "gap": "md",
+      "children": [
+        {
+          "type": "stack",
+          "direction": "vertical",
+          "gap": "xs",
+          "style": {
+            "padding": "md",
+            "background": "surface_alt",
+            "border": "thin",
+            "border_color": "border",
+            "radius": "md"
+          },
+          "children": [
+            {
+              "type": "text",
+              "role": "eyebrow",
+              "text": "pillar.zk-eyebrow",
+              "style": {
+                "font": "mono-label",
+                "color": "accent",
+                "tracking": "wide",
+                "transform": "uppercase"
+              }
+            },
+            {
+              "type": "text",
+              "role": "caption",
+              "text": "pillar.zk-body",
+              "style": {
+                "color": "text",
+                "line_height": "normal"
+              }
+            }
+          ]
+        },
+        {
+          "type": "stack",
+          "direction": "vertical",
+          "gap": "xs",
+          "style": {
+            "padding": "md",
+            "background": "surface_alt",
+            "border": "thin",
+            "border_color": "border",
+            "radius": "md"
+          },
+          "children": [
+            {
+              "type": "text",
+              "role": "eyebrow",
+              "text": "pillar.pq-eyebrow",
+              "style": {
+                "font": "mono-label",
+                "color": "accent",
+                "tracking": "wide",
+                "transform": "uppercase"
+              }
+            },
+            {
+              "type": "text",
+              "role": "caption",
+              "text": "pillar.pq-body",
+              "style": {
+                "color": "text",
+                "line_height": "normal"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "image",
+      "image": "hero-lockup",
+      "alt": "brand.lockup-alt",
+      "size": "md",
+      "radius": "md",
+      "visible_in": {
+        "states": ["ready", "form"]
+      },
+      "style": {
+        "align_self": "center"
+      }
+    },
+    {
+      "type": "divider",
+      "style": {
+        "color": "border",
+        "margin_y": "xs"
+      }
+    },
+    {
+      "type": "stack",
+      "direction": "horizontal",
+      "gap": "md",
+      "align": "center",
+      "justify": "between",
+      "children": [
+        {
+          "type": "text",
+          "role": "caption",
+          "text": "footer.note",
+          "style": {
+            "color": "muted"
+          }
+        },
+        {
+          "type": "stack",
+          "direction": "horizontal",
+          "gap": "sm",
+          "align": "center",
+          "children": [
+            {
+              "type": "link",
+              "href": "https://cipharx.com",
+              "text": "links.home",
+              "variant": "button"
+            },
+            {
+              "type": "link",
+              "href": "https://cipharx.com/help",
+              "text": "links.help",
+              "variant": "text",
+              "style": {
+                "color": "accent"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

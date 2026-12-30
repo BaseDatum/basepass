@@ -38,16 +38,20 @@ pub use passkey::{
     WasmMakeCredentialResponse, passkey_get_assertion_json, passkey_make_credential_json,
 };
 #[cfg(feature = "standalone-sync")]
-pub use standalone::{standalone_validate_key_mode_json, standalone_verify_passkey_prf_json};
+pub use standalone::{
+    standalone_open_item_json, standalone_schema_ddl_json, standalone_seal_item_json,
+    standalone_validate_key_mode_json, standalone_verify_passkey_prf_json,
+};
 pub use tools::{
     audit_items_offline_json, estimate_strength_json, generate_secret_json, totp_code_from_uri,
 };
 pub use uri::{is_valid_rp_id, match_uri, registrable_domain};
 pub use viewer::{
-    MAX_SUBMISSION_BYTES, inspect_request_manifest_json,
-    inspect_request_manifest_with_password_json, open_send_bundle_at_json, open_send_bundle_json,
+    MAX_SUBMISSION_BYTES, default_link_base_url, download_send_entry_bytes,
+    inspect_request_manifest_json, inspect_request_manifest_with_password_json,
+    open_request_link_json, open_send_bundle_at_json, open_send_bundle_json, open_send_link_json,
     parse_link_fragment_json, seal_request_submission_from_sealed_json,
-    seal_request_submission_json,
+    seal_request_submission_json, submit_request_link_json,
 };
 
 /// Return the compiled `cipharx-wasm` crate version string.

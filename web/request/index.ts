@@ -39,19 +39,28 @@ async function loadRequestWasmBridge(): Promise<RequestWasmBridge> {
     parse_link_fragment_json: RequestWasmBridge["parse_link_fragment_json"];
     inspect_request_manifest_with_password_json: RequestWasmBridge["inspect_request_manifest_with_password_json"];
     seal_request_submission_json: RequestWasmBridge["seal_request_submission_json"];
+    open_request_link_json?: RequestWasmBridge["open_request_link_json"];
+    submit_request_link_json?: RequestWasmBridge["submit_request_link_json"];
   };
   if (typeof mod.default === "function") {
     await mod.default();
   }
-  return {
+  const bridge: RequestWasmBridge = {
     parse_link_fragment_json: mod.parse_link_fragment_json,
     inspect_request_manifest_with_password_json: mod.inspect_request_manifest_with_password_json,
     seal_request_submission_json: mod.seal_request_submission_json,
   };
+  if (typeof mod.open_request_link_json === "function") {
+    bridge.open_request_link_json = mod.open_request_link_json;
+  }
+  if (typeof mod.submit_request_link_json === "function") {
+    bridge.submit_request_link_json = mod.submit_request_link_json;
+  }
+  return bridge;
 }
 
 function wireThemeToggle(): void {
-  const toggleBtn = document.getElementById("bp-theme-toggle");
+  const toggleBtn = document.getElementById("cx-theme-toggle");
   if (!toggleBtn) {
     return;
   }
@@ -71,17 +80,17 @@ function renderFormFields(
   container.replaceChildren();
   for (const field of fields) {
     const group = document.createElement("div");
-    group.className = "bp-field-group";
+    group.className = "cx-field-group";
 
-    const inputId = `bp-req-field-${field.name}`;
+    const inputId = `cx-req-field-${field.name}`;
     const label = document.createElement("label");
-    label.className = "bp-label";
+    label.className = "cx-label";
     label.htmlFor = inputId;
     label.textContent = field.label;
 
     if (field.required) {
       const reqTag = document.createElement("span");
-      reqTag.className = "bp-required-tag";
+      reqTag.className = "cx-required-tag";
       reqTag.textContent = "Required";
       label.appendChild(reqTag);
     }
@@ -91,7 +100,7 @@ function renderFormFields(
       const textarea = document.createElement("textarea");
       textarea.id = inputId;
       textarea.name = field.name;
-      textarea.className = "bp-textarea";
+      textarea.className = "cx-textarea";
       textarea.required = field.required;
       textarea.setAttribute("data-field-kind", field.kind);
       textarea.autocomplete = "off";
@@ -100,7 +109,7 @@ function renderFormFields(
       const input = document.createElement("input");
       input.id = inputId;
       input.name = field.name;
-      input.className = "bp-input";
+      input.className = "cx-input";
       input.required = field.required;
       input.setAttribute("data-field-kind", field.kind);
       input.autocomplete = "off";
@@ -162,36 +171,36 @@ async function collectDraftAnswers(
 async function boot(): Promise<void> {
   wireThemeToggle();
 
-  const app = document.getElementById("bp-request-app");
-  const errorBox = document.getElementById("bp-request-error");
-  const errorText = document.getElementById("bp-request-error-text");
-  const noticeBox = document.getElementById("bp-request-notice");
-  const noticeText = document.getElementById("bp-request-notice-text");
-  const unlockPanel = document.getElementById("bp-request-unlock-panel");
-  const formPanel = document.getElementById("bp-request-form-panel") as HTMLFormElement | null;
-  const gonePanel = document.getElementById("bp-request-gone-panel");
-  const goneTitle = document.getElementById("bp-request-gone-title");
-  const goneMessage = document.getElementById("bp-request-gone-message");
-  const successPanel = document.getElementById("bp-request-success-panel");
-  const locatorEl = document.getElementById("bp-request-locator");
-  const expiryRow = document.getElementById("bp-request-expiry-row");
-  const expiryEl = document.getElementById("bp-request-expiry");
-  const passwordBadge = document.getElementById("bp-request-password-badge");
-  const passwordGroup = document.getElementById("bp-request-password-group");
+  const app = document.getElementById("cx-request-app");
+  const errorBox = document.getElementById("cx-request-error");
+  const errorText = document.getElementById("cx-request-error-text");
+  const noticeBox = document.getElementById("cx-request-notice");
+  const noticeText = document.getElementById("cx-request-notice-text");
+  const unlockPanel = document.getElementById("cx-request-unlock-panel");
+  const formPanel = document.getElementById("cx-request-form-panel") as HTMLFormElement | null;
+  const gonePanel = document.getElementById("cx-request-gone-panel");
+  const goneTitle = document.getElementById("cx-request-gone-title");
+  const goneMessage = document.getElementById("cx-request-gone-message");
+  const successPanel = document.getElementById("cx-request-success-panel");
+  const locatorEl = document.getElementById("cx-request-locator");
+  const expiryRow = document.getElementById("cx-request-expiry-row");
+  const expiryEl = document.getElementById("cx-request-expiry");
+  const passwordBadge = document.getElementById("cx-request-password-badge");
+  const passwordGroup = document.getElementById("cx-request-password-group");
   const passwordInput = document.getElementById(
-    "bp-request-password-input",
+    "cx-request-password-input",
   ) as HTMLInputElement | null;
   const inspectBtn = document.getElementById(
-    "bp-request-inspect-btn",
+    "cx-request-inspect-btn",
   ) as HTMLButtonElement | null;
-  const formTitle = document.getElementById("bp-request-form-title");
-  const formMessage = document.getElementById("bp-request-form-message");
-  const requesterRow = document.getElementById("bp-request-requester-row");
-  const requesterLabel = document.getElementById("bp-request-requester-label");
-  const keyFprEl = document.getElementById("bp-request-key-fpr");
-  const maxBytesEl = document.getElementById("bp-request-max-bytes");
-  const fieldsContainer = document.getElementById("bp-request-fields");
-  const submitBtn = document.getElementById("bp-request-submit-btn") as HTMLButtonElement | null;
+  const formTitle = document.getElementById("cx-request-form-title");
+  const formMessage = document.getElementById("cx-request-form-message");
+  const requesterRow = document.getElementById("cx-request-requester-row");
+  const requesterLabel = document.getElementById("cx-request-requester-label");
+  const keyFprEl = document.getElementById("cx-request-key-fpr");
+  const maxBytesEl = document.getElementById("cx-request-max-bytes");
+  const fieldsContainer = document.getElementById("cx-request-fields");
+  const submitBtn = document.getElementById("cx-request-submit-btn") as HTMLButtonElement | null;
 
   const setError = (msg: string | null): void => {
     if (!errorBox || !errorText) {
@@ -355,14 +364,15 @@ async function boot(): Promise<void> {
     wasm = await loadRequestWasmBridge();
   } catch {
     setError(
-      "WebAssembly encryption module (./wasm/cipharx_wasm.js) is not staged in this static preview.",
+      "WebAssembly encryption module (./wasm/cipharx_wasm.js) is not staged. Run `npm run build:wasm` in web/.",
     );
     return;
   }
 
   const win = window as CipharxRequestWindowGlobals;
   const transport = win.__CIPHARX_REQUEST_TRANSPORT__ ?? new HttpRequestTransport();
-  const controller = new RequestPortalController(wasm, transport);
+  const sameOriginLan = window.location.protocol === "http:";
+  const controller = new RequestPortalController(wasm, transport, () => Date.now(), sameOriginLan);
 
   const initialState = controller.initializeFromFragment(capturedFragment);
   renderState(initialState);

@@ -17,25 +17,25 @@
     <link rel="stylesheet" href="send.css" />
   </head>
   <body>
-    <main id="bp-send-app" class="bp-portal-shell" data-portal="send" data-state="init">
-      <header class="bp-portal-header">
-        <div class="bp-brand">
+    <main id="cx-send-app" class="cx-portal-shell" data-portal="send" data-state="init">
+      <header class="cx-portal-header">
+        <div class="cx-brand">
           <img
-            class="bp-brand-logo"
+            class="cx-brand-logo"
             src="assets/logo.png"
             alt="CiphArx"
             width="36"
             height="36"
           />
-          <div class="bp-brand-text">
-            <span class="bp-brand-name">CiphArx</span>
-            <span class="bp-brand-product">Encrypted Send</span>
+          <div class="cx-brand-text">
+            <span class="cx-brand-name">CiphArx</span>
+            <span class="cx-brand-product">Encrypted Send</span>
           </div>
         </div>
-        <div class="bp-header-actions">
+        <div class="cx-header-actions">
           <button
-            id="bp-theme-toggle"
-            class="bp-btn bp-btn-ghost"
+            id="cx-theme-toggle"
+            class="cx-btn cx-btn-ghost"
             type="button"
             aria-label="Toggle color scheme"
           >
@@ -44,15 +44,15 @@
         </div>
       </header>
 
-      <section class="bp-hero" aria-labelledby="bp-send-title">
-        <h1 id="bp-send-title" class="bp-page-title">Shared securely with CiphArx</h1>
-        <p id="bp-send-subtitle" class="bp-page-subtitle">
+      <section class="cx-hero" aria-labelledby="cx-send-title">
+        <h1 id="cx-send-title" class="cx-page-title">Shared securely with CiphArx</h1>
+        <p id="cx-send-subtitle" class="cx-page-subtitle">
           End-to-end encrypted in your browser. The key stays in the link fragment and is never
           sent to any server.
         </p>
-        <div class="bp-badge-row" aria-label="Security properties">
-          <span class="bp-badge bp-badge-ok">
-            <svg class="bp-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <div class="cx-badge-row" aria-label="Security properties">
+          <span class="cx-badge cx-badge-ok">
+            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path
                 fill="currentColor"
                 d="M8 1.5L2.5 4v3.8c0 3.3 2.3 6.2 5.5 7 3.2-.8 5.5-3.7 5.5-7V4L8 1.5zm-.7 9.1L4.8 8.1l1-1 1.5 1.5 3.1-3.1 1 1-4.1 4.1z"
@@ -60,8 +60,8 @@
             </svg>
             <span>End-to-end encrypted</span>
           </span>
-          <span class="bp-badge bp-badge-info">
-            <svg class="bp-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <span class="cx-badge cx-badge-info">
+            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path
                 fill="currentColor"
                 d="M11 7V5a3 3 0 10-6 0v2H4a1 1 0 00-1 1v6a1 1 0 001 1h8a1 1 0 001-1V8a1 1 0 00-1-1h-1zm-4.5-2a1.5 1.5 0 113 0v2h-3V5z"
@@ -69,8 +69,8 @@
             </svg>
             <span>ML-DSA-65 + Ed25519 verified</span>
           </span>
-          <span id="bp-send-password-badge" class="bp-badge bp-badge-info" hidden>
-            <svg class="bp-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <span id="cx-send-password-badge" class="cx-badge cx-badge-info" hidden>
+            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path
                 fill="currentColor"
                 d="M6 2a4 4 0 103.5 5.9L14 12.4V14h-1.6l-1.2-1.2H9.8v-1.4L8.1 9.7A4 4 0 006 2zm0 2.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3z"
@@ -82,91 +82,91 @@
       </section>
 
       <noscript>
-        <div class="bp-alert bp-alert-err" role="alert">
-          <span class="bp-alert-tag">Error</span>
+        <div class="cx-alert cx-alert-err" role="alert">
+          <span class="cx-alert-tag">Error</span>
           <span>JavaScript and WebAssembly are required to decrypt this Send in your browser.</span>
         </div>
       </noscript>
 
-      <div id="bp-send-error" class="bp-alert bp-alert-err" role="alert" hidden>
-        <span class="bp-alert-tag">Error</span>
-        <span id="bp-send-error-text"></span>
+      <div id="cx-send-error" class="cx-alert cx-alert-err" role="alert" hidden>
+        <span class="cx-alert-tag">Error</span>
+        <span id="cx-send-error-text"></span>
       </div>
 
-      <div id="bp-send-notice" class="bp-alert bp-alert-info" role="status" hidden>
-        <span class="bp-alert-tag">Notice</span>
-        <span id="bp-send-notice-text"></span>
+      <div id="cx-send-notice" class="cx-alert cx-alert-info" role="status" hidden>
+        <span class="cx-alert-tag">Notice</span>
+        <span id="cx-send-notice-text"></span>
       </div>
 
       <!-- Ready / Password Unlock Panel -->
-      <section id="bp-send-open-panel" class="bp-card" hidden>
-        <dl class="bp-meta-list">
-          <div class="bp-meta-row">
+      <section id="cx-send-open-panel" class="cx-card" hidden>
+        <dl class="cx-meta-list">
+          <div class="cx-meta-row">
             <dt>Link Locator</dt>
-            <dd id="bp-send-locator" class="bp-mono">—</dd>
+            <dd id="cx-send-locator" class="cx-mono">—</dd>
           </div>
-          <div id="bp-send-expiry-row" class="bp-meta-row" hidden>
+          <div id="cx-send-expiry-row" class="cx-meta-row" hidden>
             <dt>Expires</dt>
-            <dd id="bp-send-expiry">—</dd>
+            <dd id="cx-send-expiry">—</dd>
           </div>
         </dl>
 
-        <div id="bp-send-password-group" class="bp-field-group" hidden>
-          <label for="bp-send-password-input" class="bp-label">Send Password</label>
+        <div id="cx-send-password-group" class="cx-field-group" hidden>
+          <label for="cx-send-password-input" class="cx-label">Send Password</label>
           <input
-            id="bp-send-password-input"
-            class="bp-input"
+            id="cx-send-password-input"
+            class="cx-input"
             type="password"
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
             placeholder="Enter the password shared separately by the sender"
           />
-          <p class="bp-hint">
+          <p class="cx-hint">
             The password is stretched locally with Argon2id and never leaves your browser.
           </p>
         </div>
 
-        <div class="bp-actions">
-          <button id="bp-send-open-btn" class="bp-btn bp-btn-primary" type="button">
+        <div class="cx-actions">
+          <button id="cx-send-open-btn" class="cx-btn cx-btn-primary" type="button">
             Decrypt and view
           </button>
         </div>
       </section>
 
       <!-- Gone / Revoked / Expired / Burned Panel -->
-      <section id="bp-send-gone-panel" class="bp-card" hidden aria-live="polite">
-        <div class="bp-status-header">
-          <span class="bp-badge bp-badge-err">Unavailable</span>
-          <h2 id="bp-send-gone-title" class="bp-section-title">
+      <section id="cx-send-gone-panel" class="cx-card" hidden aria-live="polite">
+        <div class="cx-status-header">
+          <span class="cx-badge cx-badge-err">Unavailable</span>
+          <h2 id="cx-send-gone-title" class="cx-section-title">
             This CiphArx Send is no longer available
           </h2>
         </div>
-        <p id="bp-send-gone-message" class="bp-muted"></p>
+        <p id="cx-send-gone-message" class="cx-muted"></p>
       </section>
 
       <!-- Decrypted Result Panel -->
-      <section id="bp-send-result-panel" class="bp-card" hidden aria-live="polite">
-        <div class="bp-result-header">
+      <section id="cx-send-result-panel" class="cx-card" hidden aria-live="polite">
+        <div class="cx-result-header">
           <div>
-            <h2 id="bp-send-result-title" class="bp-section-title">Decrypted Send</h2>
-            <p id="bp-send-result-meta" class="bp-muted"></p>
+            <h2 id="cx-send-result-title" class="cx-section-title">Decrypted Send</h2>
+            <p id="cx-send-result-meta" class="cx-muted"></p>
           </div>
-          <span class="bp-badge bp-badge-ok">Verified</span>
+          <span class="cx-badge cx-badge-ok">Verified</span>
         </div>
 
-        <div id="bp-send-result-body" class="bp-result-body"></div>
+        <div id="cx-send-result-body" class="cx-result-body"></div>
 
-        <div class="bp-actions">
-          <button id="bp-send-clear-btn" class="bp-btn bp-btn-secondary" type="button">
+        <div class="cx-actions">
+          <button id="cx-send-clear-btn" class="cx-btn cx-btn-secondary" type="button">
             Clear decrypted content
           </button>
         </div>
       </section>
 
-      <footer class="bp-portal-footer">
+      <footer class="cx-portal-footer">
         <p>CiphArx: End-to-end encrypted sharing over Private Base. Zero CiphArx servers.</p>
-        <nav class="bp-footer-links" aria-label="CiphArx links">
+        <nav class="cx-footer-links" aria-label="CiphArx links">
           <a href="https://cipharx.com" target="_blank" rel="noopener noreferrer">CiphArx</a>
           <a href="https://cipharx.com/help" target="_blank" rel="noopener noreferrer">Help</a>
         </nav>

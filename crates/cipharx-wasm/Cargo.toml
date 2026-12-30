@@ -31,6 +31,7 @@ cipharx-watchtower = { workspace = true, default-features = false }
 blake3.workspace = true
 hex = "0.4.3"
 link-core.workspace = true
+link-web.workspace = true
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 postcard = { version = "1.2.0", features = ["use-std"] }
@@ -48,6 +49,7 @@ js-sys = "0.3.107"
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto", "js"] }
 uuid = { workspace = true, features = ["js"] }
 wasm-bindgen.workspace = true
+wasm-bindgen-futures = "0.4.80"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3.80"

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Isolated Closed Shadow DOM inline autofill menu (`extension/src/content/overlay.ts`).
+ * Isolated Closed Shadow DOM inline autofill menu & autosave prompt (`extension/src/content/overlay.ts`).
  *
  * Security & visual invariants:
  *   - Uses `attachShadow({ mode: "closed" })` so page scripts cannot inspect, click, or
- *     tamper with CiphArx autofill UI elements.
+ *     tamper with CiphArx autofill or save-login UI elements.
  *   - Imports `tokens/cipharx.css` via extension URL and uses canonical `--cx-*` CSS
  *     variables (Faience turquoise, Obsidian Ink, Bone; zero raw brand hex overrides).
  *   - Renders ONLY non-secret metadata (`MatchCandidate`: title, subtitle, badges).
@@ -33,6 +33,13 @@ export interface OverlaySelectRequest {
   readonly allowInsecureHttp: boolean;
 }
 
+export interface OverlaySavePrompt {
+  readonly title: string;
+  readonly username: string;
+  readonly onConfirmSave: () => void;
+  readonly onDismiss: () => void;
+}
+
 export interface InlineAutofillOverlayOptions {
   readonly tokensCssUrl: string | null;
   readonly onSelectFill: (request: OverlaySelectRequest) => void;
@@ -46,7 +53,7 @@ const OVERLAY_STYLES = `
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   color: var(--cx-text);
 }
-.bp-menu {
+.cx-menu {
   width: 300px;
   max-height: 320px;
   overflow-y: auto;
@@ -58,7 +65,7 @@ const OVERLAY_STYLES = `
   padding: 6px;
   box-sizing: border-box;
 }
-.bp-header {
+.cx-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -69,13 +76,13 @@ const OVERLAY_STYLES = `
   font-weight: 600;
   color: var(--cx-text-muted);
 }
-.bp-brand {
+.cx-brand {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--cx-text);
 }
-.bp-warning {
+.cx-warning {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -87,11 +94,11 @@ const OVERLAY_STYLES = `
   font-size: 12px;
   line-height: 1.35;
 }
-.bp-warning-danger {
+.cx-warning-danger {
   background: var(--cx-danger-bg);
   color: var(--cx-danger);
 }
-.bp-confirm-row {
+.cx-confirm-row {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -99,7 +106,7 @@ const OVERLAY_STYLES = `
   font-size: 12px;
   color: var(--cx-text);
 }
-.bp-item {
+.cx-item {
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -115,39 +122,73 @@ const OVERLAY_STYLES = `
   min-height: var(--cx-touch-target-min, 44px);
   box-sizing: border-box;
 }
-.bp-item:hover {
+.cx-item:hover {
   background: var(--cx-hover);
 }
-.bp-item:active {
+.cx-item:active {
   background: var(--cx-pressed);
 }
-.bp-item:focus-visible {
+.cx-item:focus-visible {
   outline: 2px solid var(--cx-primary);
   outline-offset: -2px;
 }
-.bp-item-title {
+.cx-item-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--cx-text);
 }
-.bp-item-sub {
+.cx-item-sub {
   font-size: 12px;
   color: var(--cx-text-muted);
 }
-.bp-badges {
+.cx-badges {
   display: inline-flex;
   gap: 6px;
   margin-top: 2px;
   font-size: 11px;
   color: var(--cx-primary);
 }
-.bp-empty {
+.cx-empty {
   padding: 12px 10px;
   font-size: 12px;
   color: var(--cx-text-muted);
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.cx-save-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px 8px;
+  font-size: 12px;
+  color: var(--cx-text);
+}
+.cx-save-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.cx-save-btn {
+  flex: 1;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--cx-radius-md, 8px);
+  border: 1px solid var(--cx-border);
+  background: var(--cx-surface-muted);
+  color: var(--cx-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cx-save-btn-primary {
+  background: var(--cx-primary);
+  color: var(--cx-primary-fg);
+  border-color: var(--cx-primary);
+}
+.cx-save-btn:focus-visible {
+  outline: 2px solid var(--cx-primary);
+  outline-offset: 1px;
 }
 `;
 
@@ -192,12 +233,92 @@ export class InlineAutofillOverlay {
 
     const left = Math.max(8, Math.round(anchorRect.left));
     const top = Math.max(8, Math.round(anchorRect.bottom + 6));
+    this.host.style.right = "";
     this.host.style.left = `${left}px`;
     this.host.style.top = `${top}px`;
     this.host.style.display = "block";
 
     this.insecureHttpConfirmed = false;
     this.renderContents(state);
+  }
+
+  /**
+   * Render a quiet top-right Closed Shadow DOM save-login prompt after a user submits a
+   * login form. Never displays the password value; requires a trusted user click to save.
+   */
+  showSavePrompt(prompt: OverlaySavePrompt): void {
+    this.ensureMounted();
+    if (this.host === null || this.container === null) {
+      return;
+    }
+
+    this.host.style.left = "";
+    this.host.style.right = "16px";
+    this.host.style.top = "16px";
+    this.host.style.display = "block";
+
+    const root = this.container;
+    root.textContent = "";
+
+    const header = document.createElement("div");
+    header.className = "cx-header";
+
+    const brand = document.createElement("span");
+    brand.className = "cx-brand";
+    brand.appendChild(createSvgIcon("M12 2L4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"));
+    const brandLabel = document.createElement("span");
+    brandLabel.textContent = "Save Login to CiphArx?";
+    brand.appendChild(brandLabel);
+    header.appendChild(brand);
+    root.appendChild(header);
+
+    const body = document.createElement("div");
+    body.className = "cx-save-body";
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "cx-item-title";
+    titleEl.textContent = prompt.title;
+    body.appendChild(titleEl);
+
+    if (prompt.username.length > 0) {
+      const userEl = document.createElement("span");
+      userEl.className = "cx-item-sub";
+      userEl.textContent = prompt.username;
+      body.appendChild(userEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "cx-save-actions";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "cx-save-btn cx-save-btn-primary";
+    saveBtn.textContent = "Save";
+    saveBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!ev.isTrusted) {
+        return;
+      }
+      prompt.onConfirmSave();
+      this.hide();
+    });
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "cx-save-btn";
+    dismissBtn.textContent = "Not now";
+    dismissBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      prompt.onDismiss();
+      this.hide();
+    });
+
+    actions.appendChild(saveBtn);
+    actions.appendChild(dismissBtn);
+    body.appendChild(actions);
+    root.appendChild(body);
   }
 
   /** Hide and clear rendered metadata items from the closed Shadow DOM. */
@@ -242,7 +363,7 @@ export class InlineAutofillOverlay {
     shadow.appendChild(styleEl);
 
     const container = document.createElement("div");
-    container.className = "bp-menu";
+    container.className = "cx-menu";
     container.setAttribute("role", "menu");
     container.setAttribute("aria-label", "CiphArx Autofill");
     shadow.appendChild(container);
@@ -261,10 +382,10 @@ export class InlineAutofillOverlay {
     root.textContent = "";
 
     const header = document.createElement("div");
-    header.className = "bp-header";
+    header.className = "cx-header";
 
     const brand = document.createElement("span");
-    brand.className = "bp-brand";
+    brand.className = "cx-brand";
     brand.appendChild(createSvgIcon("M12 2L4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"));
     const brandLabel = document.createElement("span");
     brandLabel.textContent = "CiphArx";
@@ -287,8 +408,8 @@ export class InlineAutofillOverlay {
     if (state.security.warning !== null) {
       const warn = document.createElement("div");
       warn.className = state.security.isInsecureHttp
-        ? "bp-warning bp-warning-danger"
-        : "bp-warning";
+        ? "cx-warning cx-warning-danger"
+        : "cx-warning";
       warn.setAttribute("role", "alert");
       warn.appendChild(
         createSvgIcon("M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"),
@@ -301,7 +422,7 @@ export class InlineAutofillOverlay {
 
     if (state.security.isInsecureHttp && state.matches.length > 0) {
       const confirmRow = document.createElement("label");
-      confirmRow.className = "bp-confirm-row";
+      confirmRow.className = "cx-confirm-row";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.addEventListener("change", () => {
@@ -337,24 +458,24 @@ export class InlineAutofillOverlay {
     for (const candidate of state.matches) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "bp-item";
+      btn.className = "cx-item";
       btn.setAttribute("role", "menuitem");
 
       const title = document.createElement("span");
-      title.className = "bp-item-title";
+      title.className = "cx-item-title";
       title.textContent = candidate.title;
       btn.appendChild(title);
 
       if (candidate.subtitle !== null && candidate.subtitle.length > 0) {
         const sub = document.createElement("span");
-        sub.className = "bp-item-sub";
+        sub.className = "cx-item-sub";
         sub.textContent = candidate.subtitle;
         btn.appendChild(sub);
       }
 
       if (candidate.hasTotp || candidate.hasPasskey) {
         const badges = document.createElement("span");
-        badges.className = "bp-badges";
+        badges.className = "cx-badges";
         const parts: string[] = [];
         if (candidate.hasTotp) parts.push("TOTP");
         if (candidate.hasPasskey) parts.push("Passkey");
@@ -384,7 +505,7 @@ export class InlineAutofillOverlay {
 
   private appendStatusRow(root: HTMLDivElement, text: string): void {
     const empty = document.createElement("div");
-    empty.className = "bp-empty";
+    empty.className = "cx-empty";
     empty.appendChild(createSvgIcon("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zm0-14v4m0 4h.01"));
     const span = document.createElement("span");
     span.textContent = text;

@@ -559,6 +559,16 @@ export function serializePasskeyGetOptions(
   return serialized;
 }
 
+/**
+ * Return true when a WebAuthn `navigator.credentials.get` request must bypass the extension
+ * interceptor and delegate directly to the browser's native implementation (e.g. page-load
+ * `mediation: "conditional"` autofill UI, which runs without a user gesture and must never
+ * throw `NotAllowedError`).
+ */
+export function shouldBypassPasskeyGet(options?: CredentialRequestOptions): boolean {
+  return options?.mediation === "conditional";
+}
+
 function installPasskeyHook(): void {
   if (typeof navigator === "undefined" || !navigator.credentials) {
     return;
@@ -594,7 +604,7 @@ function installPasskeyHook(): void {
 
   container.get = async (options?: CredentialRequestOptions): Promise<Credential | null> => {
     const pk = options?.publicKey;
-    if (!pk) {
+    if (!pk || shouldBypassPasskeyGet(options)) {
       return await nativeGet(options);
     }
 

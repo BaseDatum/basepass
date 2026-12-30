@@ -141,8 +141,8 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
 
       await page.emulateMedia({ colorScheme: "dark" });
       await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
-      await expect(page.locator("#bp-app")).toBeVisible();
-      await expect(page.locator(".bp-title")).toHaveText("CiphArx");
+      await expect(page.locator("#cx-app")).toBeVisible();
+      await expect(page.locator(".cx-title")).toHaveText("CiphArx");
 
       const darkBg = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--cx-bg").trim(),

@@ -3,7 +3,8 @@
 
 /**
  * Pure, DOM-independent Send portal controller built directly over `cipharx-wasm`'s
- * `viewer.rs` exports (`parse_link_fragment_json`, `open_send_bundle_at_json`).
+ * `viewer.rs` exports (`parse_link_fragment_json`, `open_send_link_json`,
+ * `download_send_entry_bytes`, `open_send_bundle_at_json`).
  *
  * Security invariants:
  * - Never persists secrets, `#1` link fragments, or passwords in browser storage.
@@ -76,6 +77,7 @@ export interface OpenedSendBundle {
   readonly send_payload?: SendPayloadView;
   readonly raw_utf8?: string;
   readonly raw_b64?: string;
+  readonly attachment_b64?: string;
   readonly entries: readonly OpenedSendEntryMeta[];
 }
 
@@ -88,6 +90,17 @@ export interface SendWasmBridge {
     password: string | undefined,
     nowMs: bigint | number,
   ): string;
+  open_send_link_json?: (
+    url: string,
+    password: string | undefined,
+    sameOriginLan: boolean,
+  ) => Promise<string>;
+  download_send_entry_bytes?: (
+    url: string,
+    password: string | undefined,
+    entryPath: string,
+    sameOriginLan: boolean,
+  ) => Promise<Uint8Array>;
 }
 
 export interface SealedSendBundleBytes {
@@ -126,6 +139,20 @@ export type SendPortalState =
       readonly fragment: ParsedLinkFragment;
       readonly bundle: OpenedSendBundle;
     };
+
+/**
+ * Decode a base64url (no-pad) or standard base64 string into raw bytes.
+ */
+export function decodeBase64Flexible(input: string): Uint8Array {
+  const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const binary = atob(`${normalized}${pad}`);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
 
 /**
  * Extract the Private Base / `link-core` error code (e.g. `E7806`) from an error message.
@@ -263,9 +290,9 @@ export class HttpSendBundleFetcher implements SendBundleFetcher {
   /**
    * Local offline fixture fetcher over Private Base `link-core` `/m` and `/c/<chunk>` paths.
    *
-   * Production browser Send fetching is executed by Private Base's hosted
-   * `crates/link-viewer/web/viewer.js` over Private Base `LinkClient` hints (never by a
-   * CiphArx-operated server).
+   * When `cipharx-wasm` exports `open_send_link_json` (built over `link_core::LinkClient<WebLinkFetch>`),
+   * `SendPortalController` prefers the native WASM `LinkClient` transport automatically so
+   * Relay, LAN, CountedStore, Store, and multi-chunk attachments work end-to-end.
    */
   constructor(
     fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -335,8 +362,10 @@ export class SendPortalController {
   private readonly wasm: SendWasmBridge;
   private readonly fetcher: SendBundleFetcher;
   private readonly nowMs: () => number;
+  private readonly sameOriginLan: boolean;
   private rawFragment: string | null = null;
   private parsedFragment: ParsedLinkFragment | null = null;
+  private lastPassword: string | undefined = undefined;
   private state: SendPortalState = {
     phase: "missing_fragment",
     message: "Open a CiphArx Send link containing a #1 encrypted fragment.",
@@ -346,10 +375,12 @@ export class SendPortalController {
     wasm: SendWasmBridge,
     fetcher: SendBundleFetcher,
     nowMs: () => number = () => Date.now(),
+    sameOriginLan = false,
   ) {
     this.wasm = wasm;
     this.fetcher = fetcher;
     this.nowMs = nowMs;
+    this.sameOriginLan = sameOriginLan;
   }
 
   getState(): SendPortalState {
@@ -370,6 +401,7 @@ export class SendPortalController {
    */
   initializeFromFragment(rawFragment: string): SendPortalState {
     const trimmed = rawFragment.trim();
+    this.lastPassword = undefined;
     if (!trimmed) {
       this.rawFragment = null;
       this.parsedFragment = null;
@@ -434,8 +466,11 @@ export class SendPortalController {
   }
 
   /**
-   * Fetch sealed Send bytes, verify ML-DSA-65 + Ed25519 manifest signature and BLAKE3 chunk
-   * digest through `cipharx-wasm`, and return the decrypted Send bundle.
+   * Open and verify the Send link through `cipharx-wasm`.
+   *
+   * Prefers `open_send_link_json` (`link_core::LinkClient<WebLinkFetch>`) when exported by
+   * the loaded WASM module; falls back to `fetcher.fetchBundle` + `open_send_bundle_at_json`
+   * for offline fixtures and unit tests.
    */
   async open(password?: string | undefined): Promise<SendPortalState> {
     if (!this.rawFragment || !this.parsedFragment) {
@@ -458,15 +493,25 @@ export class SendPortalController {
     }
 
     try {
-      const sealed = await this.fetcher.fetchBundle(this.parsedFragment);
-      const openedJson = this.wasm.open_send_bundle_at_json(
-        this.rawFragment,
-        sealed.manifestBytes,
-        sealed.rowsBytes,
-        password,
-        BigInt(Math.max(0, Math.trunc(this.nowMs()))),
-      );
+      let openedJson: string;
+      if (typeof this.wasm.open_send_link_json === "function") {
+        openedJson = await this.wasm.open_send_link_json(
+          this.rawFragment,
+          password,
+          this.sameOriginLan,
+        );
+      } else {
+        const sealed = await this.fetcher.fetchBundle(this.parsedFragment);
+        openedJson = this.wasm.open_send_bundle_at_json(
+          this.rawFragment,
+          sealed.manifestBytes,
+          sealed.rowsBytes,
+          password,
+          BigInt(Math.max(0, Math.trunc(this.nowMs()))),
+        );
+      }
       const bundle = JSON.parse(openedJson) as OpenedSendBundle;
+      this.lastPassword = password;
       this.state = {
         phase: "opened",
         fragment: this.parsedFragment,
@@ -477,6 +522,7 @@ export class SendPortalController {
       const info = describeSendError(err);
       if (info.gone) {
         this.rawFragment = null;
+        this.lastPassword = undefined;
         this.state = {
           phase: "gone",
           code: info.code ?? "E7801",
@@ -496,11 +542,59 @@ export class SendPortalController {
   }
 
   /**
-   * Drop the in-memory `#1` fragment and decrypted payload from controller state.
+   * Download and BLAKE3-verify a Send file entry (`attachment_path` or multi-chunk file entry).
+   *
+   * Uses in-memory bytes if already fetched during `open()`, otherwise calls
+   * `cipharx-wasm`'s `download_send_entry_bytes` (`LinkClient<WebLinkFetch>::read_entry`).
+   */
+  async downloadEntry(entryPath: string): Promise<Uint8Array> {
+    if (this.state.phase === "opened") {
+      const { bundle } = this.state;
+      if (
+        bundle.attachment_b64 &&
+        bundle.send_payload?.attachment_path === entryPath
+      ) {
+        return decodeBase64Flexible(bundle.attachment_b64);
+      }
+      if (
+        bundle.raw_b64 &&
+        bundle.entries.length > 0 &&
+        bundle.entries[0]?.path === entryPath
+      ) {
+        return decodeBase64Flexible(bundle.raw_b64);
+      }
+      if (
+        bundle.raw_utf8 !== undefined &&
+        bundle.entries.length > 0 &&
+        bundle.entries[0]?.path === entryPath
+      ) {
+        return new TextEncoder().encode(bundle.raw_utf8);
+      }
+    }
+
+    if (!this.rawFragment) {
+      throw new Error("E7809: Send link key has been cleared from memory");
+    }
+    if (typeof this.wasm.download_send_entry_bytes !== "function") {
+      throw new Error(
+        "E7802: multi-chunk attachment download requires cipharx-wasm download_send_entry_bytes",
+      );
+    }
+    return this.wasm.download_send_entry_bytes(
+      this.rawFragment,
+      this.lastPassword,
+      entryPath,
+      this.sameOriginLan,
+    );
+  }
+
+  /**
+   * Drop the in-memory `#1` fragment, password, and decrypted payload from controller state.
    */
   clearSecrets(): SendPortalState {
     this.rawFragment = null;
     this.parsedFragment = null;
+    this.lastPassword = undefined;
     this.state = {
       phase: "missing_fragment",
       message: "Decrypted content and link key cleared from memory.",

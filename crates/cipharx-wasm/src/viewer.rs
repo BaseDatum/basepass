@@ -2,27 +2,32 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Private Base-served Send and Request (`https://link.cipharx.com`)
-//! web viewer core built directly on `link-core`.
+//! web viewer core built directly on `link-core` and `link-web`.
 //!
-//! - Parses `#1<base64url>` link fragments (`LinkFragmentV1`), distinguishing Sends from
-//!   Requests via `LINK_FLAG_COLLECT` without exposing the 32-byte bearer secret in metadata.
-//! - Verifies ML-DSA-65 + Ed25519 composite manifest signatures and decrypts Send bundles
-//!   (`LinkManifestV1` + content-addressed `rows.json` chunks + `send_payloads` JSON documents).
-//! - Verifies `CollectManifestV1` ML-DSA-65 + Ed25519 signatures and seals responder form
-//!   answers to the ephemeral post-quantum X-Wing (`X25519 + ML-KEM-768`) `request_key`
-//!   embedded inside the verified manifest.
+//! - Uses `link_core::LinkClient<link_web::WebLinkFetch>` for full Send link opening,
+//!   Relay / LAN / CountedStore / Store transport fallback, and multi-chunk BLAKE3-verified
+//!   attachment reassembly (`open_send_link_json`, `download_send_entry_bytes`).
+//! - Uses `link_core::CollectClient<link_web::WebLinkFetch>` for full Request link inspection
+//!   and X-Wing (`X25519 + ML-KEM-768`) sealed submission over Store or Device intake
+//!   (`open_request_link_json`, `submit_request_link_json`).
+//! - Preserves pure-Rust synchronous helpers (`parse_link_fragment_json`,
+//!   `open_send_bundle_at_json`, `open_send_bundle_json`,
+//!   `inspect_request_manifest_with_password_json`, `inspect_request_manifest_json`,
+//!   `seal_request_submission_json`, `seal_request_submission_from_sealed_json`) for
+//!   deterministic unit tests and offline verification.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use link_core::{
-    CollectAnswerV1, CollectFieldKind, CollectIntake, CollectManifestV1, CollectValueV1,
-    LINK_COLLECT_MAX_SUBMISSION_BYTES, LINK_FLAG_COLLECT, LINK_FLAG_EDIT, LINK_FLAG_JOINABLE,
-    LINK_FLAG_LIVE, LINK_FLAG_PASSWORD, LINK_FRAGMENT_VERSION_CHAR, LinkCell, LinkContentKind,
-    LinkError, LinkFragmentV1, LinkHint, LinkKeys, LinkRowsDocument, content_fingerprint,
-    decode_link_url, decode_rows_document, derive_locator, open_collect_manifest, open_link_chunk,
-    open_link_manifest, request_key_fingerprint, seal_collect_submission, stretch_link_password,
-    validate_collect_manifest,
+    CollectAnswerV1, CollectClient, CollectFieldKind, CollectIntake, CollectManifestV1,
+    CollectValueV1, LINK_COLLECT_MAX_SUBMISSION_BYTES, LINK_FLAG_COLLECT, LINK_FLAG_EDIT,
+    LINK_FLAG_JOINABLE, LINK_FLAG_LIVE, LINK_FLAG_PASSWORD, LINK_FRAGMENT_VERSION_CHAR, LinkCell,
+    LinkClient, LinkContentKind, LinkError, LinkFragmentV1, LinkHint, LinkKeys, LinkManifestV1,
+    LinkRowsDocument, content_fingerprint, decode_link_url, decode_rows_document, derive_locator,
+    open_collect_manifest, open_link_chunk, open_link_manifest, request_key_fingerprint,
+    seal_collect_submission, stretch_link_password, validate_collect_manifest,
 };
+use link_web::WebLinkFetch;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq as _;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -40,24 +45,42 @@ pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 /// (`128 KiB`; remediates FUZZ-16).
 pub const MAX_REQUEST_ANSWERS_JSON_BYTES: usize = 128 * 1024;
 
+/// Maximum single-file payload size inlined directly during [`open_send_link_json`] (`4 MiB`).
+/// Larger multi-chunk attachments are fetched on demand via [`download_send_entry_bytes`].
+const MAX_INLINE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Link wire error code indicating a counted store or device requires a live `Open` token.
+const LINK_ERR_OPEN_TOKEN_REQUIRED: u16 = 7806;
+
+#[cold]
+fn format_link_error(err: &LinkError) -> String {
+    format!("E{}: {err}", err.code())
+}
+
+#[cold]
+fn manifest_too_large_err(actual: usize) -> String {
+    format!(
+        "E7812: manifest_bytes size {actual} exceeds maximum allowed {MAX_MANIFEST_BYTES} bytes"
+    )
+}
+
+#[cold]
+fn answers_too_large_err(actual: usize) -> String {
+    format!(
+        "E7814: answers_json size {actual} exceeds maximum allowed {MAX_REQUEST_ANSWERS_JSON_BYTES} bytes"
+    )
+}
+
 fn check_manifest_size(manifest_bytes: &[u8]) -> Result<(), String> {
     if manifest_bytes.len() > MAX_MANIFEST_BYTES {
-        return Err(format!(
-            "E7812: manifest_bytes size {} exceeds maximum allowed {} bytes",
-            manifest_bytes.len(),
-            MAX_MANIFEST_BYTES
-        ));
+        return Err(manifest_too_large_err(manifest_bytes.len()));
     }
     Ok(())
 }
 
 fn check_answers_json_size(answers_json: &str) -> Result<(), String> {
     if answers_json.len() > MAX_REQUEST_ANSWERS_JSON_BYTES {
-        return Err(format!(
-            "E7814: answers_json size {} exceeds maximum allowed {} bytes",
-            answers_json.len(),
-            MAX_REQUEST_ANSWERS_JSON_BYTES
-        ));
+        return Err(answers_too_large_err(answers_json.len()));
     }
     Ok(())
 }
@@ -71,10 +94,6 @@ impl Drop for ZeroizingFragment {
     }
 }
 
-fn format_link_error(err: &LinkError) -> String {
-    format!("E{}: {err}", err.code())
-}
-
 /// Default Send/Request viewer base URL (`https://link.cipharx.com/s/`).
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 #[must_use]
@@ -82,22 +101,44 @@ pub fn default_link_base_url() -> String {
     cipharx_core::DEFAULT_LINK_BASE_URL.to_owned()
 }
 
-/// Parse a full link URL (`https://link.cipharx.com/s/#1...`), hash fragment (`#1...`), or
-/// bare versioned fragment (`1...`) into a zeroizing [`LinkFragmentV1`].
-fn parse_fragment(input: &str) -> Result<ZeroizingFragment, LinkError> {
+/// Normalize a full link URL, `#1...` fragment, or bare `1...` versioned fragment into a
+/// zeroizing string accepted by `link_core::decode_link_url`.
+fn normalize_link_input(input: &str) -> Zeroizing<String> {
     let trimmed = input.trim();
-    let frag = if trimmed.contains('#')
+    if trimmed.contains('#')
         || trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("privatebase://")
     {
-        decode_link_url(trimmed)?
+        Zeroizing::new(trimmed.to_owned())
     } else if trimmed.starts_with(LINK_FRAGMENT_VERSION_CHAR) {
-        let synthetic = Zeroizing::new(format!("#{trimmed}"));
-        decode_link_url(synthetic.as_str())?
+        Zeroizing::new(format!("#{trimmed}"))
     } else {
-        decode_link_url(trimmed)?
-    };
+        Zeroizing::new(trimmed.to_owned())
+    }
+}
+
+/// Normalize an optional user-supplied link password, zeroizing blank values so password-gated
+/// links consistently return `E7804` (`PasswordRequired`).
+fn normalize_password(password: Option<String>) -> Option<Zeroizing<String>> {
+    match password {
+        Some(mut pw) => {
+            if pw.trim().is_empty() {
+                pw.zeroize();
+                None
+            } else {
+                Some(Zeroizing::new(pw))
+            }
+        }
+        None => None,
+    }
+}
+
+/// Parse a full link URL (`https://link.cipharx.com/s/#1...`), hash fragment (`#1...`), or
+/// bare versioned fragment (`1...`) into a zeroizing [`LinkFragmentV1`].
+fn parse_fragment(input: &str) -> Result<ZeroizingFragment, LinkError> {
+    let normalized = normalize_link_input(input);
+    let frag = decode_link_url(normalized.as_str())?;
     Ok(ZeroizingFragment(frag))
 }
 
@@ -111,16 +152,11 @@ fn derive_keys_for_fragment(
     let password_required = frag.has_flag(LINK_FLAG_PASSWORD);
 
     if password_required {
-        let pw = Zeroizing::new(password.ok_or_else(|| {
+        let pw = normalize_password(password).ok_or_else(|| {
             LinkError::PasswordRequired(
                 "This link is password-protected. Enter the password from the sender.".to_owned(),
             )
-        })?);
-        if pw.trim().is_empty() {
-            return Err(LinkError::PasswordRequired(
-                "This link is password-protected. Enter the password from the sender.".to_owned(),
-            ));
-        }
+        })?;
         let stretched = stretch_link_password(pw.as_str(), locator)?;
         let keys = LinkKeys::derive(&secret, Some(&stretched));
         Ok((keys, true))
@@ -267,6 +303,8 @@ struct OpenedSendBundleDto {
     raw_utf8: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     raw_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachment_b64: Option<String>,
     entries: Vec<OpenedSendEntryMeta>,
 }
 
@@ -300,6 +338,204 @@ fn extract_send_payload(doc: &LinkRowsDocument) -> Result<Option<SendPayloadView
     }
 
     Ok(Some(view))
+}
+
+fn serialize_opened_send_bundle(
+    locator_hex: String,
+    manifest: LinkManifestV1,
+    send_payload: Option<SendPayloadView>,
+    rows_document: Option<LinkRowsDocument>,
+    raw_utf8: Option<String>,
+    raw_b64: Option<String>,
+    attachment_b64: Option<String>,
+) -> Result<String, String> {
+    let kind = match manifest.kind {
+        LinkContentKind::Rows => "rows",
+        LinkContentKind::File => "file",
+        LinkContentKind::Folder => "folder",
+    };
+
+    let entries = manifest
+        .entries
+        .iter()
+        .map(|entry| OpenedSendEntryMeta {
+            path: entry.path.clone(),
+            mime: entry.mime.clone(),
+            size: entry.size,
+            content_hash_hex: hex::encode(entry.content_hash),
+            chunk_ids_hex: entry.chunk_ids.iter().map(hex::encode).collect(),
+        })
+        .collect();
+
+    let out = OpenedSendBundleDto {
+        locator_hex,
+        title: manifest.title,
+        kind,
+        version: manifest.version,
+        built_at_ms: manifest.built_at_ms,
+        expires_at_ms: manifest.expires_at_ms,
+        send_payload,
+        rows_document,
+        raw_utf8,
+        raw_b64,
+        attachment_b64,
+        entries,
+    };
+
+    serde_json::to_string(&out)
+        .map_err(|err| format!("failed to serialize opened Send bundle: {err}"))
+}
+
+/// Open, verify, and decrypt a CiphArx Send link over Private Base's `LinkClient<WebLinkFetch>`.
+///
+/// Automatically walks Device (LAN / Relay), CountedStore, and Store hints from the link
+/// fragment, verifies the ML-DSA-65 + Ed25519 composite manifest signature, reassembles
+/// multi-chunk entries with BLAKE3 integrity checks, and returns the opened Send bundle JSON.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub async fn open_send_link_json(
+    url: String,
+    password: Option<String>,
+    same_origin_lan: bool,
+) -> Result<String, String> {
+    let normalized_url = normalize_link_input(&url);
+    let pw = normalize_password(password);
+    let fetch = WebLinkFetch::new(same_origin_lan);
+
+    let mut client = LinkClient::new(
+        fetch,
+        normalized_url.as_str(),
+        pw.as_deref().map(String::as_str),
+    )
+    .map_err(|err| format_link_error(&err))?;
+
+    let manifest = client
+        .open(true)
+        .await
+        .map_err(|err| format_link_error(&err))?
+        .clone();
+    let locator_hex = client.keys().locator().to_hex();
+
+    let (rows_document, send_payload, raw_utf8, raw_b64, attachment_b64) = match manifest.kind {
+        LinkContentKind::Rows => {
+            let doc = client
+                .rows()
+                .await
+                .map_err(|err| format_link_error(&err))?
+                .ok_or_else(|| {
+                    format_link_error(&LinkError::ContentInvalid(
+                        "Send rows link did not return a rows.json document".to_owned(),
+                    ))
+                })?;
+            let send_payload = extract_send_payload(&doc)?;
+
+            // When a Rows Send carries an attachment <= MAX_INLINE_FILE_BYTES, read it while
+            // the current open_token is still active so 1-view CountedStore File Sends never
+            // need a second open to download the attachment.
+            let mut inlined_attachment_b64 = None;
+            if let Some(att_path) = send_payload
+                .as_ref()
+                .and_then(|p| p.attachment_path.as_deref())
+                && let Some(entry) = manifest.entries.iter().find(|e| e.path == att_path)
+                && entry.size <= MAX_INLINE_FILE_BYTES
+            {
+                let att_bytes = Zeroizing::new(
+                    client
+                        .read_entry(att_path)
+                        .await
+                        .map_err(|err| format_link_error(&err))?,
+                );
+                inlined_attachment_b64 = Some(URL_SAFE_NO_PAD.encode(att_bytes.as_slice()));
+            }
+
+            (Some(doc), send_payload, None, None, inlined_attachment_b64)
+        }
+        LinkContentKind::File | LinkContentKind::Folder => {
+            if let Some(first_entry) = manifest.entries.first()
+                && first_entry.size <= MAX_INLINE_FILE_BYTES
+            {
+                let bytes = Zeroizing::new(
+                    client
+                        .read_entry(&first_entry.path)
+                        .await
+                        .map_err(|err| format_link_error(&err))?,
+                );
+                let is_text =
+                    first_entry.mime.starts_with("text/") || first_entry.mime == "application/json";
+                if is_text && let Ok(text) = std::str::from_utf8(bytes.as_slice()) {
+                    (None, None, Some(text.to_owned()), None, None)
+                } else {
+                    (
+                        None,
+                        None,
+                        None,
+                        Some(URL_SAFE_NO_PAD.encode(bytes.as_slice())),
+                        None,
+                    )
+                }
+            } else {
+                (None, None, None, None, None)
+            }
+        }
+    };
+
+    serialize_opened_send_bundle(
+        locator_hex,
+        manifest,
+        send_payload,
+        rows_document,
+        raw_utf8,
+        raw_b64,
+        attachment_b64,
+    )
+}
+
+/// Download and verify every chunk of `entry_path` from a Send link using Private Base's
+/// `LinkClient::<WebLinkFetch>::read_entry` (multi-chunk BLAKE3-verified reassembly).
+///
+/// Opens without incrementing view counters first; only falls back to a counted `Open` when
+/// the serving path explicitly requires an open token (`E7806`).
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub async fn download_send_entry_bytes(
+    url: String,
+    password: Option<String>,
+    entry_path: String,
+    same_origin_lan: bool,
+) -> Result<Vec<u8>, String> {
+    let trimmed_path = entry_path.trim();
+    if trimmed_path.is_empty() {
+        return Err("E7815: entry_path must not be empty".to_owned());
+    }
+
+    let normalized_url = normalize_link_input(&url);
+    let pw = normalize_password(password);
+    let fetch = WebLinkFetch::new(same_origin_lan);
+
+    let mut client = LinkClient::new(
+        fetch,
+        normalized_url.as_str(),
+        pw.as_deref().map(String::as_str),
+    )
+    .map_err(|err| format_link_error(&err))?;
+
+    let uncounted_result = match client.open(false).await {
+        Ok(_) => client.read_entry(trimmed_path).await,
+        Err(err) => Err(err),
+    };
+
+    match uncounted_result {
+        Ok(bytes) => Ok(bytes),
+        Err(err) if err.code() == LINK_ERR_OPEN_TOKEN_REQUIRED => {
+            let _ = client
+                .open(true)
+                .await
+                .map_err(|open_err| format_link_error(&open_err))?;
+            client
+                .read_entry(trimmed_path)
+                .await
+                .map_err(|read_err| format_link_error(&read_err))
+        }
+        Err(err) => Err(format_link_error(&err)),
+    }
 }
 
 /// Verify and decrypt a Send bundle (`manifest_bytes` + sealed `rows_bytes` chunk) with an
@@ -353,7 +589,7 @@ pub fn open_send_bundle_at_json(
 
     let [chunk_id] = target_entry.chunk_ids.as_slice() else {
         return Err(format_link_error(&LinkError::ContentInvalid(format!(
-            "open_send_bundle_json expects a single-chunk entry, found {} chunks",
+            "open_send_bundle_json expects a single-chunk entry, found {} chunks; use open_send_link_json / download_send_entry_bytes for multi-chunk entries",
             target_entry.chunk_ids.len()
         ))));
     };
@@ -395,40 +631,15 @@ pub fn open_send_bundle_at_json(
         }
     };
 
-    let kind = match manifest.kind {
-        LinkContentKind::Rows => "rows",
-        LinkContentKind::File => "file",
-        LinkContentKind::Folder => "folder",
-    };
-
-    let entries = manifest
-        .entries
-        .iter()
-        .map(|entry| OpenedSendEntryMeta {
-            path: entry.path.clone(),
-            mime: entry.mime.clone(),
-            size: entry.size,
-            content_hash_hex: hex::encode(entry.content_hash),
-            chunk_ids_hex: entry.chunk_ids.iter().map(hex::encode).collect(),
-        })
-        .collect();
-
-    let out = OpenedSendBundleDto {
-        locator_hex: keys.locator().to_hex(),
-        title: manifest.title,
-        kind,
-        version: manifest.version,
-        built_at_ms: manifest.built_at_ms,
-        expires_at_ms: manifest.expires_at_ms,
+    serialize_opened_send_bundle(
+        keys.locator().to_hex(),
+        manifest,
         send_payload,
         rows_document,
         raw_utf8,
         raw_b64,
-        entries,
-    };
-
-    serde_json::to_string(&out)
-        .map_err(|err| format!("failed to serialize opened Send bundle: {err}"))
+        None,
+    )
 }
 
 /// Verify the ML-DSA-65 + Ed25519 signature on `manifest_bytes`, decrypt the Send bundle's
@@ -468,6 +679,13 @@ struct InspectedRequestManifestDto {
     /// Postcard-encoded verified [`CollectManifestV1`] bytes (Base64url no-pad), suitable
     /// for passing directly into [`seal_request_submission_json`].
     verified_manifest_b64: String,
+}
+
+#[derive(Serialize)]
+struct SubmittedRequestReceiptDto {
+    submission_id_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    submissions_left: Option<u32>,
 }
 
 fn format_inspected_manifest(
@@ -515,6 +733,75 @@ fn format_inspected_manifest(
 
     serde_json::to_string(&dto)
         .map_err(|err| format!("failed to serialize inspected request manifest: {err}"))
+}
+
+/// Open, fetch, decrypt, and verify a CiphArx Request link (`CollectManifestV1`) over Private
+/// Base's `CollectClient<WebLinkFetch>` (supporting Device LAN/Relay and Store hints).
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub async fn open_request_link_json(
+    url: String,
+    password: Option<String>,
+    same_origin_lan: bool,
+) -> Result<String, String> {
+    let normalized_url = normalize_link_input(&url);
+    let pw = normalize_password(password);
+    let fetch = WebLinkFetch::new(same_origin_lan);
+
+    let mut client = CollectClient::new(
+        fetch,
+        normalized_url.as_str(),
+        pw.as_deref().map(String::as_str),
+    )
+    .map_err(|err| format_link_error(&err))?;
+
+    let manifest = client
+        .open()
+        .await
+        .map_err(|err| format_link_error(&err))?
+        .clone();
+    let locator_hex = derive_locator(&client.fragment().secret()).to_hex();
+
+    format_inspected_manifest(&manifest, locator_hex)
+}
+
+/// Open a Request link, seal `answers_json` to the verified manifest's post-quantum X-Wing
+/// (`X25519 + ML-KEM-768`) `request_key`, and submit it through Private Base's
+/// `CollectClient<WebLinkFetch>` (Store or Device intake with idempotent single retry).
+///
+/// Returns JSON `{"submission_id_hex": "...", "submissions_left": u32?}`.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub async fn submit_request_link_json(
+    url: String,
+    password: Option<String>,
+    answers_json: String,
+    same_origin_lan: bool,
+) -> Result<String, String> {
+    let answers = parse_answers_json(&answers_json)?;
+    let normalized_url = normalize_link_input(&url);
+    let pw = normalize_password(password);
+    let fetch = WebLinkFetch::new(same_origin_lan);
+
+    let mut client = CollectClient::new(
+        fetch,
+        normalized_url.as_str(),
+        pw.as_deref().map(String::as_str),
+    )
+    .map_err(|err| format_link_error(&err))?;
+
+    let _ = client.open().await.map_err(|err| format_link_error(&err))?;
+
+    let receipt = client
+        .submit(answers)
+        .await
+        .map_err(|err| format_link_error(&err))?;
+
+    let dto = SubmittedRequestReceiptDto {
+        submission_id_hex: hex::encode(receipt.submission_id),
+        submissions_left: receipt.submissions_left,
+    };
+
+    serde_json::to_string(&dto)
+        .map_err(|err| format!("failed to serialize request submission receipt: {err}"))
 }
 
 /// Decrypt and verify a `CollectManifestV1` (optionally password-protected) with ML-DSA-65 +

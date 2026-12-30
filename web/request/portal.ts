@@ -3,7 +3,8 @@
 
 /**
  * Pure, DOM-independent Request portal controller built directly over `cipharx-wasm`'s
- * `viewer.rs` exports (`parse_link_fragment_json`, `inspect_request_manifest_with_password_json`,
+ * `viewer.rs` exports (`parse_link_fragment_json`, `open_request_link_json`,
+ * `submit_request_link_json`, `inspect_request_manifest_with_password_json`,
  * `seal_request_submission_json`).
  *
  * Security invariants:
@@ -61,6 +62,11 @@ export interface InspectedRequestManifest {
   readonly verified_manifest_b64: string;
 }
 
+export interface SubmittedRequestReceipt {
+  readonly submission_id_hex: string;
+  readonly submissions_left?: number | null;
+}
+
 export type ResponderAnswerDraft =
   | {
       readonly kind: "text";
@@ -87,6 +93,17 @@ export interface RequestWasmBridge {
     answersJson: string,
     nowUnixSecs: bigint | number,
   ): Uint8Array;
+  open_request_link_json?: (
+    url: string,
+    password: string | undefined,
+    sameOriginLan: boolean,
+  ) => Promise<string>;
+  submit_request_link_json?: (
+    url: string,
+    password: string | undefined,
+    answersJson: string,
+    sameOriginLan: boolean,
+  ) => Promise<string>;
 }
 
 export interface RequestTransport {
@@ -106,6 +123,7 @@ export type RequestPortalState =
       readonly phase: "submitted";
       readonly locatorHex: string;
       readonly sealedBytesLen: number;
+      readonly submissionIdHex?: string;
     }
   | {
       readonly phase: "gone";
@@ -377,9 +395,11 @@ export class RequestPortalController {
   private readonly wasm: RequestWasmBridge;
   private readonly transport: RequestTransport;
   private readonly nowMs: () => number;
+  private readonly sameOriginLan: boolean;
   private rawFragment: string | null = null;
   private parsedFragment: ParsedLinkFragment | null = null;
   private manifest: InspectedRequestManifest | null = null;
+  private lastPassword: string | undefined = undefined;
   private state: RequestPortalState = {
     phase: "missing_fragment",
     message: "Open a CiphArx Request link containing a #1 encrypted fragment.",
@@ -389,10 +409,12 @@ export class RequestPortalController {
     wasm: RequestWasmBridge,
     transport: RequestTransport,
     nowMs: () => number = () => Date.now(),
+    sameOriginLan = false,
   ) {
     this.wasm = wasm;
     this.transport = transport;
     this.nowMs = nowMs;
+    this.sameOriginLan = sameOriginLan;
   }
 
   getState(): RequestPortalState {
@@ -406,6 +428,7 @@ export class RequestPortalController {
 
   initializeFromFragment(rawFragment: string): RequestPortalState {
     const trimmed = rawFragment.trim();
+    this.lastPassword = undefined;
     if (!trimmed) {
       this.rawFragment = null;
       this.parsedFragment = null;
@@ -478,6 +501,9 @@ export class RequestPortalController {
 
   /**
    * Fetch and verify the `CollectManifestV1` ML-DSA-65 + Ed25519 signature via `cipharx-wasm`.
+   *
+   * Prefers `open_request_link_json` (`link_core::CollectClient<WebLinkFetch>`) when exported
+   * by the loaded WASM module so Device (LAN / Relay) and Store hints work seamlessly.
    */
   async inspectManifest(password?: string | undefined): Promise<RequestPortalState> {
     if (!this.rawFragment || !this.parsedFragment) {
@@ -501,16 +527,26 @@ export class RequestPortalController {
     }
 
     try {
-      const manifestBytes = await this.transport.fetchManifest(this.parsedFragment);
-      const inspectedJson = this.wasm.inspect_request_manifest_with_password_json(
-        this.rawFragment,
-        manifestBytes,
-        password,
-      );
+      let inspectedJson: string;
+      if (typeof this.wasm.open_request_link_json === "function") {
+        inspectedJson = await this.wasm.open_request_link_json(
+          this.rawFragment,
+          password,
+          this.sameOriginLan,
+        );
+      } else {
+        const manifestBytes = await this.transport.fetchManifest(this.parsedFragment);
+        inspectedJson = this.wasm.inspect_request_manifest_with_password_json(
+          this.rawFragment,
+          manifestBytes,
+          password,
+        );
+      }
       const manifest = JSON.parse(inspectedJson) as InspectedRequestManifest;
       if (manifest.expires_at_ms > 0 && this.nowMs() >= manifest.expires_at_ms) {
         this.rawFragment = null;
         this.manifest = null;
+        this.lastPassword = undefined;
         const info = describeRequestError(new Error("E7800: expired"));
         this.state = {
           phase: "gone",
@@ -522,6 +558,7 @@ export class RequestPortalController {
       }
 
       this.manifest = manifest;
+      this.lastPassword = password;
       this.state = {
         phase: "form",
         fragment: this.parsedFragment,
@@ -533,6 +570,7 @@ export class RequestPortalController {
       if (info.gone) {
         this.rawFragment = null;
         this.manifest = null;
+        this.lastPassword = undefined;
         this.state = {
           phase: "gone",
           code: info.code ?? "E7801",
@@ -596,25 +634,43 @@ export class RequestPortalController {
             value: draft.value,
           },
     );
+    const answersJson = JSON.stringify(wireAnswers);
 
     try {
-      const verifiedManifestBytes = decodeBase64Url(this.manifest.verified_manifest_b64);
-      const nowUnixSecs = BigInt(Math.floor(Math.max(0, this.nowMs()) / 1000));
-      const sealedBytes = this.wasm.seal_request_submission_json(
-        verifiedManifestBytes,
-        JSON.stringify(wireAnswers),
-        nowUnixSecs,
-      );
-      await this.transport.submitSealed(this.parsedFragment, sealedBytes);
-
       const locatorHex = this.parsedFragment.locator_hex;
-      // Drop link key and manifest from memory once submitted.
+      let sealedBytesLen = validation.totalBytes;
+      let submissionIdHex: string | undefined;
+
+      if (typeof this.wasm.submit_request_link_json === "function" && this.rawFragment) {
+        const receiptJson = await this.wasm.submit_request_link_json(
+          this.rawFragment,
+          this.lastPassword,
+          answersJson,
+          this.sameOriginLan,
+        );
+        const receipt = JSON.parse(receiptJson) as SubmittedRequestReceipt;
+        submissionIdHex = receipt.submission_id_hex;
+      } else {
+        const verifiedManifestBytes = decodeBase64Url(this.manifest.verified_manifest_b64);
+        const nowUnixSecs = BigInt(Math.floor(Math.max(0, this.nowMs()) / 1000));
+        const sealedBytes = this.wasm.seal_request_submission_json(
+          verifiedManifestBytes,
+          answersJson,
+          nowUnixSecs,
+        );
+        await this.transport.submitSealed(this.parsedFragment, sealedBytes);
+        sealedBytesLen = sealedBytes.byteLength;
+      }
+
+      // Drop link key, password, and manifest from memory once submitted.
       this.rawFragment = null;
       this.manifest = null;
+      this.lastPassword = undefined;
       this.state = {
         phase: "submitted",
         locatorHex,
-        sealedBytesLen: sealedBytes.byteLength,
+        sealedBytesLen,
+        ...(submissionIdHex ? { submissionIdHex } : {}),
       };
       return this.state;
     } catch (err) {
@@ -622,6 +678,7 @@ export class RequestPortalController {
       if (info.gone) {
         this.rawFragment = null;
         this.manifest = null;
+        this.lastPassword = undefined;
         this.state = {
           phase: "gone",
           code: info.code ?? "E7821",

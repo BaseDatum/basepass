@@ -10,109 +10,240 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <main class="bp-shell" id="bp-app">
-      <header class="bp-topbar">
-        <div class="bp-brand">
-          <img class="bp-mark" src="icons/icon.svg" alt="" width="24" height="24" />
-          <div class="bp-brand-copy">
-            <h1 class="bp-title">CiphArx</h1>
-            <span class="bp-subtitle" id="bp-status-label">Connecting…</span>
+    <main class="cx-shell" id="cx-app">
+      <header class="cx-topbar">
+        <div class="cx-brand">
+          <img class="cx-mark" src="icons/icon.svg" alt="" width="24" height="24" />
+          <div class="cx-brand-copy">
+            <h1 class="cx-title">CiphArx</h1>
+            <span class="cx-subtitle" id="cx-status-label">Connecting…</span>
           </div>
         </div>
-        <div class="bp-actions">
-          <button type="button" class="bp-btn bp-btn-ghost" id="bp-lock-btn" hidden>Lock</button>
+        <div class="cx-actions">
+          <button type="button" class="cx-btn cx-btn-ghost" id="cx-lock-btn" hidden>Lock</button>
         </div>
       </header>
 
-      <nav class="bp-tabs" aria-label="CiphArx sections" id="bp-nav-tabs" hidden>
-        <button type="button" class="bp-tab bp-tab-active" data-tab="vault">Vault</button>
-        <button type="button" class="bp-tab" data-tab="generator">Generator</button>
-        <button type="button" class="bp-tab" data-tab="security">Security</button>
+      <nav class="cx-tabs" aria-label="CiphArx sections" id="cx-nav-tabs" hidden>
+        <button type="button" class="cx-tab cx-tab-active" data-tab="vault">Vault</button>
+        <button type="button" class="cx-tab" data-tab="generator">Generator</button>
+        <button type="button" class="cx-tab" data-tab="security">Security</button>
       </nav>
 
-      <div class="bp-banner" id="bp-banner" role="status" hidden></div>
+      <div class="cx-banner" id="cx-banner" role="status" hidden></div>
+
+      <!-- Pending Autosave Bar (RAM-only metadata; never exposes password) -->
+      <section class="cx-autosave-bar" id="cx-autosave-bar" hidden>
+        <div class="cx-autosave-copy">
+          <strong id="cx-autosave-title">Save submitted login?</strong>
+          <span class="cx-card-sub" id="cx-autosave-sub"></span>
+        </div>
+        <div class="cx-row">
+          <button type="button" class="cx-chip-btn cx-chip-primary" id="cx-autosave-save-btn">Save</button>
+          <button type="button" class="cx-chip-btn" id="cx-autosave-dismiss-btn">Dismiss</button>
+        </div>
+      </section>
 
       <!-- Unpaired View -->
-      <section class="bp-panel" id="bp-view-unpaired" hidden>
-        <h2 class="bp-heading">Pair with CiphArx Desktop</h2>
-        <p class="bp-copy">
+      <section class="cx-panel" id="cx-view-unpaired" hidden>
+        <h2 class="cx-heading">Pair with CiphArx Desktop</h2>
+        <p class="cx-copy">
           CiphArx pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
           XChaCha20-Poly1305. No secrets are stored in browser storage.
         </p>
-        <div class="bp-sas-box" id="bp-sas-box" hidden>
-          <span class="bp-sas-caption">Confirm this 6-digit code in CiphArx Desktop</span>
-          <strong class="bp-sas-code" id="bp-sas-code">000-000</strong>
-          <button type="button" class="bp-btn bp-btn-primary" id="bp-pair-finish-btn">
+        <div class="cx-sas-box" id="cx-sas-box" hidden>
+          <span class="cx-sas-caption">Confirm this 6-digit code in CiphArx Desktop</span>
+          <strong class="cx-sas-code" id="cx-sas-code">000-000</strong>
+          <button type="button" class="cx-btn cx-btn-primary" id="cx-pair-finish-btn">
             I confirmed in Desktop
           </button>
         </div>
-        <button type="button" class="bp-btn bp-btn-primary" id="bp-pair-start-btn">
+        <button type="button" class="cx-btn cx-btn-primary" id="cx-pair-start-btn">
           Start X-Wing Pairing
         </button>
+
+        <div class="cx-divider"></div>
+        <div class="cx-stack" id="cx-standalone-unpaired-box">
+          <h3 class="cx-subheading">Or use Browser Standalone Mode</h3>
+          <p class="cx-copy" id="cx-standalone-unpaired-copy">
+            Run an encrypted OPFS vault directly in your browser using Private Base WASM when
+            CiphArx Desktop is not installed.
+          </p>
+          <button type="button" class="cx-btn cx-btn-secondary" id="cx-enable-standalone-btn">
+            Enable Standalone Mode
+          </button>
+        </div>
       </section>
 
       <!-- Locked View -->
-      <section class="bp-panel" id="bp-view-locked" hidden>
-        <h2 class="bp-heading">Vault Locked</h2>
-        <p class="bp-copy">
+      <section class="cx-panel" id="cx-view-locked" hidden>
+        <h2 class="cx-heading">Vault Locked</h2>
+        <p class="cx-copy" id="cx-locked-copy">
           Unlock CiphArx Desktop with biometrics or your master passphrase to autofill logins and
           passkeys.
         </p>
-        <div class="bp-stack">
-          <button type="button" class="bp-btn bp-btn-primary" id="bp-unlock-bio-btn">
+        <div class="cx-stack">
+          <button type="button" class="cx-btn cx-btn-primary" id="cx-unlock-bio-btn">
             Unlock with Biometrics
           </button>
-          <button type="button" class="bp-btn bp-btn-secondary" id="bp-unlock-desktop-btn">
+          <button type="button" class="cx-btn cx-btn-secondary" id="cx-unlock-desktop-btn">
             Unlock in Desktop App
           </button>
         </div>
       </section>
 
       <!-- Unlocked Vault View -->
-      <section class="bp-panel" id="bp-view-vault" hidden>
-        <label class="bp-search-wrap" for="bp-search-input">
-          <input
-            type="search"
-            id="bp-search-input"
-            class="bp-input"
-            placeholder="Search logins, passkeys, items…"
-            autocomplete="off"
-          />
-        </label>
-        <div class="bp-list" id="bp-item-list" role="list"></div>
+      <section class="cx-panel" id="cx-view-vault" hidden>
+        <div class="cx-vault-toolbar">
+          <label class="cx-search-wrap" for="cx-search-input">
+            <input
+              type="search"
+              id="cx-search-input"
+              class="cx-input"
+              placeholder="Search logins, passkeys, items…"
+              autocomplete="off"
+            />
+          </label>
+          <button type="button" class="cx-btn cx-btn-primary cx-btn-compact" id="cx-add-login-btn">
+            + Add
+          </button>
+        </div>
+
+        <!-- Add / Edit Login Form -->
+        <form class="cx-card cx-edit-form" id="cx-login-form" hidden>
+          <div class="cx-card-head">
+            <span class="cx-card-title" id="cx-login-form-heading">New Login</span>
+            <button type="button" class="cx-chip-btn" id="cx-login-cancel-btn">Cancel</button>
+          </div>
+          <input type="hidden" id="cx-login-item-id" />
+          <input type="hidden" id="cx-login-vault-id" />
+          <label class="cx-field">
+            <span class="cx-field-label">Title</span>
+            <input type="text" id="cx-login-title" class="cx-input" required autocomplete="off" placeholder="e.g. GitHub" />
+          </label>
+          <label class="cx-field">
+            <span class="cx-field-label">Username / Email</span>
+            <input type="text" id="cx-login-username" class="cx-input" autocomplete="off" placeholder="alice@example.com" />
+          </label>
+          <label class="cx-field">
+            <span class="cx-field-label">Password</span>
+            <div class="cx-row">
+              <input type="password" id="cx-login-password" class="cx-input" autocomplete="new-password" placeholder="Enter or generate" />
+              <button type="button" class="cx-btn cx-btn-secondary cx-btn-compact" id="cx-login-gen-btn">Gen</button>
+            </div>
+          </label>
+          <label class="cx-field">
+            <span class="cx-field-label">Website URL</span>
+            <input type="url" id="cx-login-uri" class="cx-input" autocomplete="off" placeholder="https://example.com" />
+          </label>
+          <label class="cx-field">
+            <span class="cx-field-label">Notes</span>
+            <textarea id="cx-login-notes" class="cx-input cx-textarea" rows="2" placeholder="Optional encrypted notes"></textarea>
+          </label>
+          <div class="cx-row">
+            <button type="submit" class="cx-btn cx-btn-primary" id="cx-login-save-btn">Save Login</button>
+          </div>
+        </form>
+
+        <div class="cx-list" id="cx-item-list" role="list"></div>
       </section>
 
       <!-- Generator View -->
-      <section class="bp-panel" id="bp-view-generator" hidden>
-        <div class="bp-segmented" role="group" aria-label="Secret type">
-          <button type="button" class="bp-seg bp-seg-active" data-gen-kind="password">Password</button>
-          <button type="button" class="bp-seg" data-gen-kind="passphrase">Passphrase</button>
-          <button type="button" class="bp-seg" data-gen-kind="pin">PIN</button>
+      <section class="cx-panel" id="cx-view-generator" hidden>
+        <div class="cx-segmented" role="group" aria-label="Secret type">
+          <button type="button" class="cx-seg cx-seg-active" data-gen-kind="password">Password</button>
+          <button type="button" class="cx-seg" data-gen-kind="passphrase">Passphrase</button>
+          <button type="button" class="cx-seg" data-gen-kind="pin">PIN</button>
         </div>
-        <div class="bp-secret-well">
-          <code class="bp-generated-code" id="bp-generated-value">—</code>
+        <div class="cx-secret-well">
+          <code class="cx-generated-code" id="cx-generated-value">—</code>
         </div>
-        <div class="bp-strength-row" id="bp-strength-row"></div>
-        <div class="bp-row">
-          <button type="button" class="bp-btn bp-btn-primary" id="bp-gen-refresh-btn">Regenerate</button>
-          <button type="button" class="bp-btn bp-btn-secondary" id="bp-gen-copy-btn">Copy</button>
+        <div class="cx-strength-row" id="cx-strength-row"></div>
+
+        <!-- Password Options -->
+        <div class="cx-gen-options" id="cx-gen-opts-password">
+          <label class="cx-range-row" for="cx-gen-pw-length">
+            <span>Length</span>
+            <input type="range" id="cx-gen-pw-length" min="8" max="64" value="20" />
+            <strong id="cx-gen-pw-length-val">20</strong>
+          </label>
+          <div class="cx-check-grid">
+            <label class="cx-check"><input type="checkbox" id="cx-gen-pw-upper" checked /> A–Z</label>
+            <label class="cx-check"><input type="checkbox" id="cx-gen-pw-lower" checked /> a–z</label>
+            <label class="cx-check"><input type="checkbox" id="cx-gen-pw-digits" checked /> 0–9</label>
+            <label class="cx-check"><input type="checkbox" id="cx-gen-pw-symbols" checked /> Symbols</label>
+            <label class="cx-check cx-check-wide"><input type="checkbox" id="cx-gen-pw-no-ambig" /> Exclude ambiguous (I, l, 1, O, 0)</label>
+          </div>
+        </div>
+
+        <!-- Passphrase Options -->
+        <div class="cx-gen-options" id="cx-gen-opts-passphrase" hidden>
+          <label class="cx-range-row" for="cx-gen-pp-words">
+            <span>Words</span>
+            <input type="range" id="cx-gen-pp-words" min="3" max="12" value="6" />
+            <strong id="cx-gen-pp-words-val">6</strong>
+          </label>
+          <div class="cx-row">
+            <label class="cx-field cx-field-half">
+              <span class="cx-field-label">Separator</span>
+              <select id="cx-gen-pp-sep" class="cx-input">
+                <option value="-">Hyphen (-)</option>
+                <option value=".">Dot (.)</option>
+                <option value="_">Underscore (_)</option>
+                <option value=" ">Space</option>
+              </select>
+            </label>
+            <label class="cx-field cx-field-half">
+              <span class="cx-field-label">Casing</span>
+              <select id="cx-gen-pp-case" class="cx-input">
+                <option value="lowercase">lowercase</option>
+                <option value="title_case">Title Case</option>
+                <option value="uppercase">UPPERCASE</option>
+              </select>
+            </label>
+          </div>
+          <label class="cx-check"><input type="checkbox" id="cx-gen-pp-number" checked /> Include a digit</label>
+        </div>
+
+        <!-- PIN Options -->
+        <div class="cx-gen-options" id="cx-gen-opts-pin" hidden>
+          <label class="cx-range-row" for="cx-gen-pin-length">
+            <span>Digits</span>
+            <input type="range" id="cx-gen-pin-length" min="4" max="16" value="6" />
+            <strong id="cx-gen-pin-length-val">6</strong>
+          </label>
+        </div>
+
+        <div class="cx-row">
+          <button type="button" class="cx-btn cx-btn-primary" id="cx-gen-refresh-btn">Regenerate</button>
+          <button type="button" class="cx-btn cx-btn-secondary" id="cx-gen-copy-btn">Copy</button>
         </div>
       </section>
 
       <!-- Security / Pairing Info View -->
-      <section class="bp-panel" id="bp-view-security" hidden>
-        <h2 class="bp-heading">Paired Mode Transport</h2>
-        <dl class="bp-meta-grid">
+      <section class="cx-panel" id="cx-view-security" hidden>
+        <h2 class="cx-heading" id="cx-security-heading">Paired Mode Transport</h2>
+        <dl class="cx-meta-grid">
+          <dt>Mode</dt>
+          <dd id="cx-meta-mode">Paired Desktop</dd>
           <dt>Key Exchange</dt>
-          <dd id="bp-meta-kem">X-Wing (X25519 + ML-KEM-768)</dd>
+          <dd id="cx-meta-kem">X-Wing (X25519 + ML-KEM-768)</dd>
           <dt>Session Cipher</dt>
-          <dd id="bp-meta-aead">XChaCha20-Poly1305</dd>
+          <dd id="cx-meta-aead">XChaCha20-Poly1305</dd>
           <dt>WASM Core</dt>
-          <dd id="bp-meta-wasm">cipharx-wasm</dd>
+          <dd id="cx-meta-wasm">cipharx-wasm</dd>
           <dt>Desktop App</dt>
-          <dd id="bp-meta-app">—</dd>
+          <dd id="cx-meta-app">—</dd>
+          <dt>Standalone Sync</dt>
+          <dd id="cx-meta-standalone">—</dd>
         </dl>
-        <button type="button" class="bp-btn bp-btn-danger" id="bp-unpair-btn">
+        <button type="button" class="cx-btn cx-btn-secondary" id="cx-standalone-sync-btn" hidden>
+          Sync Standalone Vault
+        </button>
+        <button type="button" class="cx-btn cx-btn-danger" id="cx-disable-standalone-btn" hidden>
+          Switch Back to Paired Desktop
+        </button>
+        <button type="button" class="cx-btn cx-btn-danger" id="cx-unpair-btn">
           Unpair Extension
         </button>
       </section>
