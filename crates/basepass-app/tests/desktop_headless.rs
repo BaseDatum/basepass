@@ -444,7 +444,7 @@ fn shortcuts_normalization_validation_chrome_and_native_menus() {
     #[cfg(target_os = "macos")]
     {
         assert!(chrome.full_size_content);
-        assert!(chrome.traffic_lights.is_some());
+        assert_eq!(chrome.traffic_lights, Some((14.0, 12.0)));
         assert!(chrome.drag_regions);
     }
     #[cfg(not(target_os = "macos"))]

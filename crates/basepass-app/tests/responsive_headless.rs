@@ -105,6 +105,8 @@ fn all_responsive_scenes_render_cleanly_at_target_and_desktop_sizes() {
             "responsive-phone-import-export",
             "responsive-phone-audit",
             "responsive-phone-passkeys",
+            "responsive-phone-generator",
+            "responsive-phone-settings",
         ]
     );
 
@@ -279,27 +281,41 @@ fn phone_stack_navigation_touch_targets_and_safe_area_insets() {
     assert!(rt.find("responsive/bottom-tabs").is_some());
     assert_clean_frame(&rt, size, "phone-back-to-list");
 
-    // Tap Watchtower bottom tab -> switches active nav to NavSection::Watchtower cleanly,
+    // Tap Generator and Settings bottom tabs -> switch active nav cleanly,
     // then switch back to Vault and verify clean frame rendering.
-    rt.click("responsive/tab/watchtower");
+    rt.click("responsive/tab/generator");
     rt.frame(1.0 / 60.0);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
     assert_eq!(
-        rt.state.unlocked().map(|u| u.nav),
-        Some(NavSection::Watchtower)
+        rt.state.unlocked().map(|u| &u.nav),
+        Some(&NavSection::Generator)
     );
-    assert_eq!(rt.state.responsive.mobile_tab, MobileTab::Watchtower);
+    assert_eq!(rt.state.responsive.mobile_tab, MobileTab::Generator);
     assert!(
         rt.key_warnings().unwrap_or(&[]).is_empty(),
-        "switching to Watchtower tab must emit zero Rune key warnings"
+        "switching to Generator tab must emit zero Rune key warnings"
+    );
+
+    rt.click("responsive/tab/settings");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.unlocked().map(|u| &u.nav),
+        Some(&NavSection::Settings)
+    );
+    assert_eq!(rt.state.responsive.mobile_tab, MobileTab::Settings);
+    assert!(
+        rt.key_warnings().unwrap_or(&[]).is_empty(),
+        "switching to Settings tab must emit zero Rune key warnings"
     );
 
     rt.click("responsive/tab/vault");
     rt.frame(1.0 / 60.0);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(NavSection::All));
+    assert_eq!(rt.state.unlocked().map(|u| &u.nav), Some(&NavSection::All));
     assert_eq!(rt.state.responsive.mobile_tab, MobileTab::Vault);
     assert_clean_frame(&rt, size, "phone-tab-vault-return");
 }
@@ -656,7 +672,7 @@ fn compact_phone_all_eight_feature_views_reach_inspector_at_390_and_320() {
     ];
 
     for (size, safe_insets, vp_tag) in viewports {
-        for (slug, nav, setup, inspector_key) in sections {
+        for &(slug, ref nav, setup, inspector_key) in &sections {
             let mut state = AppState::default();
             setup(&mut state);
             state.responsive.mobile_pane = MobilePane::List;
@@ -670,7 +686,7 @@ fn compact_phone_all_eight_feature_views_reach_inspector_at_390_and_320() {
             rt.frame(1.0 / 60.0);
 
             let list_label = format!("w6-phone-{slug}-{vp_tag}-list");
-            assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(nav));
+            assert_eq!(rt.state.unlocked().map(|u| &u.nav), Some(nav));
             assert_clean_frame(&rt, size, &list_label);
             assert!(
                 !rt.animating(),
@@ -678,7 +694,7 @@ fn compact_phone_all_eight_feature_views_reach_inspector_at_390_and_320() {
             );
 
             // Compact Audit Trail replaces the 4-col desktop Table with vertical cards.
-            if nav == NavSection::AuditTrail {
+            if *nav == NavSection::AuditTrail {
                 assert!(
                     rt.find("audit/table").is_none(),
                     "[{list_label}] 4-col desktop audit/table must not mount on Compact phone"
@@ -718,7 +734,7 @@ fn compact_phone_all_eight_feature_views_reach_inspector_at_390_and_320() {
                 rt.find(inspector_key).is_some(),
                 "[{detail_label}] missing section inspector {inspector_key:?}"
             );
-            if nav == NavSection::ImportExport {
+            if *nav == NavSection::ImportExport {
                 assert!(
                     rt.find("import-export/export-title").is_some()
                         && rt.find("import-export/export-btn").is_some(),
@@ -803,9 +819,11 @@ fn compact_sidebar_drawer_omits_desktop_shortcuts_and_enforces_44pt_rows() {
         .into_iter()
         .filter(|e| {
             !e.exiting
-                && e.key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("sidebar/nav/"))
+                && e.key.as_deref().is_some_and(|k| {
+                    k.starts_with("sidebar/nav/")
+                        && !k.ends_with("/label")
+                        && !k.ends_with("/count")
+                })
         })
         .collect();
     assert!(

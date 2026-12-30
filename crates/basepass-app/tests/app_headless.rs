@@ -360,7 +360,7 @@ fn detail_secret_wells_and_password_syntax_coloring() {
     assert_eq!(spans[2].end, 9);
     assert_eq!(spans[2].color, Some(dark_ext.secret_symbol));
 
-    // Verify detail pane mounts secret well, TOTP well, and multi-line notes TextArea.
+    // Verify detail pane mounts secret well, TOTP well, and read-only notes in inspector mode.
     let size = DEFAULT_WINDOW_SIZE;
     let mut rt = build_app(AppState::new_unlocked(demo_vault_state("Personal")))
         .headless_runtime(size, Env::new(true, 2.0));
@@ -371,6 +371,13 @@ fn detail_secret_wells_and_password_syntax_coloring() {
     for key in ["detail/field/password", "detail/totp", "detail/notes"] {
         assert!(rt.find(key).is_some(), "missing detail key {key:?}");
     }
+
+    // Enter edit mode before editing detail/notes — read-only inspector renders static wrapped
+    // text (Contract §5.5), while editor mode mounts the multi-line TextArea.
+    rt.click("detail/edit-btn");
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
 
     // Focus detail/notes and press Enter — return_inserts_newline(true) must insert '\n'.
     rt.click("detail/notes");

@@ -232,7 +232,7 @@ fn watchtower_view_filters_hibp_opt_in_and_jumps_to_affected_item() {
 
     rt.click("watchtower/inspector-open-item-btn");
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(NavSection::All));
+    assert_eq!(rt.state.unlocked().map(|u| &u.nav), Some(&NavSection::All));
     assert_eq!(
         rt.state.unlocked().and_then(|u| u.selected_id),
         Some(expected_item_id)
@@ -551,7 +551,7 @@ fn passkeys_view_displays_pq_and_classical_badges_filters_and_jumps_to_item() {
         .expect("first passkey item_id");
     rt.click("passkeys/open-item-btn");
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(NavSection::All));
+    assert_eq!(rt.state.unlocked().map(|u| &u.nav), Some(&NavSection::All));
     assert_eq!(
         rt.state.unlocked().and_then(|u| u.selected_id),
         Some(expected_item_id)

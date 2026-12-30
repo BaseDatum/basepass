@@ -209,7 +209,7 @@ fn assert_clean_frame_at_rest(rt: &mut Runtime<AppState>, window_size: (f32, f32
 }
 
 #[test]
-fn all_30_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
+fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let expected_scene_names = [
         // Wave 2 core (8)
         "lock-dark",
@@ -247,10 +247,15 @@ fn all_30_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "responsive-phone-import-export",
         "responsive-phone-audit",
         "responsive-phone-passkeys",
+        // Wave 8 UI remediation views (4)
+        "workspace-generator",
+        "workspace-settings",
+        "responsive-phone-generator",
+        "responsive-phone-settings",
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 30, "must preserve all 30 named scenes");
+    assert_eq!(actual_names.len(), 34, "must preserve all 34 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
@@ -619,7 +624,7 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
             .expect("selected weak finding");
         rt.click("watchtower/inspector-open-item-btn");
         settle_runtime(&mut rt);
-        assert_eq!(rt.state.unlocked().map(|u| u.nav), Some(NavSection::All));
+        assert_eq!(rt.state.unlocked().map(|u| &u.nav), Some(&NavSection::All));
         assert_eq!(
             rt.state.unlocked().and_then(|u| u.selected_id),
             Some(target_id)
