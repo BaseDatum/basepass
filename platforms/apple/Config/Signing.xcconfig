@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+// Explicit Wave 5 signing placeholders. Distribution, signing, notarization, and
+// App Store submission are out of scope in Wave 5. Never commit a real Apple Team ID
+// or provisioning profile here — override locally in gitignored Signing.local.xcconfig.
+
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+BASEPASS_BUNDLE_ID_PREFIX = io.basepass
+BASEPASS_APP_GROUP = group.io.basepass.vault
+BASEPASS_KEYCHAIN_ACCESS_GROUP_SUFFIX = io.basepass.shared
+BASEPASS_ASSOCIATED_DOMAIN = webcredentials:basepass.app

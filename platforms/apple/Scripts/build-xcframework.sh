@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+# Build multi-slice iOS device (aarch64-apple-ios), iOS Simulator (aarch64-apple-ios-sim),
+# and macOS (aarch64-apple-darwin) static libraries for `basepass-ffi`, generate UniFFI 0.31
+# Swift bindings (`Generated/Swift/BasePassFFI.swift`), assemble
+# `platforms/apple/Generated/BasePassFFI.xcframework` via `xcodebuild -create-xcframework`,
+# verify zero `rmcp`/`rune` symbols across all slices, and regenerate `BasePass.xcodeproj`
+# when `xcodegen` is available.
+#
+# Usage:
+#   platforms/apple/Scripts/build-xcframework.sh [--profile debug|release]
+#                                                [--ios-min-version 17.0]
+#                                                [--macos-min-version 14.0]
+#                                                [--skip-xcodegen]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+APPLE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
+REPO_ROOT="$(cd "${APPLE_DIR}/../.." && pwd -P)"
+
+IOS_DEVICE_TARGET="aarch64-apple-ios"
+IOS_SIM_TARGET="aarch64-apple-ios-sim"
+MACOS_TARGET="aarch64-apple-darwin"
+
+PROFILE="debug"
+IOS_MIN_VERSION="17.0"
+MACOS_MIN_VERSION="14.0"
+SKIP_XCODEGEN=0
+TMP_WORK=""
+
+# Enforce workspace build discipline (shared macOS host).
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+
+log() {
+    printf 'build-xcframework: %s\n' "$*" >&2
+}
+
+die() {
+    log "error: $*"
+    exit 1
+}
+
+cleanup() {
+    if [ -n "$TMP_WORK" ] && [ -d "$TMP_WORK" ]; then
+        rm -rf "$TMP_WORK"
+    fi
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: platforms/apple/Scripts/build-xcframework.sh [OPTIONS]
+
+Builds the multi-slice Rune-free, mcp-free `basepass-ffi` XCFramework and UniFFI Swift bindings:
+  1. Builds host `libbasepass_ffi.dylib` and runs `basepass-bindgen` (`--features bindgen-cli`)
+     with `crates/basepass-ffi/uniffi.toml` to emit:
+       - platforms/apple/Generated/Swift/BasePassFFI.swift
+       - BasePassFFIFFI.h + BasePassFFIFFI.modulemap
+  2. Cross-compiles `basepass-ffi` staticlibs (`libbasepass_ffi.a`) sequentially (no `mcp`, no `rune`):
+       - aarch64-apple-ios       (iOS device, min iOS 17.0)
+       - aarch64-apple-ios-sim   (iOS Simulator, min iOS 17.0)
+       - aarch64-apple-darwin    (macOS Apple Silicon, min macOS 14.0)
+  3. Verifies UniFFI entry symbols are present and ZERO `rmcp` or `rune` symbols exist in any slice.
+  4. Assembles `platforms/apple/Generated/BasePassFFI.xcframework` via `xcodebuild -create-xcframework`.
+  5. Re-runs `xcodegen generate` (unless `--skip-xcodegen`) so `BasePass.xcodeproj` includes
+     `Generated/Swift/BasePassFFI.swift`.
+
+Options:
+  --profile <debug|release>   Cargo build profile (default: debug)
+  --debug                     Shorthand for --profile debug
+  --release                   Shorthand for --profile release
+  --ios-min-version <ver>     iOS deployment target (default: 17.0)
+  --macos-min-version <ver>   macOS deployment target (default: 14.0)
+  --skip-xcodegen             Skip regenerating platforms/apple/BasePass.xcodeproj
+  -h, --help                  Show this help text
+EOF
+}
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --profile)
+                [ "$#" -ge 2 ] || die "--profile requires an argument (debug or release)"
+                PROFILE="$2"
+                shift 2
+                ;;
+            --profile=*)
+                PROFILE="${1#--profile=}"
+                shift
+                ;;
+            --debug)
+                PROFILE="debug"
+                shift
+                ;;
+            --release)
+                PROFILE="release"
+                shift
+                ;;
+            --ios-min-version)
+                [ "$#" -ge 2 ] || die "--ios-min-version requires an argument"
+                IOS_MIN_VERSION="$2"
+                shift 2
+                ;;
+            --ios-min-version=*)
+                IOS_MIN_VERSION="${1#--ios-min-version=}"
+                shift
+                ;;
+            --macos-min-version)
+                [ "$#" -ge 2 ] || die "--macos-min-version requires an argument"
+                MACOS_MIN_VERSION="$2"
+                shift 2
+                ;;
+            --macos-min-version=*)
+                MACOS_MIN_VERSION="${1#--macos-min-version=}"
+                shift
+                ;;
+            --skip-xcodegen)
+                SKIP_XCODEGEN=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                die "unknown argument: $1 (try --help)"
+                ;;
+        esac
+    done
+}
+
+require_cmd() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        die "required command not found in PATH: $1"
+    fi
+}
+
+require_nonempty_file() {
+    local path="$1"
+    if [ ! -f "$path" ] || [ ! -s "$path" ]; then
+        die "expected file is missing or empty: ${path}"
+    fi
+}
+
+sha256_file() {
+    local path="$1"
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$path" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$path" | awk '{print $1}'
+    else
+        die "neither shasum nor sha256sum found in PATH"
+    fi
+}
+
+# Read nm output completely in awk so `set -o pipefail` never trips on SIGPIPE.
+has_exported_symbol() {
+    local binary_path="$1"
+    local symbol_regex="$2"
+    (nm -gU "$binary_path" 2>/dev/null || true) | awk -v re="$symbol_regex" '
+        $0 ~ re { found = 1 }
+        END { exit(found ? 0 : 1) }
+    '
+}
+
+has_any_symbol() {
+    local binary_path="$1"
+    local symbol_regex="$2"
+    (nm "$binary_path" 2>/dev/null || true) | awk -v re="$symbol_regex" '
+        $0 ~ re { found = 1 }
+        END { exit(found ? 0 : 1) }
+    '
+}
+
+require_rust_target() {
+    local target="$1"
+    local installed
+    installed="$(rustup target list --installed)"
+    if ! printf '%s\n' "$installed" | grep -Fxq "$target"; then
+        die "Rust target '${target}' is not installed (run: rustup target add ${target})"
+    fi
+}
+
+build_staticlib_slice() {
+    local target="$1"
+    local deployment_env_name="$2"
+    local deployment_env_val="$3"
+    local target_dir="$4"
+
+    # Never enable `mcp` or any desktop/Rune feature on mobile/Apple FFI slices.
+    local cmd=(cargo rustc -p basepass-ffi --lib --crate-type staticlib --target "$target")
+    if [ "$PROFILE" = "release" ]; then
+        cmd+=(--release)
+    fi
+
+    log "building basepass-ffi staticlib for ${target} (${deployment_env_name}=${deployment_env_val}, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
+    (
+        cd "$REPO_ROOT"
+        # Unset global SDKROOT so host proc-macros/build.rs link against macOS SDK
+        # while rustc/cc select the matching Apple SDK for the target triple.
+        unset SDKROOT
+        env "${deployment_env_name}=${deployment_env_val}" "${cmd[@]}"
+    )
+
+    local lib_path="${target_dir}/${target}/${PROFILE}/libbasepass_ffi.a"
+    require_nonempty_file "$lib_path"
+
+    local archs
+    archs="$(lipo -archs "$lib_path")"
+    if ! printf '%s\n' "$archs" | grep -Eq '(^|[[:space:]])arm64($|[[:space:]])'; then
+        die "expected arm64 slice in ${lib_path}, found architectures: '${archs}'"
+    fi
+
+    if ! has_exported_symbol "$lib_path" '_uniffi_basepass_ffi_fn_func_basepass_ffi_version'; then
+        die "UniFFI entry point _uniffi_basepass_ffi_fn_func_basepass_ffi_version missing from ${lib_path}"
+    fi
+
+    # Enforce strict Rune-free and rmcp-free isolation in every Apple FFI slice.
+    if has_any_symbol "$lib_path" '(^|[^A-Za-z0-9_])(_?rmcp|4rmcp|rune_kit|rune_headless|basepass_app|basepass_mcp)'; then
+        die "forbidden rmcp/rune/desktop symbol detected in ${lib_path}"
+    fi
+}
+
+main() {
+    parse_args "$@"
+
+    case "$PROFILE" in
+        debug|release) ;;
+        *) die "invalid --profile '${PROFILE}' (expected debug or release)" ;;
+    esac
+
+    local host_os
+    host_os="$(uname -s)"
+    if [ "$host_os" != "Darwin" ]; then
+        die "Apple XCFramework build requires macOS (Darwin); current host is '${host_os}'"
+    fi
+
+    require_cmd cargo
+    require_cmd rustc
+    require_cmd rustup
+    require_cmd xcodebuild
+    require_cmd xcrun
+    require_cmd nm
+    require_cmd lipo
+    require_cmd plutil
+
+    if ! xcodebuild -version >/dev/null 2>&1; then
+        die "xcodebuild is unavailable or xcode-select points to Command Line Tools instead of Xcode.app"
+    fi
+
+    if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+        die "Xcode iOS SDK (iphoneos) not found"
+    fi
+    if ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
+        die "Xcode iOS Simulator SDK (iphonesimulator) not found"
+    fi
+
+    require_rust_target "$IOS_DEVICE_TARGET"
+    require_rust_target "$IOS_SIM_TARGET"
+    require_rust_target "$MACOS_TARGET"
+
+    local target_dir="${CARGO_TARGET_DIR}"
+    case "$target_dir" in
+        /*) ;;
+        *) target_dir="${PWD}/${target_dir}" ;;
+    esac
+
+    # Step 1: Build host dylib (no mcp) and generate Swift bindings via basepass-bindgen.
+    local host_build_cmd=(cargo build -p basepass-ffi --lib)
+    if [ "$PROFILE" = "release" ]; then
+        host_build_cmd+=(--release)
+    fi
+    log "building host basepass-ffi dylib for UniFFI bindgen (profile=${PROFILE})..."
+    (
+        cd "$REPO_ROOT"
+        unset SDKROOT
+        "${host_build_cmd[@]}"
+    )
+
+    local host_dylib="${target_dir}/${PROFILE}/libbasepass_ffi.dylib"
+    require_nonempty_file "$host_dylib"
+
+    local bindings_dir="${target_dir}/bindings/swift"
+    rm -rf "$bindings_dir"
+    mkdir -p "$bindings_dir"
+
+    log "generating Swift UniFFI bindings into ${bindings_dir}..."
+    (
+        cd "$REPO_ROOT"
+        unset SDKROOT
+        cargo run -p basepass-ffi --features bindgen-cli --bin basepass-bindgen -- \
+            generate \
+            --library "$host_dylib" \
+            --language swift \
+            --config "${REPO_ROOT}/crates/basepass-ffi/uniffi.toml" \
+            --out-dir "$bindings_dir"
+    )
+
+    local swift_src="${bindings_dir}/BasePassFFI.swift"
+    local swift_hdr="${bindings_dir}/BasePassFFIFFI.h"
+    local swift_map="${bindings_dir}/BasePassFFIFFI.modulemap"
+    require_nonempty_file "$swift_src"
+    require_nonempty_file "$swift_hdr"
+    require_nonempty_file "$swift_map"
+
+    # Step 2: Sequentially cross-compile staticlib slices (one Cargo build at a time).
+    build_staticlib_slice "$IOS_DEVICE_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
+    build_staticlib_slice "$IOS_SIM_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
+    build_staticlib_slice "$MACOS_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+
+    local ios_device_lib="${target_dir}/${IOS_DEVICE_TARGET}/${PROFILE}/libbasepass_ffi.a"
+    local ios_sim_lib="${target_dir}/${IOS_SIM_TARGET}/${PROFILE}/libbasepass_ffi.a"
+    local macos_lib="${target_dir}/${MACOS_TARGET}/${PROFILE}/libbasepass_ffi.a"
+
+    mkdir -p "${target_dir}/tmp"
+    TMP_WORK="$(mktemp -d "${target_dir}/tmp/basepass-xcframework.XXXXXX")"
+
+    local swift_gen_dir="${APPLE_DIR}/Generated/Swift"
+    rm -rf "$swift_gen_dir"
+    mkdir -p "$swift_gen_dir"
+    cp "$swift_src" "${swift_gen_dir}/BasePassFFI.swift"
+
+    local headers_dir="${TMP_WORK}/headers"
+    mkdir -p "$headers_dir"
+    cp "$swift_hdr" "${headers_dir}/BasePassFFIFFI.h"
+    # Clang and Swift discover the C FFI module inside an XCFramework via `module.modulemap`.
+    cp "$swift_map" "${headers_dir}/module.modulemap"
+
+    local xcframework_dir="${APPLE_DIR}/Generated/BasePassFFI.xcframework"
+    rm -rf "$xcframework_dir"
+
+    log "assembling multi-slice ${xcframework_dir} via xcodebuild -create-xcframework..."
+    xcodebuild -create-xcframework \
+        -library "$ios_device_lib" \
+        -headers "$headers_dir" \
+        -library "$ios_sim_lib" \
+        -headers "$headers_dir" \
+        -library "$macos_lib" \
+        -headers "$headers_dir" \
+        -output "$xcframework_dir" >/dev/null
+
+    require_nonempty_file "${xcframework_dir}/Info.plist"
+    plutil -lint "${xcframework_dir}/Info.plist" >/dev/null
+
+    local xcfw_ios_device=""
+    local xcfw_ios_sim=""
+    local xcfw_macos=""
+    local candidate slice_dir
+
+    for candidate in "${xcframework_dir}"/ios-*/libbasepass_ffi.a; do
+        [ -f "$candidate" ] || continue
+        slice_dir="$(basename "$(dirname "$candidate")")"
+        case "$slice_dir" in
+            *-simulator) xcfw_ios_sim="$candidate" ;;
+            *) xcfw_ios_device="$candidate" ;;
+        esac
+    done
+
+    for candidate in "${xcframework_dir}"/macos-*/libbasepass_ffi.a; do
+        if [ -f "$candidate" ]; then
+            xcfw_macos="$candidate"
+            break
+        fi
+    done
+
+    [ -n "$xcfw_ios_device" ] || die "assembled XCFramework missing iOS device slice"
+    [ -n "$xcfw_ios_sim" ] || die "assembled XCFramework missing iOS Simulator slice"
+    [ -n "$xcfw_macos" ] || die "assembled XCFramework missing macOS slice"
+
+    for candidate in "$xcfw_ios_device" "$xcfw_ios_sim" "$xcfw_macos"; do
+        local slice_headers
+        slice_headers="$(dirname "$candidate")/Headers"
+        require_nonempty_file "${slice_headers}/BasePassFFIFFI.h"
+        require_nonempty_file "${slice_headers}/module.modulemap"
+    done
+
+    # Regenerate BasePass.xcodeproj so Generated/Swift/BasePassFFI.swift is always included.
+    if [ "$SKIP_XCODEGEN" = "0" ] && command -v xcodegen >/dev/null 2>&1; then
+        bash "${SCRIPT_DIR}/generate-project.sh"
+    fi
+
+    log "  ios-device:    ${xcfw_ios_device} (sha256=$(sha256_file "$xcfw_ios_device"))"
+    log "  ios-simulator: ${xcfw_ios_sim} (sha256=$(sha256_file "$xcfw_ios_sim"))"
+    log "  macos:         ${xcfw_macos} (sha256=$(sha256_file "$xcfw_macos"))"
+    log "PASS: assembled multi-slice ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET}, ${MACOS_TARGET})"
+}
+
+main "$@"

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!--
+    Android 8-11 (API 26-30) Auto Backup exclusion rules.
+    Excludes all BasePass vault SQLite databases (*.db, *.sqlite), WAL/SHM/journal sidecars
+    (*.db-wal, *.db-shm, *.db-journal), *.privatebase-lock, and account sidecars.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

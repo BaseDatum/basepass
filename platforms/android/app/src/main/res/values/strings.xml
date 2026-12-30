@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<resources>
+    <string name="app_name">BasePass</string>
+    <string name="autofill_service_label">BasePass Autofill</string>
+    <string name="credential_provider_label">BasePass Passkeys &amp; Passwords</string>
+    <string name="credential_provider_subtitle">End-to-end encrypted passwords and post-quantum passkeys</string>
+
+    <string name="status_locked">Vault Locked</string>
+    <string name="status_unlocked">Vault Unlocked</string>
+    <string name="status_keystore_ready">Android KeyStore Ready</string>
+    <string name="status_keystore_unavailable">Native Library Unavailable</string>
+
+    <string name="action_unlock_password">Unlock with Master Password</string>
+    <string name="action_configure_password">Set Master Password (19 MiB Argon2id)</string>
+    <string name="action_unlock_biometric">Unlock with Biometrics</string>
+    <string name="action_unlock_passkey_prf">Unlock with Passkey PRF</string>
+    <string name="action_lock_vault">Lock Vault Now</string>
+    <string name="action_lookup_uri">Lookup Credentials</string>
+    <string name="action_open_autofill_settings">Enable BasePass Autofill</string>
+    <string name="action_cancel">Cancel</string>
+
+    <string name="hint_master_password">Master password</string>
+    <string name="hint_lookup_uri">https://example.com</string>
+
+    <string name="autofill_unlock_title">Unlock BasePass</string>
+    <string name="autofill_unlock_subtitle">Authenticate to autofill credentials</string>
+    <string name="credman_unlock_title">Unlock BasePass Vault</string>
+    <string name="credman_create_account">Personal Vault</string>
+    <string name="credman_create_passkey_desc">Save passkey to BasePass encrypted vault</string>
+    <string name="credman_create_password_desc">Save password to BasePass encrypted vault</string>
+    <string name="biometric_prompt_title">Unlock BasePass</string>
+    <string name="biometric_prompt_reason">Verify your identity to unlock your BasePass vault</string>
+</resources>
