@@ -542,7 +542,7 @@ function createEndToEndExtensionHarness(
 // Suite 1: Real Built Extension Bundles (`extension/dist/{chrome,firefox,edge,safari}/`)
 // ---------------------------------------------------------------------------
 
-describe("W5-E2E-WEB Built MV3 Extension Bundles", () => {
+describe("Built MV3 Extension Bundles E2E", () => {
   it("verifies all four built browser targets exist, fit strictly under 1.5 MiB gzipped, and have valid MV3 manifests", () => {
     for (const target of BROWSER_TARGETS) {
       const targetDir = path.join(EXTENSION_DIST_ROOT, target);
@@ -708,7 +708,7 @@ describe("W5-E2E-WEB Built MV3 Extension Bundles", () => {
 // Suite 2: Full E2E Extension Flows (Content + BackgroundService + NativeHostClient)
 // ---------------------------------------------------------------------------
 
-describe("W5-E2E-WEB End-to-End Extension Autofill, TOTP, Passkey & Iframe Isolation Flows", () => {
+describe("End-to-End Extension Autofill, TOTP, Passkey & Iframe Isolation Flows", () => {
   it("completes X-Wing pairing ceremony, reports KEM/AEAD metadata, and stores zero secrets", async () => {
     const h = createEndToEndExtensionHarness({ paired: false, locked: true });
     try {

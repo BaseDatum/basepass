@@ -169,7 +169,7 @@ fn headless_ios_simulator_iphone_launch_settles_cleanly_with_safe_area() {
 }
 
 #[test]
-fn scenes_registry_exposes_wave4_and_wave6_apple_launch_scenes() {
+fn scenes_registry_exposes_feature_and_responsive_apple_launch_scenes() {
     let scene_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     for required in [
         "lock-dark",
@@ -214,7 +214,7 @@ mod macos_binary_launch {
     }
 
     #[test]
-    fn macos_binary_list_scenes_includes_wave4_and_wave6_compact_scenes() {
+    fn macos_binary_list_scenes_includes_feature_and_compact_scenes() {
         let output = Command::new(CIPHARX_APP_BIN)
             .arg("--list-scenes")
             .env("RUNE_STRICT_KEYS", "1")

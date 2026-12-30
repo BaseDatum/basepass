@@ -103,7 +103,7 @@ async fn open_ephemeral_vault(name: &str) -> (TempDir, CipharxVault) {
 }
 
 #[test]
-fn wave4_cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
+fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
     Cli::command().debug_assert();
 
     let cases: &[&[&str]] = &[
@@ -1307,7 +1307,7 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
 
     // 2. Ruling #3: `--no-ipc` ephemeral CX_SESSION token writes ZERO files to disk.
     let session_dir = TempDir::new().expect("session dir");
-    let pw = secret_string("wave4-ephemeral-master-pw".to_owned());
+    let pw = secret_string("cli-ephemeral-master-pw".to_owned());
     let session_ks = privatebase::InMemoryKeystore::new();
     let token = encode_cx_session_token_with_keystore(
         &pw,
@@ -1325,10 +1325,7 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
     );
     let decoded = decode_cx_session_token_with_keystore(&token, TEST_NOW_SECS + 5, &session_ks)
         .expect("decode session");
-    assert_eq!(
-        decoded.password.expose_secret(),
-        "wave4-ephemeral-master-pw"
-    );
+    assert_eq!(decoded.password.expose_secret(), "cli-ephemeral-master-pw");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1356,7 +1353,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
 
     #[cfg(target_os = "macos")]
     let (_kc_guard, seed_keystore, kc_env_val) = {
-        let kc_path = dir.path().join("cli-wave4-test.keychain-db");
+        let kc_path = dir.path().join("cli-session-test.keychain-db");
         let create = ProcessCommand::new("security")
             .args(["create-keychain", "-p", "test"])
             .arg(&kc_path)

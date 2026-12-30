@@ -2042,7 +2042,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn e2e_w7_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete() {
+async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete() {
     let dir = TempDir::new().expect("tempdir");
 
     // 7a. Travel Mode: `safe_for_travel = true` personal vault stays intact & readable while

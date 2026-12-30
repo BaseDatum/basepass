@@ -353,8 +353,8 @@ function createHardeningHarness(opts: HarnessOptions = {}) {
   return { service, seenRequests, sentTabMessages, storage, vaultId, itemId1, itemId2 };
 }
 
-describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () => {
-  it("W4-SR §3.1: forwards WebAuthn PRF eval salts on create & get while preserving PQ COSE params", async () => {
+describe("Extension Security Hardening", () => {
+  it("forwards WebAuthn PRF eval salts on create & get while preserving PQ COSE params", async () => {
     const salt1 = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
     const salt2 = new Uint8Array([9, 10, 11, 12, 13, 14, 15, 16]).buffer;
 
@@ -447,7 +447,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     assert.equal(wireGet.prf_eval_second_b64, toBase64Url(new Uint8Array(salt2)));
   });
 
-  it("W4-SR §3.1: decodes authData from CBOR attestationObject (incl. >256B PQ keys) and fails safely on malformed CBOR", () => {
+  it("decodes authData from CBOR attestationObject (incl. >256B PQ keys) and fails safely on malformed CBOR", () => {
     // 1. Standard definite-length CBOR attestationObject with 320-byte authData (2-byte CBOR length).
     const largeAuthData = new Uint8Array(320);
     for (let i = 0; i < largeAuthData.length; i += 1) {
@@ -505,7 +505,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     }
   });
 
-  it("W4-SR §3.2: derives passkey relay userGesture from navigator.userActivation.isActive (fail-closed) and blocks cross-origin popup fills", async () => {
+  it("derives passkey relay userGesture from navigator.userActivation.isActive (fail-closed) and blocks cross-origin popup fills", async () => {
     // 1. Live activation helper fails closed when unavailable or inactive.
     assert.equal(hasActiveUserGesture(null), false);
     assert.equal(hasActiveUserGesture({}), false);
@@ -593,7 +593,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     assert.equal(crossOriginIframe.allowed, false);
   });
 
-  it("W4-SR §3.3: handles cipharx-fill-active safely (fills unique HTTPS/loopback match, blocks HTTP, opens popup on locked/ambiguous)", async () => {
+  it("handles cipharx-fill-active safely (fills unique HTTPS/loopback match, blocks HTTP, opens popup on locked/ambiguous)", async () => {
     // 1. Unique HTTPS match -> fills active tab with allowInsecureHttp: false.
     const single = createHardeningHarness({
       activeTabs: [{ id: 77, url: "https://login.acme.example/signin", active: true }],
@@ -689,7 +689,7 @@ describe("Wave 5 Extension Security Hardening (W4 Seam Review §3.1-§3.4)", () 
     assert.equal(lockHarness.seenRequests.some((r) => r.op === "lock"), true);
   });
 
-  it("W4-SR §3.4: routes popup generated secret copy via concealed desktop IPC and falls back only when IPC is unavailable", async () => {
+  it("routes popup generated secret copy via concealed desktop IPC and falls back only when IPC is unavailable", async () => {
     // 1. Desktop IPC available -> uses concealed clipboard_copy with clear_after_secs: 30;
     //    browser clipboard is never touched.
     const { service, seenRequests, storage } = createHardeningHarness();

@@ -956,7 +956,7 @@ async fn s6_ssh_sign_enforces_fingerprint_approval_and_signs_git_payload() {
 }
 
 #[tokio::test]
-async fn w5_passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
+async fn passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
     use passkey_types::ctap2::AuthenticatorData;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1151,7 +1151,7 @@ async fn w5_passkey_client_data_hash_signs_directly_and_validates_exclusivity() 
 }
 
 #[tokio::test]
-async fn w5_sec01_sec02_item_get_and_totp_reject_trashed_and_cancel_on_lock() {
+async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
     use cipharx_core::item::LoginItem;
     use cipharx_core::totp::TotpSecret;
 

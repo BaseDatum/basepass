@@ -52,7 +52,7 @@ use cipharx_wasm::{
 };
 
 #[test]
-fn diagnostics_preserve_wave_1_exports() {
+fn diagnostics_preserve_core_exports() {
     assert_eq!(cipharx_wasm_version(), env!("CARGO_PKG_VERSION"));
     assert_eq!(supported_item_kind_count(), 7);
 

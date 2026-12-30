@@ -33,15 +33,15 @@ use cipharx_app::desktop::{quick_access, security, shortcuts};
 use cipharx_app::desktop_state::{
     CaptureProtectionSupport, DEFAULT_LOCK_SHORTCUT, DEFAULT_QUICK_ACCESS_SHORTCUT,
 };
+use cipharx_app::feature_views_state::{
+    FeatureViewsCommand, ImportWizardStep, WatchtowerFilter, dispatch_feature_views_command,
+    scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
+    scene_views_watchtower, submit_import_commit, submit_import_preview, submit_shared_invite,
+};
 use cipharx_app::responsive_state::{
     LayoutClass, MobilePane, PHONE_VIEWPORT_SIZE, TABLET_VIEWPORT_SIZE, layout_class,
 };
 use cipharx_app::state::{SCENES, ThemeOverride, demo_vault_state, large_vault_state};
-use cipharx_app::w4_views_state::{
-    ImportWizardStep, W4ViewsCommand, WatchtowerFilter, dispatch_w4_views_command,
-    scene_views_import_export, scene_views_passkeys, scene_views_shared_vaults,
-    scene_views_watchtower, submit_import_commit, submit_import_preview, submit_shared_invite,
-};
 use cipharx_app::worker::WorkerEvent;
 use cipharx_app::{AppState, DEFAULT_WINDOW_SIZE, NavSection, build_app, handle_power_event};
 use cipharx_crypto::secret::{REDACTED, secret_bytes};
@@ -571,7 +571,7 @@ fn desktop_e2e_quick_access_open_query_conceal_and_escape_dismiss() {
 }
 
 #[test]
-fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys() {
+fn desktop_e2e_feature_views_watchtower_shared_vaults_import_export_and_passkeys() {
     let size = DEFAULT_WINDOW_SIZE;
 
     // 1. Watchtower: offline audit + opt-in HIBP guard + jump-to-item.
@@ -589,16 +589,16 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         assert!(
             rt.state
                 .unlocked()
-                .is_some_and(|u| !u.w4_views.watchtower.hibp_opt_in)
+                .is_some_and(|u| !u.feature_views.watchtower.hibp_opt_in)
         );
         rt.update(|s, tx| {
-            dispatch_w4_views_command(s, W4ViewsCommand::RunOptInHibpScan, tx);
+            dispatch_feature_views_command(s, FeatureViewsCommand::RunOptInHibpScan, tx);
         });
         rt.frame(1.0 / 60.0);
         assert!(
             rt.state
                 .unlocked()
-                .and_then(|u| u.w4_views.watchtower.last_hibp_error.as_deref())
+                .and_then(|u| u.feature_views.watchtower.last_hibp_error.as_deref())
                 .is_some_and(|e| e.contains("Enable opt-in"))
         );
 
@@ -607,15 +607,17 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         rt.click("watchtower/filter/weak");
         settle_runtime(&mut rt);
         assert_eq!(
-            rt.state.unlocked().map(|u| u.w4_views.watchtower.filter),
+            rt.state
+                .unlocked()
+                .map(|u| u.feature_views.watchtower.filter),
             Some(WatchtowerFilter::Weak)
         );
         let target_id = rt
             .state
             .unlocked()
             .and_then(|u| {
-                let idx = u.w4_views.watchtower.selected_finding_index?;
-                u.w4_views
+                let idx = u.feature_views.watchtower.selected_finding_index?;
+                u.feature_views
                     .watchtower
                     .report
                     .as_ref()?
@@ -659,17 +661,17 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         assert!(
             rt.state
                 .unlocked()
-                .is_some_and(|u| !u.w4_views.shared_vaults.invite_modal_open)
+                .is_some_and(|u| !u.feature_views.shared_vaults.invite_modal_open)
         );
 
         rt.update(|s, tx| {
             if let Some(u) = s.unlocked_mut() {
-                u.w4_views.shared_vaults.invite_modal_open = true;
-                u.w4_views
+                u.feature_views.shared_vaults.invite_modal_open = true;
+                u.feature_views
                     .shared_vaults
                     .invite_label_edit
                     .replace_text("Sam — SRE");
-                u.w4_views.shared_vaults.invite_role = VaultRole::Editor;
+                u.feature_views.shared_vaults.invite_role = VaultRole::Editor;
             }
             submit_shared_invite(s, tx);
         });
@@ -679,7 +681,7 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
             rt.state
                 .unlocked()
                 .expect("unlocked")
-                .w4_views
+                .feature_views
                 .shared_vaults
         );
         assert!(dbg.contains(REDACTED));
@@ -688,7 +690,7 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         rt.click("shared-vaults/export-evidence-btn");
         settle_runtime(&mut rt);
         assert!(rt.state.unlocked().is_some_and(|u| {
-            u.w4_views
+            u.feature_views
                 .shared_vaults
                 .last_evidence_report
                 .as_ref()
@@ -714,7 +716,7 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         }"#;
         rt.update(|s, tx| {
             if let Some(u) = s.unlocked_mut() {
-                let ie = &mut u.w4_views.import_export;
+                let ie = &mut u.feature_views.import_export;
                 ie.reset_import_wizard();
                 ie.selected_import_format = ImportFormat::BitwardenEncryptedJson;
                 ie.source_file_name = Some("restricted.json".to_owned());
@@ -725,9 +727,11 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         });
         settle_runtime(&mut rt);
         assert_eq!(
-            rt.state
-                .unlocked()
-                .and_then(|u| u.w4_views.import_export.error_message.as_deref()),
+            rt.state.unlocked().and_then(|u| u
+                .feature_views
+                .import_export
+                .error_message
+                .as_deref()),
             Some(BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE)
         );
 
@@ -735,7 +739,7 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         let initial_items = rt.state.unlocked().expect("unlocked").items.len();
         rt.update(|s, tx| {
             if let Some(u) = s.unlocked_mut() {
-                let ie = &mut u.w4_views.import_export;
+                let ie = &mut u.feature_views.import_export;
                 ie.reset_import_wizard();
                 ie.selected_import_format = ImportFormat::BitwardenEncryptedJson;
                 ie.source_file_name = Some("bw-encrypted.json".to_owned());
@@ -748,12 +752,14 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         });
         settle_runtime(&mut rt);
         assert_eq!(
-            rt.state.unlocked().map(|u| u.w4_views.import_export.step),
+            rt.state
+                .unlocked()
+                .map(|u| u.feature_views.import_export.step),
             Some(ImportWizardStep::Preview)
         );
         assert_eq!(
             rt.state.unlocked().and_then(|u| u
-                .w4_views
+                .feature_views
                 .import_export
                 .preview
                 .as_ref()
@@ -764,7 +770,9 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
         rt.update(submit_import_commit);
         settle_runtime(&mut rt);
         assert_eq!(
-            rt.state.unlocked().map(|u| u.w4_views.import_export.step),
+            rt.state
+                .unlocked()
+                .map(|u| u.feature_views.import_export.step),
             Some(ImportWizardStep::Complete)
         );
         assert_eq!(
@@ -772,8 +780,8 @@ fn desktop_e2e_wave4_views_watchtower_shared_vaults_import_export_and_passkeys()
             Some(initial_items + 1)
         );
         assert!(rt.state.unlocked().is_some_and(|u| {
-            u.w4_views.import_export.source_bytes.is_none()
-                && u.w4_views
+            u.feature_views.import_export.source_bytes.is_none()
+                && u.feature_views
                     .import_export
                     .import_password_edit
                     .text

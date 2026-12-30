@@ -98,7 +98,7 @@ jobs:
               --test app_headless \
               --test views_headless \
               --test desktop_headless \
-              --test w4_views_headless \
+              --test feature_views_headless \
               --test responsive_headless \
               --test e2e_desktop_rune
             cargo test -p cipharx-app --features tooling \

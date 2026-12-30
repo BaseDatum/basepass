@@ -257,7 +257,7 @@ function hasControlChars(text: string): boolean {
 // Suite 1: Private Base Branded Link Viewer Theme (`web/branded-viewer/`)
 // ---------------------------------------------------------------------------
 
-describe("W5-E2E-WEB Branded Link Viewer Theme Release Compliance", () => {
+describe("Branded Link Viewer Theme Release Compliance E2E", () => {
   it("validates theme.json schema, all 19 Faience tokens, WCAG AA >= 4.5:1 contrast, all 10 copy keys, and PNG-only assets over loopback HTTP", async () => {
     const server = await startPortalFixtureServer();
     try {
@@ -423,7 +423,7 @@ describe("W5-E2E-WEB Branded Link Viewer Theme Release Compliance", () => {
 // Suite 2: Send & Request Static Portals — Headers, CSP, SRI & Faience Tokens
 // ---------------------------------------------------------------------------
 
-describe("W5-E2E-WEB Send & Request Portal HTTP Serving, Headers, SRI & Hygiene", () => {
+describe("Send & Request Portal HTTP Serving, Headers, SRI & Hygiene E2E", () => {
   it("serves Send and Request portals with strict headers, valid SRI hashes, Faience CSS, and fragment-scrubbing JS", async () => {
     const server = await startPortalFixtureServer();
     try {
@@ -576,7 +576,7 @@ describe("W5-E2E-WEB Send & Request Portal HTTP Serving, Headers, SRI & Hygiene"
 // Suite 3: Send Decrypt / Password Gating / Burn-After-Read & Request Wire Privacy
 // ---------------------------------------------------------------------------
 
-describe("W5-E2E-WEB Send & Request Loopback Wire Privacy, Password Gating & Burn-After-Read", () => {
+describe("Send & Request Loopback Wire Privacy, Password Gating & Burn-After-Read E2E", () => {
   it("verifies Send password gating, tamper rejection, burn-after-read (410 Gone), and zero plaintext/fragment in HTTP logs", async () => {
     let clockMs = 1_798_588_800_000;
     const server = await startPortalFixtureServer({ nowMs: () => clockMs });

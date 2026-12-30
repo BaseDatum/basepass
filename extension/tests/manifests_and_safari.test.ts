@@ -39,7 +39,7 @@ function readManifest(name: string): ManifestShape {
 }
 
 describe("MV3 Browser Manifests & Safari Web Extension Skeleton", () => {
-  it("validates all four MV3 manifests (Chrome, Firefox, Edge, Safari) against Wave 4 Contract §6.7.2", () => {
+  it("validates all four MV3 manifests (Chrome, Firefox, Edge, Safari) against extension contract", () => {
     for (const browser of ["chrome", "firefox", "edge", "safari"]) {
       const manifest = readManifest(browser);
       assert.equal(manifest.manifest_version, 3, `${browser} must be MV3`);
