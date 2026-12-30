@@ -3,14 +3,18 @@
 
 <#
 .SYNOPSIS
-    Build a local, self-signed development MSIX package for BasePass on Windows 11 24H2+.
+    Build an unsigned (or optional locally self-signed) development MSIX package for
+    BasePass on Windows 11 24H2+.
 
 .DESCRIPTION
     DEV-ONLY PACKAGING SCRIPT. DO NOT USE FOR PRODUCTION DISTRIBUTION.
-    Compiles `basepass-win-plugin.exe`, stages `platforms/windows/AppxManifest.xml` and
-    canonical Faience icons from `assets/brand/out/windows/`, packs an `.msix` with
-    `MakeAppx.exe`, and optionally signs it with an ephemeral local self-signed certificate
-    matching `CN=BasePass-Dev-Placeholder` for local Developer Mode sideloading.
+    Compiles `basepass-app.exe` and `basepass-win-plugin.exe` (unless `-SkipBuild` is
+    passed), stages `platforms/windows/AppxManifest.xml` and canonical Faience PNG logo
+    assets (copying from `assets/brand/out/windows/` when present or synthesizing valid
+    minimal Faience PNGs in the staging directory without ever modifying `assets/`),
+    packs an `.msix` archive via Windows 11 SDK `MakeAppx.exe`, verifies the resulting
+    archive entries, and optionally signs with a local self-signed dev certificate
+    matching `CN=BaseDatum Dev` for Developer Mode sideloading.
 
 .PARAMETER Configuration
     Cargo profile (`debug` or `release`). Defaults to `debug`.
@@ -18,8 +22,13 @@
 .PARAMETER Arch
     Target MSIX `ProcessorArchitecture` (`x64` or `arm64`). Defaults to `x64`.
 
+.PARAMETER OutputPath
+    Optional explicit output path for the `.msix` archive. Defaults to
+    `<target_dir>\windows\BasePass-dev-<Arch>.msix`.
+
 .PARAMETER SkipBuild
-    Skip `cargo build -p basepass-win-plugin` and package an already-built binary.
+    Skip `cargo build` and package already-built `basepass-app.exe` and
+    `basepass-win-plugin.exe` binaries.
 
 .PARAMETER Sign
     Generate (or reuse) a local self-signed dev certificate in `Cert:\CurrentUser\My`
@@ -34,6 +43,8 @@ param(
     [ValidateSet("x64", "arm64")]
     [string]$Arch = "x64",
 
+    [string]$OutputPath = "",
+
     [switch]$SkipBuild,
 
     [switch]$Sign
@@ -44,53 +55,252 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PlatformDir = Split-Path -Parent $ScriptDir
-$RepoRoot = Resolve-Path (Join-Path $PlatformDir "..\..")
+$RepoRoot = (Resolve-Path (Join-Path $PlatformDir "..\..")).Path
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $RepoRoot "target" }
-$OutDir = Join-Path $TargetDir "windows-msix\$Arch-$Configuration"
-$StageDir = Join-Path $OutDir "stage"
+$WinOutDir = Join-Path $TargetDir "windows"
+$StageDir = Join-Path $WinOutDir "stage-$Arch-$Configuration"
 $AssetsDir = Join-Path $StageDir "Assets"
-$MsixPath = Join-Path $OutDir "BasePass-Dev-$Arch.msix"
 $ManifestSrc = Join-Path $PlatformDir "AppxManifest.xml"
 $BrandWinDir = Join-Path $RepoRoot "assets\brand\out\windows"
 
+if ([string]::IsNullOrWhiteSpace($OutputPath)) {
+    $MsixPath = Join-Path $WinOutDir "BasePass-dev-$Arch.msix"
+} elseif ([System.IO.Path]::IsPathRooted($OutputPath)) {
+    $MsixPath = $OutputPath
+} else {
+    $MsixPath = Join-Path (Get-Location).Path $OutputPath
+}
+
 function Find-WindowsSdkTool {
     param([Parameter(Mandatory = $true)][string]$ToolName)
+
+    $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+    $archOrder = if ($hostArch -eq "arm64") { @("arm64", "x64", "x86") } else { @("x64", "x86") }
+    $minPreferredSdk = [version]"10.0.26100.0"
+
+    $progFilesX86 = ${env:ProgramFiles(x86)}
+    if (-not [string]::IsNullOrWhiteSpace($progFilesX86)) {
+        $kitsRoot = Join-Path $progFilesX86 "Windows Kits\10\bin"
+        if (Test-Path $kitsRoot) {
+            $versions = @(
+                Get-ChildItem -Path $kitsRoot -Directory |
+                    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+                    Sort-Object { [version]$_.Name } -Descending
+            )
+
+            # Prefer the highest installed Windows 11 SDK >= 10.0.26100.0 first.
+            $preferred = @($versions | Where-Object { ([version]$_.Name) -ge $minPreferredSdk })
+            $fallback = @($versions | Where-Object { ([version]$_.Name) -lt $minPreferredSdk })
+            foreach ($ver in ($preferred + $fallback)) {
+                foreach ($toolArch in $archOrder) {
+                    $candidate = Join-Path $ver.FullName "$toolArch\$ToolName"
+                    if (Test-Path $candidate) {
+                        return $candidate
+                    }
+                }
+            }
+        }
+    }
 
     $cmd = Get-Command $ToolName -ErrorAction SilentlyContinue
     if ($cmd) {
         return $cmd.Source
     }
 
-    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
-    if (Test-Path $kitsRoot) {
-        $candidates = Get-ChildItem -Path $kitsRoot -Directory |
-            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-            Sort-Object { [version]$_.Name } -Descending
-        foreach ($ver in $candidates) {
-            $candidate = Join-Path $ver.FullName "$Arch\$ToolName"
-            if (Test-Path $candidate) {
-                return $candidate
+    throw "Unable to locate $ToolName. Install the Windows 11 SDK (10.0.26100.0 or newer)."
+}
+
+function ConvertTo-BeUInt32 {
+    param([Parameter(Mandatory = $true)][uint32]$Value)
+    $bytes = [System.BitConverter]::GetBytes($Value)
+    if ([System.BitConverter]::IsLittleEndian) {
+        [Array]::Reverse($bytes)
+    }
+    return ,$bytes
+}
+
+function Get-PngCrc32 {
+    param([Parameter(Mandatory = $true)][byte[]]$Data)
+    [uint32]$poly = 3988292384 # 0xEDB88320
+    [uint32]$crc = [uint32]::MaxValue
+    foreach ($b in $Data) {
+        $crc = [uint32]($crc -bxor [uint32]$b)
+        for ($i = 0; $i -lt 8; $i++) {
+            if (($crc -band [uint32]1) -ne 0) {
+                $crc = [uint32](([uint32]($crc -shr 1)) -bxor $poly)
+            } else {
+                $crc = [uint32]($crc -shr 1)
             }
-            $x64Fallback = Join-Path $ver.FullName "x64\$ToolName"
-            if (Test-Path $x64Fallback) {
-                return $x64Fallback
+        }
+    }
+    return [uint32]($crc -bxor [uint32]::MaxValue)
+}
+
+function New-PngChunk {
+    param(
+        [Parameter(Mandatory = $true)][string]$ChunkType,
+        [Parameter(Mandatory = $true)][byte[]]$Data
+    )
+    $typeBytes = [System.Text.Encoding]::ASCII.GetBytes($ChunkType)
+    $crcInput = New-Object byte[] ($typeBytes.Length + $Data.Length)
+    [Array]::Copy($typeBytes, 0, $crcInput, 0, $typeBytes.Length)
+    if ($Data.Length -gt 0) {
+        [Array]::Copy($Data, 0, $crcInput, $typeBytes.Length, $Data.Length)
+    }
+    $lenBytes = ConvertTo-BeUInt32 -Value ([uint32]$Data.Length)
+    $crcBytes = ConvertTo-BeUInt32 -Value (Get-PngCrc32 -Data $crcInput)
+
+    $ms = New-Object System.IO.MemoryStream
+    try {
+        $ms.Write($lenBytes, 0, 4)
+        $ms.Write($typeBytes, 0, 4)
+        if ($Data.Length -gt 0) {
+            $ms.Write($Data, 0, $Data.Length)
+        }
+        $ms.Write($crcBytes, 0, 4)
+        return ,$ms.ToArray()
+    } finally {
+        $ms.Dispose()
+    }
+}
+
+function Write-FaiencePng {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][int]$Width,
+        [Parameter(Mandatory = $true)][int]$Height
+    )
+
+    # Synthesize a valid RFC 2083 24-bit RGB PNG using canonical BasePass Faience tokens:
+    # Dark Ink background (#12100e) with Faience turquoise (#44c4c0) centered emblem.
+    $stride = 1 + ($Width * 3)
+    $raw = New-Object byte[] ($Height * $stride)
+    $marginX = [Math]::Max(2, [int]($Width / 5))
+    $marginY = [Math]::Max(2, [int]($Height / 5))
+
+    for ($y = 0; $y -lt $Height; $y++) {
+        $rowStart = $y * $stride
+        $raw[$rowStart] = 0 # Filter type 0 (None)
+        for ($x = 0; $x -lt $Width; $x++) {
+            $offset = $rowStart + 1 + ($x * 3)
+            $inEmblem = ($x -ge $marginX) -and ($x -lt ($Width - $marginX)) -and
+                        ($y -ge $marginY) -and ($y -lt ($Height - $marginY))
+            if ($inEmblem) {
+                $raw[$offset] = 0x44
+                $raw[$offset + 1] = 0xC4
+                $raw[$offset + 2] = 0xC0
+            } else {
+                $raw[$offset] = 0x12
+                $raw[$offset + 1] = 0x10
+                $raw[$offset + 2] = 0x0E
             }
         }
     }
 
-    throw "Unable to locate $ToolName. Install the Windows 11 SDK (10.0.26100.0 or newer)."
+    # Compute Adler-32 over raw scanline data for zlib wrapper.
+    [uint64]$a = 1
+    [uint64]$b = 0
+    for ($i = 0; $i -lt $raw.Length; $i++) {
+        $a = ($a + [uint64]$raw[$i]) % 65521
+        $b = ($b + $a) % 65521
+    }
+    [uint32]$adler = [uint32](($b * 65536) + $a)
+
+    $deflateMs = New-Object System.IO.MemoryStream
+    try {
+        $deflateStream = New-Object System.IO.Compression.DeflateStream(
+            $deflateMs,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $true
+        )
+        try {
+            $deflateStream.Write($raw, 0, $raw.Length)
+        } finally {
+            $deflateStream.Dispose()
+        }
+        $deflated = $deflateMs.ToArray()
+    } finally {
+        $deflateMs.Dispose()
+    }
+
+    $zlibMs = New-Object System.IO.MemoryStream
+    try {
+        $zlibHeader = [byte[]]@(0x78, 0x9C)
+        $zlibMs.Write($zlibHeader, 0, 2)
+        $zlibMs.Write($deflated, 0, $deflated.Length)
+        $adlerBytes = ConvertTo-BeUInt32 -Value $adler
+        $zlibMs.Write($adlerBytes, 0, 4)
+        $idatData = $zlibMs.ToArray()
+    } finally {
+        $zlibMs.Dispose()
+    }
+
+    $ihdrMs = New-Object System.IO.MemoryStream
+    try {
+        $wBytes = ConvertTo-BeUInt32 -Value ([uint32]$Width)
+        $hBytes = ConvertTo-BeUInt32 -Value ([uint32]$Height)
+        $ihdrMs.Write($wBytes, 0, 4)
+        $ihdrMs.Write($hBytes, 0, 4)
+        $ihdrTail = [byte[]]@(8, 2, 0, 0, 0) # 8-bit RGB, no interlace
+        $ihdrMs.Write($ihdrTail, 0, 5)
+        $ihdrData = $ihdrMs.ToArray()
+    } finally {
+        $ihdrMs.Dispose()
+    }
+
+    $pngMs = New-Object System.IO.MemoryStream
+    try {
+        $sig = [byte[]]@(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        $ihdr = New-PngChunk -ChunkType "IHDR" -Data $ihdrData
+        $idat = New-PngChunk -ChunkType "IDAT" -Data $idatData
+        $iend = New-PngChunk -ChunkType "IEND" -Data ([byte[]]@())
+        $pngMs.Write($sig, 0, $sig.Length)
+        $pngMs.Write($ihdr, 0, $ihdr.Length)
+        $pngMs.Write($idat, 0, $idat.Length)
+        $pngMs.Write($iend, 0, $iend.Length)
+        [System.IO.File]::WriteAllBytes($Path, $pngMs.ToArray())
+    } finally {
+        $pngMs.Dispose()
+    }
+}
+
+function Stage-LogoAsset {
+    param(
+        [Parameter(Mandatory = $true)][string]$FileName,
+        [Parameter(Mandatory = $true)][int]$Width,
+        [Parameter(Mandatory = $true)][int]$Height
+    )
+
+    $destPath = Join-Path $AssetsDir $FileName
+    $srcPath = Join-Path $BrandWinDir $FileName
+    if (Test-Path $srcPath) {
+        Copy-Item -Path $srcPath -Destination $destPath
+        Write-Host "Staged logo asset from assets/: $FileName"
+    } else {
+        Write-FaiencePng -Path $destPath -Width $Width -Height $Height
+        Write-Host "Synthesized minimal ${Width}x${Height} Faience PNG in staging dir: $FileName"
+    }
 }
 
 Write-Host "=== BasePass Windows 11 Dev MSIX Packager (DEV-ONLY) ===" -ForegroundColor Cyan
 Write-Host "RepoRoot      : $RepoRoot"
 Write-Host "Configuration : $Configuration"
 Write-Host "Architecture  : $Arch"
+Write-Host "OutputPath    : $MsixPath"
+
+if (-not (Test-Path $ManifestSrc)) {
+    throw "Required MSIX manifest missing at $ManifestSrc"
+}
 
 if (-not $SkipBuild) {
     $env:CARGO_BUILD_JOBS = if ($env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS } else { "4" }
     $env:CARGO_TARGET_DIR = $TargetDir
 
-    $cargoArgs = @("build", "-p", "basepass-win-plugin", "--bin", "basepass-win-plugin")
+    $cargoArgs = @(
+        "build",
+        "-p", "basepass-app", "--bin", "basepass-app",
+        "-p", "basepass-win-plugin", "--bin", "basepass-win-plugin"
+    )
     if ($Configuration -eq "release") {
         $cargoArgs += "--release"
     }
@@ -107,34 +317,35 @@ if (-not $SkipBuild) {
     }
 }
 
+$AppExe = Join-Path $TargetDir "$Configuration\basepass-app.exe"
 $PluginExe = Join-Path $TargetDir "$Configuration\basepass-win-plugin.exe"
-if (-not (Test-Path $PluginExe)) {
-    throw "Missing built plugin binary at $PluginExe"
+foreach ($exe in @($AppExe, $PluginExe)) {
+    if (-not (Test-Path $exe)) {
+        throw "Missing required executable at $exe"
+    }
 }
 
 if (Test-Path $StageDir) {
     Remove-Item -Recurse -Force $StageDir
 }
 New-Item -ItemType Directory -Force -Path $AssetsDir | Out-Null
+$MsixParent = Split-Path -Parent $MsixPath
+if (-not [string]::IsNullOrWhiteSpace($MsixParent)) {
+    New-Item -ItemType Directory -Force -Path $MsixParent | Out-Null
+}
 
-# Stage binary and manifest (updating ProcessorArchitecture to match -Arch).
+# Stage executables and manifest (updating ProcessorArchitecture to match -Arch).
+Copy-Item -Path $AppExe -Destination (Join-Path $StageDir "basepass-app.exe")
 Copy-Item -Path $PluginExe -Destination (Join-Path $StageDir "basepass-win-plugin.exe")
 
 [xml]$manifestXml = Get-Content -Path $ManifestSrc -Raw -Encoding UTF8
 $manifestXml.Package.Identity.ProcessorArchitecture = $Arch
 $manifestXml.Save((Join-Path $StageDir "AppxManifest.xml"))
 
-# Stage canonical read-only Faience brand icons from assets/brand/out/windows/.
-$sq44 = Join-Path $BrandWinDir "Square44x44Logo.png"
-$sq150 = Join-Path $BrandWinDir "Square150x150Logo.png"
-foreach ($icon in @($sq44, $sq150)) {
-    if (-not (Test-Path $icon)) {
-        throw "Required brand icon missing: $icon"
-    }
-}
-Copy-Item -Path $sq44 -Destination (Join-Path $AssetsDir "Square44x44Logo.png")
-Copy-Item -Path $sq150 -Destination (Join-Path $AssetsDir "Square150x150Logo.png")
-Copy-Item -Path $sq150 -Destination (Join-Path $AssetsDir "StoreLogo.png")
+# Stage all manifest-referenced logo assets deterministically (never modifying assets/).
+Stage-LogoAsset -FileName "Square44x44Logo.png" -Width 44 -Height 44
+Stage-LogoAsset -FileName "Square150x150Logo.png" -Width 150 -Height 150
+Stage-LogoAsset -FileName "StoreLogo.png" -Width 50 -Height 50
 
 $MakeAppx = Find-WindowsSdkTool -ToolName "MakeAppx.exe"
 if (Test-Path $MsixPath) {
@@ -147,8 +358,34 @@ if ($LASTEXITCODE -ne 0) {
     throw "MakeAppx.exe failed with exit code $LASTEXITCODE"
 }
 
+if (-not (Test-Path $MsixPath) -or (Get-Item $MsixPath).Length -le 0) {
+    throw "Packed MSIX missing or empty at $MsixPath"
+}
+
+# Verify packed MSIX archive structure and required entries.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead($MsixPath)
+try {
+    $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/').ToLowerInvariant() })
+    $requiredEntries = @(
+        "appxmanifest.xml",
+        "basepass-app.exe",
+        "basepass-win-plugin.exe",
+        "assets/square44x44logo.png",
+        "assets/square150x150logo.png",
+        "assets/storelogo.png"
+    )
+    foreach ($req in $requiredEntries) {
+        if ($entries -notcontains $req) {
+            throw "Packed MSIX archive missing expected entry '$req'"
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
+
 if ($Sign) {
-    $Publisher = "CN=BasePass-Dev-Placeholder"
+    $Publisher = "CN=BaseDatum Dev"
     $SignTool = Find-WindowsSdkTool -ToolName "signtool.exe"
 
     $cert = Get-ChildItem -Path "Cert:\CurrentUser\My" |
@@ -173,11 +410,12 @@ if ($Sign) {
         throw "signtool.exe failed with exit code $LASTEXITCODE"
     }
 
+    $CertDir = Split-Path -Parent $MsixPath
     Write-Host ""
     Write-Host "To trust this dev cert locally (elevated PowerShell):" -ForegroundColor Yellow
-    Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$OutDir\BasePass-Dev.cer`""
-    Write-Host "  Import-Certificate -FilePath `"$OutDir\BasePass-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
+    Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\BasePass-Dev.cer`""
+    Write-Host "  Import-Certificate -FilePath `"$CertDir\BasePass-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
     Write-Host "  Add-AppxPackage -Path `"$MsixPath`""
 }
 
-Write-Host "Dev MSIX created: $MsixPath" -ForegroundColor Green
+Write-Host "Dev MSIX created and verified ($((Get-Item $MsixPath).Length) bytes): $MsixPath" -ForegroundColor Green

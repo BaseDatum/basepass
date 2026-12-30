@@ -4,7 +4,8 @@
 # BasePass Windows 11 Passkey Plugin & Dev MSIX
 
 BasePass integrates with Windows 11's native third-party passkey manager architecture via
-`crates/basepass-win-plugin` (`basepass-win-plugin.exe`) packaged inside an MSIX container.
+`crates/basepass-win-plugin` (`basepass-win-plugin.exe`) packaged alongside the desktop GUI
+(`basepass-app.exe`) inside an MSIX container.
 
 ## Architecture
 
@@ -20,11 +21,17 @@ BasePass integrates with Windows 11's native third-party passkey manager archite
 - **Dynamic `webauthn.dll` Loader (`windows = "0.62.2"`):** Loads `webauthn.dll` strictly
   from `System32` (`LOAD_LIBRARY_SEARCH_SYSTEM32`) and resolves all 8 Windows 11 24H2+
   `WebAuthNPlugin*` exports dynamically via `GetProcAddress`, degrading cleanly with
-  `WinPluginError::UnsupportedWindowsBuild` on older Windows versions.
+  `WinPluginError::UnsupportedWindowsBuild` on Windows Server 2025 CI runners or older
+  Windows builds.
 - **Out-of-Process COM LocalServer:** Exposes `IPluginAuthenticator`
   (`IID {d26bcf6f-b54c-43ff-9f06-d5bf148625f7}`) under CLSID
   `{6e8b9c42-4f1a-4b7d-9a2e-3c5d7e9f1b04}` (declared verbatim in
   [AppxManifest.xml](AppxManifest.xml)).
+- **Hardened CTAP2 CBOR Parser (`FUZZ-12`):** Enforces strict WebAuthn RP ID syntax
+  validation via `basepass_core::uri::is_valid_rp_id_syntax` (rejecting public suffixes,
+  IPv4/IPv6 literals, ports, schemes, percent-encoding, whitespace, and malformed dots),
+  recursive duplicate-key rejection across all nested CBOR maps, and a strict
+  `MAX_CTAP_CBOR_DEPTH = 16` nesting cap.
 - **Post-Quantum Website Passkeys:** `authenticatorGetInfo` advertises NIST FIPS 204
   **ML-DSA-65** (`-49`) and **ML-DSA-44** (`-48`) ahead of classical **ES256** (`-7`),
   **EdDSA** (`-8`), and **RS256** (`-257`) fallbacks, alongside CTAP2 `hmac-secret` /
@@ -32,10 +39,10 @@ BasePass integrates with Windows 11's native third-party passkey manager archite
 
 ## Requirements
 
-- Windows 11 24H2 (OS build `10.0.26100.0`) or newer.
+- Windows 11 24H2 (OS build `10.0.26100.0`) or newer for live passkey plugin registration.
 - Windows 11 SDK (`10.0.26100.0+`) providing `MakeAppx.exe` and `signtool.exe`.
 - Rust `1.94+` (workspace toolchain pinned in `rust-toolchain.toml`).
-- Windows Developer Mode enabled for local self-signed sideloading.
+- PowerShell 7 (`pwsh`) and Windows Developer Mode for local self-signed sideloading.
 
 > **Why MSIX is mandatory:** Windows 11 enforces MSIX package identity for
 > `WebAuthNPluginAddAuthenticator` and activates the plugin via the manifest's declarative
@@ -44,17 +51,24 @@ BasePass integrates with Windows 11's native third-party passkey manager archite
 
 ## Local Dev Packaging & Sideloading
 
-> **Dev-Only Placeholder:** `AppxManifest.xml` uses `Name="BaseDatum.BasePass.Dev"` and
-> `Publisher="CN=BasePass-Dev-Placeholder"`. Production EV / Azure Trusted Signing and
-> Microsoft Store submission are intentionally out of scope.
+> **Dev-Only Identity:** `AppxManifest.xml` uses `Name="BaseDatum.BasePass"` and
+> `Publisher="CN=BaseDatum Dev"`. Production EV / Azure Trusted Signing and Microsoft Store
+> submission are intentionally out of scope (T37).
 
-1. Build, package, and self-sign a local dev MSIX:
+1. Build and pack an **unsigned** dev MSIX (default CI / development flow; outputs
+   `target/windows/BasePass-dev-<arch>.msix`):
    ```powershell
-   pwsh -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64 -Sign
+   pwsh -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64
    ```
-2. Trust the local self-signed certificate (elevated PowerShell) and install the MSIX using
-   the exact commands printed by the script (`Export-Certificate`, `Import-Certificate`,
-   `Add-AppxPackage`).
+   Supported parameters:
+   - `-Configuration debug|release` (default: `debug`)
+   - `-Arch x64|arm64` (default: `x64`)
+   - `-OutputPath <path>` (default: `target/windows/BasePass-dev-<arch>.msix`)
+   - `-SkipBuild` (package prebuilt `basepass-app.exe` and `basepass-win-plugin.exe`)
+   - `-Sign` (optional local self-signed dev certificate in `Cert:\CurrentUser\My`)
+2. For local Developer Mode sideloading, pass `-Sign`, trust the generated local dev
+   certificate (elevated PowerShell), and install the MSIX using the exact commands printed
+   by the script (`Export-Certificate`, `Import-Certificate`, `Add-AppxPackage`).
 3. Pair the Windows passkey plugin with the running BasePass desktop app (confirm the
    6-digit X-Wing SAS code in BasePass desktop):
    ```powershell

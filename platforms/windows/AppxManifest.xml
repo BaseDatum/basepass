@@ -2,14 +2,14 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
-  BasePass Windows 11 Development MSIX Package Manifest (Dev-Only Placeholder Identity).
+  BasePass Windows 11 Development MSIX Package Manifest (Dev-Only Identity).
 
   Windows 11 24H2+ (build 26100+) requires MSIX package identity and a declarative
   out-of-process COM server registration (`windows.comServer`) before
   `WebAuthNPluginAddAuthenticator` will accept a third-party passkey plugin.
 
-  Production Publisher / Store identity and EV or Azure Trusted Signing are explicitly
-  out of scope here; replace `Name` and `Publisher` only in release signing pipelines.
+  Production Store identity and EV or Azure Trusted Signing are explicitly out of
+  scope here (T37); replace `Publisher` only in release signing pipelines.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -19,14 +19,14 @@
   IgnorableNamespaces="uap rescap com">
 
   <Identity
-    Name="BaseDatum.BasePass.Dev"
-    Publisher="CN=BasePass-Dev-Placeholder"
+    Name="BaseDatum.BasePass"
+    Publisher="CN=BaseDatum Dev"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>BasePass (Dev)</DisplayName>
-    <PublisherDisplayName>BaseDatum (Dev Placeholder)</PublisherDisplayName>
+    <DisplayName>BasePass</DisplayName>
+    <PublisherDisplayName>BaseDatum</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -44,7 +44,7 @@
   <Applications>
     <Application
       Id="BasePass"
-      Executable="basepass-win-plugin.exe"
+      Executable="basepass-app.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="BasePass"

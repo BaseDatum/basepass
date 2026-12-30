@@ -80,8 +80,9 @@ pub struct IPluginAuthenticatorVtbl {
 pub struct ComServerRegistration {
     cookie: u32,
     com_initialized: bool,
-    // Keep the class factory alive for the lifetime of the registration.
-    _factory: IUnknown,
+    // Keep the class factory alive for the lifetime of the registration, and drop it
+    // explicitly before `CoUninitialize` executes in `Drop`.
+    factory: Option<IUnknown>,
 }
 
 impl ComServerRegistration {
@@ -123,7 +124,7 @@ impl ComServerRegistration {
             Ok(cookie) => Ok(Self {
                 cookie,
                 com_initialized,
-                _factory: factory,
+                factory: Some(factory),
             }),
             Err(err) => {
                 drop(factory);
@@ -155,6 +156,8 @@ impl Drop for ComServerRegistration {
         unsafe {
             let _ = CoRevokeClassObject(self.cookie);
         }
+        // Release our COM interface pointer before tearing down the COM apartment.
+        drop(self.factory.take());
         if self.com_initialized {
             // SAFETY: Matches the successful `CoInitializeEx` in `Self::register`.
             unsafe {
@@ -523,7 +526,11 @@ impl<B: DesktopPasskeyBridge + 'static> ComClassFactory<B> {
         if flock.as_bool() {
             me.server_locks.fetch_add(1, Ordering::Relaxed);
         } else {
-            me.server_locks.fetch_sub(1, Ordering::Relaxed);
+            let _ = me
+                .server_locks
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                    Some(count.saturating_sub(1))
+                });
         }
         S_OK
     }
@@ -635,5 +642,86 @@ pub fn error_to_hresult(err: &WinPluginError) -> HRESULT {
         }
         WinPluginError::UserCancelled => HRESULT::from_win32(ERROR_CANCELLED.0),
         WinPluginError::Ipc(_) => E_FAIL,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+    use windows::Win32::Foundation::{
+        E_ACCESSDENIED, E_FAIL, E_INVALIDARG, E_NOTIMPL, ERROR_CANCELLED,
+    };
+    use windows_core::{GUID, HRESULT};
+
+    use super::{CLSID_BASEPASS_PLUGIN, IID_IPLUGIN_AUTHENTICATOR, error_to_hresult};
+    use crate::webauthn_dll::{guid_to_uuid, uuid_to_guid};
+    use crate::{BASEPASS_PLUGIN_CLSID_STR, IID_IPLUGIN_AUTHENTICATOR_STR, WinPluginError};
+
+    #[test]
+    fn clsid_and_iid_roundtrip_to_frozen_string_constants() {
+        assert_eq!(
+            guid_to_uuid(CLSID_BASEPASS_PLUGIN).to_string(),
+            BASEPASS_PLUGIN_CLSID_STR
+        );
+        assert_eq!(
+            uuid_to_guid(Uuid::parse_str(BASEPASS_PLUGIN_CLSID_STR).unwrap()),
+            CLSID_BASEPASS_PLUGIN
+        );
+        assert_eq!(
+            GUID::try_from(BASEPASS_PLUGIN_CLSID_STR).unwrap(),
+            CLSID_BASEPASS_PLUGIN
+        );
+
+        assert_eq!(
+            guid_to_uuid(IID_IPLUGIN_AUTHENTICATOR).to_string(),
+            IID_IPLUGIN_AUTHENTICATOR_STR
+        );
+        assert_eq!(
+            uuid_to_guid(Uuid::parse_str(IID_IPLUGIN_AUTHENTICATOR_STR).unwrap()),
+            IID_IPLUGIN_AUTHENTICATOR
+        );
+        assert_eq!(
+            GUID::try_from(IID_IPLUGIN_AUTHENTICATOR_STR).unwrap(),
+            IID_IPLUGIN_AUTHENTICATOR
+        );
+    }
+
+    #[test]
+    fn error_to_hresult_maps_all_plugin_error_variants() {
+        assert_eq!(
+            error_to_hresult(&WinPluginError::UnsupportedPlatform),
+            E_NOTIMPL
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::UnsupportedWindowsBuild),
+            E_NOTIMPL
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::InvalidCbor("bad".to_owned())),
+            E_INVALIDARG
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::InvalidRequestSignature("sig".to_owned())),
+            E_ACCESSDENIED
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::VaultUnavailable("locked".to_owned())),
+            E_ACCESSDENIED
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::UserCancelled),
+            HRESULT::from_win32(ERROR_CANCELLED.0)
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::Ipc("pipe".to_owned())),
+            E_FAIL
+        );
+        assert_eq!(
+            error_to_hresult(&WinPluginError::Win32 {
+                hresult: 0x8007_0057,
+                detail: "invalid arg".to_owned(),
+            }),
+            E_INVALIDARG
+        );
     }
 }

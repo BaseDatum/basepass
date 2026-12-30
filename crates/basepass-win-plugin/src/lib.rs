@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use ctap::{
-    decode_ctap_get_assertion_to_ipc, decode_ctap_make_credential_to_ipc,
+    MAX_CTAP_CBOR_DEPTH, decode_ctap_get_assertion_to_ipc, decode_ctap_make_credential_to_ipc,
     encode_authenticator_get_info_cbor, encode_ipc_passkey_assertion_to_ctap,
     encode_ipc_passkey_created_to_ctap, extract_origin_from_ctap_get_assertion,
     extract_origin_from_ctap_make_credential, map_ipc_error_code,

@@ -13,6 +13,7 @@ use std::io::Cursor;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use basepass_core::passkey::PasskeyAlgorithm;
+use basepass_core::uri::is_valid_rp_id_syntax;
 use basepass_crypto::secret::ExposeSecret;
 use basepass_ipc::{IpcErrorCode, IpcRequest, IpcResponse, UserVerificationRequirement};
 use ciborium::Value;
@@ -20,6 +21,9 @@ use ciborium::value::Integer;
 use zeroize::Zeroizing;
 
 use crate::{BASEPASS_WIN_PLUGIN_AAGUID, MAX_CTAP_CBOR_BYTES, WinPluginError};
+
+/// Maximum CBOR container nesting depth accepted in CTAP2 plugin payloads.
+pub const MAX_CTAP_CBOR_DEPTH: usize = 16;
 
 /// CTAP2 `authenticatorGetInfo` maximum message size (16 KiB).
 ///
@@ -141,7 +145,7 @@ pub fn extract_origin_from_ctap_make_credential(
         WinPluginError::InvalidCbor("makeCredential payload missing required key 2 (rp)".to_owned())
     })?;
     let rp_map = as_map(rp_val, "makeCredential rp")?;
-    let rp_id = required_non_empty_text(rp_map, "id", "makeCredential rp.id")?;
+    let rp_id = required_raw_text(rp_map, "id", "makeCredential rp.id")?;
     origin_from_rp_id(rp_id)
 }
 
@@ -152,13 +156,9 @@ pub fn extract_origin_from_ctap_get_assertion(cbor_bytes: &[u8]) -> Result<Strin
     let rp_val = find_int_entry(&entries, 0x01).ok_or_else(|| {
         WinPluginError::InvalidCbor("getAssertion payload missing required key 1 (rpId)".to_owned())
     })?;
-    let rp_id = rp_val
-        .as_text()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            WinPluginError::InvalidCbor("getAssertion rpId must be a non-empty string".to_owned())
-        })?;
+    let rp_id = rp_val.as_text().ok_or_else(|| {
+        WinPluginError::InvalidCbor("getAssertion rpId must be a string".to_owned())
+    })?;
     origin_from_rp_id(rp_id)
 }
 
@@ -193,7 +193,8 @@ pub fn decode_ctap_make_credential_to_ipc(
         WinPluginError::InvalidCbor("makeCredential payload missing required key 2 (rp)".to_owned())
     })?;
     let rp_map = as_map(rp_val, "makeCredential rp")?;
-    let rp_id = required_non_empty_text(rp_map, "id", "makeCredential rp.id")?.to_owned();
+    let rp_id_raw = required_raw_text(rp_map, "id", "makeCredential rp.id")?;
+    let rp_id = normalize_and_validate_rp_id(rp_id_raw)?;
     let rp_name = optional_text(rp_map, "name", "makeCredential rp.name")?;
 
     // Key 0x03: user ({ id, name?, displayName? })
@@ -402,16 +403,14 @@ pub fn decode_ctap_get_assertion_to_ipc(
     let entries = decode_ctap_int_map(cbor_bytes)?;
 
     // Key 0x01: rpId
-    let rp_id = find_int_entry(&entries, 0x01)
+    let rp_id_raw = find_int_entry(&entries, 0x01)
         .and_then(Value::as_text)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             WinPluginError::InvalidCbor(
-                "getAssertion payload missing required non-empty string key 1 (rpId)".to_owned(),
+                "getAssertion payload missing required string key 1 (rpId)".to_owned(),
             )
-        })?
-        .to_owned();
+        })?;
+    let rp_id = normalize_and_validate_rp_id(rp_id_raw)?;
 
     // Key 0x02: clientDataHash (32-byte SHA-256 hash)
     let client_data_hash = find_int_entry(&entries, 0x02)
@@ -621,23 +620,21 @@ fn validate_origin(origin: &str) -> Result<&str, WinPluginError> {
     Ok(trimmed)
 }
 
-fn origin_from_rp_id(rp_id: &str) -> Result<String, WinPluginError> {
-    let trimmed = rp_id.trim().to_ascii_lowercase();
-    if trimmed.is_empty()
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('@')
-        || trimmed.contains(' ')
-        || trimmed.contains('\0')
-    {
+fn normalize_and_validate_rp_id(rp_id: &str) -> Result<String, WinPluginError> {
+    if !is_valid_rp_id_syntax(rp_id) {
         return Err(WinPluginError::InvalidCbor(format!(
             "invalid CTAP2 rpId '{rp_id}'"
         )));
     }
-    if trimmed == "localhost" {
+    Ok(rp_id.to_ascii_lowercase())
+}
+
+fn origin_from_rp_id(rp_id: &str) -> Result<String, WinPluginError> {
+    let normalized = normalize_and_validate_rp_id(rp_id)?;
+    if normalized == "localhost" {
         Ok("http://localhost".to_owned())
     } else {
-        Ok(format!("https://{trimmed}"))
+        Ok(format!("https://{normalized}"))
     }
 }
 
@@ -670,7 +667,95 @@ fn decode_single_cbor_value(bytes: &[u8]) -> Result<Value, WinPluginError> {
             bytes.len().saturating_sub(consumed)
         )));
     }
+    validate_cbor_tree(&value, 0)?;
     Ok(value)
+}
+
+fn cbor_values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Float(x), Value::Float(y)) => {
+            x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+        }
+        _ => a == b,
+    }
+}
+
+fn validate_cbor_tree(value: &Value, container_depth: usize) -> Result<(), WinPluginError> {
+    match value {
+        Value::Map(entries) => {
+            let next_depth = container_depth + 1;
+            if next_depth > MAX_CTAP_CBOR_DEPTH {
+                return Err(WinPluginError::InvalidCbor(format!(
+                    "CTAP2 CBOR nesting depth exceeds maximum {MAX_CTAP_CBOR_DEPTH}"
+                )));
+            }
+            let mut seen_ints: BTreeSet<Integer> = BTreeSet::new();
+            let mut seen_texts: BTreeSet<&str> = BTreeSet::new();
+            let mut seen_bytes: BTreeSet<&[u8]> = BTreeSet::new();
+            let mut seen_other: Vec<&Value> = Vec::new();
+            for (k, v) in entries {
+                match k {
+                    Value::Integer(key_int) => {
+                        if !seen_ints.insert(*key_int) {
+                            return Err(WinPluginError::InvalidCbor(
+                                "duplicate integer key in CTAP2 CBOR map".to_owned(),
+                            ));
+                        }
+                    }
+                    Value::Text(key_text) => {
+                        if !seen_texts.insert(key_text.as_str()) {
+                            return Err(WinPluginError::InvalidCbor(format!(
+                                "duplicate text key '{key_text}' in CTAP2 CBOR map"
+                            )));
+                        }
+                    }
+                    Value::Bytes(key_bytes) => {
+                        if !seen_bytes.insert(key_bytes.as_slice()) {
+                            return Err(WinPluginError::InvalidCbor(
+                                "duplicate byte-string key in CTAP2 CBOR map".to_owned(),
+                            ));
+                        }
+                    }
+                    other => {
+                        if seen_other
+                            .iter()
+                            .any(|existing| cbor_values_equal(existing, other))
+                        {
+                            return Err(WinPluginError::InvalidCbor(
+                                "duplicate key in CTAP2 CBOR map".to_owned(),
+                            ));
+                        }
+                        seen_other.push(other);
+                    }
+                }
+                validate_cbor_tree(k, next_depth)?;
+                validate_cbor_tree(v, next_depth)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            let next_depth = container_depth + 1;
+            if next_depth > MAX_CTAP_CBOR_DEPTH {
+                return Err(WinPluginError::InvalidCbor(format!(
+                    "CTAP2 CBOR nesting depth exceeds maximum {MAX_CTAP_CBOR_DEPTH}"
+                )));
+            }
+            for item in items {
+                validate_cbor_tree(item, next_depth)?;
+            }
+            Ok(())
+        }
+        Value::Tag(_, inner) => {
+            let next_depth = container_depth + 1;
+            if next_depth > MAX_CTAP_CBOR_DEPTH {
+                return Err(WinPluginError::InvalidCbor(format!(
+                    "CTAP2 CBOR nesting depth exceeds maximum {MAX_CTAP_CBOR_DEPTH}"
+                )));
+            }
+            validate_cbor_tree(inner, next_depth)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn decode_ctap_int_map(cbor_bytes: &[u8]) -> Result<Vec<(u8, Value)>, WinPluginError> {
@@ -720,6 +805,16 @@ fn find_text_entry<'a>(entries: &'a [(Value, Value)], key: &str) -> Option<&'a V
         .iter()
         .find(|(k, _)| k.as_text() == Some(key))
         .map(|(_, v)| v)
+}
+
+fn required_raw_text<'a>(
+    entries: &'a [(Value, Value)],
+    key: &str,
+    ctx: &str,
+) -> Result<&'a str, WinPluginError> {
+    find_text_entry(entries, key)
+        .and_then(Value::as_text)
+        .ok_or_else(|| WinPluginError::InvalidCbor(format!("{ctx} must be a string")))
 }
 
 fn required_non_empty_text<'a>(

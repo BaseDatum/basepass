@@ -94,10 +94,10 @@ async fn serve_com() -> Result<(), WinPluginError> {
 
     let bridge = Arc::new(IpcDesktopPasskeyBridge::with_defaults()?);
     let handler = Arc::new(PluginAuthenticatorHandler::new(Arc::clone(&bridge)));
-    let _registration =
-        ComServerRegistration::register(handler, tokio::runtime::Handle::current())?;
+    let registration = ComServerRegistration::register(handler, tokio::runtime::Handle::current())?;
 
     let _ = tokio::signal::ctrl_c().await;
+    drop(registration);
     bridge.close().await;
     Ok(())
 }

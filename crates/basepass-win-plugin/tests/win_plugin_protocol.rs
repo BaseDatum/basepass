@@ -26,12 +26,13 @@ use basepass_platform::ipc::{
 use basepass_win_plugin::{
     AddAuthenticatorConfig, BASEPASS_PLUGIN_CLSID_STR, BASEPASS_PLUGIN_DISPLAY_NAME,
     BASEPASS_WIN_PLUGIN_AAGUID, DesktopPasskeyBridge, IID_IPLUGIN_AUTHENTICATOR_STR,
-    IpcDesktopPasskeyBridge, MAX_CTAP_CBOR_BYTES, PluginAuthenticatorHandler, PluginLockStatus,
-    PluginOperationRequest, RequireNonEmptySignatureVerifier, WIN_PLUGIN_PAIRING_FILENAME,
-    WinPluginError, decode_ctap_get_assertion_to_ipc, decode_ctap_make_credential_to_ipc,
-    encode_authenticator_get_info_cbor, encode_ipc_passkey_assertion_to_ctap,
-    encode_ipc_passkey_created_to_ctap, extract_origin_from_ctap_get_assertion,
-    extract_origin_from_ctap_make_credential, is_supported_target, map_ipc_error_code,
+    IpcDesktopPasskeyBridge, MAX_CTAP_CBOR_BYTES, MAX_CTAP_CBOR_DEPTH, PluginAuthenticatorHandler,
+    PluginLockStatus, PluginOperationRequest, RequireNonEmptySignatureVerifier,
+    WIN_PLUGIN_PAIRING_FILENAME, WinPluginError, decode_ctap_get_assertion_to_ipc,
+    decode_ctap_make_credential_to_ipc, encode_authenticator_get_info_cbor,
+    encode_ipc_passkey_assertion_to_ctap, encode_ipc_passkey_created_to_ctap,
+    extract_origin_from_ctap_get_assertion, extract_origin_from_ctap_make_credential,
+    is_supported_target, map_ipc_error_code,
 };
 #[cfg(not(windows))]
 use basepass_win_plugin::{
@@ -639,6 +640,366 @@ fn ctap_decoder_rejects_malformed_oversized_duplicate_and_invalid_payloads() {
     ));
 }
 
+fn make_credential_cbor_with_rp_id(rp_id: &str) -> Vec<u8> {
+    cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Bytes(vec![0x42u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Map(vec![
+                (Value::Text("id".into()), Value::Text(rp_id.into())),
+                (Value::Text("name".into()), Value::Text("Test RP".into())),
+            ]),
+        ),
+        (
+            Value::Integer(Integer::from(3u8)),
+            Value::Map(vec![
+                (Value::Text("id".into()), Value::Bytes(vec![1, 2, 3, 4])),
+                (Value::Text("name".into()), Value::Text("alice".into())),
+            ]),
+        ),
+        (
+            Value::Integer(Integer::from(4u8)),
+            Value::Array(vec![Value::Map(vec![
+                (Value::Text("type".into()), Value::Text("public-key".into())),
+                (
+                    Value::Text("alg".into()),
+                    Value::Integer(Integer::from(-49i32)),
+                ),
+            ])]),
+        ),
+    ]))
+}
+
+fn get_assertion_cbor_with_rp_id(rp_id: &str) -> Vec<u8> {
+    cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Text(rp_id.into()),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Bytes(vec![0x55u8; 32]),
+        ),
+    ]))
+}
+
+#[test]
+fn ctap_rejects_public_suffix_ip_literal_and_malformed_rp_ids() {
+    let invalid_rp_ids = [
+        // Public suffixes (ICANN and Private PSL)
+        "co.uk",
+        "github.io",
+        "com",
+        // IPv4 / IPv6 literals
+        "127.0.0.1",
+        "192.168.1.1",
+        "::1",
+        "[::1]",
+        // Ports, schemes, leading/trailing/double dots, percent-encoding, whitespace
+        "evil.com:8443",
+        "https://example.com",
+        ".example.com",
+        "example.com.",
+        "example..com",
+        "exam%20ple.com",
+        " example.com",
+        "example.com ",
+        "exam ple.com",
+        "a:b:c",
+        "",
+    ];
+
+    for bad_rp_id in invalid_rp_ids {
+        let make_cbor = make_credential_cbor_with_rp_id(bad_rp_id);
+        assert!(
+            matches!(
+                extract_origin_from_ctap_make_credential(&make_cbor),
+                Err(WinPluginError::InvalidCbor(_))
+            ),
+            "expected extract_origin_from_ctap_make_credential to reject rpId '{bad_rp_id}'"
+        );
+        assert!(
+            matches!(
+                decode_ctap_make_credential_to_ipc("https://example.com", &make_cbor),
+                Err(WinPluginError::InvalidCbor(_))
+            ),
+            "expected decode_ctap_make_credential_to_ipc to reject rpId '{bad_rp_id}'"
+        );
+
+        let get_cbor = get_assertion_cbor_with_rp_id(bad_rp_id);
+        assert!(
+            matches!(
+                extract_origin_from_ctap_get_assertion(&get_cbor),
+                Err(WinPluginError::InvalidCbor(_))
+            ),
+            "expected extract_origin_from_ctap_get_assertion to reject rpId '{bad_rp_id}'"
+        );
+        assert!(
+            matches!(
+                decode_ctap_get_assertion_to_ipc("https://example.com", &get_cbor),
+                Err(WinPluginError::InvalidCbor(_))
+            ),
+            "expected decode_ctap_get_assertion_to_ipc to reject rpId '{bad_rp_id}'"
+        );
+    }
+
+    // Valid domains and localhost normalize cleanly.
+    let valid_cases = [
+        ("example.com", "https://example.com", "example.com"),
+        ("EXAMPLE.COM", "https://example.com", "example.com"),
+        ("bbc.co.uk", "https://bbc.co.uk", "bbc.co.uk"),
+        (
+            "alice.github.io",
+            "https://alice.github.io",
+            "alice.github.io",
+        ),
+        ("localhost", "http://localhost", "localhost"),
+    ];
+    for (rp_id, expected_origin, expected_rp) in valid_cases {
+        let make_cbor = make_credential_cbor_with_rp_id(rp_id);
+        assert_eq!(
+            extract_origin_from_ctap_make_credential(&make_cbor).unwrap(),
+            expected_origin
+        );
+        match decode_ctap_make_credential_to_ipc(expected_origin, &make_cbor).unwrap() {
+            IpcRequest::PasskeyCreate { rp_id, .. } => assert_eq!(rp_id, expected_rp),
+            other => panic!("expected PasskeyCreate, got {other:?}"),
+        }
+
+        let get_cbor = get_assertion_cbor_with_rp_id(rp_id);
+        assert_eq!(
+            extract_origin_from_ctap_get_assertion(&get_cbor).unwrap(),
+            expected_origin
+        );
+        match decode_ctap_get_assertion_to_ipc(expected_origin, &get_cbor).unwrap() {
+            IpcRequest::PasskeyGet { rp_id, .. } => assert_eq!(rp_id, expected_rp),
+            other => panic!("expected PasskeyGet, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn ctap_rejects_duplicate_text_keys_in_nested_maps() {
+    let base_params = Value::Array(vec![Value::Map(vec![
+        (Value::Text("type".into()), Value::Text("public-key".into())),
+        (
+            Value::Text("alg".into()),
+            Value::Integer(Integer::from(-49i32)),
+        ),
+    ])]);
+
+    // 1. Duplicate key inside `rp` map: {"id": "good.example.com", "id": "evil.example.com"}
+    let dup_rp = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Bytes(vec![0x42u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Map(vec![
+                (
+                    Value::Text("id".into()),
+                    Value::Text("good.example.com".into()),
+                ),
+                (
+                    Value::Text("id".into()),
+                    Value::Text("evil.example.com".into()),
+                ),
+            ]),
+        ),
+        (
+            Value::Integer(Integer::from(3u8)),
+            Value::Map(vec![
+                (Value::Text("id".into()), Value::Bytes(vec![1, 2, 3])),
+                (Value::Text("name".into()), Value::Text("alice".into())),
+            ]),
+        ),
+        (Value::Integer(Integer::from(4u8)), base_params.clone()),
+    ]));
+    assert!(matches!(
+        extract_origin_from_ctap_make_credential(&dup_rp),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+    assert!(matches!(
+        decode_ctap_make_credential_to_ipc("https://good.example.com", &dup_rp),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+
+    // 2. Duplicate key inside `user` map
+    let dup_user = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Bytes(vec![0x42u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Map(vec![(
+                Value::Text("id".into()),
+                Value::Text("example.com".into()),
+            )]),
+        ),
+        (
+            Value::Integer(Integer::from(3u8)),
+            Value::Map(vec![
+                (Value::Text("id".into()), Value::Bytes(vec![1, 2, 3])),
+                (Value::Text("name".into()), Value::Text("alice".into())),
+                (Value::Text("name".into()), Value::Text("mallory".into())),
+            ]),
+        ),
+        (Value::Integer(Integer::from(4u8)), base_params.clone()),
+    ]));
+    assert!(matches!(
+        decode_ctap_make_credential_to_ipc("https://example.com", &dup_user),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+
+    // 3. Duplicate key inside `options` map
+    let dup_options = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Text("example.com".into()),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Bytes(vec![0x55u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(5u8)),
+            Value::Map(vec![
+                (Value::Text("uv".into()), Value::Bool(true)),
+                (Value::Text("uv".into()), Value::Bool(false)),
+            ]),
+        ),
+    ]));
+    assert!(matches!(
+        decode_ctap_get_assertion_to_ipc("https://example.com", &dup_options),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+
+    // 4. Duplicate key inside `extensions` and nested `extensions.prf.eval` maps
+    let dup_ext = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Text("example.com".into()),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Bytes(vec![0x55u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(4u8)),
+            Value::Map(vec![
+                (
+                    Value::Text("prf".into()),
+                    Value::Map(vec![(
+                        Value::Text("eval".into()),
+                        Value::Map(vec![(
+                            Value::Text("first".into()),
+                            Value::Bytes(vec![0x11u8; 32]),
+                        )]),
+                    )]),
+                ),
+                (
+                    Value::Text("prf".into()),
+                    Value::Map(vec![(
+                        Value::Text("eval".into()),
+                        Value::Map(vec![(
+                            Value::Text("first".into()),
+                            Value::Bytes(vec![0x22u8; 32]),
+                        )]),
+                    )]),
+                ),
+            ]),
+        ),
+    ]));
+    assert!(matches!(
+        decode_ctap_get_assertion_to_ipc("https://example.com", &dup_ext),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+
+    let dup_prf_eval = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Bytes(vec![0x42u8; 32]),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Map(vec![(
+                Value::Text("id".into()),
+                Value::Text("example.com".into()),
+            )]),
+        ),
+        (
+            Value::Integer(Integer::from(3u8)),
+            Value::Map(vec![
+                (Value::Text("id".into()), Value::Bytes(vec![1, 2, 3])),
+                (Value::Text("name".into()), Value::Text("alice".into())),
+            ]),
+        ),
+        (Value::Integer(Integer::from(4u8)), base_params),
+        (
+            Value::Integer(Integer::from(6u8)),
+            Value::Map(vec![(
+                Value::Text("prf".into()),
+                Value::Map(vec![(
+                    Value::Text("eval".into()),
+                    Value::Map(vec![
+                        (Value::Text("first".into()), Value::Bytes(vec![0x11u8; 32])),
+                        (Value::Text("first".into()), Value::Bytes(vec![0x22u8; 32])),
+                    ]),
+                )]),
+            )]),
+        ),
+    ]));
+    assert!(matches!(
+        decode_ctap_make_credential_to_ipc("https://example.com", &dup_prf_eval),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+}
+
+#[test]
+fn ctap_rejects_excessively_nested_cbor_payloads() {
+    // Build a nested CBOR map inside `extensions` exceeding `MAX_CTAP_CBOR_DEPTH` (16).
+    let mut nested = Value::Bool(true);
+    for level in 0..(MAX_CTAP_CBOR_DEPTH + 2) {
+        nested = Value::Map(vec![(Value::Text(format!("lvl{level}")), nested)]);
+    }
+
+    let deep_get_assertion = cbor_encode(&Value::Map(vec![
+        (
+            Value::Integer(Integer::from(1u8)),
+            Value::Text("example.com".into()),
+        ),
+        (
+            Value::Integer(Integer::from(2u8)),
+            Value::Bytes(vec![0x55u8; 32]),
+        ),
+        (Value::Integer(Integer::from(4u8)), nested),
+    ]));
+    assert!(matches!(
+        decode_ctap_get_assertion_to_ipc("https://example.com", &deep_get_assertion),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+
+    // Also test deeply nested raw CBOR arrays (> 16 levels) without panicking or overflowing stack.
+    let mut deep_array = Value::Null;
+    for _ in 0..(MAX_CTAP_CBOR_DEPTH + 4) {
+        deep_array = Value::Array(vec![deep_array]);
+    }
+    let deep_array_bytes = cbor_encode(&deep_array);
+    assert!(matches!(
+        decode_ctap_make_credential_to_ipc("https://example.com", &deep_array_bytes),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+    assert!(matches!(
+        extract_origin_from_ctap_get_assertion(&deep_array_bytes),
+        Err(WinPluginError::InvalidCbor(_))
+    ));
+}
+
 struct MockDesktopBridge {
     unlocked: AtomicBool,
     fail_status: AtomicBool,
@@ -945,13 +1306,18 @@ fn windows_appx_manifest_matches_clsid_and_contract_requirements() {
     let xml = std::fs::read_to_string(&manifest_path).unwrap();
 
     assert!(xml.contains(BASEPASS_PLUGIN_CLSID_STR));
-    assert!(xml.contains("Name=\"BaseDatum.BasePass.Dev\""));
-    assert!(xml.contains("Publisher=\"CN=BasePass-Dev-Placeholder\""));
+    assert!(xml.contains("Name=\"BaseDatum.BasePass\""));
+    assert!(xml.contains("Publisher=\"CN=BaseDatum Dev\""));
     assert!(xml.contains("Version=\"0.1.0.0\""));
+    assert!(xml.contains("ProcessorArchitecture=\"x64\""));
     assert!(xml.contains("MinVersion=\"10.0.26100.0\""));
     assert!(xml.contains("MaxVersionTested=\"10.0.26100.0\""));
     assert!(xml.contains("Category=\"windows.comServer\""));
+    assert!(xml.contains("Executable=\"basepass-app.exe\""));
     assert!(xml.contains("Executable=\"basepass-win-plugin.exe\""));
+    assert!(xml.contains("Assets\\Square44x44Logo.png"));
+    assert!(xml.contains("Assets\\Square150x150Logo.png"));
+    assert!(xml.contains("Assets\\StoreLogo.png"));
     assert!(xml.contains("rescap:Capability Name=\"runFullTrust\""));
     assert!(!xml.to_ascii_lowercase().contains("orchidb"));
 }

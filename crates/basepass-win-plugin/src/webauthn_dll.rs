@@ -529,7 +529,7 @@ impl OwnedCredentialBatch {
     fn from_entries(entries: &[CredentialMetadataEntry]) -> Result<Self, WinPluginError> {
         // Pre-allocate exact capacity so `Vec<Vec<u16>>` never reallocates while pushing,
         // and each inner `Vec<u16>` heap allocation stays at a stable address.
-        let mut wide_buffers: Vec<Vec<u16>> = Vec::with_capacity(entries.len() * 4);
+        let mut wide_buffers: Vec<Vec<u16>> = Vec::with_capacity(entries.len().saturating_mul(4));
         let mut ffi_items = Vec::with_capacity(entries.len());
 
         for entry in entries {
@@ -590,4 +590,71 @@ fn check_hresult(op: &str, hr: HRESULT) -> Result<(), WinPluginError> {
         hresult: hr.0 as u32,
         detail: format!("{op}: {}", hr.message()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+    use windows_core::GUID;
+
+    use super::{WebAuthnPluginLibrary, guid_to_uuid, to_wide_null, uuid_to_guid};
+    use crate::com_server::{CLSID_BASEPASS_PLUGIN, IID_IPLUGIN_AUTHENTICATOR};
+    use crate::{BASEPASS_PLUGIN_CLSID_STR, IID_IPLUGIN_AUTHENTICATOR_STR, WinPluginError};
+
+    #[test]
+    fn uuid_guid_roundtrip_matches_canonical_plugin_guids() {
+        let clsid_uuid = Uuid::parse_str(BASEPASS_PLUGIN_CLSID_STR).unwrap();
+        let clsid_guid = uuid_to_guid(clsid_uuid);
+        assert_eq!(clsid_guid, CLSID_BASEPASS_PLUGIN);
+        assert_eq!(guid_to_uuid(clsid_guid), clsid_uuid);
+        assert_eq!(
+            guid_to_uuid(clsid_guid).to_string(),
+            BASEPASS_PLUGIN_CLSID_STR
+        );
+        assert_eq!(
+            GUID::try_from(BASEPASS_PLUGIN_CLSID_STR).unwrap(),
+            CLSID_BASEPASS_PLUGIN
+        );
+
+        let iid_uuid = Uuid::parse_str(IID_IPLUGIN_AUTHENTICATOR_STR).unwrap();
+        let iid_guid = uuid_to_guid(iid_uuid);
+        assert_eq!(iid_guid, IID_IPLUGIN_AUTHENTICATOR);
+        assert_eq!(guid_to_uuid(iid_guid), iid_uuid);
+        assert_eq!(
+            guid_to_uuid(iid_guid).to_string(),
+            IID_IPLUGIN_AUTHENTICATOR_STR
+        );
+        assert_eq!(
+            GUID::try_from(IID_IPLUGIN_AUTHENTICATOR_STR).unwrap(),
+            IID_IPLUGIN_AUTHENTICATOR
+        );
+    }
+
+    #[test]
+    fn webauthn_plugin_library_load_degrades_gracefully_when_exports_absent() {
+        // On Windows 11 24H2+ desktops with plugin API exports, `load()` returns `Ok(_)`.
+        // On Windows Server 2025 CI runners or pre-24H2 builds lacking `WebAuthNPlugin*` exports,
+        // `load()` must degrade cleanly to `WinPluginError::UnsupportedWindowsBuild` without panicking.
+        match WebAuthnPluginLibrary::load() {
+            Ok(_lib) => {}
+            Err(WinPluginError::UnsupportedWindowsBuild) => {}
+            Err(other) => panic!(
+                "expected Ok or UnsupportedWindowsBuild from WebAuthnPluginLibrary::load(), got {other:?}"
+            ),
+        }
+    }
+
+    #[test]
+    fn to_wide_null_terminates_and_rejects_interior_nul() {
+        let wide = to_wide_null("BasePass").unwrap();
+        assert_eq!(wide.last(), Some(&0u16));
+        assert_eq!(
+            String::from_utf16(&wide[..wide.len() - 1]).unwrap(),
+            "BasePass"
+        );
+        assert!(matches!(
+            to_wide_null("bad\0input"),
+            Err(WinPluginError::InvalidCbor(_))
+        ));
+    }
 }
