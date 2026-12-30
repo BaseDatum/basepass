@@ -15,7 +15,7 @@ VERSION=""
 ARCH=""
 BIN_DIR=""
 OUT_DIR="${REPO_ROOT}/target/linux-packages/deb"
-CHROME_EXT_ID="bapebapebapebapebapebapebapebape"
+CHROME_EXT_ID="${CIPHARX_CHROME_EXTENSION_ID:-}"
 
 usage() {
   cat <<'EOF'
@@ -26,9 +26,10 @@ Stage CiphArx Linux binaries and metadata and build an unsigned .deb archive.
 Options:
   --version <ver>         Package version (default: workspace version from Cargo.toml)
   --arch <amd64|arm64>    Debian target architecture (default: host architecture)
-  --bin-dir <dir>         Directory containing cipharx-app, bp, cipharx, cipharx-native-host
+  --bin-dir <dir>         Directory containing cipharx-app, cx, cipharx, cipharx-native-host
   --out-dir <dir>         Output directory for .deb and .sha256 (default: target/linux-packages/deb)
   --chrome-ext-id <id>    32-char Chromium extension ID for native-messaging manifests
+                          (or set CIPHARX_CHROME_EXTENSION_ID in the environment)
   -h, --help              Show this help text
 EOF
 }
@@ -111,9 +112,13 @@ if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9][A-Za-z0-9.+~:-]*$'; then
   die "invalid Debian package version '${VERSION}'"
 fi
 
+if [ -z "${CHROME_EXT_ID}" ]; then
+  die "Chromium extension ID is required. Pass --chrome-ext-id <32-char-id> or set CIPHARX_CHROME_EXTENSION_ID (copy the ID from chrome://extensions or the Chrome Web Store listing)."
+fi
+
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build .deb packages"
 
-BINARIES=(cipharx-app bp cipharx cipharx-native-host)
+BINARIES=(cipharx-app cx cipharx cipharx-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done

@@ -3,12 +3,41 @@
 
 //! Foreign-implemented UniFFI callback interfaces for mobile OS biometric, passkey, and
 //! platform recovery key store integration.
+//!
+//! All foreign callbacks are bridged to core Private Base traits through
+//! `ffi_bindings::host_adapters::{biometric_provider_from_foreign, passkey_authenticator_from_foreign,
+//! platform_key_store_from_foreign}` (`G06`).
 
-// UniFFI 0.31 `#[uniffi::export(callback_interface)]` expands to `#[unsafe(no_mangle)]`
-// vtable registration and `unsafe impl Lift`; this module contains zero handwritten `unsafe` code.
+// UniFFI 0.31 `#[derive(uniffi::Enum)]` and `#[uniffi::export(callback_interface)]` expand to
+// `#[unsafe(no_mangle)]` vtable registration and `unsafe impl Lift`; this module contains zero
+// handwritten `unsafe` code.
 #![allow(unsafe_code)]
 
 use crate::error::FfiError;
+
+/// Backing platform key store kind for restore-only platform recovery keys (mirrors
+/// `ffi_bindings::recovery_platform::FfiPlatformKeyKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPlatformKeyKind {
+    /// Apple synchronizable iCloud Keychain item.
+    AppleKeychain,
+    /// Android Google Play Services Block Store (only when end-to-end encrypted).
+    AndroidBlockStore,
+    /// In-memory test store (unit tests and conformance only).
+    Test,
+}
+
+/// Availability of the host platform's end-to-end encrypted key store (mirrors
+/// `ffi_bindings::recovery_platform::FfiPlatformKeyAvailability`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiPlatformKeyAvailability {
+    /// Store is available and end-to-end encrypted.
+    Available,
+    /// Platform store exists but end-to-end encryption is not enabled; items are not stored.
+    NotEndToEndEncrypted,
+    /// Platform store is unavailable on this device or OS version.
+    Unavailable,
+}
 
 /// Host-implemented biometric sealing provider (iOS Face ID/Touch ID Secure Enclave or
 /// Android `BiometricPrompt` + `AndroidKeyStore`).
@@ -49,15 +78,21 @@ pub trait FfiPasskeyAuthenticator: Send + Sync {
 }
 
 /// Host-implemented end-to-end encrypted platform key store callback (iOS iCloud Keychain or
-/// Android Google Play Services Block Store) for restore-only recovery keys.
+/// Android Google Play Services Block Store) for restore-only recovery keys (`G06`).
 #[uniffi::export(callback_interface)]
 pub trait FfiPlatformKeyStore: Send + Sync {
-    /// Return `true` if the E2EE platform key store is currently available on this device.
-    fn is_available(&self) -> bool;
+    /// Return the platform store kind (`AppleKeychain`, `AndroidBlockStore`, or `Test`).
+    fn kind(&self) -> FfiPlatformKeyKind;
+    /// Return whether the platform store is available and end-to-end encrypted.
+    fn availability(&self) -> FfiPlatformKeyAvailability;
     /// Persist opaque platform recovery key bytes under `label`.
     fn store_item(&self, label: String, value: Vec<u8>) -> Result<(), FfiError>;
     /// Load opaque platform recovery key bytes stored under `label`, or `None` if absent.
     fn load_item(&self, label: String) -> Result<Option<Vec<u8>>, FfiError>;
+    /// Enumerate all stored item labels visible to this app (survives process restarts).
+    fn list_labels(&self) -> Result<Vec<String>, FfiError>;
     /// Delete any stored platform recovery key item under `label` (idempotent).
     fn delete_item(&self, label: String) -> Result<(), FfiError>;
+    /// Return `true` if the host OS supports encrypted device backups for this app container.
+    fn os_backup_eligible(&self) -> bool;
 }

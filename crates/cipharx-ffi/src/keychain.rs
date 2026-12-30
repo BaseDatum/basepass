@@ -10,8 +10,6 @@
 // contains zero handwritten `unsafe` code.
 #![allow(unsafe_code)]
 
-use std::sync::Arc;
-
 use privatebase::{AppleKeychainSharing, KeychainSharingRole};
 
 use crate::adapters::{ForeignPlatformKeyStore, set_registered_platform_key_store};
@@ -119,9 +117,7 @@ pub fn current_apple_keychain_sharing() -> Option<FfiAppleKeychainSharing> {
 /// store (iOS iCloud Keychain or Android Block Store) used when opening mobile vaults.
 #[uniffi::export]
 pub fn register_platform_key_store(store: Option<Box<dyn FfiPlatformKeyStore>>) {
-    let adapted = store.map(|s| {
-        Arc::new(ForeignPlatformKeyStore::new(s)) as Arc<dyn privatebase::PlatformKeyStore>
-    });
+    let adapted = store.map(|s| ForeignPlatformKeyStore::new(s).into_core());
     set_registered_platform_key_store(adapted);
 }
 

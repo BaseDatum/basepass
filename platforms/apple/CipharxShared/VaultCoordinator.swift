@@ -31,6 +31,48 @@ public final class LiveFfiVaultClient: CipharxVaultClient, @unchecked Sendable {
         }
     }
 
+    public static func openMobileSynced(
+        dbPath: String,
+        vaultName: String = CipharxAppGroupConfig.defaultVaultName,
+        config: FfiClientConfig = CipharxBootstrap.clientConfig()
+    ) async throws -> LiveFfiVaultClient {
+        do {
+            let handle = try await FfiVaultHandle.openMobileSynced(
+                dbPath: dbPath,
+                vaultName: vaultName,
+                config: config
+            )
+            CipharxAppGroupConfig.excludeSensitiveSidecarsFromBackup(
+                vaultURL: URL(fileURLWithPath: dbPath)
+            )
+            return LiveFfiVaultClient(handle: handle)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public static func joinMobile(
+        dbPath: String,
+        vaultName: String = CipharxAppGroupConfig.defaultVaultName,
+        invite: String,
+        config: FfiClientConfig = CipharxBootstrap.clientConfig()
+    ) async throws -> LiveFfiVaultClient {
+        do {
+            let handle = try await FfiVaultHandle.joinMobile(
+                dbPath: dbPath,
+                vaultName: vaultName,
+                invite: invite,
+                config: config
+            )
+            CipharxAppGroupConfig.excludeSensitiveSidecarsFromBackup(
+                vaultURL: URL(fileURLWithPath: dbPath)
+            )
+            return LiveFfiVaultClient(handle: handle)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
     public func isLocked() async -> Bool {
         handle.isLocked()
     }
@@ -229,6 +271,150 @@ public final class LiveFfiVaultClient: CipharxVaultClient, @unchecked Sendable {
         }
     }
 
+    public func changeMasterPasswordMobile(
+        currentPassword: String,
+        newPassword: String
+    ) async throws {
+        let vault = handle
+        try await Task.detached(priority: .userInitiated) {
+            do {
+                try vault.changeMasterPasswordMobile(
+                    currentPassword: currentPassword,
+                    newPassword: newPassword
+                )
+            } catch {
+                throw CipharxError.map(error)
+            }
+        }.value
+    }
+
+    public func removeBiometricMobile(provider: any FfiBiometricProvider) async throws {
+        let vault = handle
+        try await Task.detached(priority: .userInitiated) {
+            do {
+                try vault.removeBiometricMobile(provider: provider)
+            } catch {
+                throw CipharxError.map(error)
+            }
+        }.value
+    }
+
+    public func listItems(includeTrashed: Bool = false) async throws -> [VaultItemSummary] {
+        do {
+            let items = try await handle.listItems(includeTrashed: includeTrashed)
+            return items.map(VaultItemSummary.init(ffi:))
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func searchItems(query: String, limit: UInt32 = 100) async throws -> [VaultItemSummary] {
+        do {
+            let items = try await handle.searchItems(query: query, limit: limit)
+            return items.map(VaultItemSummary.init(ffi:))
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func getItemDraft(itemId: String) async throws -> VaultItemDraft {
+        do {
+            let draft = try await handle.getItemDraft(itemId: itemId)
+            return VaultItemDraft(ffi: draft)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func putItemDraft(_ draft: VaultItemDraft, nowMs: UInt64) async throws -> VaultItemSummary {
+        do {
+            let saved = try await handle.putItemDraft(draft: draft.toFfi(), nowMs: nowMs)
+            return VaultItemSummary(ffi: saved)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func deleteItem(itemId: String, permanent: Bool, nowMs: UInt64) async throws {
+        do {
+            try await handle.deleteItem(itemId: itemId, permanent: permanent, nowMs: nowMs)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func generatePasswordMobile(length: UInt32 = 24, symbols: Bool = true) throws -> String {
+        do {
+            return try handle.generatePasswordMobile(length: length, symbols: symbols)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func createDeviceInvite() throws -> String {
+        do {
+            return try handle.createDeviceInvite()
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func syncStatus() throws -> VaultSyncStatus {
+        do {
+            return VaultSyncStatus(ffi: try handle.syncStatus())
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func startSync() async throws {
+        do {
+            try await handle.startSync()
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func stopSync() async throws {
+        do {
+            try await handle.stopSync()
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func syncForAtMostMs(_ maxMs: UInt64) async throws -> VaultSyncWindowReport {
+        do {
+            return VaultSyncWindowReport(ffi: try await handle.syncForAtMostMs(maxMs: maxMs))
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func configurePushWake(_ config: VaultWakeConfig) throws {
+        do {
+            try handle.configurePushWake(cfg: config.toFfi())
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func handlePushWakeJson(_ payloadJson: String) async throws -> Bool {
+        do {
+            return try await handle.handlePushWakeJson(payloadJson: payloadJson)
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
+    public func parkStatusCount() throws -> UInt64 {
+        do {
+            return try handle.parkStatusCount()
+        } catch {
+            throw CipharxError.map(error)
+        }
+    }
+
     public func close() async {
         await handle.close()
     }
@@ -270,6 +456,44 @@ public actor VaultCoordinator: CipharxVaultClient {
             fileManager: fileManager
         )
         return try await openMobile(dbPath: dbURL.path, vaultName: vaultName)
+    }
+
+    /// Open the shared App Group vault with background Private Base sync enabled (main app).
+    public static func openSharedSyncedVault(
+        vaultName: String = CipharxAppGroupConfig.defaultVaultName,
+        config: FfiClientConfig = CipharxBootstrap.clientConfig(),
+        fileManager: FileManager = .default
+    ) async throws -> VaultCoordinator {
+        let dbURL = try CipharxAppGroupConfig.ensureVaultDatabaseURL(
+            vaultName: vaultName,
+            fileManager: fileManager
+        )
+        let live = try await LiveFfiVaultClient.openMobileSynced(
+            dbPath: dbURL.path,
+            vaultName: vaultName,
+            config: config
+        )
+        return VaultCoordinator(client: live)
+    }
+
+    /// Join an existing Private Base account with a single-use device invite into the shared vault.
+    public static func joinSharedVault(
+        invite: String,
+        vaultName: String = CipharxAppGroupConfig.defaultVaultName,
+        config: FfiClientConfig = CipharxBootstrap.clientConfig(),
+        fileManager: FileManager = .default
+    ) async throws -> VaultCoordinator {
+        let dbURL = try CipharxAppGroupConfig.ensureVaultDatabaseURL(
+            vaultName: vaultName,
+            fileManager: fileManager
+        )
+        let live = try await LiveFfiVaultClient.joinMobile(
+            dbPath: dbURL.path,
+            vaultName: vaultName,
+            invite: invite,
+            config: config
+        )
+        return VaultCoordinator(client: live)
     }
 
     public func isLocked() async -> Bool {
@@ -404,6 +628,131 @@ public actor VaultCoordinator: CipharxVaultClient {
     ) async throws -> PasskeyAssertionOutput {
         guard let client else { throw CipharxError.vaultNotOpen }
         return try await client.passkeyGetAssertionWithClientDataHash(request)
+    }
+
+    public func changeMasterPasswordMobile(
+        currentPassword: String,
+        newPassword: String
+    ) async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("changeMasterPasswordMobile requires a live FfiVaultHandle")
+        }
+        try await liveClient.changeMasterPasswordMobile(
+            currentPassword: currentPassword,
+            newPassword: newPassword
+        )
+    }
+
+    public func removeBiometricMobile(provider: any FfiBiometricProvider) async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("removeBiometricMobile requires a live FfiVaultHandle")
+        }
+        try await liveClient.removeBiometricMobile(provider: provider)
+    }
+
+    public func listItems(includeTrashed: Bool = false) async throws -> [VaultItemSummary] {
+        guard let liveClient else {
+            throw CipharxError.platform("listItems requires a live FfiVaultHandle")
+        }
+        return try await liveClient.listItems(includeTrashed: includeTrashed)
+    }
+
+    public func searchItems(query: String, limit: UInt32 = 100) async throws -> [VaultItemSummary] {
+        guard let liveClient else {
+            throw CipharxError.platform("searchItems requires a live FfiVaultHandle")
+        }
+        return try await liveClient.searchItems(query: query, limit: limit)
+    }
+
+    public func getItemDraft(itemId: String) async throws -> VaultItemDraft {
+        guard let liveClient else {
+            throw CipharxError.platform("getItemDraft requires a live FfiVaultHandle")
+        }
+        return try await liveClient.getItemDraft(itemId: itemId)
+    }
+
+    public func putItemDraft(
+        _ draft: VaultItemDraft,
+        nowMs: UInt64 = UInt64(max(0, Int64(Date().timeIntervalSince1970 * 1_000)))
+    ) async throws -> VaultItemSummary {
+        guard let liveClient else {
+            throw CipharxError.platform("putItemDraft requires a live FfiVaultHandle")
+        }
+        return try await liveClient.putItemDraft(draft, nowMs: nowMs)
+    }
+
+    public func deleteItem(
+        itemId: String,
+        permanent: Bool = false,
+        nowMs: UInt64 = UInt64(max(0, Int64(Date().timeIntervalSince1970 * 1_000)))
+    ) async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("deleteItem requires a live FfiVaultHandle")
+        }
+        try await liveClient.deleteItem(itemId: itemId, permanent: permanent, nowMs: nowMs)
+    }
+
+    public func generatePasswordMobile(length: UInt32 = 24, symbols: Bool = true) async throws -> String {
+        guard let liveClient else {
+            throw CipharxError.platform("generatePasswordMobile requires a live FfiVaultHandle")
+        }
+        return try liveClient.generatePasswordMobile(length: length, symbols: symbols)
+    }
+
+    public func createDeviceInvite() async throws -> String {
+        guard let liveClient else {
+            throw CipharxError.platform("createDeviceInvite requires a live FfiVaultHandle")
+        }
+        return try liveClient.createDeviceInvite()
+    }
+
+    public func syncStatus() async throws -> VaultSyncStatus {
+        guard let liveClient else {
+            throw CipharxError.platform("syncStatus requires a live FfiVaultHandle")
+        }
+        return try liveClient.syncStatus()
+    }
+
+    public func startSync() async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("startSync requires a live FfiVaultHandle")
+        }
+        try await liveClient.startSync()
+    }
+
+    public func stopSync() async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("stopSync requires a live FfiVaultHandle")
+        }
+        try await liveClient.stopSync()
+    }
+
+    public func syncForAtMostMs(_ maxMs: UInt64) async throws -> VaultSyncWindowReport {
+        guard let liveClient else {
+            throw CipharxError.platform("syncForAtMostMs requires a live FfiVaultHandle")
+        }
+        return try await liveClient.syncForAtMostMs(maxMs)
+    }
+
+    public func configurePushWake(_ config: VaultWakeConfig) async throws {
+        guard let liveClient else {
+            throw CipharxError.platform("configurePushWake requires a live FfiVaultHandle")
+        }
+        try liveClient.configurePushWake(config)
+    }
+
+    public func handlePushWakeJson(_ payloadJson: String) async throws -> Bool {
+        guard let liveClient else {
+            throw CipharxError.platform("handlePushWakeJson requires a live FfiVaultHandle")
+        }
+        return try await liveClient.handlePushWakeJson(payloadJson)
+    }
+
+    public func parkStatusCount() async throws -> UInt64 {
+        guard let liveClient else {
+            throw CipharxError.platform("parkStatusCount requires a live FfiVaultHandle")
+        }
+        return try liveClient.parkStatusCount()
     }
 
     public func close() async {

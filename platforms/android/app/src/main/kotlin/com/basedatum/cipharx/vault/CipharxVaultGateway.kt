@@ -273,6 +273,86 @@ data class PasskeyAssertionWithHashInput(
 }
 
 /**
+ * Non-secret vault item list/search summary returned by `listItems` and `searchItems` (Seam §4.7).
+ */
+data class VaultItemSummary(
+    val itemId: String,
+    val vaultId: String,
+    val itemType: String,
+    val title: String,
+    val subtitle: String? = null,
+    val primaryDomain: String? = null,
+    val favorite: Boolean = false,
+    val hasTotp: Boolean = false,
+    val hasPasskey: Boolean = false,
+    val updatedAtMs: Long = 0L,
+    val deletedAtMs: Long? = null,
+) {
+    fun asCredentialCandidate(): CredentialCandidate = CredentialCandidate(
+        itemId = itemId,
+        vaultId = vaultId,
+        title = title,
+        username = subtitle,
+        primaryDomain = primaryDomain,
+        hasTotp = hasTotp,
+        hasPasskey = hasPasskey,
+    )
+}
+
+/**
+ * Editable vault item draft for mobile create/read/update flows (Seam §4.7).
+ *
+ * [toString] strictly redacts [password], [totpUri], and [notes].
+ */
+data class VaultItemDraft(
+    val itemId: String? = null,
+    val itemType: String = "login",
+    val title: String,
+    val username: String? = null,
+    val password: String? = null,
+    val urls: List<String> = emptyList(),
+    val totpUri: String? = null,
+    val notes: String? = null,
+    val tags: List<String> = emptyList(),
+    val favorite: Boolean = false,
+) {
+    override fun toString(): String =
+        "VaultItemDraft(itemId=$itemId, itemType=$itemType, title=$title, username=$username, " +
+            "password=[REDACTED], urls=${urls.size}, totpUri=[REDACTED], notes=[REDACTED], favorite=$favorite)"
+}
+
+/** Point-in-time Private Base sync observability snapshot (Seam §4.7). */
+data class VaultSyncStatus(
+    val connectedPeers: Int,
+    val isStuck: Boolean,
+    val fullySynced: Boolean,
+    val parkedChanges: Long,
+    val activeConditions: Int,
+)
+
+/** Summary returned by bounded background catch-up (`syncForAtMostMs`; Seam §4.7). */
+data class VaultSyncWindowReport(
+    val completed: Boolean,
+    val budgetExhausted: Boolean,
+    val resumed: Boolean,
+    val recordsSent: Long,
+    val recordsReceived: Long,
+    val elapsedMs: Long,
+    val lastError: String? = null,
+)
+
+/** Push wake registration payload (`fcm`, `unified_push`, `off`; Seam §4.7). */
+data class VaultWakeConfig(
+    val channel: String,
+    val token: String,
+    val bundleOrPackage: String,
+    val apnsSandbox: Boolean = false,
+) {
+    override fun toString(): String =
+        "VaultWakeConfig(channel=$channel, token=[REDACTED], bundleOrPackage=$bundleOrPackage)"
+}
+
+/**
  * Frozen Seam W5-S2 vault gateway abstraction shared between the Android host / Autofill /
  * Credential Manager services and JVM/instrumented test suites.
  */

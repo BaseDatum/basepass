@@ -8,14 +8,17 @@ import com.basedatum.cipharx.ffi.AndroidKeystoreInit
 import com.basedatum.cipharx.ffi.FfiBiometricProvider
 import com.basedatum.cipharx.ffi.FfiClientConfig
 import com.basedatum.cipharx.ffi.FfiException
+import com.basedatum.cipharx.ffi.FfiItemDraft
+import com.basedatum.cipharx.ffi.FfiItemSummary
 import com.basedatum.cipharx.ffi.FfiPasskeyAssertionRequest
 import com.basedatum.cipharx.ffi.FfiPasskeyAssertionWithHashRequest
 import com.basedatum.cipharx.ffi.FfiPasskeyAuthenticator
 import com.basedatum.cipharx.ffi.FfiPasskeyCreateRequest
 import com.basedatum.cipharx.ffi.FfiPasskeyCreateWithHashRequest
 import com.basedatum.cipharx.ffi.FfiVaultHandle
+import com.basedatum.cipharx.ffi.FfiWakeConfig
 import com.basedatum.cipharx.ffi.cipharxFfiVersion
-import com.basedatum.cipharx.ffi.defaultClientConfig
+import com.basedatum.cipharx.ffi.resolveClientConfig
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -23,11 +26,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Concrete [CipharxVaultGateway] backed by UniFFI 0.31 [FfiVaultHandle].
+ * Concrete [CipharxVaultGateway] backed by UniFFI 0.31 [FfiVaultHandle] (Seam §4.7).
  *
  * Keeps all FFI calls strictly off the Android main UI thread when suspending and delegates
- * mobile `19 MiB` Argon2id KDF, biometric unlock, Passkey PRF unlock, TOTP generation, and
- * PQ-preferred WebAuthn passkey operations directly to `crates/cipharx-ffi`.
+ * mobile `19 MiB` Argon2id KDF, biometric unlock & removal, Passkey PRF unlock, full CRUD,
+ * TOTP generation, PQ-preferred WebAuthn passkeys, bounded sync, and push wake directly to
+ * `crates/cipharx-ffi`.
  */
 class FfiVaultGateway(
     private val handle: FfiVaultHandle,
@@ -53,6 +57,11 @@ class FfiVaultGateway(
         handle.configureMasterPasswordMobile(password)
     }
 
+    /** Change the configured master password using `KdfTargetProfile::MobileLowMemory` (Seam §4.7). */
+    fun changeMasterPasswordMobile(currentPassword: String, newPassword: String) {
+        handle.changeMasterPasswordMobile(currentPassword, newPassword)
+    }
+
     /** Enroll Android `BiometricPrompt` + `AndroidKeyStore` unlock on this vault. */
     fun configureBiometricMobile(
         currentPassword: String,
@@ -60,6 +69,11 @@ class FfiVaultGateway(
         provider: FfiBiometricProvider,
     ) {
         handle.configureBiometricMobile(currentPassword, prompt, provider)
+    }
+
+    /** Remove the configured biometric unlock slot (Seam §4.7). */
+    fun removeBiometricMobile(provider: FfiBiometricProvider) {
+        handle.removeBiometricMobile(provider)
     }
 
     /** Unlock the vault using Android `BiometricPrompt` + `AndroidKeyStore`. */
@@ -90,6 +104,127 @@ class FfiVaultGateway(
     ) {
         handle.unlockWithPasskeyPrf(gateId, displayName, rpId, authenticator)
     }
+
+    /** List non-secret vault item summaries (Seam §4.7). */
+    suspend fun listItems(includeTrashed: Boolean = false): List<VaultItemSummary> =
+        withContext(Dispatchers.IO) {
+            handle.listItems(includeTrashed).map(::mapSummary)
+        }
+
+    /** Search active vault items via the unlocked in-memory index (Seam §4.7). */
+    suspend fun searchItems(query: String, limit: Int = 100): List<VaultItemSummary> =
+        withContext(Dispatchers.IO) {
+            handle.searchItems(query, limit.coerceAtLeast(0).toUInt()).map(::mapSummary)
+        }
+
+    /** Load and decrypt an editable [VaultItemDraft] (Seam §4.7). */
+    suspend fun getItemDraft(itemId: String): VaultItemDraft = withContext(Dispatchers.IO) {
+        val draft = handle.getItemDraft(itemId)
+        VaultItemDraft(
+            itemId = draft.itemId,
+            itemType = draft.itemType,
+            title = draft.title,
+            username = draft.username,
+            password = draft.password,
+            urls = draft.urls,
+            totpUri = draft.totpUri,
+            notes = draft.notes,
+            tags = draft.tags,
+            favorite = draft.favorite,
+        )
+    }
+
+    /** Create or update a vault item from [VaultItemDraft] (Seam §4.7). */
+    suspend fun putItemDraft(
+        draft: VaultItemDraft,
+        nowMs: Long = System.currentTimeMillis(),
+    ): VaultItemSummary = withContext(Dispatchers.IO) {
+        val ffiDraft = FfiItemDraft(
+            itemId = draft.itemId,
+            itemType = draft.itemType,
+            title = draft.title,
+            username = draft.username,
+            password = draft.password,
+            urls = draft.urls,
+            totpUri = draft.totpUri,
+            notes = draft.notes,
+            tags = draft.tags,
+            favorite = draft.favorite,
+        )
+        mapSummary(handle.putItemDraft(ffiDraft, nowMs.coerceAtLeast(0L).toULong()))
+    }
+
+    /** Soft-delete or permanently purge an item (Seam §4.7). */
+    suspend fun deleteItem(
+        itemId: String,
+        permanent: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = withContext(Dispatchers.IO) {
+        handle.deleteItem(itemId, permanent, nowMs.coerceAtLeast(0L).toULong())
+    }
+
+    /** Generate a cryptographically random password via `cipharx-core` (Seam §4.7). */
+    fun generatePasswordMobile(length: Int = 24, symbols: Boolean = true): String =
+        handle.generatePasswordMobile(length.coerceIn(8, 128).toUInt(), symbols)
+
+    /** Create a single-use device enrolment invite token (Seam §4.7). */
+    fun createDeviceInvite(): String = handle.createDeviceInvite()
+
+    /** Return current Private Base sync observability snapshot (Seam §4.7). */
+    fun syncStatus(): VaultSyncStatus {
+        val s = handle.syncStatus()
+        return VaultSyncStatus(
+            connectedPeers = s.connectedPeers.toInt(),
+            isStuck = s.isStuck,
+            fullySynced = s.fullySynced,
+            parkedChanges = s.parkedChanges.toLong(),
+            activeConditions = s.activeConditions.toInt(),
+        )
+    }
+
+    /** Start background sync (Seam §4.7). */
+    suspend fun startSync() = withContext(Dispatchers.IO) {
+        handle.startSync()
+    }
+
+    /** Stop background sync (Seam §4.7). */
+    suspend fun stopSync() = withContext(Dispatchers.IO) {
+        handle.stopSync()
+    }
+
+    /** Execute a bounded, resumable catch-up window for at most [maxMs] ms (Seam §4.7). */
+    suspend fun syncForAtMostMs(maxMs: Long): VaultSyncWindowReport = withContext(Dispatchers.IO) {
+        val r = handle.syncForAtMostMs(maxMs.coerceAtLeast(1L).toULong())
+        VaultSyncWindowReport(
+            completed = r.completed,
+            budgetExhausted = r.budgetExhausted,
+            resumed = r.resumed,
+            recordsSent = r.recordsSent.toLong(),
+            recordsReceived = r.recordsReceived.toLong(),
+            elapsedMs = r.elapsedMs.toLong(),
+            lastError = r.lastError,
+        )
+    }
+
+    /** Configure encrypted push wake-up (FCM, UnifiedPush, or Off; Seam §4.7). */
+    fun configurePushWake(config: VaultWakeConfig) {
+        handle.configurePushWake(
+            FfiWakeConfig(
+                channel = config.channel,
+                token = config.token,
+                bundleOrPackage = config.bundleOrPackage,
+                apnsSandbox = config.apnsSandbox,
+            ),
+        )
+    }
+
+    /** Handle an inbound silent push notification JSON payload (Seam §4.7). */
+    suspend fun handlePushWakeJson(payloadJson: String): Boolean = withContext(Dispatchers.IO) {
+        handle.handlePushWakeJson(payloadJson)
+    }
+
+    /** Return count of raw encrypted sync batches currently parked while locked (Seam §4.7). */
+    fun parkStatusCount(): Long = handle.parkStatusCount().toLong()
 
     override suspend fun lookupForUri(uri: String): List<CredentialCandidate> =
         withContext(Dispatchers.IO) {
@@ -232,8 +367,22 @@ class FfiVaultGateway(
         }
     }
 
+    private fun mapSummary(item: FfiItemSummary): VaultItemSummary = VaultItemSummary(
+        itemId = item.itemId,
+        vaultId = item.vaultId,
+        itemType = item.itemType,
+        title = item.title,
+        subtitle = item.subtitle,
+        primaryDomain = item.primaryDomain,
+        favorite = item.favorite,
+        hasTotp = item.hasTotp,
+        hasPasskey = item.hasPasskey,
+        updatedAtMs = item.updatedAtMs.toLong(),
+        deletedAtMs = item.deletedAtMs?.toLong(),
+    )
+
     companion object {
-        /** Open or create a mobile-profile encrypted vault database via `cipharx-ffi`. */
+        /** Open or create a lean local mobile-profile vault (autofill / CredMan extensions). */
         suspend fun openMobile(
             dbPath: String,
             vaultName: String = "Personal",
@@ -242,8 +391,38 @@ class FfiVaultGateway(
             FfiVaultGateway(handle)
         }
 
-        /** Public Private Base client configuration (no secrets; only publishable key). */
-        fun clientConfig(): FfiClientConfig = defaultClientConfig()
+        /** Open or create a synced mobile-profile vault for the main app and background workers. */
+        suspend fun openMobileSynced(
+            dbPath: String,
+            vaultName: String = "Personal",
+            config: FfiClientConfig = clientConfig(),
+        ): FfiVaultGateway = withContext(Dispatchers.IO) {
+            val handle = FfiVaultHandle.openMobileSynced(
+                dbPath = dbPath,
+                vaultName = vaultName,
+                config = config,
+            )
+            FfiVaultGateway(handle)
+        }
+
+        /** Join an existing Private Base account with a single-use device invite token. */
+        suspend fun joinMobile(
+            dbPath: String,
+            vaultName: String = "Personal",
+            invite: String,
+            config: FfiClientConfig = clientConfig(),
+        ): FfiVaultGateway = withContext(Dispatchers.IO) {
+            val handle = FfiVaultHandle.joinMobile(
+                dbPath = dbPath,
+                vaultName = vaultName,
+                invite = invite,
+                config = config,
+            )
+            FfiVaultGateway(handle)
+        }
+
+        /** Public Private Base client configuration (no secrets; Seam §4.7). */
+        fun clientConfig(): FfiClientConfig = resolveClientConfig()
 
         /** Compiled `cipharx-ffi` crate version string. */
         fun ffiVersion(): String = cipharxFfiVersion()
@@ -252,7 +431,7 @@ class FfiVaultGateway(
 
 /**
  * Process-wide vault lifecycle coordinator shared across `MainActivity`,
- * `CipharxAutofillService`, `CipharxCredentialProviderService`, and auth activities.
+ * `CipharxAutofillService`, `CipharxCredentialProviderService`, `VaultSyncWorker`, and auth activities.
  *
  * Ensures [AndroidKeystoreInit.init] runs before opening the encrypted SQLite vault under
  * `filesDir/vaults/personal.db` (excluded from all cloud backups and device transfers).
@@ -285,26 +464,72 @@ object VaultSessionManager {
 
     /**
      * Ensure `AndroidKeystoreInit` has succeeded and return the process-wide [FfiVaultGateway],
-     * opening the mobile-profile vault lazily on [Dispatchers.IO].
+     * opening the lean mobile-profile vault lazily on [Dispatchers.IO].
      */
-    suspend fun getOrOpen(context: Context): FfiVaultGateway {
+    suspend fun getOrOpen(context: Context): FfiVaultGateway =
+        getOrOpenInternal(context = context, synced = false)
+
+    /**
+     * Open (or reuse) the process-wide [FfiVaultGateway] with Private Base background sync enabled
+     * (`MainActivity` and `VaultSyncWorker`).
+     */
+    suspend fun getOrOpenSynced(context: Context): FfiVaultGateway =
+        getOrOpenInternal(context = context, synced = true)
+
+    private suspend fun getOrOpenInternal(context: Context, synced: Boolean): FfiVaultGateway {
         activeGateway?.let { return it }
         return openMutex.withLock {
             activeGateway?.let { return@withLock it }
             val appContext = context.applicationContext ?: context
-            if (!AndroidKeystoreInit.isInitialized()) {
-                val ok = AndroidKeystoreInit.init(appContext)
-                if (!ok) {
-                    throw FfiException.Platform("AndroidKeyStore JNI initialization failed")
-                }
+            ensureKeystoreInitialized(appContext)
+            val dbFile = defaultVaultFile(appContext)
+            val gateway = if (synced) {
+                FfiVaultGateway.openMobileSynced(
+                    dbPath = dbFile.absolutePath,
+                    vaultName = DEFAULT_VAULT_NAME,
+                )
+            } else {
+                FfiVaultGateway.openMobile(
+                    dbPath = dbFile.absolutePath,
+                    vaultName = DEFAULT_VAULT_NAME,
+                )
+            }
+            activeGateway = gateway
+            gateway
+        }
+    }
+
+    /** Close any active handle and join an existing Private Base account via single-use invite. */
+    suspend fun joinWithInvite(context: Context, invite: String): FfiVaultGateway =
+        openMutex.withLock {
+            val appContext = context.applicationContext ?: context
+            ensureKeystoreInitialized(appContext)
+            activeGateway?.let { existing ->
+                activeGateway = null
+                runCatching { existing.shutdown() }
             }
             val dbFile = defaultVaultFile(appContext)
-            val gateway = FfiVaultGateway.openMobile(
+            val gateway = FfiVaultGateway.joinMobile(
                 dbPath = dbFile.absolutePath,
                 vaultName = DEFAULT_VAULT_NAME,
+                invite = invite,
             )
             activeGateway = gateway
             gateway
+        }
+
+    /** Forward an inbound silent push JSON payload (FCM `data` map or UnifiedPush) to Private Base. */
+    suspend fun handleSilentPushJson(context: Context, payloadJson: String): Boolean {
+        val gateway = getOrOpenSynced(context)
+        return gateway.handlePushWakeJson(payloadJson)
+    }
+
+    private fun ensureKeystoreInitialized(appContext: Context) {
+        if (!AndroidKeystoreInit.isInitialized()) {
+            val ok = AndroidKeystoreInit.init(appContext)
+            if (!ok) {
+                throw FfiException.Platform("AndroidKeyStore JNI initialization failed")
+            }
         }
     }
 

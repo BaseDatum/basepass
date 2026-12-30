@@ -23,7 +23,8 @@ REPO_ROOT="$(cd "${APPLE_DIR}/../.." && pwd -P)"
 
 IOS_DEVICE_TARGET="aarch64-apple-ios"
 IOS_SIM_TARGET="aarch64-apple-ios-sim"
-MACOS_TARGET="aarch64-apple-darwin"
+MACOS_ARM64_TARGET="aarch64-apple-darwin"
+MACOS_X86_64_TARGET="x86_64-apple-darwin"
 
 PROFILE="debug"
 IOS_MIN_VERSION="17.0"
@@ -216,10 +217,14 @@ build_staticlib_slice() {
     local lib_path="${target_dir}/${target}/${PROFILE}/libcipharx_ffi.a"
     require_nonempty_file "$lib_path"
 
-    local archs
+    local archs expected_arch
     archs="$(lipo -archs "$lib_path")"
-    if ! printf '%s\n' "$archs" | grep -Eq '(^|[[:space:]])arm64($|[[:space:]])'; then
-        die "expected arm64 slice in ${lib_path}, found architectures: '${archs}'"
+    case "$target" in
+        x86_64-*) expected_arch="x86_64" ;;
+        *) expected_arch="arm64" ;;
+    esac
+    if ! printf '%s\n' "$archs" | grep -Eq "(^|[[:space:]])${expected_arch}(\$|[[:space:]])"; then
+        die "expected ${expected_arch} slice in ${lib_path}, found architectures: '${archs}'"
     fi
 
     if ! has_exported_symbol "$lib_path" '_uniffi_cipharx_ffi_fn_func_cipharx_ffi_version'; then
@@ -268,7 +273,8 @@ main() {
 
     require_rust_target "$IOS_DEVICE_TARGET"
     require_rust_target "$IOS_SIM_TARGET"
-    require_rust_target "$MACOS_TARGET"
+    require_rust_target "$MACOS_ARM64_TARGET"
+    require_rust_target "$MACOS_X86_64_TARGET"
 
     local target_dir="${CARGO_TARGET_DIR}"
     case "$target_dir" in
@@ -309,6 +315,7 @@ main() {
         cargo run -p cipharx-ffi --features bindgen-cli --bin cipharx-bindgen -- \
             generate \
             --library "$host_dylib" \
+            --crate cipharx_ffi \
             --language swift \
             --config "${REPO_ROOT}/crates/cipharx-ffi/uniffi.toml" \
             --out-dir "$bindings_dir"
@@ -324,14 +331,29 @@ main() {
     # Step 2: Sequentially cross-compile staticlib slices (one Cargo build at a time).
     build_staticlib_slice "$IOS_DEVICE_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
     build_staticlib_slice "$IOS_SIM_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
-    build_staticlib_slice "$MACOS_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+    build_staticlib_slice "$MACOS_ARM64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+    build_staticlib_slice "$MACOS_X86_64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
 
     local ios_device_lib="${target_dir}/${IOS_DEVICE_TARGET}/${PROFILE}/libcipharx_ffi.a"
     local ios_sim_lib="${target_dir}/${IOS_SIM_TARGET}/${PROFILE}/libcipharx_ffi.a"
-    local macos_lib="${target_dir}/${MACOS_TARGET}/${PROFILE}/libcipharx_ffi.a"
+    local macos_arm64_lib="${target_dir}/${MACOS_ARM64_TARGET}/${PROFILE}/libcipharx_ffi.a"
+    local macos_x86_64_lib="${target_dir}/${MACOS_X86_64_TARGET}/${PROFILE}/libcipharx_ffi.a"
 
     mkdir -p "${target_dir}/tmp"
     TMP_WORK="$(mktemp -d "${target_dir}/tmp/cipharx-xcframework.XXXXXX")"
+
+    # Combine Apple Silicon + Intel macOS slices into a universal macOS static library (G27).
+    mkdir -p "${TMP_WORK}/macos"
+    local macos_lib="${TMP_WORK}/macos/libcipharx_ffi.a"
+    log "combining universal macOS staticlib (arm64 + x86_64) via lipo..."
+    lipo -create "$macos_arm64_lib" "$macos_x86_64_lib" -output "$macos_lib"
+    require_nonempty_file "$macos_lib"
+    local macos_archs
+    macos_archs="$(lipo -archs "$macos_lib")"
+    if ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])arm64($|[[:space:]])' \
+        || ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])x86_64($|[[:space:]])'; then
+        die "expected universal arm64+x86_64 macOS slice, found '${macos_archs}'"
+    fi
 
     local swift_gen_dir="${APPLE_DIR}/Generated/Swift"
     rm -rf "$swift_gen_dir"
@@ -400,7 +422,7 @@ main() {
     log "  ios-device:    ${xcfw_ios_device} (sha256=$(sha256_file "$xcfw_ios_device"))"
     log "  ios-simulator: ${xcfw_ios_sim} (sha256=$(sha256_file "$xcfw_ios_sim"))"
     log "  macos:         ${xcfw_macos} (sha256=$(sha256_file "$xcfw_macos"))"
-    log "PASS: assembled multi-slice ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET}, ${MACOS_TARGET})"
+    log "PASS: assembled multi-slice ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET}, ${MACOS_ARM64_TARGET}+${MACOS_X86_64_TARGET})"
 }
 
 main "$@"

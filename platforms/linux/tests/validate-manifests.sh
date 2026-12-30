@@ -190,7 +190,7 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 
 sed \
   -e "s|@BINARY_PATH@|/usr/bin/cipharx-native-host|g" \
-  -e "s|@CHROME_EXT_ID@|bapebapebapebapebapebapebapebape|g" \
+  -e "s|@CHROME_EXT_ID@|abcdefghijklmnopabcdefghijklmnop|g" \
   "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" \
   > "${TMP_DIR}/chromium.json"
 
@@ -211,7 +211,7 @@ c = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert c["name"] == "com.basedatum.cipharx.native_host"
 assert c["type"] == "stdio"
 assert c["path"] == "/usr/bin/cipharx-native-host"
-assert c["allowed_origins"] == ["chrome-extension://bapebapebapebapebapebapebapebape/"]
+assert c["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
 assert "allowed_extensions" not in c
 
 f = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
@@ -223,11 +223,19 @@ assert "allowed_origins" not in f
 PY
 pass "Native-messaging JSON templates render to valid JSON with canonical IDs"
 
-# Hermetic system staging test (with --libdir lib64 for RPM coverage)
+# Hermetic system staging test WITHOUT --chrome-ext-id (must install Firefox only, omitting Chromium)
+CIPHARX_CHROME_EXTENSION_ID="" bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
+  --system \
+  --destdir "${TMP_DIR}/sysroot-default" \
+  --binary-path "/usr/bin/cipharx-native-host" \
+  --libdir lib64 >/dev/null
+
+# Hermetic system staging test WITH explicit --chrome-ext-id (with --libdir lib64 for RPM coverage)
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --system \
   --destdir "${TMP_DIR}/sysroot" \
   --binary-path "/usr/bin/cipharx-native-host" \
+  --chrome-ext-id "ponmlkjihgfedcbaponmlkjihgfedcba" \
   --libdir lib64 >/dev/null
 
 # Hermetic user staging test with custom Chrome extension ID
@@ -237,13 +245,14 @@ bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --binary-path "/opt/cipharx/cipharx-native-host" \
   --chrome-ext-id "abcdefghijklmnopabcdefghijklmnop" >/dev/null
 
-python3 - "${TMP_DIR}/sysroot" "${TMP_DIR}/userhome" <<'PY'
+python3 - "${TMP_DIR}/sysroot-default" "${TMP_DIR}/sysroot" "${TMP_DIR}/userhome" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-sysroot = Path(sys.argv[1])
-userhome = Path(sys.argv[2])
+sysroot_default = Path(sys.argv[1])
+sysroot = Path(sys.argv[2])
+userhome = Path(sys.argv[3])
 
 sys_chromium = [
     "etc/opt/chrome/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
@@ -255,12 +264,22 @@ sys_firefox = [
     "usr/lib/mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
     "usr/lib64/mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
 ]
+
+# Default install without Chrome extension ID omits Chromium manifests and installs Firefox.
+for rel in sys_chromium:
+    assert not (sysroot_default / rel).exists(), f"unexpected Chromium manifest without ID: {rel}"
+for rel in sys_firefox:
+    data = json.loads((sysroot_default / rel).read_text(encoding="utf-8"))
+    assert data["name"] == "com.basedatum.cipharx.native_host"
+    assert data["path"] == "/usr/bin/cipharx-native-host"
+    assert data["allowed_extensions"] == ["cipharx@cipharx.com"]
+
 for rel in sys_chromium:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))
     assert data["name"] == "com.basedatum.cipharx.native_host"
     assert data["type"] == "stdio"
     assert data["path"] == "/usr/bin/cipharx-native-host"
-    assert data["allowed_origins"] == ["chrome-extension://bapebapebapebapebapebapebapebape/"]
+    assert data["allowed_origins"] == ["chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/"]
 
 for rel in sys_firefox:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))

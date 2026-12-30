@@ -33,8 +33,8 @@
     <binary>cipharx-native-host</binary>
   </provides>
   <url type="homepage">https://cipharx.com</url>
-  <url type="vcs-browser">https://github.com/BaseDatum/basepass</url>
-  <url type="bugtracker">https://github.com/BaseDatum/basepass/issues</url>
+  <url type="vcs-browser">https://github.com/BaseDatum/cipharx</url>
+  <url type="bugtracker">https://github.com/BaseDatum/cipharx/issues</url>
   <branding>
     <color type="primary" scheme_preference="light">#0b5d63</color>
     <color type="primary" scheme_preference="dark">#44c4c0</color>

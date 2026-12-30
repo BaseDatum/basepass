@@ -15,13 +15,20 @@ use std::future::Future;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cipharx_core::generator::{PasswordConfig, generate_password};
 use cipharx_core::ids::ItemId;
-use cipharx_core::item::ItemContent;
+use cipharx_core::item::{
+    ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, SecureNoteItem,
+    VaultItem,
+};
+use cipharx_core::totp::{DEFAULT_DIGITS, DEFAULT_PERIOD_SECS, TotpAlgorithm, TotpSecret};
 use cipharx_core::uri::{MatchMode, extract_primary_domain};
+use cipharx_crypto::ItemType;
 use cipharx_crypto::secret::{ExposeSecret, SecretString};
 use cipharx_platform::unlock::{KdfTargetProfile, UnlockController};
 use cipharx_store::{
-    CipharxVault, VaultOpenOptions, VaultPasskeyStorage, VaultProfile, VaultStore,
+    CipharxVault, ItemFilter, SearchQuery, VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
+    VaultStore,
 };
 use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
@@ -32,15 +39,21 @@ use crate::adapters::{
     ForeignBiometricProvider, ForeignPasskeyAuthenticator, registered_platform_key_store,
 };
 use crate::callbacks::{FfiBiometricProvider, FfiPasskeyAuthenticator};
+use crate::config::FfiClientConfig;
 use crate::error::{FfiError, map_privatebase_code, map_store_error, map_unlock_error};
 use crate::passkey::{
     run_get_assertion, run_get_assertion_with_client_data_hash, run_make_credential,
     run_make_credential_with_client_data_hash,
 };
+use crate::sync::{
+    build_mobile_synced_open_options, configure_vault_push_wake, handle_vault_push_wake_json,
+    map_sync_status, run_sync_for_at_most_ms, vault_park_status_count,
+};
 use crate::types::{
-    FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,
-    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateRequest,
-    FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest, FfiTotpCode,
+    FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
+    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
+    FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
 };
 
 /// Mobile-safe UniFFI handle wrapping an open [`CipharxVault`].
@@ -181,6 +194,87 @@ fn biometric_prompt_options(prompt: String) -> BiometricPromptOptions {
     }
 }
 
+fn item_type_to_str(item_type: ItemType) -> &'static str {
+    match item_type {
+        ItemType::Login => "login",
+        ItemType::SecureNote => "secure_note",
+        ItemType::Card => "card",
+        ItemType::Identity => "identity",
+        ItemType::SshKey => "ssh_key",
+        ItemType::ApiCredential => "api_credential",
+        ItemType::Passkey => "passkey",
+    }
+}
+
+fn parse_item_type(raw: &str) -> Result<ItemType, FfiError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "login" => Ok(ItemType::Login),
+        "secure_note" | "note" => Ok(ItemType::SecureNote),
+        "card" => Ok(ItemType::Card),
+        "identity" => Ok(ItemType::Identity),
+        "ssh_key" | "ssh" => Ok(ItemType::SshKey),
+        "api_credential" | "api" => Ok(ItemType::ApiCredential),
+        "passkey" => Ok(ItemType::Passkey),
+        other => Err(FfiError::Platform {
+            detail: format!("unsupported item_type '{other}'"),
+        }),
+    }
+}
+
+fn summary_from_metadata(meta: ItemMetadata) -> FfiItemSummary {
+    let primary_domain = meta.primary_domain.clone().or_else(|| {
+        meta.uris
+            .iter()
+            .find_map(|u| extract_primary_domain(&u.uri))
+    });
+    FfiItemSummary {
+        item_id: meta.id.to_string(),
+        vault_id: meta.vault_id.to_string(),
+        item_type: item_type_to_str(meta.item_type).to_owned(),
+        title: meta.title,
+        subtitle: meta.subtitle,
+        primary_domain,
+        favorite: meta.favorite,
+        has_totp: meta.has_totp,
+        has_passkey: meta.has_passkey,
+        updated_at_ms: meta.updated_at_ms,
+        deleted_at_ms: meta.deleted_at_ms,
+    }
+}
+
+fn parse_totp_input(
+    raw: &str,
+    issuer_hint: Option<String>,
+    account_hint: Option<String>,
+) -> Result<TotpSecret, FfiError> {
+    let trimmed = raw.trim();
+    if trimmed.to_ascii_lowercase().starts_with("otpauth://") {
+        TotpSecret::from_otpauth_uri(trimmed).map_err(|err| FfiError::InvalidCredentials {
+            detail: format!("invalid TOTP URI: {err}"),
+        })
+    } else {
+        TotpSecret::from_base32(
+            trimmed,
+            TotpAlgorithm::Sha1,
+            DEFAULT_DIGITS,
+            DEFAULT_PERIOD_SECS,
+            issuer_hint,
+            account_hint,
+        )
+        .map_err(|err| FfiError::InvalidCredentials {
+            detail: format!("invalid TOTP secret: {err}"),
+        })
+    }
+}
+
+fn clean_opt(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn clean_secret_opt(value: Option<String>) -> Option<SecretString> {
+    value.filter(|s| !s.is_empty()).map(SecretString::from)
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl FfiVaultHandle {
     /// Open or create a mobile-profile CiphArx vault at `db_path`.
@@ -231,6 +325,76 @@ impl FfiVaultHandle {
         // allocated prior to Argon2id unlock (existing sealed vaults perform no ML-DSA signing
         // during open, and ml-dsa 0.1.3's boxed signing matrix fits cleanly in ~160 KiB).
         let vault = CipharxVault::open(&owned_path, open_options)
+            .await
+            .map_err(map_store_error)?;
+
+        release_apple_malloc_pressure();
+        Ok(Self::from_vault(Arc::new(vault)))
+    }
+
+    /// Open or create a mobile-profile CiphArx vault at `db_path` with background Private Base
+    /// sync enabled (LAN discovery, relay presence, optional virtual device, push wake; Seam §4.7).
+    ///
+    /// Intended for the main mobile app process; autofill extensions must continue calling
+    /// [`Self::open_mobile`] to stay under the `<25 MiB` RSS budget.
+    #[uniffi::constructor]
+    pub async fn open_mobile_synced(
+        db_path: String,
+        vault_name: String,
+        config: FfiClientConfig,
+    ) -> Result<Arc<Self>, FfiError> {
+        let trimmed_path = db_path.trim();
+        if trimmed_path.is_empty() {
+            return Err(FfiError::Platform {
+                detail: "vault database path must not be empty".to_owned(),
+            });
+        }
+        let resolved_name = if vault_name.trim().is_empty() {
+            "Personal".to_owned()
+        } else {
+            vault_name.trim().to_owned()
+        };
+
+        let open_options = build_mobile_synced_open_options(resolved_name, &config);
+        let owned_path = trimmed_path.to_owned();
+        let vault = CipharxVault::open(&owned_path, open_options)
+            .await
+            .map_err(map_store_error)?;
+
+        release_apple_malloc_pressure();
+        Ok(Self::from_vault(Arc::new(vault)))
+    }
+
+    /// Join an existing Private Base account on this mobile device using a single-use device
+    /// enrolment invite (`create_device_invite`) and open the synced vault at `db_path` (Seam §4.7).
+    #[uniffi::constructor]
+    pub async fn join_mobile(
+        db_path: String,
+        vault_name: String,
+        invite: String,
+        config: FfiClientConfig,
+    ) -> Result<Arc<Self>, FfiError> {
+        let trimmed_path = db_path.trim();
+        if trimmed_path.is_empty() {
+            return Err(FfiError::Platform {
+                detail: "vault database path must not be empty".to_owned(),
+            });
+        }
+        let trimmed_invite = invite.trim();
+        if trimmed_invite.is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "device invite token must not be empty".to_owned(),
+            });
+        }
+        let resolved_name = if vault_name.trim().is_empty() {
+            "Personal".to_owned()
+        } else {
+            vault_name.trim().to_owned()
+        };
+
+        let open_options = build_mobile_synced_open_options(resolved_name, &config);
+        let owned_path = trimmed_path.to_owned();
+        let vault = CipharxVault::join_with_invite(&owned_path, trimmed_invite, open_options)
             .await
             .map_err(map_store_error)?;
 
@@ -337,7 +501,15 @@ impl FfiVaultHandle {
         let result = vault
             .unlock_with_biometric(&prompt_opts, &adapter)
             .map(|_| ())
-            .map_err(map_store_error);
+            .map_err(|err| match map_store_error(err) {
+                FfiError::Internal { detail }
+                    if detail.contains("expected 32")
+                        || detail.contains("invalid factor material") =>
+                {
+                    FfiError::InvalidCredentials { detail }
+                }
+                other => other,
+            });
         if result.is_ok() {
             shrink_mobile_sqlite_memory(&vault);
         }
@@ -671,6 +843,472 @@ impl FfiVaultHandle {
         shrink_mobile_sqlite_memory(&vault_for_shrink);
         release_apple_malloc_pressure();
         result
+    }
+
+    /// Change the configured master password after verifying `current_password`, applying the
+    /// mobile low-memory Argon2id profile (`19 MiB, t=4, p=1`) while keeping other unlock gates
+    /// intact (Seam §4.7).
+    pub fn change_master_password_mobile(
+        &self,
+        current_password: String,
+        new_password: String,
+    ) -> Result<(), FfiError> {
+        let current = SecretString::from(current_password);
+        let next = SecretString::from(new_password);
+        if current.expose_secret().is_empty() || next.expose_secret().is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "current and new master passwords must not be empty".to_owned(),
+            });
+        }
+        let vault = self.vault_arc()?;
+        release_apple_malloc_pressure();
+        let result = UnlockController::change_master_password(
+            vault.privatebase(),
+            &current,
+            &next,
+            KdfTargetProfile::MobileLowMemory,
+        )
+        .map_err(map_unlock_error);
+        if result.is_ok() {
+            shrink_mobile_sqlite_memory(&vault);
+        }
+        release_apple_malloc_pressure();
+        result
+    }
+
+    /// Remove the configured biometric unlock slot using the host [`FfiBiometricProvider`]
+    /// callback (Seam §4.7).
+    pub fn remove_biometric_mobile(
+        &self,
+        provider: Box<dyn FfiBiometricProvider>,
+    ) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        let adapter = ForeignBiometricProvider::new(provider);
+        let result = UnlockController::remove_biometric(vault.privatebase(), &adapter)
+            .map_err(map_unlock_error);
+        release_apple_malloc_pressure();
+        result
+    }
+
+    /// List non-secret vault item summaries (optionally including soft-deleted Trash items; Seam §4.7).
+    pub async fn list_items(&self, include_trashed: bool) -> Result<Vec<FfiItemSummary>, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let filter = ItemFilter {
+            include_trashed,
+            ..ItemFilter::default()
+        };
+        let items = vault.list_items(&filter).await.map_err(map_store_error)?;
+        shrink_mobile_sqlite_memory(&vault);
+        Ok(items.into_iter().map(summary_from_metadata).collect())
+    }
+
+    /// Search active vault items via the unlocked in-memory index (zero on-disk FTS5; Seam §4.7).
+    pub async fn search_items(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiItemSummary>, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let search_query = SearchQuery {
+            text: query,
+            filter: ItemFilter::default(),
+            limit: if limit == 0 {
+                None
+            } else {
+                Some(limit as usize)
+            },
+        };
+        let hits = vault.search(&search_query).await.map_err(map_store_error)?;
+        shrink_mobile_sqlite_memory(&vault);
+        Ok(hits
+            .into_iter()
+            .map(|hit| summary_from_metadata(hit.metadata))
+            .collect())
+    }
+
+    /// Load and decrypt an item into an editable [`FfiItemDraft`] (Seam §4.7).
+    pub async fn get_item_draft(&self, item_id: String) -> Result<FfiItemDraft, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let parsed_id = ItemId::parse_str(item_id.trim()).map_err(|_| FfiError::NotFound {
+            detail: format!("invalid item_id '{item_id}'"),
+        })?;
+        let item = vault.get_item(parsed_id).await.map_err(map_store_error)?;
+        let meta = item.metadata;
+        let payload = item.payload;
+
+        let (username, password, urls, totp_uri, notes) = match payload.content {
+            ItemContent::Login(login) => {
+                let urls = if !login.uris.is_empty() {
+                    login.uris.into_iter().map(|u| u.uri).collect()
+                } else {
+                    meta.uris.into_iter().map(|u| u.uri).collect()
+                };
+                let totp_uri = login
+                    .totp
+                    .map(|t| t.to_otpauth_uri().expose_secret().to_owned());
+                (
+                    login.username.or(meta.subtitle),
+                    login.password.map(|pw| pw.expose_secret().to_owned()),
+                    urls,
+                    totp_uri,
+                    payload.notes.map(|n| n.expose_secret().to_owned()),
+                )
+            }
+            ItemContent::SecureNote(note) => {
+                let body = note.body.expose_secret().to_owned();
+                let resolved_notes = if body.is_empty() {
+                    payload.notes.map(|n| n.expose_secret().to_owned())
+                } else {
+                    Some(body)
+                };
+                (
+                    None,
+                    None,
+                    meta.uris.into_iter().map(|u| u.uri).collect(),
+                    None,
+                    resolved_notes,
+                )
+            }
+            ItemContent::ApiCredential(api) => (
+                api.key_id.or(meta.subtitle),
+                Some(api.secret.expose_secret().to_owned()),
+                meta.uris.into_iter().map(|u| u.uri).collect(),
+                None,
+                payload.notes.map(|n| n.expose_secret().to_owned()),
+            ),
+            ItemContent::Passkey(pk) => (
+                pk.passkey
+                    .user_name
+                    .or(pk.passkey.display_name)
+                    .or(meta.subtitle),
+                None,
+                meta.uris.into_iter().map(|u| u.uri).collect(),
+                None,
+                payload.notes.map(|n| n.expose_secret().to_owned()),
+            ),
+            _ => (
+                meta.subtitle,
+                None,
+                meta.uris.into_iter().map(|u| u.uri).collect(),
+                None,
+                payload.notes.map(|n| n.expose_secret().to_owned()),
+            ),
+        };
+
+        shrink_mobile_sqlite_memory(&vault);
+        Ok(FfiItemDraft {
+            item_id: Some(parsed_id.to_string()),
+            item_type: item_type_to_str(meta.item_type).to_owned(),
+            title: meta.title,
+            username,
+            password,
+            urls,
+            totp_uri,
+            notes,
+            tags: meta.tags,
+            favorite: meta.favorite,
+        })
+    }
+
+    /// Create or update a vault item from [`FfiItemDraft`] at `now_ms` (Seam §4.7).
+    pub async fn put_item_draft(
+        &self,
+        draft: FfiItemDraft,
+        now_ms: u64,
+    ) -> Result<FfiItemSummary, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let title = draft.title.trim().to_owned();
+        if title.is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "item title must not be empty".to_owned(),
+            });
+        }
+        let effective_now = if now_ms == 0 {
+            current_unix_ms()
+        } else {
+            now_ms
+        };
+        let requested_type = parse_item_type(&draft.item_type)?;
+
+        let existing = match clean_opt(draft.item_id) {
+            Some(id_str) => {
+                let parsed_id = ItemId::parse_str(&id_str).map_err(|_| FfiError::NotFound {
+                    detail: format!("invalid item_id '{id_str}'"),
+                })?;
+                match vault.get_item(parsed_id).await {
+                    Ok(item) => Some(item),
+                    Err(cipharx_store::StoreError::NotFound { .. }) => None,
+                    Err(err) => return Err(map_store_error(err)),
+                }
+            }
+            None => None,
+        };
+
+        let item_id = match &existing {
+            Some(item) => item.metadata.id,
+            None => {
+                let mut rand = [0u8; 10];
+                getrandom::fill(&mut rand).map_err(|err| FfiError::Platform {
+                    detail: format!("OS CSPRNG unavailable for ItemId generation: {err}"),
+                })?;
+                ItemId::new_v7(effective_now, rand)
+            }
+        };
+
+        let uris: Vec<LoginUri> = draft
+            .urls
+            .into_iter()
+            .map(|u| u.trim().to_owned())
+            .filter(|u| !u.is_empty())
+            .map(|u| LoginUri::new(u, None))
+            .collect();
+        let primary_domain = uris.iter().find_map(|u| extract_primary_domain(&u.uri));
+        let username = clean_opt(draft.username);
+        let tags: Vec<String> = draft
+            .tags
+            .into_iter()
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        let (mut meta, payload) = match requested_type {
+            ItemType::SecureNote => {
+                let body = SecretString::from(draft.notes.unwrap_or_default());
+                let content = ItemContent::SecureNote(SecureNoteItem {
+                    body,
+                    format: NoteFormat::Markdown,
+                });
+                let mut payload = ItemPayload::new(content);
+                if let Some(prev) = &existing {
+                    payload.custom_fields = prev.payload.custom_fields.clone();
+                }
+                let mut meta = match existing {
+                    Some(prev) => prev.metadata,
+                    None => ItemMetadata::new(
+                        item_id,
+                        vault.vault_id(),
+                        ItemType::SecureNote,
+                        title.clone(),
+                        effective_now,
+                    ),
+                };
+                meta.item_type = ItemType::SecureNote;
+                meta.title = title;
+                meta.subtitle = None;
+                meta.uris = uris;
+                meta.primary_domain = primary_domain;
+                meta.has_totp = false;
+                meta.has_passkey = false;
+                (meta, payload)
+            }
+            ItemType::Login => {
+                let prev_login = existing
+                    .as_ref()
+                    .and_then(|item| match &item.payload.content {
+                        ItemContent::Login(login) => Some(login),
+                        _ => None,
+                    });
+                let totp = match clean_opt(draft.totp_uri) {
+                    Some(raw) => Some(parse_totp_input(
+                        &raw,
+                        Some(title.clone()),
+                        username.clone(),
+                    )?),
+                    None => None,
+                };
+                let passkeys = prev_login.map(|l| l.passkeys.clone()).unwrap_or_default();
+                let password_history = prev_login
+                    .map(|l| l.password_history.clone())
+                    .unwrap_or_default();
+                let has_totp = totp.is_some();
+                let has_passkey = !passkeys.is_empty();
+
+                let login = LoginItem {
+                    username: username.clone(),
+                    password: clean_secret_opt(draft.password),
+                    uris: uris.clone(),
+                    totp,
+                    passkeys,
+                    password_history,
+                };
+                let mut payload = ItemPayload::new(ItemContent::Login(Box::new(login)));
+                payload.notes = clean_secret_opt(draft.notes);
+                if let Some(prev) = &existing {
+                    payload.custom_fields = prev.payload.custom_fields.clone();
+                }
+
+                let mut meta = match existing {
+                    Some(prev) => prev.metadata,
+                    None => ItemMetadata::new(
+                        item_id,
+                        vault.vault_id(),
+                        ItemType::Login,
+                        title.clone(),
+                        effective_now,
+                    ),
+                };
+                meta.item_type = ItemType::Login;
+                meta.title = title;
+                meta.subtitle = username;
+                meta.uris = uris;
+                meta.primary_domain = primary_domain;
+                meta.has_totp = has_totp;
+                meta.has_passkey = has_passkey;
+                (meta, payload)
+            }
+            other => {
+                return Err(FfiError::Platform {
+                    detail: format!(
+                        "item type {other:?} cannot be edited via FfiItemDraft without losing type-specific fields"
+                    ),
+                });
+            }
+        };
+
+        meta.favorite = draft.favorite;
+        meta.tags = tags;
+        meta.updated_at_ms = effective_now;
+        meta.deleted_at_ms = None;
+
+        let item = VaultItem {
+            metadata: meta,
+            payload,
+        };
+        let saved = vault
+            .put_item(&item, effective_now)
+            .await
+            .map_err(map_store_error)?;
+        shrink_mobile_sqlite_memory(&vault);
+        release_apple_malloc_pressure();
+        Ok(summary_from_metadata(saved))
+    }
+
+    /// Soft-delete (`permanent == false`) or permanently purge (`permanent == true`) an item
+    /// at `now_ms` (Seam §4.7).
+    pub async fn delete_item(
+        &self,
+        item_id: String,
+        permanent: bool,
+        now_ms: u64,
+    ) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let parsed_id = ItemId::parse_str(item_id.trim()).map_err(|_| FfiError::NotFound {
+            detail: format!("invalid item_id '{item_id}'"),
+        })?;
+        if permanent {
+            vault.purge_item(parsed_id).await.map_err(map_store_error)?;
+        } else {
+            let effective_now = if now_ms == 0 {
+                current_unix_ms()
+            } else {
+                now_ms
+            };
+            vault
+                .trash_item(parsed_id, effective_now)
+                .await
+                .map_err(map_store_error)?;
+        }
+        shrink_mobile_sqlite_memory(&vault);
+        Ok(())
+    }
+
+    /// Generate a cryptographically random password via `cipharx-core::generator` (Seam §4.7).
+    pub fn generate_password_mobile(&self, length: u32, symbols: bool) -> Result<String, FfiError> {
+        let cfg = PasswordConfig {
+            length: length as usize,
+            uppercase: true,
+            lowercase: true,
+            digits: true,
+            symbols,
+            exclude_ambiguous: false,
+            require_each_enabled: true,
+            min_uppercase: 0,
+            min_lowercase: 0,
+            min_digits: 0,
+            min_symbols: 0,
+            custom_symbols: None,
+        };
+        let generated = generate_password(&cfg).map_err(|err| FfiError::Internal {
+            detail: err.to_string(),
+        })?;
+        Ok(generated.expose_secret().to_owned())
+    }
+
+    /// Create a single-use device enrolment invite token for linking another device (Seam §4.7).
+    pub fn create_device_invite(&self) -> Result<String, FfiError> {
+        let vault = self.vault_arc()?;
+        vault
+            .create_device_invite()
+            .map(|invite| invite.expose_secret().to_owned())
+            .map_err(map_store_error)
+    }
+
+    /// Return the current sync observability snapshot for mobile UI status badges (Seam §4.7).
+    pub fn sync_status(&self) -> Result<FfiSyncStatus, FfiError> {
+        let vault = self.vault_arc()?;
+        let snapshot = vault.sync_summary().map_err(map_store_error)?;
+        Ok(map_sync_status(&snapshot))
+    }
+
+    /// Start background peer-to-peer and virtual-device synchronization (Seam §4.7).
+    pub async fn start_sync(&self) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        vault.start_sync().await.map_err(map_store_error)
+    }
+
+    /// Stop background peer-to-peer and virtual-device synchronization (Seam §4.7).
+    pub async fn stop_sync(&self) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        vault.stop_sync().await.map_err(map_store_error)
+    }
+
+    /// Execute a bounded, resumable catch-up window for at most `max_ms` milliseconds
+    /// (designed for iOS `BGAppRefreshTask` and Android `WorkManager`; Seam §4.7).
+    pub async fn sync_for_at_most_ms(&self, max_ms: u64) -> Result<FfiSyncWindowReport, FfiError> {
+        let vault = self.vault_arc()?;
+        let report = run_sync_for_at_most_ms(&vault, max_ms).await;
+        shrink_mobile_sqlite_memory(&vault);
+        release_apple_malloc_pressure();
+        report
+    }
+
+    /// Register or disable encrypted push wake-up (APNs, FCM, UnifiedPush, or Off; Seam §4.7).
+    pub fn configure_push_wake(&self, cfg: FfiWakeConfig) -> Result<(), FfiError> {
+        let vault = self.vault_arc()?;
+        configure_vault_push_wake(&vault, cfg)
+    }
+
+    /// Handle an inbound silent push notification JSON payload (APNs `userInfo` or FCM `data`).
+    ///
+    /// Returns `Ok(true)` when new data was synced, `Ok(false)` when not a Private Base wake,
+    /// locked, or already converged (Seam §4.7).
+    pub async fn handle_push_wake_json(&self, payload_json: String) -> Result<bool, FfiError> {
+        let vault = self.vault_arc()?;
+        let result = handle_vault_push_wake_json(&vault, &payload_json).await;
+        shrink_mobile_sqlite_memory(&vault);
+        release_apple_malloc_pressure();
+        result
+    }
+
+    /// Return the count of raw encrypted sync batches currently parked while locked (Seam §4.7).
+    pub fn park_status_count(&self) -> Result<u64, FfiError> {
+        let vault = self.vault_arc()?;
+        vault_park_status_count(&vault)
     }
 
     /// Lock and close the vault handle, releasing all in-memory key material and SQLite handles.

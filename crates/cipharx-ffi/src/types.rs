@@ -192,9 +192,172 @@ pub struct FfiPasskeyAssertionResponse {
     pub user_handle: Option<Vec<u8>>,
 }
 
+/// Non-secret vault item list/search summary (Seam §4.7).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiItemSummary {
+    /// Hyphenated UUIDv7 string identifying the vault item.
+    pub item_id: String,
+    /// Hyphenated UUIDv7 string identifying the owning vault.
+    pub vault_id: String,
+    /// Canonical snake_case item type (`"login"`, `"secure_note"`, `"card"`, `"identity"`,
+    /// `"ssh_key"`, `"api_credential"`, `"passkey"`).
+    pub item_type: String,
+    /// Human-readable item title.
+    pub title: String,
+    /// Optional non-secret display subtitle (e.g., username, card last-4).
+    pub subtitle: Option<String>,
+    /// Optional normalized registrable domain (eTLD+1).
+    pub primary_domain: Option<String>,
+    /// Whether this item is starred as a favorite.
+    pub favorite: bool,
+    /// Whether this item carries a configured TOTP generator.
+    pub has_totp: bool,
+    /// Whether this item carries one or more stored WebAuthn passkeys.
+    pub has_passkey: bool,
+    /// Last modification timestamp in Unix milliseconds.
+    pub updated_at_ms: u64,
+    /// Soft-deletion timestamp in Unix milliseconds (`None` if active).
+    pub deleted_at_ms: Option<u64>,
+}
+
+/// Full editable item draft for mobile create/read/update flows (Seam §4.7).
+///
+/// `Debug` output strictly redacts `password`, `totp_uri`, and `notes`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiItemDraft {
+    /// Existing item UUIDv7 when editing, or `None` when creating a new item.
+    pub item_id: Option<String>,
+    /// Canonical item type (`"login"` or `"secure_note"`, etc.).
+    pub item_type: String,
+    /// Human-readable item title.
+    pub title: String,
+    /// Optional non-secret username or account identifier.
+    pub username: Option<String>,
+    /// Optional concealed password or primary secret.
+    pub password: Option<String>,
+    /// Associated website or app URIs.
+    pub urls: Vec<String>,
+    /// Optional `otpauth://` TOTP URI (or raw Base32 seed on write).
+    pub totp_uri: Option<String>,
+    /// Optional concealed notes or secure-note body.
+    pub notes: Option<String>,
+    /// Associated tag names.
+    pub tags: Vec<String>,
+    /// Whether this item is marked as a favorite.
+    pub favorite: bool,
+}
+
+impl fmt::Debug for FfiItemDraft {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiItemDraft")
+            .field("item_id", &self.item_id)
+            .field("item_type", &self.item_type)
+            .field("title", &self.title)
+            .field("username", &self.username)
+            .field("password", &redacted_opt(&self.password))
+            .field("urls_len", &self.urls.len())
+            .field("totp_uri", &redacted_opt(&self.totp_uri))
+            .field("notes", &redacted_opt(&self.notes))
+            .field("tags", &self.tags)
+            .field("favorite", &self.favorite)
+            .finish()
+    }
+}
+
+/// Point-in-time sync observability snapshot for mobile UI badges (Seam §4.7).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSyncStatus {
+    /// Count of currently connected / synced peers.
+    pub connected_peers: u32,
+    /// `true` when any unresolved sync condition prevents normal progress.
+    pub is_stuck: bool,
+    /// `true` when not stuck and all live eager blobs are present locally.
+    pub fully_synced: bool,
+    /// Number of parked changes awaiting replay or consensus.
+    pub parked_changes: u64,
+    /// Number of active unresolved sync conditions.
+    pub active_conditions: u32,
+}
+
+/// Summary returned by bounded background catch-up (`sync_for_at_most_ms`, Seam §4.7).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSyncWindowReport {
+    /// `true` iff every configured sync target converged within the wake budget.
+    pub completed: bool,
+    /// `true` iff execution stopped cleanly because the time budget elapsed.
+    pub budget_exhausted: bool,
+    /// `true` iff this wake resumed from a persisted local catch-up checkpoint.
+    pub resumed: bool,
+    /// Total records sent to peers during this wake window.
+    pub records_sent: u64,
+    /// Total records received and applied during this wake window.
+    pub records_received: u64,
+    /// Wall-clock milliseconds spent in this wake pass.
+    pub elapsed_ms: u64,
+    /// Optional non-fatal error from an unreachable peer or virtual device.
+    pub last_error: Option<String>,
+}
+
+/// Push wake-up registration configuration for APNs, FCM, UnifiedPush, or Off (Seam §4.7).
+///
+/// `Debug` output strictly redacts `token`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiWakeConfig {
+    /// Push channel selector: `"apns"`, `"fcm"`, `"unified_push"`, or `"off"`.
+    pub channel: String,
+    /// Hex-encoded APNs device token, FCM registration token, or `<p256dh_hex>:<auth_hex>`.
+    pub token: String,
+    /// Apple bundle ID, Android package name, or UnifiedPush HTTPS endpoint URL.
+    pub bundle_or_package: String,
+    /// `true` for Apple APNs sandbox (`development`), `false` for APNs production.
+    pub apns_sandbox: bool,
+}
+
+impl fmt::Debug for FfiWakeConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiWakeConfig")
+            .field("channel", &self.channel)
+            .field("token", &REDACTED)
+            .field("bundle_or_package", &self.bundle_or_package)
+            .field("apns_sandbox", &self.apns_sandbox)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_draft_and_wake_config_debug_redact_secrets() {
+        let draft = FfiItemDraft {
+            item_id: None,
+            item_type: "login".to_owned(),
+            title: "Example".to_owned(),
+            username: Some("alice@example.com".to_owned()),
+            password: Some("ultra-secret-pass-42".to_owned()),
+            urls: vec!["https://example.com".to_owned()],
+            totp_uri: Some("otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP".to_owned()),
+            notes: Some("private recovery note".to_owned()),
+            tags: vec!["work".to_owned()],
+            favorite: true,
+        };
+        let rendered_draft = format!("{draft:?}");
+        assert!(rendered_draft.contains(REDACTED));
+        assert!(!rendered_draft.contains("ultra-secret-pass-42"));
+        assert!(!rendered_draft.contains("JBSWY3DPEHPK3PXP"));
+        assert!(!rendered_draft.contains("private recovery note"));
+
+        let wake = FfiWakeConfig {
+            channel: "fcm".to_owned(),
+            token: "secret-fcm-device-token-999".to_owned(),
+            bundle_or_package: "com.basedatum.cipharx".to_owned(),
+            apns_sandbox: false,
+        };
+        let rendered_wake = format!("{wake:?}");
+        assert!(rendered_wake.contains(REDACTED));
+        assert!(!rendered_wake.contains("secret-fcm-device-token-999"));
+    }
 
     #[test]
     fn credential_secret_debug_redacts_password_and_totp() {

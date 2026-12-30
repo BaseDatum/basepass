@@ -344,6 +344,194 @@ public struct PasskeyAssertionWithHashInput: Equatable, Hashable, Sendable {
     }
 }
 
+/// Non-secret vault item list/search summary returned by `listItems` and `searchItems` (Seam §4.7).
+public struct VaultItemSummary: Identifiable, Equatable, Hashable, Sendable {
+    public let itemId: String
+    public let vaultId: String
+    public let itemType: String
+    public let title: String
+    public let subtitle: String?
+    public let primaryDomain: String?
+    public let favorite: Bool
+    public let hasTotp: Bool
+    public let hasPasskey: Bool
+    public let updatedAtMs: UInt64
+    public let deletedAtMs: UInt64?
+
+    public var id: String { itemId }
+
+    public init(ffi: FfiItemSummary) {
+        self.itemId = ffi.itemId
+        self.vaultId = ffi.vaultId
+        self.itemType = ffi.itemType
+        self.title = ffi.title
+        self.subtitle = ffi.subtitle
+        self.primaryDomain = ffi.primaryDomain
+        self.favorite = ffi.favorite
+        self.hasTotp = ffi.hasTotp
+        self.hasPasskey = ffi.hasPasskey
+        self.updatedAtMs = ffi.updatedAtMs
+        self.deletedAtMs = ffi.deletedAtMs
+    }
+
+    public func asCredentialCandidate() -> CredentialCandidate {
+        CredentialCandidate(
+            itemId: itemId,
+            vaultId: vaultId,
+            title: title,
+            username: subtitle,
+            primaryDomain: primaryDomain,
+            hasTotp: hasTotp,
+            hasPasskey: hasPasskey
+        )
+    }
+}
+
+/// Editable vault item draft for mobile create/read/update flows (Seam §4.7).
+///
+/// `description` and `debugDescription` strictly redact `password`, `totpUri`, and `notes`.
+public struct VaultItemDraft: Equatable, Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public var itemId: String?
+    public var itemType: String
+    public var title: String
+    public var username: String?
+    public var password: String?
+    public var urls: [String]
+    public var totpUri: String?
+    public var notes: String?
+    public var tags: [String]
+    public var favorite: Bool
+
+    public init(
+        itemId: String? = nil,
+        itemType: String = "login",
+        title: String = "",
+        username: String? = nil,
+        password: String? = nil,
+        urls: [String] = [],
+        totpUri: String? = nil,
+        notes: String? = nil,
+        tags: [String] = [],
+        favorite: Bool = false
+    ) {
+        self.itemId = itemId
+        self.itemType = itemType
+        self.title = title
+        self.username = username
+        self.password = password
+        self.urls = urls
+        self.totpUri = totpUri
+        self.notes = notes
+        self.tags = tags
+        self.favorite = favorite
+    }
+
+    public init(ffi: FfiItemDraft) {
+        self.itemId = ffi.itemId
+        self.itemType = ffi.itemType
+        self.title = ffi.title
+        self.username = ffi.username
+        self.password = ffi.password
+        self.urls = ffi.urls
+        self.totpUri = ffi.totpUri
+        self.notes = ffi.notes
+        self.tags = ffi.tags
+        self.favorite = ffi.favorite
+    }
+
+    public func toFfi() -> FfiItemDraft {
+        FfiItemDraft(
+            itemId: itemId,
+            itemType: itemType,
+            title: title,
+            username: username,
+            password: password,
+            urls: urls,
+            totpUri: totpUri,
+            notes: notes,
+            tags: tags,
+            favorite: favorite
+        )
+    }
+
+    public var description: String { debugDescription }
+
+    public var debugDescription: String {
+        let pw = password == nil ? "nil" : cipharxRedactedPlaceholder
+        let totp = totpUri == nil ? "nil" : cipharxRedactedPlaceholder
+        let note = notes == nil ? "nil" : cipharxRedactedPlaceholder
+        return "VaultItemDraft(itemId: \(itemId ?? "nil"), itemType: \(itemType), title: \(title), username: \(username ?? "nil"), password: \(pw), totpUri: \(totp), notes: \(note))"
+    }
+}
+
+/// Point-in-time sync observability snapshot (Seam §4.7).
+public struct VaultSyncStatus: Equatable, Hashable, Sendable {
+    public let connectedPeers: UInt32
+    public let isStuck: Bool
+    public let fullySynced: Bool
+    public let parkedChanges: UInt64
+    public let activeConditions: UInt32
+
+    public init(ffi: FfiSyncStatus) {
+        self.connectedPeers = ffi.connectedPeers
+        self.isStuck = ffi.isStuck
+        self.fullySynced = ffi.fullySynced
+        self.parkedChanges = ffi.parkedChanges
+        self.activeConditions = ffi.activeConditions
+    }
+}
+
+/// Summary returned by bounded catch-up (`syncForAtMostMs`; Seam §4.7).
+public struct VaultSyncWindowReport: Equatable, Hashable, Sendable {
+    public let completed: Bool
+    public let budgetExhausted: Bool
+    public let resumed: Bool
+    public let recordsSent: UInt64
+    public let recordsReceived: UInt64
+    public let elapsedMs: UInt64
+    public let lastError: String?
+
+    public init(ffi: FfiSyncWindowReport) {
+        self.completed = ffi.completed
+        self.budgetExhausted = ffi.budgetExhausted
+        self.resumed = ffi.resumed
+        self.recordsSent = ffi.recordsSent
+        self.recordsReceived = ffi.recordsReceived
+        self.elapsedMs = ffi.elapsedMs
+        self.lastError = ffi.lastError
+    }
+}
+
+/// Push wake registration payload (`apns`, `fcm`, `unified_push`, `off`; Seam §4.7).
+public struct VaultWakeConfig: Equatable, Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let channel: String
+    public let token: String
+    public let bundleOrPackage: String
+    public let apnsSandbox: Bool
+
+    public init(channel: String, token: String, bundleOrPackage: String, apnsSandbox: Bool) {
+        self.channel = channel
+        self.token = token
+        self.bundleOrPackage = bundleOrPackage
+        self.apnsSandbox = apnsSandbox
+    }
+
+    public func toFfi() -> FfiWakeConfig {
+        FfiWakeConfig(
+            channel: channel,
+            token: token,
+            bundleOrPackage: bundleOrPackage,
+            apnsSandbox: apnsSandbox
+        )
+    }
+
+    public var description: String { debugDescription }
+
+    public var debugDescription: String {
+        "VaultWakeConfig(channel: \(channel), token: \(cipharxRedactedPlaceholder), bundleOrPackage: \(bundleOrPackage), apnsSandbox: \(apnsSandbox))"
+    }
+}
+
 /// Frozen Seam W5-S1 vault client protocol enabling both live `FfiVaultHandle` execution
 /// and deterministic mock-backed XCTest coverage in `CipharxUnitTests`.
 public protocol CipharxVaultClient: Sendable {

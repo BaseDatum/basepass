@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # AppImage entrypoint for CiphArx.
-# Exposes bundled bp, cipharx, and cipharx-native-host on PATH and launches
+# Exposes bundled cx, cipharx, and cipharx-native-host on PATH and launches
 # cipharx-app by default (or dispatches to a bundled tool when invoked by name
 # or via CIPHARX_APPIMAGE_EXEC).
 
@@ -17,7 +17,7 @@ INVOKED_NAME="$(basename "${ARGV0:-$0}")"
 TARGET="${CIPHARX_APPIMAGE_EXEC:-${INVOKED_NAME}}"
 
 case "${TARGET}" in
-  bp|cipharx|cipharx-native-host)
+  cx|cipharx|cipharx-native-host)
     exec "${HERE}/usr/bin/${TARGET}" "$@"
     ;;
   *)

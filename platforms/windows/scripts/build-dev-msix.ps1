@@ -8,7 +8,8 @@
 
 .DESCRIPTION
     DEV-ONLY PACKAGING SCRIPT. DO NOT USE FOR PRODUCTION DISTRIBUTION.
-    Compiles `cipharx-app.exe` and `cipharx-win-plugin.exe` (unless `-SkipBuild` is
+    Compiles `cipharx-app.exe`, `cipharx-win-plugin.exe`, `cx.exe`, `cipharx.exe`,
+    `cipharx-native-host.exe`, and `cipharx-mcp.exe` (unless `-SkipBuild` is
     passed), stages `platforms/windows/AppxManifest.xml` and canonical Faience PNG logo
     assets (copying from `assets/brand/out/windows/` when present or synthesizing valid
     minimal Faience PNGs in the staging directory without ever modifying `assets/`),
@@ -27,8 +28,9 @@
     `<target_dir>\windows\Cipharx-dev-<Arch>.msix`.
 
 .PARAMETER SkipBuild
-    Skip `cargo build` and package already-built `cipharx-app.exe` and
-    `cipharx-win-plugin.exe` binaries.
+    Skip `cargo build` and package already-built `cipharx-app.exe`,
+    `cipharx-win-plugin.exe`, `cx.exe`, `cipharx.exe`, `cipharx-native-host.exe`,
+    and `cipharx-mcp.exe` binaries.
 
 .PARAMETER Sign
     Generate (or reuse) a local self-signed dev certificate in `Cert:\CurrentUser\My`
@@ -299,7 +301,10 @@ if (-not $SkipBuild) {
     $cargoArgs = @(
         "build",
         "-p", "cipharx-app", "--bin", "cipharx-app",
-        "-p", "cipharx-win-plugin", "--bin", "cipharx-win-plugin"
+        "-p", "cipharx-win-plugin", "--bin", "cipharx-win-plugin",
+        "-p", "cipharx-cli", "--bin", "cx", "--bin", "cipharx",
+        "-p", "cipharx-native-host", "--bin", "cipharx-native-host",
+        "-p", "cipharx-mcp", "--bin", "cipharx-mcp"
     )
     if ($Configuration -eq "release") {
         $cargoArgs += "--release"
@@ -317,9 +322,16 @@ if (-not $SkipBuild) {
     }
 }
 
-$AppExe = Join-Path $TargetDir "$Configuration\cipharx-app.exe"
-$PluginExe = Join-Path $TargetDir "$Configuration\cipharx-win-plugin.exe"
-foreach ($exe in @($AppExe, $PluginExe)) {
+$StagedBinaries = @(
+    "cipharx-app.exe",
+    "cipharx-win-plugin.exe",
+    "cx.exe",
+    "cipharx.exe",
+    "cipharx-native-host.exe",
+    "cipharx-mcp.exe"
+)
+foreach ($binName in $StagedBinaries) {
+    $exe = Join-Path $TargetDir "$Configuration\$binName"
     if (-not (Test-Path $exe)) {
         throw "Missing required executable at $exe"
     }
@@ -335,8 +347,9 @@ if (-not [string]::IsNullOrWhiteSpace($MsixParent)) {
 }
 
 # Stage executables and manifest (updating ProcessorArchitecture to match -Arch).
-Copy-Item -Path $AppExe -Destination (Join-Path $StageDir "cipharx-app.exe")
-Copy-Item -Path $PluginExe -Destination (Join-Path $StageDir "cipharx-win-plugin.exe")
+foreach ($binName in $StagedBinaries) {
+    Copy-Item -Path (Join-Path $TargetDir "$Configuration\$binName") -Destination (Join-Path $StageDir $binName)
+}
 
 [xml]$manifestXml = Get-Content -Path $ManifestSrc -Raw -Encoding UTF8
 $manifestXml.Package.Identity.ProcessorArchitecture = $Arch
@@ -344,6 +357,8 @@ $manifestXml.Save((Join-Path $StageDir "AppxManifest.xml"))
 
 # Stage all manifest-referenced logo assets deterministically (never modifying assets/).
 Stage-LogoAsset -FileName "Square44x44Logo.png" -Width 44 -Height 44
+Stage-LogoAsset -FileName "Square44x44Logo.light.png" -Width 44 -Height 44
+Stage-LogoAsset -FileName "Square44x44Logo.dark.png" -Width 44 -Height 44
 Stage-LogoAsset -FileName "Square150x150Logo.png" -Width 150 -Height 150
 Stage-LogoAsset -FileName "StoreLogo.png" -Width 50 -Height 50
 
@@ -371,7 +386,13 @@ try {
         "appxmanifest.xml",
         "cipharx-app.exe",
         "cipharx-win-plugin.exe",
+        "cx.exe",
+        "cipharx.exe",
+        "cipharx-native-host.exe",
+        "cipharx-mcp.exe",
         "assets/square44x44logo.png",
+        "assets/square44x44logo.light.png",
+        "assets/square44x44logo.dark.png",
         "assets/square150x150logo.png",
         "assets/storelogo.png"
     )

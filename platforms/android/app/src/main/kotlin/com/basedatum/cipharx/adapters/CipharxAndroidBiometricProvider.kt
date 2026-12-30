@@ -42,6 +42,10 @@ class CipharxAndroidBiometricProvider @JvmOverloads constructor(
     private val callbackExecutor: Executor? = null,
 ) : FfiBiometricProvider {
 
+    // Preserve the caller's Activity/FragmentActivity context for BiometricPrompt.Builder
+    // (Android requires a UI Activity window token to host the biometric prompt; stripping to
+    // applicationContext causes BiometricPrompt to fail on real devices; G08).
+    private val promptContext: Context = context
     private val appContext: Context = context.applicationContext ?: context
 
     private companion object {
@@ -247,7 +251,7 @@ class CipharxAndroidBiometricProvider @JvmOverloads constructor(
     @RequiresApi(Build.VERSION_CODES.P)
     private fun authenticateCipher(cipher: Cipher, prompt: String): Cipher =
         Api28BiometricPromptHelper.authenticateCipher(
-            appContext = appContext,
+            promptContext = promptContext,
             callbackExecutor = callbackExecutor,
             cipher = cipher,
             prompt = prompt,
@@ -271,7 +275,7 @@ class CipharxAndroidBiometricProvider @JvmOverloads constructor(
     @RequiresApi(Build.VERSION_CODES.P)
     private object Api28BiometricPromptHelper {
         fun authenticateCipher(
-            appContext: Context,
+            promptContext: Context,
             callbackExecutor: Executor?,
             cipher: Cipher,
             prompt: String,
@@ -284,13 +288,13 @@ class CipharxAndroidBiometricProvider @JvmOverloads constructor(
 
             val future = CompletableFuture<Cipher>()
             val mainHandler = Handler(Looper.getMainLooper())
-            val executor: Executor = callbackExecutor ?: appContext.mainExecutor
+            val executor: Executor = callbackExecutor ?: promptContext.mainExecutor
             val cancellationSignal = CancellationSignal()
             val description = prompt.trim().ifEmpty { "Verify your identity to unlock CiphArx" }
 
             mainHandler.post {
                 try {
-                    val builder = BiometricPrompt.Builder(appContext)
+                    val builder = BiometricPrompt.Builder(promptContext)
                         .setTitle("Unlock CiphArx")
                         .setDescription(description)
                         .setNegativeButton("Cancel", executor) { _, _ ->

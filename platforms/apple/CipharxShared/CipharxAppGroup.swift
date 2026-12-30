@@ -5,10 +5,19 @@ import CipharxFFI
 import Foundation
 import os
 
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
 /// Shared Apple App Group and Keychain Access Group resolution (Frozen Seam W5-S1).
 public struct CipharxAppGroupConfig: Sendable, Equatable {
     /// Canonical Apple App Group identifier shared between `CipharxApp` and extensions.
     public static let appGroupIdentifier = "group.com.basedatum.cipharx.vault"
+
+    /// Canonical iOS `BGAppRefreshTask` identifier for bounded background sync (`syncForAtMostMs`).
+    public static let backgroundSyncTaskIdentifier = "com.basedatum.cipharx.sync"
 
     /// Canonical Keychain Access Group suffix (`$(AppIdentifierPrefix)com.basedatum.cipharx.shared`).
     public static let keychainAccessGroupSuffix = "com.basedatum.cipharx.shared"
@@ -237,13 +246,62 @@ public enum CipharxBootstrap {
         )
     }
 
-    /// Return the resolved Private Base public client configuration from `cipharx-ffi`.
+    /// Return the resolved Private Base public client configuration from `cipharx-ffi` (Seam §4.7).
     public static func clientConfig() -> FfiClientConfig {
-        defaultClientConfig()
+        resolveClientConfig()
     }
 
     /// Return the compiled `cipharx-ffi` crate version string.
     public static func ffiVersion() -> String {
         cipharxFfiVersion()
+    }
+}
+
+/// Concealed pasteboard helper with automatic 30-second expiry on both iOS (`UIPasteboard`
+/// `.expirationDate`) and macOS (`NSPasteboard` change-count-guarded timer; `G20`).
+public enum CipharxPasteboardHelper {
+    public static let defaultExpirySeconds: TimeInterval = 30
+
+    #if os(macOS)
+    private static let lock = NSLock()
+    private static var pendingClearWorkItem: DispatchWorkItem?
+    #endif
+
+    public static func copyConcealed(
+        _ value: String,
+        expirySeconds: TimeInterval = defaultExpirySeconds
+    ) {
+        #if os(iOS)
+        let expiry = Date().addingTimeInterval(expirySeconds)
+        UIPasteboard.general.setItems(
+            [[UIPasteboard.typeAutomatic: value]],
+            options: [
+                .localOnly: true,
+                .expirationDate: expiry,
+            ]
+        )
+        #elseif os(macOS)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(value, forType: .string)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        pb.writeObjects([item])
+        let capturedChangeCount = pb.changeCount
+
+        let workItem = DispatchWorkItem {
+            let current = NSPasteboard.general
+            if current.changeCount == capturedChangeCount {
+                current.clearContents()
+            }
+        }
+        lock.lock()
+        pendingClearWorkItem?.cancel()
+        pendingClearWorkItem = workItem
+        lock.unlock()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + expirySeconds, execute: workItem)
+        #endif
     }
 }

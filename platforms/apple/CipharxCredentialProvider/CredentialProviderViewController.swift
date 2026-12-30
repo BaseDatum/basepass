@@ -598,22 +598,6 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     }
 
     private func copyConcealedTotpToPasteboard(_ code: String) {
-        #if os(iOS)
-        UIPasteboard.general.setItems(
-            [[UIPasteboard.typeAutomatic: code]],
-            options: [
-                .localOnly: true,
-                .expirationDate: Date().addingTimeInterval(30),
-            ]
-        )
-        #elseif os(macOS)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        let item = NSPasteboardItem()
-        item.setString(code, forType: .string)
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-        pb.writeObjects([item])
-        #endif
+        CipharxPasteboardHelper.copyConcealed(code)
     }
 }

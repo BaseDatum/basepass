@@ -25,7 +25,7 @@ happen locally on user devices using X-Wing key exchange and ML-DSA-65 +
 Ed25519 composite signatures.
 
 This package installs the CiphArx desktop GUI (cipharx-app), CLI
-(bp and cipharx), WebExtension native messaging host
+(cx and cipharx), WebExtension native messaging host
 (cipharx-native-host) with system browser manifests, freedesktop desktop
 integration, AppStream metadata, and FIDO2 CTAP2 udev rules.
 
@@ -43,7 +43,7 @@ install -d -m 0755 \
   "%{buildroot}%{_datadir}/metainfo" \
   "%{buildroot}%{_udevrulesdir}"
 
-for bin in cipharx-app bp cipharx cipharx-native-host; do
+for bin in cipharx-app cx cipharx cipharx-native-host; do
   install -m 0755 "%{_cipharx_payload}/bin/${bin}" "%{buildroot}%{_bindir}/${bin}"
 done
 
@@ -107,7 +107,7 @@ fi
 %license LICENSE-APACHE
 %license LICENSE-MIT
 %{_bindir}/cipharx-app
-%{_bindir}/bp
+%{_bindir}/cx
 %{_bindir}/cipharx
 %{_bindir}/cipharx-native-host
 %{_datadir}/applications/com.basedatum.cipharx.desktop

@@ -32,6 +32,17 @@ data class AutofillNodeDescriptor(
     val isFocused: Boolean = false,
 )
 
+/** Extracted credentials from a submitted Android Autofill [AssistStructure] for `onSaveRequest` (`G08`). */
+data class ExtractedSaveCredentials(
+    val targetUri: String,
+    val title: String,
+    val username: String?,
+    val password: String,
+) {
+    override fun toString(): String =
+        "ExtractedSaveCredentials(targetUri=$targetUri, title=$title, username=$username, password=[REDACTED])"
+}
+
 /** Parsed autofill target metadata and classified fillable field IDs. */
 data class ParsedAutofillForm<ID>(
     val packageName: String,
@@ -227,6 +238,89 @@ object AssistStructureParser {
             passwordIds = passwordIds.distinct(),
             otpIds = otpIds.distinct(),
         )
+    }
+
+    /**
+     * Extract submitted username and password values from an `onSaveRequest` [AssistStructure].
+     *
+     * Returns `null` when the target URI cannot be verified or no non-empty password was entered.
+     */
+    fun extractSubmittedCredentials(structure: AssistStructure): ExtractedSaveCredentials? {
+        val packageName = structure.activityComponent?.packageName.orEmpty()
+        var discoveredDomain: String? = null
+        var discoveredScheme: String? = null
+        var username: String? = null
+        var password: String? = null
+
+        val stack = ArrayDeque<AssistStructure.ViewNode>()
+        for (i in 0 until structure.windowNodeCount) {
+            val root = structure.getWindowNodeAt(i).rootViewNode
+            if (root != null) {
+                stack.addLast(root)
+            }
+        }
+
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+
+            if (discoveredDomain == null) {
+                val nodeDomain = node.webDomain?.trim()?.takeIf { it.isNotEmpty() }
+                if (nodeDomain != null) {
+                    discoveredDomain = nodeDomain
+                    discoveredScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        node.webScheme?.trim()?.takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    }
+                }
+            }
+
+            if (node.visibility == View.VISIBLE) {
+                val textValue = extractNodeText(node)
+                if (!textValue.isNullOrEmpty()) {
+                    when (classifyField(toDescriptor(node))) {
+                        AutofillFieldKind.USERNAME -> if (username == null) {
+                            username = textValue.trim().takeIf { it.isNotEmpty() }
+                        }
+                        AutofillFieldKind.PASSWORD -> if (password == null) {
+                            password = textValue
+                        }
+                        AutofillFieldKind.OTP, null -> Unit
+                    }
+                }
+            }
+
+            for (childIndex in node.childCount - 1 downTo 0) {
+                stack.addLast(node.getChildAt(childIndex))
+            }
+        }
+
+        val targetUri = AutofillDomainResolver.resolveTargetUri(
+            packageName = packageName,
+            webDomain = discoveredDomain,
+            webScheme = discoveredScheme,
+        ) ?: return null
+        val resolvedPassword = password?.takeIf { it.isNotEmpty() } ?: return null
+        val title = discoveredDomain?.takeIf { it.isNotBlank() }
+            ?: packageName.substringAfterLast('.').ifBlank { packageName }.ifBlank { "Saved Login" }
+
+        return ExtractedSaveCredentials(
+            targetUri = targetUri,
+            title = title,
+            username = username,
+            password = resolvedPassword,
+        )
+    }
+
+    private fun extractNodeText(node: AssistStructure.ViewNode): String? {
+        val autofillText = node.autofillValue
+            ?.takeIf { it.isText }
+            ?.textValue
+            ?.toString()
+        if (!autofillText.isNullOrEmpty()) {
+            return autofillText
+        }
+        return node.text?.toString()?.takeIf { it.isNotEmpty() }
     }
 
     private fun toDescriptor(node: AssistStructure.ViewNode): AutofillNodeDescriptor {

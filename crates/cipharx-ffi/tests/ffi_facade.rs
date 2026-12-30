@@ -18,12 +18,12 @@ use cipharx_core::totp::{TotpAlgorithm, TotpSecret};
 use cipharx_core::uri::MatchMode;
 use cipharx_crypto::secret::{REDACTED, SecretString, secret_bytes};
 use cipharx_ffi::{
-    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT,
-    DEFAULT_PRIVATEBASE_JWKS_URL, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION,
-    FfiAppleKeychainSharing, FfiBiometricProvider, FfiError, FfiKeychainSharingRole,
-    FfiPasskeyAssertionRequest, FfiPasskeyCreateRequest, FfiPlatformKeyStore, FfiVaultHandle,
-    cipharx_ffi_version, configure_apple_keychain_sharing, current_apple_keychain_sharing,
-    default_client_config, register_platform_key_store,
+    DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_ENVIRONMENT,
+    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, FfiAppleKeychainSharing,
+    FfiBiometricProvider, FfiError, FfiKeychainSharingRole, FfiPasskeyAssertionRequest,
+    FfiPasskeyCreateRequest, FfiPlatformKeyAvailability, FfiPlatformKeyKind, FfiPlatformKeyStore,
+    FfiVaultHandle, cipharx_ffi_version, configure_apple_keychain_sharing,
+    current_apple_keychain_sharing, default_client_config, register_platform_key_store,
 };
 use cipharx_store::{CipharxVault, VaultOpenOptions, VaultProfile, VaultStore};
 use passkey_crypto::hash::Sha256Backend;
@@ -138,8 +138,12 @@ struct InMemoryPlatformStoreCallback {
 }
 
 impl FfiPlatformKeyStore for InMemoryPlatformStoreCallback {
-    fn is_available(&self) -> bool {
-        true
+    fn kind(&self) -> FfiPlatformKeyKind {
+        FfiPlatformKeyKind::Test
+    }
+
+    fn availability(&self) -> FfiPlatformKeyAvailability {
+        FfiPlatformKeyAvailability::Available
     }
 
     fn store_item(&self, label: String, value: Vec<u8>) -> Result<(), FfiError> {
@@ -151,9 +155,23 @@ impl FfiPlatformKeyStore for InMemoryPlatformStoreCallback {
         Ok(self.items.lock().expect("store lock").get(&label).cloned())
     }
 
+    fn list_labels(&self) -> Result<Vec<String>, FfiError> {
+        Ok(self
+            .items
+            .lock()
+            .expect("store lock")
+            .keys()
+            .cloned()
+            .collect())
+    }
+
     fn delete_item(&self, label: String) -> Result<(), FfiError> {
         self.items.lock().expect("store lock").remove(&label);
         Ok(())
+    }
+
+    fn os_backup_eligible(&self) -> bool {
+        false
     }
 }
 
@@ -494,8 +512,6 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
     );
     assert_eq!(client_cfg.region, DEFAULT_PRIVATEBASE_REGION);
     assert_eq!(client_cfg.environment, DEFAULT_PRIVATEBASE_ENVIRONMENT);
-    assert_eq!(client_cfg.auth_issuer, DEFAULT_PRIVATEBASE_AUTH_ISSUER);
-    assert_eq!(client_cfg.jwks_url, DEFAULT_PRIVATEBASE_JWKS_URL);
 
     handle.close().await;
 }

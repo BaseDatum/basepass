@@ -214,6 +214,7 @@ mkdir -p "$BINDINGS_DIR"
     cargo run -p cipharx-ffi --features bindgen-cli --bin cipharx-bindgen -- \
         generate \
         --library "$BINDGEN_LIB" \
+        --crate cipharx_ffi \
         --language kotlin \
         --config crates/cipharx-ffi/uniffi.toml \
         --out-dir "$BINDINGS_DIR"

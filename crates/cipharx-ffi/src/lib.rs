@@ -31,18 +31,22 @@ pub mod config;
 pub mod error;
 pub mod keychain;
 pub mod passkey;
+pub mod sync;
 pub mod types;
 pub mod vault;
 
 pub use adapters::{
     ForeignBiometricProvider, ForeignPasskeyAuthenticator, ForeignPlatformKeyStore,
 };
-pub use callbacks::{FfiBiometricProvider, FfiPasskeyAuthenticator, FfiPlatformKeyStore};
+pub use callbacks::{
+    FfiBiometricProvider, FfiPasskeyAuthenticator, FfiPlatformKeyAvailability, FfiPlatformKeyKind,
+    FfiPlatformKeyStore,
+};
 pub use config::{
     DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN, DEFAULT_PRIVATEBASE_APP_ID,
-    DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
-    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_LINK_HOST,
-    FfiClientConfig, default_client_config, resolve_client_config,
+    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY,
+    DEFAULT_PRIVATEBASE_REGION, ENV_LINK_HOST, FfiClientConfig, default_client_config,
+    resolve_client_config,
 };
 pub use error::FfiError;
 pub use keychain::{
@@ -51,8 +55,9 @@ pub use keychain::{
     current_apple_keychain_sharing, register_platform_key_store,
 };
 pub use types::{
-    FfiCredentialMatch, FfiCredentialSecret, FfiPasskeyAssertionRequest,
-    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateRequest,
-    FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest, FfiTotpCode,
+    FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
+    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
+    FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
 };
 pub use vault::FfiVaultHandle;

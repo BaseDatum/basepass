@@ -172,7 +172,7 @@ class AutofillAuthActivity : AppCompatActivity() {
         }
         root.addView(unlockPwButton)
 
-        val biometricProvider = CipharxAndroidBiometricProvider(applicationContext)
+        val biometricProvider = CipharxAndroidBiometricProvider(this)
         if (biometricProvider.isAvailable()) {
             val unlockBioButton = Button(this).apply {
                 text = getString(R.string.action_unlock_biometric)

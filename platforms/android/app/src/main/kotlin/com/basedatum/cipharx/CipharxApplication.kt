@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import com.basedatum.cipharx.adapters.CipharxAndroidPlatformKeyStore
 import com.basedatum.cipharx.vault.VaultSessionManager
+import com.basedatum.cipharx.vault.VaultSyncWorker
 import com.basedatum.cipharx.ffi.AndroidKeystoreInit
 import com.basedatum.cipharx.ffi.registerPlatformKeyStore
 import java.util.concurrent.atomic.AtomicInteger
@@ -52,6 +53,7 @@ class CipharxApplication : Application() {
         super.onCreate()
         initializeNativeKeystoreAndPlatformStore()
         installAutoLockHooks()
+        runCatching { VaultSyncWorker.schedulePeriodic(applicationContext) }
     }
 
     private fun initializeNativeKeystoreAndPlatformStore() {

@@ -10,7 +10,7 @@
 #   --user                  Install to per-user ($HOME) browser host directories
 #   --destdir <root>        Staging root prefix (implies --system unless --user is passed)
 #   --binary-path <path>    Absolute path to `cipharx-native-host`
-#   --chrome-ext-id <id>    32-char Chrome extension ID (default: bapebapebapebapebapebapebapebape)
+#   --chrome-ext-id <id>    32-char Chrome extension ID (or set CIPHARX_CHROME_EXTENSION_ID)
 #   --libdir <lib|lib64>    System Mozilla libdir (`lib` default; `lib64` also installs /usr/lib64/mozilla/...)
 #   --uninstall             Remove installed manifests for the selected scope
 #   -h, --help              Show usage information
@@ -19,14 +19,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST_NAME="com.basedatum.cipharx.native_host.json"
-DEFAULT_CHROME_EXT_ID="bapebapebapebapebapebapebapebape"
 CHROMIUM_TEMPLATE="${SCRIPT_DIR}/chromium/${MANIFEST_NAME}.in"
 FIREFOX_TEMPLATE="${SCRIPT_DIR}/firefox/${MANIFEST_NAME}.in"
 
 MODE=""
 DESTDIR=""
 BINARY_PATH=""
-CHROME_EXT_ID="${DEFAULT_CHROME_EXT_ID}"
+CHROME_EXT_ID="${CIPHARX_CHROME_EXTENSION_ID:-}"
 LIBDIR="lib"
 UNINSTALL=0
 
@@ -44,7 +43,8 @@ Options:
                           (default: /usr/bin/cipharx-native-host for --system,
                            or PATH lookup / /usr/bin/cipharx-native-host for --user)
   --chrome-ext-id <id>    32-char Chromium extension ID [a-p] (or chrome-extension://<id>/)
-                          (default: bapebapebapebapebapebapebapebape)
+                          Reads CIPHARX_CHROME_EXTENSION_ID if omitted; if unset, installs
+                          Firefox manifests only and prints Chromium setup guidance.
   --libdir <lib|lib64>    Mozilla system lib directory for --system installs (default: lib;
                           `lib64` installs both /usr/lib/mozilla/... and /usr/lib64/mozilla/...)
   --uninstall             Remove manifests instead of installing
@@ -117,11 +117,13 @@ case "${LIBDIR}" in
     ;;
 esac
 
-# Normalize optional chrome-extension:// prefix and trailing slash.
-CHROME_EXT_ID="${CHROME_EXT_ID#chrome-extension://}"
-CHROME_EXT_ID="${CHROME_EXT_ID%/}"
-if ! printf '%s' "${CHROME_EXT_ID}" | grep -Eq '^[a-p]{32}$'; then
-  die "--chrome-ext-id must be 32 lowercase characters in [a-p] (got '${CHROME_EXT_ID}')"
+# Normalize optional chrome-extension:// prefix and trailing slash when supplied.
+if [ -n "${CHROME_EXT_ID}" ]; then
+  CHROME_EXT_ID="${CHROME_EXT_ID#chrome-extension://}"
+  CHROME_EXT_ID="${CHROME_EXT_ID%/}"
+  if ! printf '%s' "${CHROME_EXT_ID}" | grep -Eq '^[a-p]{32}$'; then
+    die "--chrome-ext-id must be 32 lowercase characters in [a-p] (got '${CHROME_EXT_ID}')"
+  fi
 fi
 
 # Strip trailing slash from DESTDIR unless it is "/".
@@ -206,10 +208,12 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 CHROMIUM_RENDERED="${TMP_DIR}/chromium.json"
 FIREFOX_RENDERED="${TMP_DIR}/firefox.json"
 
-sed \
-  -e "s|@BINARY_PATH@|${BINARY_PATH}|g" \
-  -e "s|@CHROME_EXT_ID@|${CHROME_EXT_ID}|g" \
-  "${CHROMIUM_TEMPLATE}" > "${CHROMIUM_RENDERED}"
+if [ -n "${CHROME_EXT_ID}" ]; then
+  sed \
+    -e "s|@BINARY_PATH@|${BINARY_PATH}|g" \
+    -e "s|@CHROME_EXT_ID@|${CHROME_EXT_ID}|g" \
+    "${CHROMIUM_TEMPLATE}" > "${CHROMIUM_RENDERED}"
+fi
 
 sed \
   -e "s|@BINARY_PATH@|${BINARY_PATH}|g" \
@@ -229,9 +233,17 @@ install_manifest() {
   printf 'Installed %s\n' "${dest}"
 }
 
-for dir in "${CHROMIUM_DIRS[@]}"; do
-  install_manifest "${CHROMIUM_RENDERED}" "${dir}"
-done
+if [ -n "${CHROME_EXT_ID}" ]; then
+  for dir in "${CHROMIUM_DIRS[@]}"; do
+    install_manifest "${CHROMIUM_RENDERED}" "${dir}"
+  done
+else
+  cat >&2 <<'EOF'
+install-native-messaging.sh: notice: skipping Chromium/Chrome/Edge/Brave manifests because no extension ID was provided.
+To register Chromium-family browsers, set CIPHARX_CHROME_EXTENSION_ID or pass --chrome-ext-id <32-char-id>
+(copy the extension ID from chrome://extensions or the Chrome Web Store listing, or run `cx browser install`).
+EOF
+fi
 
 for dir in "${FIREFOX_DIRS[@]}"; do
   install_manifest "${FIREFOX_RENDERED}" "${dir}"

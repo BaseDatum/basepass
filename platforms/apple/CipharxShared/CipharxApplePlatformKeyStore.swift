@@ -10,7 +10,7 @@ import Security
 #endif
 
 /// Synchronizable iCloud Keychain adapter conforming to `CipharxFFI.FfiPlatformKeyStore`
-/// for restore-only Private Base platform recovery keys.
+/// for restore-only Private Base platform recovery keys (`G06`).
 ///
 /// Uses `kSecAttrSynchronizable = kCFBooleanTrue` and `kSecAttrAccessibleAfterFirstUnlock`
 /// under service `com.basedatum.cipharx.recovery.platform-key`. Secret bytes are never logged.
@@ -34,7 +34,11 @@ public final class CipharxApplePlatformKeyStore: FfiPlatformKeyStore, @unchecked
         }
     }
 
-    public func isAvailable() -> Bool {
+    public func kind() -> FfiPlatformKeyKind {
+        .appleKeychain
+    }
+
+    public func availability() -> FfiPlatformKeyAvailability {
         #if canImport(Security)
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -47,10 +51,17 @@ public final class CipharxApplePlatformKeyStore: FfiPlatformKeyStore, @unchecked
             query[kSecAttrAccessGroup as String] = accessGroup
         }
         let status = SecItemCopyMatching(query as CFDictionary, nil)
-        return status == errSecSuccess || status == errSecItemNotFound
+        if status == errSecSuccess || status == errSecItemNotFound {
+            return .available
+        }
+        return .unavailable
         #else
-        return false
+        return .unavailable
         #endif
+    }
+
+    public func isAvailable() -> Bool {
+        availability() == .available
     }
 
     public func storeItem(label: String, value: Data) throws {
@@ -125,6 +136,50 @@ public final class CipharxApplePlatformKeyStore: FfiPlatformKeyStore, @unchecked
         #endif
     }
 
+    public func listLabels() throws -> [String] {
+        #if canImport(Security)
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kCFBooleanTrue as Any,
+            kSecReturnAttributes as String: kCFBooleanTrue as Any,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        if let accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return []
+        }
+        guard status == errSecSuccess else {
+            Self.logger.error("iCloud Keychain listLabels failed (OSStatus \(status, privacy: .public))")
+            throw FfiError.Platform(detail: "Apple Keychain listLabels failed (OSStatus \(status))")
+        }
+        let rows: [[String: Any]]
+        if let array = result as? [[String: Any]] {
+            rows = array
+        } else if let single = result as? [String: Any] {
+            rows = [single]
+        } else {
+            return []
+        }
+        var labels = Set<String>()
+        for row in rows {
+            if let account = row[kSecAttrAccount as String] as? String,
+               !account.isEmpty,
+               account != Self.availabilityProbeAccount
+            {
+                labels.insert(account)
+            }
+        }
+        return labels.sorted()
+        #else
+        return []
+        #endif
+    }
+
     public func deleteItem(label: String) throws {
         guard !label.isEmpty else { return }
         #if canImport(Security)
@@ -144,5 +199,9 @@ public final class CipharxApplePlatformKeyStore: FfiPlatformKeyStore, @unchecked
         Self.logger.error("iCloud Keychain deleteItem failed (OSStatus \(status, privacy: .public))")
         throw FfiError.Platform(detail: "Apple Keychain deleteItem failed (OSStatus \(status))")
         #endif
+    }
+
+    public func osBackupEligible() -> Bool {
+        true
     }
 }

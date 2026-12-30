@@ -27,6 +27,7 @@ import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import com.basedatum.cipharx.R
 import com.basedatum.cipharx.vault.CredentialCandidate
+import com.basedatum.cipharx.vault.VaultItemDraft
 import com.basedatum.cipharx.vault.VaultSessionManager
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -135,15 +136,39 @@ class CipharxAutofillService : AutofillService() {
             return
         }
 
-        val parsed = AssistStructureParser.parse(structure)
-        if (parsed.targetUri == null) {
-            callback.onFailure("Unable to verify target origin for saving credentials")
+        val extracted = AssistStructureParser.extractSubmittedCredentials(structure)
+        if (extracted == null) {
+            callback.onFailure("Unable to verify target origin or password for saving credentials")
             return
         }
 
-        // Frozen `FfiVaultHandle` does not yet expose a `put_item` write seam.
-        // Fail cleanly without logging or persisting any plaintext form values.
-        callback.onFailure("Save new logins inside CiphArx (direct Autofill write seam pending)")
+        val gateway = VaultSessionManager.currentOrNull()
+        if (gateway == null || runCatching { gateway.isLocked() }.getOrDefault(true)) {
+            callback.onFailure("Unlock CiphArx before saving new credentials")
+            return
+        }
+
+        serviceScope.launch {
+            try {
+                if (gateway.isLocked()) {
+                    callback.onFailure("Unlock CiphArx before saving new credentials")
+                    return@launch
+                }
+                val draft = VaultItemDraft(
+                    itemId = null,
+                    itemType = "login",
+                    title = extracted.title,
+                    username = extracted.username,
+                    password = extracted.password,
+                    urls = listOf(extracted.targetUri),
+                )
+                gateway.putItemDraft(draft, nowMs = System.currentTimeMillis())
+                callback.onSuccess()
+            } catch (_: Throwable) {
+                // Fail cleanly without logging or leaking plaintext credentials.
+                callback.onFailure("Failed to save credentials into CiphArx")
+            }
+        }
     }
 
     private fun buildLockedFillResponse(

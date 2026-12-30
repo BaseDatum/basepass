@@ -25,11 +25,11 @@ use cipharx_core::uri::MatchMode;
 use cipharx_crypto::secret::{REDACTED, SecretString, secret_bytes};
 use cipharx_ffi::{
     APPLE_APP_GROUP_ID, APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX, DEFAULT_PRIVATEBASE_APP_ID,
-    DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,
-    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, FfiAppleKeychainSharing,
-    FfiBiometricProvider, FfiClientConfig, FfiError, FfiKeychainSharingRole,
-    FfiPasskeyAssertionRequest, FfiPasskeyAssertionWithHashRequest, FfiPasskeyAuthenticator,
-    FfiPasskeyCreateRequest, FfiPasskeyCreateWithHashRequest, FfiPlatformKeyStore, FfiVaultHandle,
+    DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY,
+    DEFAULT_PRIVATEBASE_REGION, FfiAppleKeychainSharing, FfiBiometricProvider, FfiError,
+    FfiKeychainSharingRole, FfiPasskeyAssertionRequest, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyAuthenticator, FfiPasskeyCreateRequest, FfiPasskeyCreateWithHashRequest,
+    FfiPlatformKeyAvailability, FfiPlatformKeyKind, FfiPlatformKeyStore, FfiVaultHandle,
     ForeignPlatformKeyStore, cipharx_ffi_version, configure_apple_keychain_sharing,
     current_apple_keychain_sharing, default_client_config, register_platform_key_store,
     resolve_client_config,
@@ -310,8 +310,16 @@ struct InMemoryPlatformKeyStore {
 }
 
 impl FfiPlatformKeyStore for InMemoryPlatformKeyStore {
-    fn is_available(&self) -> bool {
-        self.available
+    fn kind(&self) -> FfiPlatformKeyKind {
+        FfiPlatformKeyKind::Test
+    }
+
+    fn availability(&self) -> FfiPlatformKeyAvailability {
+        if self.available {
+            FfiPlatformKeyAvailability::Available
+        } else {
+            FfiPlatformKeyAvailability::Unavailable
+        }
     }
 
     fn store_item(&self, label: String, value: Vec<u8>) -> Result<(), FfiError> {
@@ -331,12 +339,26 @@ impl FfiPlatformKeyStore for InMemoryPlatformKeyStore {
             .cloned())
     }
 
+    fn list_labels(&self) -> Result<Vec<String>, FfiError> {
+        Ok(self
+            .items
+            .lock()
+            .expect("platform store lock")
+            .keys()
+            .cloned()
+            .collect())
+    }
+
     fn delete_item(&self, label: String) -> Result<(), FfiError> {
         self.items
             .lock()
             .expect("platform store lock")
             .remove(&label);
         Ok(())
+    }
+
+    fn os_backup_eligible(&self) -> bool {
+        false
     }
 }
 
@@ -1193,34 +1215,11 @@ fn mobile_keychain_platform_store_and_client_config_invariants() {
     assert!(!cfg.publishable_key.contains("pb_sec_"));
     assert_eq!(cfg.region, DEFAULT_PRIVATEBASE_REGION);
     assert_eq!(cfg.environment, DEFAULT_PRIVATEBASE_ENVIRONMENT);
-    assert_eq!(cfg.auth_issuer, DEFAULT_PRIVATEBASE_AUTH_ISSUER);
-    assert_eq!(cfg.jwks_url, DEFAULT_PRIVATEBASE_JWKS_URL);
-    assert!(cfg.jwks_url.ends_with("/.well-known/jwks.json"));
     assert_eq!(cfg.link_host, "link.cipharx.com");
     assert_eq!(cfg.link_base_url, "https://link.cipharx.com/s/");
 
-    let overridden = resolve_client_config(Some(FfiClientConfig {
-        app_id: String::new(),
-        publishable_key: String::new(),
-        region: "us-west".to_owned(),
-        environment: String::new(),
-        auth_issuer: "https://auth.custom.example/v1/".to_owned(),
-        jwks_url: String::new(),
-        link_host: "test-link.custom.example".to_owned(),
-        link_base_url: String::new(),
-    }));
-    assert_eq!(overridden.app_id, cfg.app_id);
-    assert_eq!(overridden.publishable_key, cfg.publishable_key);
-    assert_eq!(overridden.region, "us-west");
-    assert_eq!(
-        overridden.jwks_url,
-        "https://auth.custom.example/v1/.well-known/jwks.json"
-    );
-    assert_eq!(overridden.link_host, "test-link.custom.example");
-    assert_eq!(
-        overridden.link_base_url,
-        "https://test-link.custom.example/s/"
-    );
+    let resolved = resolve_client_config();
+    assert_eq!(resolved, cfg);
 
     // 2. Apple App Group & Keychain Access Group constants and validation.
     assert_eq!(APPLE_APP_GROUP_ID, "group.com.basedatum.cipharx.vault");

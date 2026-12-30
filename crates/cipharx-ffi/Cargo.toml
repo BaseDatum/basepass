@@ -33,7 +33,7 @@ bindgen-cli = ["uniffi/cli"]
 # Builds the Rune-free iOS Simulator AutoFill 30 MiB peak RSS harness binary (zero new deps).
 rss-bench = []
 # Opt out of exporting `JNI_OnLoad` on Android when embedded in a host `cdylib` defining its own.
-no-jni-onload = ["encrypted-sqlite/no-jni-onload"]
+no-jni-onload = ["encrypted-sqlite/no-jni-onload", "ffi-bindings/no-jni-onload"]
 
 [lints]
 workspace = true
@@ -41,12 +41,13 @@ workspace = true
 [dependencies]
 async-trait = "0.1.92"
 base64.workspace = true
-cipharx-core = { workspace = true, default-features = false, features = ["pq-passkeys"] }
+cipharx-core = { workspace = true, default-features = false, features = ["pq-passkeys", "generator"] }
 cipharx-crypto.workspace = true
 cipharx-platform = { workspace = true, default-features = false }
 cipharx-store = { workspace = true, default-features = false }
 device-keys.workspace = true
 encrypted-sqlite.workspace = true
+ffi-bindings = { workspace = true, features = ["no-jni-onload"] }
 getrandom.workspace = true
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"

@@ -30,6 +30,15 @@
 	<string>$(CIPHARX_APP_GROUP)</string>
 	<key>CipharxKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(CIPHARX_KEYCHAIN_ACCESS_GROUP_SUFFIX)</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.basedatum.cipharx.sync</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

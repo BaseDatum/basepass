@@ -196,6 +196,8 @@ targets:
         link: false
       - package: CipharxTokens
       - sdk: AuthenticationServices.framework
+      - sdk: BackgroundTasks.framework
+        weak: true
       - sdk: Foundation.framework
       - sdk: LocalAuthentication.framework
       - sdk: Security.framework

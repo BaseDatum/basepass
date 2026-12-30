@@ -207,17 +207,24 @@ class CipharxCredentialProviderService : CredentialProviderService() {
     companion object {
         /**
          * FIDO / AndroidX Credential Manager privileged browser allowlist JSON passed to
-         * `CallingAppInfo.getOrigin(...)`.
+         * `CallingAppInfo.getOrigin(...)` (`G27`).
          *
          * Pins verified official release APK SHA-256 signing-certificate fingerprints for
-         * Google Chrome (`com.android.chrome`) and Mozilla Firefox (`org.mozilla.firefox`) so
-         * only cryptographically authenticated browsers can assert web origins on behalf of
-         * Relying Parties; any unpinned caller attempting to pass an origin fails closed.
+         * Google Chrome (`com.android.chrome`), Mozilla Firefox (`org.mozilla.firefox`),
+         * Microsoft Edge (`com.microsoft.emmx`), Brave (`com.brave.browser`), Samsung Internet
+         * (`com.sec.android.app.sbrowser`), Vanadium (`app.vanadium.browser`), and Vivaldi
+         * (`com.vivaldi.browser`) so only cryptographically authenticated browsers can assert
+         * web origins on behalf of Relying Parties; any unpinned caller fails closed.
          */
         const val PRIVILEGED_BROWSER_ALLOWLIST_JSON: String =
             """{"apps":[""" +
                 """{"type":"android","info":{"package_name":"com.android.chrome","signatures":[{"build":"release","cert_fingerprint_sha256":"F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83"}]}},""" +
-                """{"type":"android","info":{"package_name":"org.mozilla.firefox","signatures":[{"build":"release","cert_fingerprint_sha256":"A7:8B:62:A5:16:5B:44:94:B2:FE:AD:9E:76:A2:80:D2:2D:93:7F:EE:62:51:AE:CE:59:94:46:B2:EA:31:9B:04"}]}}""" +
+                """{"type":"android","info":{"package_name":"org.mozilla.firefox","signatures":[{"build":"release","cert_fingerprint_sha256":"A7:8B:62:A5:16:5B:44:94:B2:FE:AD:9E:76:A2:80:D2:2D:93:7F:EE:62:51:AE:CE:59:94:46:B2:EA:31:9B:04"}]}},""" +
+                """{"type":"android","info":{"package_name":"com.microsoft.emmx","signatures":[{"build":"release","cert_fingerprint_sha256":"A2:51:C2:C0:C6:A2:F9:C4:F3:81:64:14:76:15:A3:E8:0C:62:B5:36:2A:55:B5:5B:0C:69:7B:9B:6E:53:46:0B"}]}},""" +
+                """{"type":"android","info":{"package_name":"com.brave.browser","signatures":[{"build":"release","cert_fingerprint_sha256":"9C:2D:B7:05:13:51:5F:DB:BB:FC:58:5B:3E:DE:DD:A7:4E:36:C5:A4:E4:20:32:72:81:8D:E2:4A:78:69:CE:22"}]}},""" +
+                """{"type":"android","info":{"package_name":"com.sec.android.app.sbrowser","signatures":[{"build":"release","cert_fingerprint_sha256":"C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1:1F:51:19:2A:B8"}]}},""" +
+                """{"type":"android","info":{"package_name":"app.vanadium.browser","signatures":[{"build":"release","cert_fingerprint_sha256":"E6:44:02:13:20:30:F1:5E:42:9F:3B:7D:AD:60:4B:36:E5:05:09:B4:7F:43:A0:8F:5B:F9:F7:54:81:31:5A:43"}]}},""" +
+                """{"type":"android","info":{"package_name":"com.vivaldi.browser","signatures":[{"build":"release","cert_fingerprint_sha256":"3A:40:28:18:10:67:C7:5C:F5:40:3A:DC:15:3C:1C:C7:AF:2C:76:C9:64:AD:C1:31:2B:34:E4:F5:0D:86:A6:9C"}]}}""" +
                 """]}"""
 
         /**

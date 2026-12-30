@@ -22,6 +22,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import androidx.credentials.CreatePasswordRequest
+import androidx.credentials.CreatePasswordResponse
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.GetCredentialResponse
@@ -39,7 +41,9 @@ import androidx.credentials.exceptions.NoCredentialException
 import androidx.credentials.provider.PendingIntentHandler
 import com.basedatum.cipharx.adapters.CipharxAndroidBiometricProvider
 import com.basedatum.cipharx.R
+import com.basedatum.cipharx.vault.AutofillDomainResolver
 import com.basedatum.cipharx.vault.FfiVaultGateway
+import com.basedatum.cipharx.vault.VaultItemDraft
 import com.basedatum.cipharx.vault.VaultSessionManager
 import com.basedatum.cipharx.tokens.CipharxTokens
 import java.security.MessageDigest
@@ -67,7 +71,7 @@ import kotlinx.coroutines.withContext
  * - [ACTION_CREATE_PASSKEY]: generates & persists synced WebAuthn passkey (`passkeyMakeCredential`
  *   or pre-hashed `passkeyMakeCredentialWithClientDataHash`, preferring post-quantum ML-DSA-65/44
  *   when advertised by the RP) and returns `CreatePublicKeyCredentialResponse`.
- * - [ACTION_CREATE_PASSWORD]: fails honestly pending the future `FfiVaultHandle` write seam.
+ * - [ACTION_CREATE_PASSWORD]: persists a new Login credential via `FfiVaultHandle.putItemDraft`.
  */
 class CredentialProviderActivity : AppCompatActivity() {
 
@@ -165,7 +169,7 @@ class CredentialProviderActivity : AppCompatActivity() {
         }
         root.addView(unlockPwButton)
 
-        val biometricProvider = CipharxAndroidBiometricProvider(applicationContext)
+        val biometricProvider = CipharxAndroidBiometricProvider(this)
         if (biometricProvider.isAvailable()) {
             val unlockBioButton = Button(this).apply {
                 text = getString(R.string.action_unlock_biometric)
@@ -245,12 +249,70 @@ class CredentialProviderActivity : AppCompatActivity() {
             ACTION_GET_PASSWORD -> handleGetPassword(gateway)
             ACTION_GET_PASSKEY -> handleGetPasskey(gateway)
             ACTION_CREATE_PASSKEY -> handleCreatePasskey(gateway)
-            ACTION_CREATE_PASSWORD -> finishWithCreateError(
-                CreateCredentialUnknownException(
-                    "Saving new passwords directly via Credential Manager awaits the next FfiVaultHandle write API; save in CiphArx.",
-                ),
-            )
+            ACTION_CREATE_PASSWORD -> handleCreatePassword(gateway)
             else -> finishWithCancel()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun handleCreatePassword(gateway: FfiVaultGateway) {
+        val providerRequest = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent)
+        val createRequest = providerRequest?.callingRequest as? CreatePasswordRequest
+        if (providerRequest == null || createRequest == null) {
+            finishWithCreateError(CreateCredentialUnknownException("Missing password creation request"))
+            return
+        }
+
+        val username = createRequest.id.trim()
+        val password = createRequest.password
+        if (username.isEmpty() || password.isEmpty()) {
+            finishWithCreateError(
+                CreateCredentialUnknownException("Username and password must not be empty"),
+            )
+            return
+        }
+
+        val verifiedBrowserOrigin = CipharxCredentialProviderService.extractVerifiedOriginOrNull(
+            providerRequest.callingAppInfo,
+        )
+        val pkg = providerRequest.callingAppInfo.packageName
+        val targetUri = verifiedBrowserOrigin ?: AutofillDomainResolver.resolveTargetUri(
+            packageName = pkg,
+            webDomain = null,
+            webScheme = null,
+        )
+        val title = verifiedBrowserOrigin
+            ?.removePrefix("https://")
+            ?.removePrefix("http://")
+            ?.substringBefore('/')
+            ?.ifBlank { null }
+            ?: pkg.substringAfterLast('.').ifBlank { pkg }.ifBlank { username }
+
+        uiScope.launch {
+            val outcome = runCatching {
+                val draft = VaultItemDraft(
+                    itemId = null,
+                    itemType = "login",
+                    title = title,
+                    username = username,
+                    password = password,
+                    urls = listOfNotNull(targetUri),
+                )
+                gateway.putItemDraft(draft, nowMs = System.currentTimeMillis())
+            }
+            outcome.onSuccess {
+                val resultIntent = Intent()
+                PendingIntentHandler.setCreateCredentialResponse(
+                    resultIntent,
+                    CreatePasswordResponse(),
+                )
+                setResult(Activity.RESULT_OK, resultIntent)
+                finish()
+            }.onFailure { err ->
+                finishWithCreateError(
+                    CreateCredentialUnknownException(err.message ?: "Failed to save password"),
+                )
+            }
         }
     }
 
