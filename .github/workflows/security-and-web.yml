@@ -20,33 +20,84 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  workflow-sha-pin-guard:
+    name: GitHub Actions 40-Char SHA Pin & Local Action Guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Enforce 40-char SHA pinning across workflows and local composite actions
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+
+          files = sorted(
+              glob.glob(".github/workflows/*.yml")
+              + glob.glob(".github/workflows/*.yaml")
+              + glob.glob(".github/actions/**/action.yml", recursive=True)
+              + glob.glob(".github/actions/**/action.yaml", recursive=True)
+          )
+          assert files, "No workflow or local action files found to scan"
+
+          uses_pat = re.compile(r"^\s*(?:-\s*)?" + "use" + r"s:\s*(.+?)\s*(?:#.*)?$")
+          local_pat = re.compile(r"^\./\.github/actions/[A-Za-z0-9._/-]+$")
+          external_pat = re.compile(
+              r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$"
+          )
+
+          bad = []
+          checked = 0
+          for f in files:
+              with open(f, encoding="utf-8") as fh:
+                  for i, line in enumerate(fh, 1):
+                      m = uses_pat.match(line)
+                      if not m:
+                          continue
+                      ref = m.group(1).strip()
+                      if len(ref) >= 2 and ref[0] == ref[-1] and ref[0] in ("\"", "'"):
+                          ref = ref[1:-1]
+                      checked += 1
+                      if ref.startswith("./"):
+                          if not local_pat.match(ref) or ".." in ref.split("/") or "@" in ref:
+                              bad.append(f"{f}:{i}: invalid local action path: {ref}")
+                      elif not external_pat.match(ref):
+                          bad.append(f"{f}:{i}: unpinned or malformed external action: {ref}")
+
+          assert checked > 0, "No action references found across scanned files"
+          if bad:
+              print("Action pinning violations detected:\n" + "\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print(
+              f"Verified {checked} action references across {len(files)} workflow/action files "
+              "(strict 40-char SHA pins & validated local composite actions)."
+          )
+          PY
+
   supply-chain-security:
-    name: Supply-Chain Security (Action SHA Pins, cargo-deny & cargo audit)
+    name: Supply-Chain Security (cargo-deny & cargo audit)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Enforce 40-char SHA pinning across all GitHub Actions workflows
-        run: |
-          python3 -c '
-          import glob, re
-          pat = re.compile("use" + r"s:\s*([^\s#]+)")
-          bad = []
-          for f in sorted(glob.glob(".github/workflows/*.yml")):
-              for i, line in enumerate(open(f), 1):
-                  m = pat.search(line)
-                  if m and not re.search(r"@[0-9a-f]{40}$", m.group(1)):
-                      bad.append(f"{f}:{i}: {m.group(1)}")
-          assert not bad, "Unpinned actions detected:\n" + "\n".join(bad)
-          print("All GitHub Actions workflows strictly 40-char SHA-pinned OK")
-          '
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Run cargo-deny (licenses, bans, sources, advisories)
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
         with:
-          command: check all
+          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-supply-chain
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-deny (0.22.3)
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Run cargo deny check all
+        run: cargo deny check all
       - name: Install cargo-audit 0.22.1
         uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:

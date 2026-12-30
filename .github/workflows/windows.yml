@@ -28,6 +28,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
+        with:
+          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -49,15 +53,20 @@ jobs:
         shell: pwsh
         run: |
           pwsh -NoProfile -ExecutionPolicy Bypass -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64
-          $msix = Join-Path $PWD "target\windows-msix\x64-debug\BasePass-Dev-x64.msix"
-          if (-not (Test-Path $msix) -or (Get-Item $msix).Length -le 0) {
-            throw "Expected unsigned dev MSIX missing or empty at $msix"
+          $candidates = @(
+            "target/windows/BasePass-dev-x64.msix",
+            "target/windows-msix/x64-debug/BasePass-Dev-x64.msix"
+          )
+          $msix = $candidates | Where-Object { (Test-Path $_) -and ((Get-Item $_).Length -gt 0) } | Select-Object -First 1
+          if (-not $msix) {
+            throw "Expected unsigned dev MSIX missing or empty (checked: $($candidates -join ', '))"
           }
           Write-Host "Verified unsigned dev MSIX ($((Get-Item $msix).Length) bytes): $msix"
+          Add-Content -Path $env:GITHUB_ENV -Value "MSIX_PATH=$msix" -Encoding utf8
       - name: Upload unsigned dev MSIX artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-dev-msix-x64
-          path: target/windows-msix/x64-debug/BasePass-Dev-x64.msix
+          path: ${{ env.MSIX_PATH }}
           retention-days: 7
           if-no-files-found: error

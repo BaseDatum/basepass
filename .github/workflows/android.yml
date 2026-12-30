@@ -28,6 +28,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
+        with:
+          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
       - name: Free disk space (keep preinstalled Android SDK and NDK)
         run: |
           df -h /
@@ -53,20 +57,27 @@ jobs:
         with:
           gradle-version: "9.9.1"
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Resolve Android NDK path
+      - name: Setup Android NDK (r27c)
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
+        with:
+          ndk-version: r27c
+          add-to-path: "true"
+          link-to-sdk: "true"
+      - name: Export ANDROID_NDK_HOME
+        env:
+          NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
-          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            NDK_DIR="$(ls -d "${ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            echo "Android NDK not found under ANDROID_HOME=${ANDROID_HOME:-unset}" >&2
+          if [ -z "${NDK_PATH}" ] || [ ! -d "${NDK_PATH}" ]; then
+            echo "::error::setup-ndk did not produce a valid ndk-path directory." >&2
             exit 1
           fi
-          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
-          echo "Using ANDROID_NDK_HOME=${NDK_DIR}"
+          echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "${GITHUB_ENV}"
+          echo "Using ANDROID_NDK_HOME=${NDK_PATH}"
       - name: Cross-compile basepass-ffi for Android ABIs & generate Kotlin bindings
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: bash platforms/android/scripts/build-rust-android.sh --profile debug
       - name: Bootstrap Gradle wrapper (if absent)
         run: |

@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Configure Private Base Git Auth
+description: Configure read-only git authentication for https://github.com/BaseDatum/ and enable Cargo git CLI fetching without ever printing the token.
+inputs:
+  token:
+    description: Read-only token with access to BaseDatum/privatebase (secrets.PRIVATEBASE_GIT_TOKEN).
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Configure git insteadOf and CARGO_NET_GIT_FETCH_WITH_CLI
+      shell: bash
+      env:
+        PRIVATEBASE_GIT_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        if [ -z "${PRIVATEBASE_GIT_TOKEN}" ]; then
+          echo "::error::Missing required repository secret PRIVATEBASE_GIT_TOKEN. Configure a read-only GitHub token with contents:read access to BaseDatum/privatebase so Cargo can fetch the private git dependency." >&2
+          exit 1
+        fi
+        # Belt-and-suspenders secret masking (never echo the token or rewritten URL).
+        printf '::add-mask::%s\n' "${PRIVATEBASE_GIT_TOKEN}"
+        git config --global --unset-all 'url.https://github.com/BaseDatum/.insteadOf' 2>/dev/null || true
+        git config --global "url.https://x-access-token:${PRIVATEBASE_GIT_TOKEN}@github.com/BaseDatum/.insteadOf" "https://github.com/BaseDatum/"
+        echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "${GITHUB_ENV}"
+        echo "Configured read-only git authentication for https://github.com/BaseDatum/ (CARGO_NET_GIT_FETCH_WITH_CLI=true)."
