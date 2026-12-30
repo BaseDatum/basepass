@@ -335,12 +335,14 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
 /// policies.
 pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), StoreError> {
     // 0. Bound SQLite page cache on mobile/extension profiles to stay within iOS 30 MiB
-    // AutoFill extension Jetsam limits (Contract §12 #3).
+    // AutoFill extension Jetsam limits (Wave 7 Seam W7-S2).
     if profile == VaultProfile::Mobile {
         let db = pb.database().map_err(StoreError::from_privatebase)?;
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA cache_size = -512; PRAGMA mmap_size = 0;")
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch(
+                "PRAGMA cache_size = -128; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+            )
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
     }
@@ -376,6 +378,16 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
     for &(table, col) in BLOB_COLUMNS {
         pb.set_blob_policy(table, col, &blob_settings)
             .map_err(StoreError::from_privatebase)?;
+    }
+
+    // 6. Release transient DDL/schema-init SQLite page buffers immediately on mobile/extension
+    // profiles (Wave 7 Seam W7-S2).
+    if profile == VaultProfile::Mobile {
+        db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA shrink_memory;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
     }
 
     Ok(())

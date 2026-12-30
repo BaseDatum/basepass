@@ -21,10 +21,10 @@ import XCTest
 /// Note on in-process XCTest host baseline: `BasePassUnitTests` runs hosted inside `BasePassApp`
 /// (`SwiftUI` + `XCTest` runner), so `before.physFootprintBytes` includes the host UI framework.
 /// This test enforces the hard 30 MiB (`31_457_280` bytes) ceiling on the AutoFill ceremony's
-/// measured footprint delta (and full process footprint when host baseline is minimal), while the
-/// standalone `platforms/apple/Scripts/measure-autofill-rss.sh` harness enforces the absolute
-/// process-wide 30 MiB `ri_lifetime_max_phys_footprint` & `ri_resident_size` ceiling on an
-/// isolated Rune-free `.appex`-equivalent simulator process.
+/// measured `phys_footprint` delta (and full process `phys_footprint` when host baseline is minimal),
+/// while the standalone `platforms/apple/Scripts/measure-autofill-rss.sh` harness enforces the
+/// Jetsam-accurate process-wide 30.00 MiB `ri_lifetime_max_phys_footprint` ceiling on an isolated
+/// Rune-free `.appex`-equivalent simulator process (and reports `ri_resident_size` informationally).
 final class AutoFillMemoryBudgetTests: XCTestCase {
     /// Hard iOS AutoFill extension memory budget: 30 MiB (`31,457,280` bytes).
     static let autoFillMemoryBudgetBytes: UInt64 = 31_457_280
@@ -258,5 +258,117 @@ final class AutoFillMemoryBudgetTests: XCTestCase {
             Self.autoFillMemoryBudgetBytes,
             "Post-close footprint delta (\(postCloseDeltaBytes) B) must remain strictly within 30 MiB budget"
         )
+    }
+
+    /// Verifies that repeated `VaultCoordinator` unlock -> lookup -> reveal -> lock -> close cycles
+    /// stay strictly below the 30.00 MiB (`31_457_280` B) `phys_footprint` Jetsam budget and that
+    /// post-close `phys_footprint` does not leak upward across cycles (Wave 7 Seam W7-S2).
+    func testRepeatedVaultCoordinatorCyclesStayWithin30MiBWithoutPostCloseLeak() async throws {
+        let budgetBytes: UInt64 = 30 * 1024 * 1024
+        XCTAssertEqual(budgetBytes, Self.autoFillMemoryBudgetBytes)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("basepass-rss-cycles-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbURL = tempDir.appendingPathComponent("autofill-cycles.sqlite3", isDirectory: false)
+        let ephemeralPassword = "cycle-budget-\(UUID().uuidString)-2026!"
+
+        // Seed one vault with a PQ ML-DSA-65 (-49) passkey, then lock and close cleanly.
+        let seedCoordinator = try await VaultCoordinator.openMobile(
+            dbPath: dbURL.path,
+            vaultName: "Personal"
+        )
+        try await seedCoordinator.configureMasterPasswordMobile(ephemeralPassword)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000)
+        let created = try await seedCoordinator.passkeyMakeCredentialWithClientDataHash(
+            PasskeyCreateWithHashInput(
+                origin: "https://cycle-pq.example",
+                rpId: "cycle-pq.example",
+                rpName: "Cycle PQ RP",
+                userId: Data("cycle-pq-user".utf8),
+                userName: "alice@cycle-pq.example",
+                userDisplayName: "Alice PQ",
+                clientDataHash: Data(repeating: 0xA5, count: 32),
+                pubKeyCredParams: [-49, -7],
+                userVerificationRequired: true
+            ),
+            nowMs: nowMs
+        )
+        XCTAssertEqual(created.algorithm, -49, "Must select PQ ML-DSA-65 (-49) when offered")
+        try await seedCoordinator.lock()
+        await seedCoordinator.close()
+
+        let baseline = try sampleTaskMemory()
+        var peakPhysFootprint = baseline.physFootprintBytes
+        var postCloseSamples: [UInt64] = []
+
+        for cycle in 1...3 {
+            let coordinator = try await VaultCoordinator.openMobile(
+                dbPath: dbURL.path,
+                vaultName: "Personal"
+            )
+            let lockedBeforeUnlock = await coordinator.isLocked()
+            XCTAssertTrue(lockedBeforeUnlock, "Cycle \(cycle): seeded vault must open locked")
+
+            try await coordinator.unlockWithPassword(ephemeralPassword)
+            let afterUnlock = try sampleTaskMemory()
+            peakPhysFootprint = max(peakPhysFootprint, afterUnlock.physFootprintBytes)
+
+            let matches = try await coordinator.lookupForUri("https://cycle-pq.example")
+            XCTAssertFalse(matches.isEmpty, "Cycle \(cycle): lookupForUri must find seeded entry")
+
+            let revealed = try await coordinator.revealCredential(itemId: matches[0].itemId)
+            XCTAssertEqual(revealed.itemId, matches[0].itemId)
+            let afterReveal = try sampleTaskMemory()
+            peakPhysFootprint = max(peakPhysFootprint, afterReveal.physFootprintBytes)
+
+            try await coordinator.lock()
+            let lockedAfterLock = await coordinator.isLocked()
+            XCTAssertTrue(lockedAfterLock, "Cycle \(cycle): vault must be locked after lock()")
+
+            await coordinator.close()
+            let afterClose = try sampleTaskMemory()
+            peakPhysFootprint = max(peakPhysFootprint, afterClose.physFootprintBytes)
+            postCloseSamples.append(afterClose.physFootprintBytes)
+
+            let cyclePostCloseDelta = afterClose.physFootprintBytes >= baseline.physFootprintBytes
+                ? (afterClose.physFootprintBytes - baseline.physFootprintBytes)
+                : 0
+            XCTAssertLessThan(
+                cyclePostCloseDelta,
+                budgetBytes,
+                "Cycle \(cycle): post-close phys_footprint delta (\(cyclePostCloseDelta) B) must stay strictly under 30.00 MiB (\(budgetBytes) B)"
+            )
+        }
+
+        let peakDeltaBytes = peakPhysFootprint >= baseline.physFootprintBytes
+            ? (peakPhysFootprint - baseline.physFootprintBytes)
+            : 0
+        XCTAssertLessThan(
+            peakDeltaBytes,
+            budgetBytes,
+            "Repeated VaultCoordinator cycles peak phys_footprint delta (\(peakDeltaBytes) B) must stay strictly under 30.00 MiB (\(budgetBytes) B)"
+        )
+        if baseline.physFootprintBytes < budgetBytes / 2 {
+            XCTAssertLessThan(
+                peakPhysFootprint,
+                budgetBytes,
+                "Repeated VaultCoordinator cycles total phys_footprint (\(peakPhysFootprint) B) must stay strictly under 30.00 MiB (\(budgetBytes) B)"
+            )
+        }
+
+        // Confirm post-close phys_footprint does not leak upward across repeated cycles
+        // (allows modest 4 MiB allocator/runtime jitter while catching any retained Argon2id or SQLite leak).
+        if let firstPostClose = postCloseSamples.first, let lastPostClose = postCloseSamples.last {
+            let growthAcrossCycles = lastPostClose >= firstPostClose ? (lastPostClose - firstPostClose) : 0
+            let maxAllowedCycleGrowthBytes: UInt64 = 4 * 1024 * 1024
+            XCTAssertLessThanOrEqual(
+                growthAcrossCycles,
+                maxAllowedCycleGrowthBytes,
+                "postClose phys_footprint leaked upward across repeated cycles (cycle1=\(firstPostClose) B, cycle3=\(lastPostClose) B, growth=\(growthAcrossCycles) B)"
+            )
+        }
     }
 }

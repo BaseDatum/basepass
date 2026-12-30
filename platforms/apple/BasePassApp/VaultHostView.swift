@@ -249,8 +249,8 @@ public struct VaultHostView: View {
 
                 bannerSection
 
-                if !session.candidates.isEmpty {
-                    VStack(alignment: .leading, spacing: BasePassTokens.Metrics.spacingUnit * 2) {
+                VStack(alignment: .leading, spacing: BasePassTokens.Metrics.spacingUnit * 2) {
+                    if !session.candidates.isEmpty {
                         HStack {
                             Text("Matching Items")
                                 .font(.headline)
@@ -269,9 +269,15 @@ public struct VaultHostView: View {
                         ForEach(session.candidates) { candidate in
                             candidateRow(candidate)
                         }
+                    } else {
+                        Text("Enter a domain or URL above to search matching credentials.")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.textMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .accessibilityIdentifier("basepass.credentialList")
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("basepass.credentialList")
 
                 if let selected = session.selectedCandidate {
                     detailCard(for: selected)

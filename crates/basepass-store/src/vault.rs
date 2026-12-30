@@ -348,12 +348,16 @@ impl BasePassVault {
             vault.apply_lock_config_if_ready()?;
         }
 
-        vault._items_watch = install_internal_items_watch(
-            &vault.pb,
-            Arc::clone(&vault.search_index),
-            vault.changes_tx.clone(),
-            Arc::clone(&vault.revision),
-        );
+        // Desktop vaults maintain a reactive SQLite watch to keep the live UI search index fresh;
+        // mobile/AutoFill extension vaults stay lean and skip background watch overhead.
+        if profile == VaultProfile::Desktop {
+            vault._items_watch = install_internal_items_watch(
+                &vault.pb,
+                Arc::clone(&vault.search_index),
+                vault.changes_tx.clone(),
+                Arc::clone(&vault.revision),
+            );
+        }
 
         Ok(vault)
     }

@@ -33,10 +33,10 @@ BasePass ships **no server**: all sync, storage, encryption, and passkey cryptog
    ```bash
    bash platforms/apple/Scripts/generate-project.sh
    ```
-2. Build the multi-slice `BasePassFFI.xcframework` and UniFFI Swift bindings (respects `CARGO_BUILD_JOBS=4`, builds sequentially, never enables `mcp` or `rune`, and refreshes `BasePass.xcodeproj`):
+2. Build the multi-slice `BasePassFFI.xcframework` and UniFFI Swift bindings (respects `CARGO_BUILD_JOBS=4`, builds sequentially, supports `--profile debug|release|release-small`, never enables `mcp` or `rune`, and refreshes `BasePass.xcodeproj`):
    ```bash
    CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$PWD/target" \
-     bash platforms/apple/Scripts/build-xcframework.sh --profile debug
+     bash platforms/apple/Scripts/build-xcframework.sh --profile release-small
    ```
 3. Build unsigned for iOS Simulator (`CODE_SIGNING_ALLOWED=NO`):
    ```bash
@@ -45,15 +45,26 @@ BasePass ships **no server**: all sync, storage, encryption, and passkey cryptog
      -destination 'generic/platform=iOS Simulator' \
      CODE_SIGNING_ALLOWED=NO build
    ```
-4. Run unit tests on an iOS Simulator:
+4. Run unit tests on an iOS Simulator (ad-hoc signing enables Simulator Keychain access for `AutoFillMemoryBudgetTests`):
    ```bash
    xcodebuild -project platforms/apple/BasePass.xcodeproj \
      -scheme BasePassApp \
      -destination 'platform=iOS Simulator,name=iPhone 16' \
-     CODE_SIGNING_ALLOWED=NO test
+     CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO \
+     -only-testing:BasePassUnitTests test
+   ```
+5. Measure the isolated iOS AutoFill extension memory budget against Apple's 30.00 MiB (`31,457,280` B) Jetsam `phys_footprint` limit (also records informational `resident_size` in `target/apple/autofill-rss-report.json`):
+   ```bash
+   CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$PWD/target" \
+     bash platforms/apple/Scripts/measure-autofill-rss.sh --profile release-small
+   ```
+6. Run macOS and standalone iOS Simulator Rune launch verification:
+   ```bash
+   CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR="$PWD/target" \
+     bash platforms/apple/Scripts/test-rune-launch.sh --macos --ios-sim
    ```
 
-## Signing & Local Overrides (Out of Scope for Wave 5)
+## Signing & Local Overrides (Distribution Out of Scope for Wave 7)
 
 `Config/Signing.xcconfig` intentionally leaves `DEVELOPMENT_TEAM` blank and omits provisioning profiles. To sign locally for a physical device:
 

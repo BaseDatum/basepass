@@ -5,8 +5,9 @@
 //! credential lookup, credential reveal, TOTP generation, and stored passkey ceremonies.
 
 // UniFFI 0.31 `#[derive(uniffi::Object)]` and `#[uniffi::export]` expand to sibling
-// `unsafe extern "C" fn` and `unsafe impl FfiConverterArc` items; this module contains zero
-// handwritten `unsafe` code.
+// `unsafe extern "C" fn` and `unsafe impl FfiConverterArc` items. Aside from those macro
+// expansions, the only handwritten `unsafe` in this module is the Apple-only
+// `malloc_zone_pressure_relief(NULL, 0)` call inside `release_apple_malloc_pressure()`.
 #![allow(unsafe_code)]
 
 use std::fmt;
@@ -22,6 +23,7 @@ use basepass_platform::unlock::{KdfTargetProfile, UnlockController};
 use basepass_store::{
     BasePassVault, VaultOpenOptions, VaultPasskeyStorage, VaultProfile, VaultStore,
 };
+use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
     BiometricPromptOptions, LockConfig, LockScope, LockedSyncMode, Options, PasskeyPrfKeyGate,
 };
@@ -68,6 +70,7 @@ impl FfiVaultHandle {
     /// Wrap an already-open [`BasePassVault`] (for Rust callers and hermetic integration tests).
     #[must_use]
     pub fn from_vault(vault: Arc<BasePassVault>) -> Arc<Self> {
+        release_apple_malloc_pressure();
         Arc::new(Self {
             vault: RwLock::new(Some(vault)),
         })
@@ -91,19 +94,60 @@ fn current_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Dedicated mobile worker runtime with an 8 MiB per-thread stack.
+#[cfg(debug_assertions)]
+const MOBILE_PQ_WORKER_STACK_BYTES: usize = 1024 * 1024; // 1 MiB in debug
+#[cfg(not(debug_assertions))]
+const MOBILE_PQ_WORKER_STACK_BYTES: usize = 512 * 1024; // 512 KiB in release/release-small
+
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn release_apple_malloc_pressure() {
+    // SAFETY: `malloc_zone_pressure_relief` is a documented Darwin libmalloc C ABI function
+    // (`<malloc/malloc.h>`) linked via libSystem on all Apple targets.
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: Passing `NULL` for `zone` and `0` for `goal` synchronously purges unused/freed
+    // magazine pages across all default malloc zones back to the Mach VM without invalidating
+    // any live allocations.
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+#[inline]
+fn release_apple_malloc_pressure() {}
+
+/// Best-effort SQLite page-cache trim (`PRAGMA shrink_memory;`) for mobile/extension vaults.
 ///
-/// iOS Swift concurrency cooperative threads and Android JNI binder/coroutine threads often run
-/// with 512 KiB stacks, which can overflow during post-quantum ML-DSA-65 / X-Wing key generation
-/// and signing (especially in debug builds). Offloading PQ-heavy FFI futures onto this runtime
-/// guarantees sufficient stack headroom without touching the caller's stack.
+/// Ignores `Locked` or closed database errors cleanly so callers can invoke this around lock,
+/// unlock, and close transitions.
+fn shrink_mobile_sqlite_memory(vault: &BasePassVault) {
+    if let Ok(db) = vault.privatebase().database() {
+        let _ = db.with_connection(|conn| {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+            Ok(())
+        });
+    }
+}
+
+/// Dedicated mobile worker runtime with a bounded per-thread stack (`512 KiB` in release /
+/// `release-small`, `1 MiB` in debug).
+///
+/// `privatebase@9ad18789` (`ml-dsa 0.1.3`) boxes its signing matrix and completes hybrid
+/// `ML-DSA-65` signing within ~160 KiB stack in release (~260 KiB in debug), verified on a
+/// 512 KiB worker thread. Offloading PQ-heavy FFI futures onto this single-worker runtime
+/// (`worker_threads(1)`, `max_blocking_threads(2)`) isolates caller Swift/JNI stacks while
+/// preventing excess Tokio worker stacks inside the 30 MiB iOS AutoFill extension budget.
 fn mobile_pq_runtime() -> Result<&'static tokio::runtime::Runtime, FfiError> {
     static RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
+            .max_blocking_threads(2)
             .thread_name("basepass-ffi-pq")
-            .thread_stack_size(4 * 1024 * 1024)
+            .thread_stack_size(MOBILE_PQ_WORKER_STACK_BYTES)
             .enable_all()
             .build()
             .map_err(|err| err.to_string())
@@ -171,6 +215,8 @@ impl FfiVaultHandle {
             database_name: resolved_name.clone(),
             lan_discovery: false,
             network_enabled: false,
+            relay_presence_discovery: false,
+            wake: privatebase::Wake::Off,
             platform_key_store: registered_platform_key_store(),
             ..Options::default()
         };
@@ -190,6 +236,7 @@ impl FfiVaultHandle {
         })
         .await?;
 
+        release_apple_malloc_pressure();
         Ok(Self::from_vault(Arc::new(vault)))
     }
 
@@ -202,7 +249,10 @@ impl FfiVaultHandle {
     /// Lock the vault immediately, evicting decryption keys and zeroizing the RAM search index.
     pub fn lock(&self) -> Result<(), FfiError> {
         let vault = self.vault_arc()?;
-        vault.lock().map(|_| ()).map_err(map_store_error)
+        shrink_mobile_sqlite_memory(&vault);
+        let result = vault.lock().map(|_| ()).map_err(map_store_error);
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Configure the vault's master password using the mobile low-memory Argon2id profile
@@ -215,12 +265,17 @@ impl FfiVaultHandle {
             });
         }
         let vault = self.vault_arc()?;
-        UnlockController::configure_master_password(
+        let result = UnlockController::configure_master_password(
             vault.privatebase(),
             &secret_password,
             KdfTargetProfile::MobileLowMemory,
         )
-        .map_err(map_unlock_error)
+        .map_err(map_unlock_error);
+        if result.is_ok() {
+            shrink_mobile_sqlite_memory(&vault);
+        }
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Unlock the vault with the user's master password.
@@ -232,10 +287,22 @@ impl FfiVaultHandle {
             });
         }
         let vault = self.vault_arc()?;
-        vault
-            .unlock_with_password(&secret_password)
-            .map(|_| ())
-            .map_err(map_store_error)
+        // Purge any transient open/startup pages before the 19 MiB Argon2id arena is allocated.
+        release_apple_malloc_pressure();
+        let unlock_res = vault
+            .privatebase()
+            .unlock_with_password(secret_password.expose_secret())
+            .map_err(|err| map_store_error(basepass_store::StoreError::from_privatebase(err)));
+        // Immediately reclaim the 19 MiB Argon2id arena back to Mach VM BEFORE `on_unlocked()`
+        // allocates SQLite page buffers and CRDT schema metadata so the two peaks never overlap.
+        release_apple_malloc_pressure();
+        unlock_res?;
+        let init_res = vault.on_unlocked().map_err(map_store_error);
+        if init_res.is_ok() {
+            shrink_mobile_sqlite_memory(&vault);
+        }
+        release_apple_malloc_pressure();
+        init_res
     }
 
     /// Enroll platform biometric unlock using the host [`FfiBiometricProvider`] callback.
@@ -249,13 +316,15 @@ impl FfiVaultHandle {
         let vault = self.vault_arc()?;
         let adapter = ForeignBiometricProvider::new(provider);
         let prompt_opts = biometric_prompt_options(prompt);
-        UnlockController::configure_biometric(
+        let result = UnlockController::configure_biometric(
             vault.privatebase(),
             &secret_password,
             &prompt_opts,
             &adapter,
         )
-        .map_err(map_unlock_error)
+        .map_err(map_unlock_error);
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Unlock the vault using the host [`FfiBiometricProvider`] callback.
@@ -267,10 +336,15 @@ impl FfiVaultHandle {
         let vault = self.vault_arc()?;
         let adapter = ForeignBiometricProvider::new(provider);
         let prompt_opts = biometric_prompt_options(prompt);
-        vault
+        let result = vault
             .unlock_with_biometric(&prompt_opts, &adapter)
             .map(|_| ())
-            .map_err(map_store_error)
+            .map_err(map_store_error);
+        if result.is_ok() {
+            shrink_mobile_sqlite_memory(&vault);
+        }
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Enroll a WebAuthn Passkey PRF unlock gate via the host [`FfiPasskeyAuthenticator`]
@@ -288,9 +362,12 @@ impl FfiVaultHandle {
         let gate = PasskeyPrfKeyGate::new(gate_id, display_name, rp_id, adapter)
             .map_err(|err| map_privatebase_code(privatebase::error_code(&err), err.to_string()))?;
         let secret_pw = current_password.map(SecretString::from);
-        UnlockController::enroll_passkey_prf(vault.privatebase(), &gate, secret_pw.as_ref())
-            .map(|_| ())
-            .map_err(map_unlock_error)
+        let result =
+            UnlockController::enroll_passkey_prf(vault.privatebase(), &gate, secret_pw.as_ref())
+                .map(|_| ())
+                .map_err(map_unlock_error);
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Unlock the vault with a previously enrolled WebAuthn Passkey PRF gate.
@@ -305,10 +382,15 @@ impl FfiVaultHandle {
         let adapter = Arc::new(ForeignPasskeyAuthenticator::new(authenticator));
         let gate = PasskeyPrfKeyGate::new(gate_id, display_name, rp_id, adapter)
             .map_err(|err| map_privatebase_code(privatebase::error_code(&err), err.to_string()))?;
-        vault
+        let result = vault
             .unlock_with_key_gate(&gate)
             .map(|_| ())
-            .map_err(map_store_error)
+            .map_err(map_store_error);
+        if result.is_ok() {
+            shrink_mobile_sqlite_memory(&vault);
+        }
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Look up non-secret credential candidates matching `uri` using eTLD+1 registrable-domain
@@ -370,6 +452,7 @@ impl FfiVaultHandle {
             });
         }
 
+        shrink_mobile_sqlite_memory(&vault);
         Ok(results)
     }
 
@@ -505,13 +588,15 @@ impl FfiVaultHandle {
         }
 
         let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
-        run_on_pq_stack(async move {
+        let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(now_ms_u64);
             storage.set_origin(Some(req.origin.clone()));
             run_make_credential(storage, req, now_ms).await
         })
-        .await
+        .await;
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Produce a WebAuthn assertion signature using a stored passkey in the vault and advance
@@ -525,13 +610,15 @@ impl FfiVaultHandle {
             return Err(FfiError::Locked);
         }
 
-        run_on_pq_stack(async move {
+        let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(current_unix_ms());
             storage.set_origin(Some(req.origin.clone()));
             run_get_assertion(storage, req).await
         })
-        .await
+        .await;
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Create and persist a synced WebAuthn passkey using a caller-supplied pre-hashed 32-byte
@@ -547,13 +634,15 @@ impl FfiVaultHandle {
         }
 
         let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
-        run_on_pq_stack(async move {
+        let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(now_ms_u64);
             storage.set_origin(Some(req.origin.clone()));
             run_make_credential_with_client_data_hash(storage, req, now_ms).await
         })
-        .await
+        .await;
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Produce a WebAuthn assertion signature over a caller-supplied pre-hashed 32-byte
@@ -567,13 +656,15 @@ impl FfiVaultHandle {
             return Err(FfiError::Locked);
         }
 
-        run_on_pq_stack(async move {
+        let result = run_on_pq_stack(async move {
             let mut storage = VaultPasskeyStorage::new(vault);
             storage.set_now_ms(current_unix_ms());
             storage.set_origin(Some(req.origin.clone()));
             run_get_assertion_with_client_data_hash(storage, req).await
         })
-        .await
+        .await;
+        release_apple_malloc_pressure();
+        result
     }
 
     /// Lock and close the vault handle, releasing all in-memory key material and SQLite handles.
@@ -586,10 +677,12 @@ impl FfiVaultHandle {
             Err(poisoned) => poisoned.into_inner().take(),
         };
         if let Some(vault_arc) = taken {
+            shrink_mobile_sqlite_memory(&vault_arc);
             let _ = vault_arc.lock();
             if let Ok(vault) = Arc::try_unwrap(vault_arc) {
                 vault.close().await;
             }
         }
+        release_apple_malloc_pressure();
     }
 }

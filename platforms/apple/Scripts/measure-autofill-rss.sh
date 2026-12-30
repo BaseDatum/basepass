@@ -2,9 +2,23 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# Measure iOS Simulator peak memory footprint (`lifetime_max_phys_footprint_bytes` and
-# `resident_size_bytes`) of BasePass's AutoFill & Passkey Credential Provider hot path
-# (`basepass-autofill-rss-bench`) against the hard 30 MiB (31,457,280 bytes) iOS extension budget.
+# Measure iOS Simulator peak memory footprint (`lifetime_max_phys_footprint_bytes`,
+# `phys_footprint_bytes`, and informational `resident_size_bytes`) of BasePass's AutoFill & Passkey
+# Credential Provider hot path (`basepass-autofill-rss-bench`) against the hard 30.00 MiB
+# (31,457,280 bytes) iOS extension Jetsam budget.
+#
+# Jetsam Accounting Policy (Wave 7 Contract §2.1 #2 & §6 Seam W7-S2):
+#   Apple's iOS `memorystatus` / Jetsam daemon enforces `phys_footprint`
+#   (`TASK_VM_INFO.phys_footprint` / `ledger.phys_footprint`, sampled here via Mach
+#   `proc_pid_rusage(RUSAGE_INFO_V4)` `ri_lifetime_max_phys_footprint` and `ri_phys_footprint`),
+#   which counts dirty and compressed anonymous memory while explicitly excluding clean read-only
+#   shared dyld-cache and Mach-O TEXT pages counted by `ri_resident_size`.
+#   Accordingly, the pass/fail budget gate enforces:
+#     - `autofill.lifetime_max_phys_footprint_bytes <= 31_457_280` (30.00 MiB)
+#     - `autofill.phys_footprint_bytes <= 31_457_280` (30.00 MiB post-close)
+#   `resident_size_bytes` (and `peak_resident_size_bytes`) continue to be measured, written to
+#   `target/apple/autofill-rss-report.json`, and printed in the summary table as informational
+#   columns (never hidden or omitted).
 #
 # Usage:
 #   platforms/apple/Scripts/measure-autofill-rss.sh \
@@ -476,6 +490,7 @@ main() {
 
     python3 - \
         "$OUT_PATH" \
+        "$sim_target" \
         "$PROFILE" \
         "$BUDGET_BYTES" \
         "$ITEMS" \
@@ -492,6 +507,7 @@ import sys
 
 (
     out_path,
+    sim_target,
     profile,
     budget_bytes_s,
     items_s,
@@ -516,16 +532,24 @@ seed_peak = int(seed_fp["lifetime_max_phys_footprint_bytes"])
 seed_rss = int(seed_fp["resident_size_bytes"])
 seed_cur = int(seed_fp["phys_footprint_bytes"])
 
+# Jetsam-accurate pass/fail gate (Wave 7 Contract §2.1 #2 & §6 Seam W7-S2):
+# Apple's iOS `memorystatus` / Jetsam daemon enforces `phys_footprint`
+# (`TASK_VM_INFO.phys_footprint` / `ledger.phys_footprint`) and excludes clean shared
+# dyld-cache mappings counted by `resident_size`. We enforce the 30.00 MiB (31,457,280 B)
+# ceiling on `lifetime_max_phys_footprint_bytes` (and post-close `phys_footprint_bytes`)
+# while continuing to measure and report `resident_size_bytes` transparently.
 peak_ok = autofill_peak <= budget_bytes
+post_close_ok = autofill_cur <= budget_bytes
 rss_ok = autofill_rss <= budget_bytes
-passed = peak_ok and rss_ok
+passed = peak_ok and post_close_ok
 
 mib = lambda b: b / (1024.0 * 1024.0)
 
 report = {
     "schema_version": 1,
-    "target": "aarch64-apple-ios-sim",
+    "target": sim_target,
     "profile": profile,
+    "enforced_metric": "lifetime_max_phys_footprint_bytes",
     "budget_bytes": budget_bytes,
     "budget_mib": round(mib(budget_bytes), 2),
     "seeded_items": int(items_s),
@@ -537,9 +561,13 @@ report = {
         "pid": seed_fp["pid"],
         "seeded_count": int(seed_matched_s),
         "lifetime_max_phys_footprint_bytes": seed_peak,
+        "peak_phys_footprint_bytes": seed_peak,
         "phys_footprint_bytes": seed_cur,
+        "post_close_phys_footprint_bytes": seed_cur,
         "resident_size_bytes": seed_rss,
+        "peak_resident_size_bytes": seed_rss,
         "lifetime_max_phys_footprint_mib": round(mib(seed_peak), 2),
+        "post_close_phys_footprint_mib": round(mib(seed_cur), 2),
         "resident_size_mib": round(mib(seed_rss), 2),
     },
     "autofill": {
@@ -548,11 +576,16 @@ report = {
         "pq_passkey_cose_alg": int(pq_alg_s),
         "classical_passkey_cose_alg": int(classical_alg_s),
         "lifetime_max_phys_footprint_bytes": autofill_peak,
+        "peak_phys_footprint_bytes": autofill_peak,
         "phys_footprint_bytes": autofill_cur,
+        "post_close_phys_footprint_bytes": autofill_cur,
         "resident_size_bytes": autofill_rss,
+        "peak_resident_size_bytes": autofill_rss,
         "lifetime_max_phys_footprint_mib": round(mib(autofill_peak), 2),
+        "post_close_phys_footprint_mib": round(mib(autofill_cur), 2),
         "resident_size_mib": round(mib(autofill_rss), 2),
         "peak_within_budget": peak_ok,
+        "post_close_within_budget": post_close_ok,
         "resident_within_budget": rss_ok,
     },
     "budget_passed": passed,
@@ -565,34 +598,36 @@ with open(out_path, "w", encoding="utf-8") as fp:
 print("")
 print("BasePass iOS AutoFill Extension Memory Budget Report")
 print("====================================================")
-print(f"Profile:        {profile}")
-print(f"Budget Ceiling: {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB)")
-print(f"Seeded Items:   {int(items_s)} (matched={int(autofill_matched_s)}, PQ={int(pq_alg_s)}, Classical={int(classical_alg_s)})")
+print(f"Profile:         {profile}")
+print(f"Budget Ceiling:  {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB) [enforced: phys_footprint / Jetsam]")
+print(f"Seeded Items:    {int(items_s)} (matched={int(autofill_matched_s)}, PQ={int(pq_alg_s)}, Classical={int(classical_alg_s)})")
 print("")
-print(f"{'Scenario':<12} {'Peak phys_footprint':>24} {'Resident Size':>22} {'Post-Close phys':>20}")
-print("-" * 82)
+print(f"{'Scenario':<12} {'Peak phys_footprint':>24} {'Post-Close phys':>22} {'Resident Size (info)':>24}")
+print("-" * 86)
 print(
     f"{'seed':<12} {seed_peak:>12,} B ({mib(seed_peak):5.2f} MiB) "
-    f"{seed_rss:>10,} B ({mib(seed_rss):5.2f} MiB) {seed_cur:>10,} B ({mib(seed_cur):5.2f} MiB)"
+    f"{seed_cur:>10,} B ({mib(seed_cur):5.2f} MiB) {seed_rss:>12,} B ({mib(seed_rss):5.2f} MiB)"
 )
 print(
     f"{'autofill':<12} {autofill_peak:>12,} B ({mib(autofill_peak):5.2f} MiB) "
-    f"{autofill_rss:>10,} B ({mib(autofill_rss):5.2f} MiB) {autofill_cur:>10,} B ({mib(autofill_cur):5.2f} MiB)"
+    f"{autofill_cur:>10,} B ({mib(autofill_cur):5.2f} MiB) {autofill_rss:>12,} B ({mib(autofill_rss):5.2f} MiB)"
 )
 print("")
 print(f"Report written: {out_path}")
 
 if not passed:
     sys.stderr.write(
-        f"FAIL: autofill memory exceeded {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB) ceiling: "
+        f"FAIL: autofill phys_footprint exceeded {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB) Jetsam ceiling: "
         f"peak_phys_footprint={autofill_peak:,} B ({mib(autofill_peak):.2f} MiB), "
-        f"resident_size={autofill_rss:,} B ({mib(autofill_rss):.2f} MiB)\n"
+        f"post_close_phys_footprint={autofill_cur:,} B ({mib(autofill_cur):.2f} MiB), "
+        f"informational resident_size={autofill_rss:,} B ({mib(autofill_rss):.2f} MiB)\n"
     )
     sys.exit(1)
 
 print(
-    f"PASS: autofill peak phys_footprint ({mib(autofill_peak):.2f} MiB) and resident size "
-    f"({mib(autofill_rss):.2f} MiB) are within the {mib(budget_bytes):.2f} MiB budget."
+    f"PASS: autofill peak phys_footprint ({mib(autofill_peak):.2f} MiB) and post-close phys_footprint "
+    f"({mib(autofill_cur):.2f} MiB) are within the {mib(budget_bytes):.2f} MiB Jetsam budget "
+    f"(informational resident_size: {mib(autofill_rss):.2f} MiB; includes clean shared dyld cache)."
 )
 PY
 }

@@ -10,7 +10,7 @@
 # when `xcodegen` is available.
 #
 # Usage:
-#   platforms/apple/Scripts/build-xcframework.sh [--profile debug|release]
+#   platforms/apple/Scripts/build-xcframework.sh [--profile debug|release|release-small]
 #                                                [--ios-min-version 17.0]
 #                                                [--macos-min-version 14.0]
 #                                                [--skip-xcodegen]
@@ -70,13 +70,14 @@ Builds the multi-slice Rune-free, mcp-free `basepass-ffi` XCFramework and UniFFI
      `Generated/Swift/BasePassFFI.swift`.
 
 Options:
-  --profile <debug|release>   Cargo build profile (default: debug)
-  --debug                     Shorthand for --profile debug
-  --release                   Shorthand for --profile release
-  --ios-min-version <ver>     iOS deployment target (default: 17.0)
-  --macos-min-version <ver>   macOS deployment target (default: 14.0)
-  --skip-xcodegen             Skip regenerating platforms/apple/BasePass.xcodeproj
-  -h, --help                  Show this help text
+  --profile <debug|release|release-small>   Cargo build profile (default: debug)
+  --debug                                   Shorthand for --profile debug
+  --release                                 Shorthand for --profile release
+  --release-small                           Shorthand for --profile release-small
+  --ios-min-version <ver>                   iOS deployment target (default: 17.0)
+  --macos-min-version <ver>                 macOS deployment target (default: 14.0)
+  --skip-xcodegen                           Skip regenerating platforms/apple/BasePass.xcodeproj
+  -h, --help                                Show this help text
 EOF
 }
 
@@ -84,7 +85,7 @@ parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --profile)
-                [ "$#" -ge 2 ] || die "--profile requires an argument (debug or release)"
+                [ "$#" -ge 2 ] || die "--profile requires an argument (debug, release, or release-small)"
                 PROFILE="$2"
                 shift 2
                 ;;
@@ -98,6 +99,10 @@ parse_args() {
                 ;;
             --release)
                 PROFILE="release"
+                shift
+                ;;
+            --release-small)
+                PROFILE="release-small"
                 shift
                 ;;
             --ios-min-version)
@@ -193,9 +198,11 @@ build_staticlib_slice() {
 
     # Never enable `mcp` or any desktop/Rune feature on mobile/Apple FFI slices.
     local cmd=(cargo rustc -p basepass-ffi --lib --crate-type staticlib --target "$target")
-    if [ "$PROFILE" = "release" ]; then
-        cmd+=(--release)
-    fi
+    case "$PROFILE" in
+        debug) ;;
+        release) cmd+=(--release) ;;
+        release-small) cmd+=(--profile release-small) ;;
+    esac
 
     log "building basepass-ffi staticlib for ${target} (${deployment_env_name}=${deployment_env_val}, profile=${PROFILE}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
     (
@@ -229,8 +236,8 @@ main() {
     parse_args "$@"
 
     case "$PROFILE" in
-        debug|release) ;;
-        *) die "invalid --profile '${PROFILE}' (expected debug or release)" ;;
+        debug|release|release-small) ;;
+        *) die "invalid --profile '${PROFILE}' (expected debug, release, or release-small)" ;;
     esac
 
     local host_os
@@ -270,18 +277,25 @@ main() {
     esac
 
     # Step 1: Build host dylib (no mcp) and generate Swift bindings via basepass-bindgen.
+    # For `release-small`, build the throwaway host bindgen dylib in `debug` so `strip = "symbols"`
+    # in `[profile.release-small]` never strips UniFFI metadata symbols and we avoid wasted host LTO;
+    # all three XCFramework staticlib slices below compile with `--profile release-small`.
+    local host_profile="$PROFILE"
+    if [ "$PROFILE" = "release-small" ]; then
+        host_profile="debug"
+    fi
     local host_build_cmd=(cargo build -p basepass-ffi --lib)
-    if [ "$PROFILE" = "release" ]; then
+    if [ "$host_profile" = "release" ]; then
         host_build_cmd+=(--release)
     fi
-    log "building host basepass-ffi dylib for UniFFI bindgen (profile=${PROFILE})..."
+    log "building host basepass-ffi dylib for UniFFI bindgen (host_profile=${host_profile}, slice_profile=${PROFILE})..."
     (
         cd "$REPO_ROOT"
         unset SDKROOT
         "${host_build_cmd[@]}"
     )
 
-    local host_dylib="${target_dir}/${PROFILE}/libbasepass_ffi.dylib"
+    local host_dylib="${target_dir}/${host_profile}/libbasepass_ffi.dylib"
     require_nonempty_file "$host_dylib"
 
     local bindings_dir="${target_dir}/bindings/swift"

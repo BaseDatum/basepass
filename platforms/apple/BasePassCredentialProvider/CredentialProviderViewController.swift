@@ -53,6 +53,26 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         embedSheetView()
     }
 
+    #if os(iOS)
+    public override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        Self.logger.notice(
+            "Received iOS memory warning in CredentialProviderViewController; locking vault and dropping cached candidates"
+        )
+        // Immediately drop transient candidate arrays and mark the sheet locked so no stale
+        // credential metadata stays resident under iOS Jetsam pressure.
+        viewModel.candidates.removeAll(keepingCapacity: false)
+        viewModel.isLocked = true
+
+        let activeCoordinator = coordinator
+        Task { @MainActor [weak self] in
+            guard let activeCoordinator else { return }
+            try? await activeCoordinator.lock()
+            self?.viewModel.isLocked = true
+        }
+    }
+    #endif
+
     // MARK: - ASCredentialProviderViewController Overrides
 
     public override func prepareCredentialList(

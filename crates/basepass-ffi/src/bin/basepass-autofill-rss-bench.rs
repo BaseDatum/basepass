@@ -50,9 +50,10 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 /// Hard iOS AutoFill & Passkey Credential Provider memory ceiling (30 MiB).
 ///
-/// Both Apple's Jetsam accounting metric (`ri_lifetime_max_phys_footprint`) and resident size
-/// (`ri_resident_size`) must stay strictly at or below this bound across the full autofill
-/// lifecycle.
+/// Apple's iOS Jetsam (`memorystatus`) daemon enforces `ri_lifetime_max_phys_footprint`
+/// (`phys_footprint` <= 30.00 MiB = `31_457_280` bytes), which excludes clean read-only shared
+/// dyld-cache pages counted in `ri_resident_size`. Both metrics are sampled and recorded by
+/// `platforms/apple/Scripts/measure-autofill-rss.sh`.
 pub const AUTOFILL_MEMORY_BUDGET_BYTES: u64 = 31_457_280;
 
 const DEFAULT_ITEMS: u32 = 250;
@@ -603,6 +604,8 @@ async fn run_seed(
             pq_create.algorithm
         ));
     }
+    let pq_alg = pq_create.algorithm;
+    drop(pq_create);
 
     // Seed a classical ES256 (-7) passkey for legacy Relying Party fallback coverage.
     let classical_create = handle
@@ -630,6 +633,8 @@ async fn run_seed(
             classical_create.algorithm
         ));
     }
+    let classical_alg = classical_create.algorithm;
+    drop(classical_create);
 
     handle
         .lock()
@@ -642,8 +647,8 @@ async fn run_seed(
 
     Ok(ScenarioOutcome {
         matched: usize::try_from(items).unwrap_or(0),
-        pq_alg: pq_create.algorithm,
-        classical_alg: classical_create.algorithm,
+        pq_alg,
+        classical_alg,
     })
 }
 
@@ -680,12 +685,14 @@ async fn run_autofill(
     let now_ms_i64 = i64::try_from(now_secs.saturating_mul(1_000)).unwrap_or(1_767_052_800_000);
 
     // 3. Reveal password & generate live TOTP without ever logging plaintext secrets.
+    let matched_count = matches.len();
     let chosen_id = matches
         .iter()
         .find(|m| m.has_totp)
         .unwrap_or(&matches[0])
         .item_id
         .clone();
+    drop(matches);
 
     let revealed = handle
         .reveal_credential(chosen_id.clone(), now_secs)
@@ -737,13 +744,17 @@ async fn run_autofill(
             pq_created.algorithm
         ));
     }
+    let pq_alg = pq_created.algorithm;
+    let pq_cred_id = pq_created.credential_id;
+    drop(pq_created.attestation_object);
+    drop(pq_created.client_data_json);
 
     let pq_assertion = handle
         .passkey_get_assertion_with_client_data_hash(FfiPasskeyAssertionWithHashRequest {
             origin: format!("https://auth.{AUTOFILL_PQ_RP_ID}"),
             rp_id: AUTOFILL_PQ_RP_ID.to_owned(),
             client_data_hash: deterministic_hash(0xB2, 0x12),
-            allow_credential_ids: vec![pq_created.credential_id.clone()],
+            allow_credential_ids: vec![pq_cred_id],
             user_verification_required: true,
         })
         .await
@@ -755,6 +766,7 @@ async fn run_autofill(
         return Err("autofill PQ passkey assertion returned invalid output".to_owned());
     }
     black_box(pq_assertion.signature.len());
+    drop(pq_assertion);
 
     // Also exercise discoverable assertion against the seeded PQ passkey.
     let seeded_pq_assertion = handle
@@ -774,6 +786,7 @@ async fn run_autofill(
         return Err("seeded PQ passkey assertion returned empty signature".to_owned());
     }
     black_box(seeded_pq_assertion.signature.len());
+    drop(seeded_pq_assertion);
 
     // 5. Classical ES256 (-7) passkey registration + assertion over pre-hashed clientDataHash.
     let classical_created = handle
@@ -802,13 +815,17 @@ async fn run_autofill(
             classical_created.algorithm
         ));
     }
+    let classical_alg = classical_created.algorithm;
+    let classical_cred_id = classical_created.credential_id;
+    drop(classical_created.attestation_object);
+    drop(classical_created.client_data_json);
 
     let classical_assertion = handle
         .passkey_get_assertion_with_client_data_hash(FfiPasskeyAssertionWithHashRequest {
             origin: format!("https://auth.{AUTOFILL_CLASSICAL_RP_ID}"),
             rp_id: AUTOFILL_CLASSICAL_RP_ID.to_owned(),
             client_data_hash: deterministic_hash(0xC2, 0x22),
-            allow_credential_ids: vec![classical_created.credential_id.clone()],
+            allow_credential_ids: vec![classical_cred_id],
             user_verification_required: true,
         })
         .await
@@ -821,6 +838,7 @@ async fn run_autofill(
         return Err("autofill ES256 passkey assertion returned invalid output".to_owned());
     }
     black_box(classical_assertion.signature.len());
+    drop(classical_assertion);
 
     // 6. Lock and close cleanly, evicting vault keys and search index.
     handle
@@ -833,9 +851,9 @@ async fn run_autofill(
     handle.close().await;
 
     Ok(ScenarioOutcome {
-        matched: matches.len(),
-        pq_alg: pq_created.algorithm,
-        classical_alg: classical_created.algorithm,
+        matched: matched_count,
+        pq_alg,
+        classical_alg,
     })
 }
 
