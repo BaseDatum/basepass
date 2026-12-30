@@ -720,8 +720,13 @@ fn parse_import_bundle_auto(
         || bytes.starts_with(&[0x50, 0x4B, 0x05, 0x06])
         || has_extension_ci(source_path, "zip")
     {
-        if let Ok(bundle) = import_1pux(bytes, vault_id, now_ms) {
-            return Ok(bundle);
+        match import_1pux(bytes, vault_id, now_ms) {
+            Ok(bundle) => return Ok(bundle),
+            Err(
+                err @ (ImportError::ArchiveLimitExceeded(_)
+                | ImportError::ResourceLimitExceeded { .. }),
+            ) => return Err(err),
+            Err(_) => {}
         }
         match parse_bitwarden_zip(bytes, password, vault_id, now_ms) {
             Ok(bw_bundle) => {
@@ -746,7 +751,8 @@ fn parse_import_bundle_auto(
                 err @ (ImportError::PasswordRequired { .. }
                 | ImportError::InvalidCredentials { .. }
                 | ImportError::BitwardenAccountRestricted
-                | ImportError::ArchiveLimitExceeded(_)),
+                | ImportError::ArchiveLimitExceeded(_)
+                | ImportError::ResourceLimitExceeded { .. }),
             ) => return Err(err),
             Err(_) => {
                 return import_proton_zip(bytes, vault_id, now_ms);
@@ -1054,6 +1060,9 @@ fn map_import_error(err: ImportError) -> CliError {
         ImportError::ArchiveLimitExceeded(msg) => {
             CliError::usage(format!("archive safety limit exceeded: {msg}"))
         }
+        ImportError::ResourceLimitExceeded { format, detail } => {
+            CliError::usage(format!("{format} resource limit exceeded: {detail}"))
+        }
         ImportError::Store(store_err) => CliError::from_store(store_err),
         ImportError::Io(io_err) => CliError::general(format!("I/O error: {io_err}")),
     }
@@ -1090,6 +1099,158 @@ mod tests {
         assert_eq!(
             detect_csv_format(b"service,account,secret\n"),
             CliImportFormat::Csv
+        );
+    }
+
+    fn crc32_ieee(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFF_u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn build_store_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for &(name, data, declared_uncompressed_override) in entries {
+            let name_bytes = name.as_bytes();
+            let crc = crc32_ieee(data);
+            let comp_len = u32::try_from(data.len()).expect("test entry fits u32");
+            let uncomp_len = declared_uncompressed_override.unwrap_or(comp_len);
+            let local_offset = u32::try_from(out.len()).expect("test zip offset fits u32");
+
+            out.extend_from_slice(&0x0403_4B50_u32.to_le_bytes());
+            out.extend_from_slice(&20_u16.to_le_bytes()); // version needed
+            out.extend_from_slice(&0_u16.to_le_bytes()); // flags
+            out.extend_from_slice(&0_u16.to_le_bytes()); // method = STORE
+            out.extend_from_slice(&0_u16.to_le_bytes()); // mod time
+            out.extend_from_slice(&0_u16.to_le_bytes()); // mod date
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&comp_len.to_le_bytes());
+            out.extend_from_slice(&uncomp_len.to_le_bytes());
+            out.extend_from_slice(&(u16::try_from(name_bytes.len()).unwrap()).to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes()); // extra len
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            central.extend_from_slice(&0x0201_4B50_u32.to_le_bytes());
+            central.extend_from_slice(&20_u16.to_le_bytes()); // version made by
+            central.extend_from_slice(&20_u16.to_le_bytes()); // version needed
+            central.extend_from_slice(&0_u16.to_le_bytes()); // flags
+            central.extend_from_slice(&0_u16.to_le_bytes()); // method = STORE
+            central.extend_from_slice(&0_u16.to_le_bytes()); // mod time
+            central.extend_from_slice(&0_u16.to_le_bytes()); // mod date
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&comp_len.to_le_bytes());
+            central.extend_from_slice(&uncomp_len.to_le_bytes());
+            central.extend_from_slice(&(u16::try_from(name_bytes.len()).unwrap()).to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes()); // extra len
+            central.extend_from_slice(&0_u16.to_le_bytes()); // comment len
+            central.extend_from_slice(&0_u16.to_le_bytes()); // disk start
+            central.extend_from_slice(&0_u16.to_le_bytes()); // internal attrs
+            central.extend_from_slice(&0_u32.to_le_bytes()); // external attrs
+            central.extend_from_slice(&local_offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+
+        let cd_offset = u32::try_from(out.len()).expect("cd offset fits u32");
+        let cd_size = u32::try_from(central.len()).expect("cd size fits u32");
+        let count = u16::try_from(entries.len()).expect("entry count fits u16");
+        out.extend_from_slice(&central);
+
+        out.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes()); // disk number
+        out.extend_from_slice(&0_u16.to_le_bytes()); // cd start disk
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes()); // comment len
+        out
+    }
+
+    #[test]
+    fn zip_auto_detect_surfaces_resource_and_archive_limit_errors_immediately() {
+        let vault_id = VaultId::new_v7(1_700_000_000_000, [7; 10]);
+        let now_ms = 1_700_000_000_000;
+        let source_path = Path::new("export.zip");
+
+        // 1. Bitwarden encrypted ZIP exceeding PBKDF2 ceiling must NOT fall through to Proton.
+        let bw_data = br#"{
+            "encrypted": true,
+            "passwordProtected": true,
+            "salt": "test-salt",
+            "kdfIterations": 5000000,
+            "kdfType": 0,
+            "encKeyValidation_DO_NOT_EDIT": "2.AAAA|BBBB|CCCC",
+            "data": "2.AAAA|BBBB|CCCC"
+        }"#;
+        let bw_zip = build_store_zip(&[("data.json", bw_data, None)]);
+        let pw = SecretString::from("test-password".to_owned());
+        let bw_err =
+            parse_import_bundle_auto(&bw_zip, source_path, Some(&pw), None, vault_id, now_ms)
+                .expect_err("Bitwarden ZIP KDF cap must fail");
+        assert!(
+            matches!(
+                bw_err,
+                ImportError::ResourceLimitExceeded {
+                    format: ImportFormat::BitwardenEncryptedJson,
+                    ..
+                }
+            ),
+            "expected ResourceLimitExceeded from Bitwarden ZIP, got: {bw_err:?}"
+        );
+        let cli_err = map_import_error(bw_err);
+        assert!(
+            cli_err
+                .to_string()
+                .to_ascii_lowercase()
+                .contains("resource limit exceeded"),
+            "unexpected CLI error formatting: {cli_err}"
+        );
+
+        // 2. 1PUX ZIP exceeding group cap (5,001 vaults) must NOT fall through to Bitwarden/Proton.
+        let mut onepux_json = String::from(r#"{"accounts":[{"vaults":["#);
+        for i in 0..=basepass_import::MAX_IMPORT_GROUPS {
+            if i > 0 {
+                onepux_json.push(',');
+            }
+            let _ = write!(
+                onepux_json,
+                r#"{{"attrs":{{"uuid":"v-{i}","name":"Vault {i}"}},"items":[]}}"#
+            );
+        }
+        onepux_json.push_str(r#"]}],"version":3}"#);
+        let onepux_zip = build_store_zip(&[("export.data", onepux_json.as_bytes(), None)]);
+        let onepux_err =
+            parse_import_bundle_auto(&onepux_zip, source_path, None, None, vault_id, now_ms)
+                .expect_err("1PUX ZIP group cap must fail");
+        assert!(
+            matches!(
+                onepux_err,
+                ImportError::ResourceLimitExceeded {
+                    format: ImportFormat::OnePassword1Pux,
+                    ..
+                }
+            ),
+            "expected ResourceLimitExceeded from 1PUX ZIP, got: {onepux_err:?}"
+        );
+
+        // 3. Oversized declared ZIP entry must fail immediately with ArchiveLimitExceeded.
+        let forged_size = u32::try_from(basepass_import::MAX_SINGLE_ATTACHMENT_BYTES + 1024)
+            .expect("forged size fits u32");
+        let bomb_zip = build_store_zip(&[("export.data", b"{}", Some(forged_size))]);
+        let bomb_err =
+            parse_import_bundle_auto(&bomb_zip, source_path, None, None, vault_id, now_ms)
+                .expect_err("oversized ZIP entry must fail");
+        assert!(
+            matches!(bomb_err, ImportError::ArchiveLimitExceeded(_)),
+            "expected ArchiveLimitExceeded, got: {bomb_err:?}"
         );
     }
 }
