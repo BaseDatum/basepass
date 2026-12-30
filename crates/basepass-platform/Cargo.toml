@@ -9,11 +9,34 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "OS keychain, hardware biometric unlock, and native autofill integration hooks"
+description = "OS keychain, hardware biometric unlock, authenticated local IPC transport, and native autofill integration hooks"
 
 [lints]
 workspace = true
 
 [dependencies]
+basepass-ipc.workspace = true
 device-keys.workspace = true
+interprocess = { version = "2.4.11", features = ["tokio"] }
 thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(all(unix, not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+dirs = "7.0.0"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", features = ["socket", "user"] }
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1.2.1"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

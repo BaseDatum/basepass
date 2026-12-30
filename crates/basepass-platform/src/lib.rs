@@ -5,8 +5,13 @@
 //!
 //! Provides platform-specific hooks for hardware-backed OS keychains, biometric unlock
 //! gates (Touch ID / Face ID, Windows Hello, Android BiometricPrompt, and honest Linux
-//! session fallback), process memory-dump hardening, and native autofill/passkey bridges
-//! aligned with Private Base's `device-keys` traits.
+//! session fallback), process memory-dump hardening, authenticated local IPC transport
+//! ([`ipc`]), and native autofill/passkey bridges aligned with Private Base's
+//! `device-keys` traits.
+
+#![deny(unsafe_code)]
+
+pub mod ipc;
 
 use thiserror::Error;
 
