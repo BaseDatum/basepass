@@ -1,15 +1,19 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `basepass browser` CLI subcommands for WebExtension native messaging host registration.
+//! `bp browser <install|uninstall>` CLI subcommands for WebExtension native messaging host
+//! manifest registration and removal.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use basepass_native_host::manifest::{
-    BrowserTarget, InstalledManifest, ManifestInstallConfig, install_manifests,
+    BrowserTarget, InstalledManifest, ManifestInstallConfig, install_manifests, uninstall_manifests,
 };
+
+use crate::exit::{CliError, CommandOutput};
 
 #[cfg(windows)]
 const NATIVE_HOST_BINARY_NAME: &str = "basepass-native-host.exe";
@@ -24,49 +28,89 @@ pub struct BrowserArgs {
     pub command: BrowserCommand,
 }
 
-/// Subcommands under `basepass browser`.
+/// Subcommands under `bp browser`.
 #[derive(Debug, clap::Subcommand)]
 pub enum BrowserCommand {
     /// Register WebExtension native messaging host manifests for installed browsers.
     Install {
+        /// Explicit path to the `basepass-native-host` binary.
         #[arg(long)]
         binary: Option<PathBuf>,
+        /// Target browser(s): `chrome`, `chromium`, `brave`, `edge`, `firefox` (repeatable or CSV).
+        #[arg(long = "browser")]
+        browsers: Vec<String>,
+    },
+    /// Remove installed WebExtension native messaging host manifests (and Windows HKCU keys).
+    Uninstall {
+        /// Target browser(s): `chrome`, `chromium`, `brave`, `edge`, `firefox` (defaults to all).
         #[arg(long = "browser")]
         browsers: Vec<String>,
     },
 }
 
-/// Execute a `basepass browser` subcommand.
-pub fn run_browser_command(args: BrowserArgs) -> Result<(), String> {
+/// Execute a `bp browser` subcommand.
+pub fn run_browser_command(args: BrowserArgs) -> Result<CommandOutput, CliError> {
     match args.command {
         BrowserCommand::Install { binary, browsers } => {
             let installed = run_browser_install(binary, &browsers, None)?;
+            let mut out = String::new();
             for entry in &installed {
-                println!(
+                let _ = writeln!(
+                    out,
                     "Installed {} native messaging manifest: {}",
                     entry.browser,
                     entry.manifest_path.display()
                 );
             }
-            Ok(())
+            Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+        }
+        BrowserCommand::Uninstall { browsers } => {
+            let removed = run_browser_uninstall(&browsers, None)?;
+            if removed.is_empty() {
+                return Ok(CommandOutput::stdout(
+                    "No installed BasePass native messaging manifests were found.",
+                ));
+            }
+            let mut out = String::new();
+            for path in &removed {
+                let _ = writeln!(out, "Removed native messaging manifest: {}", path.display());
+            }
+            Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
         }
     }
 }
 
-fn run_browser_install(
+/// Install browser native messaging manifests, optionally hermetically under `override_root`.
+pub fn run_browser_install(
     binary: Option<PathBuf>,
     browsers: &[String],
     override_root: Option<&Path>,
-) -> Result<Vec<InstalledManifest>, String> {
+) -> Result<Vec<InstalledManifest>, CliError> {
     let targets = resolve_browser_targets(browsers)?;
     let binary_path = resolve_native_host_binary(binary)?;
     let cfg = build_manifest_config(binary_path);
 
-    install_manifests(&targets, &cfg, override_root)
-        .map_err(|err| format!("failed to install native messaging manifests: {err}"))
+    install_manifests(&targets, &cfg, override_root).map_err(|err| {
+        CliError::general(format!(
+            "failed to install native messaging manifests: {err}"
+        ))
+    })
 }
 
-fn resolve_browser_targets(raw_browsers: &[String]) -> Result<Vec<BrowserTarget>, String> {
+/// Remove browser native messaging manifests, optionally hermetically under `override_root`.
+pub fn run_browser_uninstall(
+    browsers: &[String],
+    override_root: Option<&Path>,
+) -> Result<Vec<PathBuf>, CliError> {
+    let targets = resolve_browser_targets(browsers)?;
+    uninstall_manifests(&targets, override_root).map_err(|err| {
+        CliError::general(format!(
+            "failed to uninstall native messaging manifests: {err}"
+        ))
+    })
+}
+
+fn resolve_browser_targets(raw_browsers: &[String]) -> Result<Vec<BrowserTarget>, CliError> {
     if raw_browsers.is_empty() {
         return Ok(BrowserTarget::ALL.to_vec());
     }
@@ -78,7 +122,7 @@ fn resolve_browser_targets(raw_browsers: &[String]) -> Result<Vec<BrowserTarget>
             if trimmed.is_empty() {
                 continue;
             }
-            let target = BrowserTarget::from_str(trimmed)?;
+            let target = BrowserTarget::from_str(trimmed).map_err(CliError::usage)?;
             if !targets.contains(&target) {
                 targets.push(target);
             }
@@ -86,19 +130,18 @@ fn resolve_browser_targets(raw_browsers: &[String]) -> Result<Vec<BrowserTarget>
     }
 
     if targets.is_empty() {
-        return Err(
-            "at least one browser must be specified (chrome, chromium, brave, edge, firefox)"
-                .to_owned(),
-        );
+        return Err(CliError::usage(
+            "at least one browser must be specified (chrome, chromium, brave, edge, firefox)",
+        ));
     }
 
     Ok(targets)
 }
 
-fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBuf, String> {
+fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBuf, CliError> {
     if let Some(path) = override_binary {
         if path.as_os_str().is_empty() {
-            return Err("--binary path must not be empty".to_owned());
+            return Err(CliError::usage("--binary path must not be empty"));
         }
         if path.is_absolute() {
             return Ok(path);
@@ -106,12 +149,13 @@ fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBu
         if let Ok(canon) = fs::canonicalize(&path) {
             return Ok(canon);
         }
-        let cwd = std::env::current_dir()
-            .map_err(|err| format!("failed to resolve current directory: {err}"))?;
+        let cwd = std::env::current_dir().map_err(|err| {
+            CliError::general(format!("failed to resolve current directory: {err}"))
+        })?;
         return Ok(cwd.join(path));
     }
 
-    // 1. Prefer a sibling `basepass-native-host` next to the running `basepass` CLI binary.
+    // 1. Prefer a sibling `basepass-native-host` next to the running `bp` CLI binary.
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -131,9 +175,9 @@ fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBu
         }
     }
 
-    Err(format!(
-        "could not locate '{NATIVE_HOST_BINARY_NAME}' next to the basepass CLI or on PATH; pass --binary <PATH>"
-    ))
+    Err(CliError::not_found(format!(
+        "could not locate '{NATIVE_HOST_BINARY_NAME}' next to the bp CLI or on PATH; pass --binary <PATH>"
+    )))
 }
 
 fn build_manifest_config(binary_path: PathBuf) -> ManifestInstallConfig {
@@ -178,13 +222,14 @@ mod tests {
     }
 
     #[test]
-    fn clap_parses_browser_install_defaults_and_options() {
+    fn clap_parses_browser_install_and_uninstall_options() {
         let default_cli = TestCli::try_parse_from(["bp", "install"]).unwrap();
         match default_cli.browser.command {
             BrowserCommand::Install { binary, browsers } => {
                 assert!(binary.is_none());
                 assert!(browsers.is_empty());
             }
+            other => panic!("unexpected command: {other:?}"),
         }
 
         let explicit_cli = TestCli::try_parse_from([
@@ -206,6 +251,16 @@ mod tests {
                 );
                 assert_eq!(browsers, vec!["chrome".to_owned(), "firefox".to_owned()]);
             }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let uninstall_cli =
+            TestCli::try_parse_from(["bp", "uninstall", "--browser", "firefox"]).unwrap();
+        match uninstall_cli.browser.command {
+            BrowserCommand::Uninstall { browsers } => {
+                assert_eq!(browsers, vec!["firefox".to_owned()]);
+            }
+            other => panic!("unexpected command: {other:?}"),
         }
     }
 
@@ -233,11 +288,11 @@ mod tests {
     #[test]
     fn resolve_targets_rejects_unknown_browser() {
         let err = resolve_browser_targets(&["safari-legacy".to_owned()]).unwrap_err();
-        assert!(err.contains("unsupported browser"));
+        assert!(err.message.contains("unsupported browser"));
     }
 
     #[test]
-    fn run_browser_install_writes_manifests_hermetically() {
+    fn run_browser_install_and_uninstall_hermetically() {
         let root = tempfile::TempDir::new().unwrap();
         let binary = root.path().join(NATIVE_HOST_BINARY_NAME);
         fs::write(&binary, b"").unwrap();
@@ -262,6 +317,16 @@ mod tests {
             );
             let content = fs::read_to_string(&entry.manifest_path).unwrap();
             assert!(content.contains("io.basepass.native_host"));
+        }
+
+        let removed = run_browser_uninstall(
+            &["chrome".to_owned(), "firefox".to_owned()],
+            Some(root.path()),
+        )
+        .unwrap();
+        assert_eq!(removed.len(), 2);
+        for entry in &installed {
+            assert!(!entry.manifest_path.exists());
         }
     }
 }

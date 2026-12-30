@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! CLI `basepass agent` subcommand for granting, listing, revoking, and auditing AI agent seats.
+//! CLI `bp seats` (visible alias: `agent`) subcommand for granting, confirming, listing,
+//! extending, revoking, reviewing proposals, and auditing AI agent seats (BP-48 / BP-23).
 //!
-//! Wired into `crates/basepass-cli/src/main.rs` by the Wave 2 integrator. Plainly displays
-//! `CLOUD MODEL WARNING:` whenever an agent's model runs in the cloud (or is unknown) and
-//! requires `--acknowledge-cloud` before issuing the grant.
+//! Plainly displays `CLOUD MODEL WARNING:` whenever an agent's model runs in the cloud (or is
+//! unknown) and requires `--acknowledge-cloud` before issuing the grant. Supports `--seat-key`
+//! (`pbseatpk1_...`) bound via [`BasePassAgentManager::grant_seat_for_key`] for `basepass-mcp`
+//! pairing.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -13,161 +15,169 @@ use std::path::{Path, PathBuf};
 use basepass_agent::disclosure::remote_model_disclosure;
 use basepass_agent::{
     AgentAuditEntry, AgentModelDisclosure, AgentPlacement, BasePassAgentManager, BasePassSeatScope,
-    GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary, cloud_model_warning,
+    GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary, SeatProposalRecord, cloud_model_warning,
 };
 use basepass_core::ids::ItemId;
-use basepass_crypto::secret_string;
-use basepass_store::{BasePassVault, VaultOpenOptions, VaultProfile, VaultStore as _};
+use basepass_store::BasePassVault;
 use clap::{Args, Subcommand};
 
-/// Environment variable consulted when opening a locked vault non-interactively from CLI.
-const ENV_MASTER_PASSWORD: &str = "BASEPASS_MASTER_PASSWORD";
+use crate::exit::{CliError, CliExitCode, CommandOutput};
+use crate::session::{now_unix_secs, open_and_unlock_vault, resolve_vault_path};
 
-/// Top-level arguments for `basepass agent <subcommand>`.
+/// Top-level arguments for `bp seats <subcommand>` (and `basepass agent <subcommand>`).
 #[derive(Debug, Args)]
 pub struct AgentArgs {
     #[command(subcommand)]
     pub command: AgentCommand,
 }
 
-/// Supported `basepass agent` subcommands (BP-48).
+/// Supported `bp seats` / `basepass agent` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
     /// Grant a scoped, expiring, revocable seat to an AI agent over named vault items.
     Grant {
+        /// Path to a local BasePass vault database.
         #[arg(long)]
-        vault: PathBuf,
+        vault: Option<PathBuf>,
+        /// Human-readable agent label.
         #[arg(long)]
         label: String,
+        /// Vault item UUIDs included in this seat's scope (repeatable).
         #[arg(long = "item")]
         item_ids: Vec<String>,
+        /// Seat lifetime in seconds (default: 3600).
         #[arg(long, default_value_t = 3600)]
         ttl_secs: u64,
+        /// Allow the agent seat to create reviewable change proposals.
         #[arg(long)]
         allow_propose: bool,
+        /// Cloud model provider name (or `"local"` / `"unknown"`).
         #[arg(long)]
         cloud_provider: Option<String>,
+        /// Explicitly acknowledge the cloud-model disclosure warning.
         #[arg(long)]
         acknowledge_cloud: bool,
+        /// Bind the grant to a specific `pbseatpk1_...` public key (e.g., `basepass-mcp`).
+        #[arg(long = "seat-key")]
+        seat_key: Option<String>,
     },
-    /// List all agent seat grants in a vault (active, expired, and revoked).
-    List {
+    /// Confirm a claimed agent seat grant after verifying its 6-digit safety code.
+    Confirm {
+        /// Path to a local BasePass vault database.
         #[arg(long)]
-        vault: PathBuf,
-    },
-    /// Revoke an active agent seat grant and rotate its scope share keys.
-    Revoke {
-        #[arg(long)]
-        vault: PathBuf,
+        vault: Option<PathBuf>,
+        /// 32-character lowercase hex grant ID.
         #[arg(long)]
         grant_id: String,
     },
+    /// List all agent seat grants in a vault (active, expired, and revoked).
+    List {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extend an active agent seat grant's expiration.
+    Extend {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// 32-character lowercase hex grant ID.
+        #[arg(long)]
+        grant_id: String,
+        /// Additional lifetime in seconds from now (mutually exclusive with `--expires-at`).
+        #[arg(long, conflicts_with = "expires_at")]
+        ttl_secs: Option<u64>,
+        /// Explicit new Unix expiration timestamp in seconds.
+        #[arg(long, conflicts_with = "ttl_secs")]
+        expires_at: Option<u64>,
+    },
+    /// Revoke an active agent seat grant and rotate its scope share keys.
+    Revoke {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// 32-character lowercase hex grant ID.
+        #[arg(long)]
+        grant_id: String,
+        /// Skip advisory wipe (leaves existing open proposals reviewable).
+        #[arg(long)]
+        no_wipe: bool,
+    },
+    /// List change proposals submitted by agent seats.
+    Proposals {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Merge clean operations from an agent seat proposal into the vault.
+    Merge {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// 32-character lowercase hex proposal ID.
+        #[arg(long)]
+        proposal_id: String,
+    },
+    /// Reject an agent seat proposal without modifying vault items.
+    Reject {
+        /// Path to a local BasePass vault database.
+        #[arg(long)]
+        vault: Option<PathBuf>,
+        /// 32-character lowercase hex proposal ID.
+        #[arg(long)]
+        proposal_id: String,
+        /// Optional rejection reason (bounded to 512 bytes).
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// Display the metadata-only audit trail for agent seat activity in a vault.
     Audit {
+        /// Path to a local BasePass vault database.
         #[arg(long)]
-        vault: PathBuf,
+        vault: Option<PathBuf>,
+        /// Maximum audit entries to display (default: 50).
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Emit structured JSON output.
+        #[arg(long)]
+        json: bool,
     },
 }
 
-/// Execute a `basepass agent` subcommand and print user-facing output to stdout/stderr.
-pub async fn run_agent_command(args: AgentArgs) -> Result<(), String> {
-    let vault_path = vault_path_for(&args.command).to_path_buf();
-    let vault = open_and_unlock_vault(&vault_path).await?;
+/// Execute a `bp seats` / `basepass agent` subcommand and return structured output.
+pub async fn run_agent_command(args: AgentArgs) -> Result<CommandOutput, CliError> {
+    let vault_path = resolve_vault_path(vault_path_for(&args.command))?;
+    let vault = open_and_unlock_vault(&vault_path, true).await?;
     let outcome = execute_agent_command(&vault, args.command).await;
     vault.close().await;
-
-    match outcome {
-        Ok(rendered) => {
-            if let Some(warning) = rendered.stderr_warning {
-                eprintln!("{warning}");
-            }
-            println!("{}", rendered.stdout);
-            Ok(())
-        }
-        Err(err) => {
-            if let Some(warning) = err.stderr_warning {
-                eprintln!("{warning}");
-            }
-            Err(err.message)
-        }
-    }
+    outcome
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CommandOutput {
-    stdout: String,
-    stderr_warning: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CommandError {
-    message: String,
-    stderr_warning: Option<String>,
-}
-
-impl From<String> for CommandError {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            stderr_warning: None,
-        }
-    }
-}
-
-fn vault_path_for(cmd: &AgentCommand) -> &Path {
+fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
     match cmd {
         AgentCommand::Grant { vault, .. }
-        | AgentCommand::List { vault }
+        | AgentCommand::Confirm { vault, .. }
+        | AgentCommand::List { vault, .. }
+        | AgentCommand::Extend { vault, .. }
         | AgentCommand::Revoke { vault, .. }
-        | AgentCommand::Audit { vault, .. } => vault.as_path(),
+        | AgentCommand::Proposals { vault, .. }
+        | AgentCommand::Merge { vault, .. }
+        | AgentCommand::Reject { vault, .. }
+        | AgentCommand::Audit { vault, .. } => vault.as_deref(),
     }
 }
 
-async fn open_and_unlock_vault(vault_path: &Path) -> Result<BasePassVault, String> {
-    let vault_name = vault_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("personal")
-        .to_owned();
-
-    let options = VaultOpenOptions::new(vault_name)
-        .with_profile(VaultProfile::platform_default())
-        .with_privatebase_options(privatebase::Options::new());
-
-    let vault = BasePassVault::open(vault_path, options)
-        .await
-        .map_err(|err| format!("failed to open vault '{}': {err}", vault_path.display()))?;
-
-    if vault.is_locked() {
-        match std::env::var(ENV_MASTER_PASSWORD) {
-            Ok(raw_pw) if !raw_pw.is_empty() => {
-                let password = secret_string(raw_pw);
-                if let Err(err) = vault.unlock_with_password(&password) {
-                    vault.close().await;
-                    return Err(format!("failed to unlock vault: {err}"));
-                }
-            }
-            _ => {
-                vault.close().await;
-                return Err(format!(
-                    "vault '{}' is locked; unlock it first or set {ENV_MASTER_PASSWORD} \
-                     for non-interactive CLI access",
-                    vault_path.display()
-                ));
-            }
-        }
-    }
-
-    Ok(vault)
-}
-
-async fn execute_agent_command(
+/// Testable core implementation of `bp seats` / `basepass agent` against an already-open vault.
+pub async fn execute_agent_command(
     vault: &BasePassVault,
     command: AgentCommand,
-) -> Result<CommandOutput, CommandError> {
+) -> Result<CommandOutput, CliError> {
     let manager = BasePassAgentManager::new(vault);
     match command {
         AgentCommand::Grant {
@@ -177,6 +187,7 @@ async fn execute_agent_command(
             allow_propose,
             cloud_provider,
             acknowledge_cloud,
+            seat_key,
             ..
         } => {
             let parsed_ids = parse_item_ids(&item_ids)?;
@@ -192,13 +203,14 @@ async fn execute_agent_command(
             if let Some(ref text) = warning
                 && !acknowledge_cloud
             {
-                return Err(CommandError {
-                    message: format!(
+                return Err(CliError::new(
+                    CliExitCode::PlanOrPolicyDenied,
+                    format!(
                         "{text}\nRe-run with --acknowledge-cloud to confirm granting a \
                          cloud-backed agent seat."
                     ),
-                    stderr_warning: Some(text.clone()),
-                });
+                )
+                .with_warning(text.clone()));
             }
 
             let req = GrantSeatRequest {
@@ -217,57 +229,134 @@ async fn execute_agent_command(
                 max_rows_per_read: None,
             };
 
-            let invite = manager
-                .grant_seat(req)
-                .await
-                .map_err(|err| CommandError::from(format!("failed to grant agent seat: {err}")))?;
+            let invite = match seat_key.as_deref().map(str::trim) {
+                Some(pk) if !pk.is_empty() => manager.grant_seat_for_key(req, pk).await?,
+                Some(_) => {
+                    return Err(CliError::usage("--seat-key must not be empty"));
+                }
+                None => manager.grant_seat(req).await?,
+            };
 
-            Ok(CommandOutput {
-                stdout: format_grant_output(&invite),
-                stderr_warning: invite.cloud_warning.clone(),
+            let stdout = format_grant_output(&invite);
+            Ok(match invite.cloud_warning {
+                Some(notice) => CommandOutput::with_notice(stdout, notice),
+                None => CommandOutput::stdout(stdout),
             })
         }
-        AgentCommand::List { .. } => {
-            let seats = manager
-                .list_seats()
-                .map_err(|err| CommandError::from(format!("failed to list agent seats: {err}")))?;
-            Ok(CommandOutput {
-                stdout: format_seat_list(&seats),
-                stderr_warning: None,
-            })
+        AgentCommand::Confirm { grant_id, .. } => {
+            manager.confirm_seat(&grant_id).await?;
+            Ok(CommandOutput::stdout(format!(
+                "Confirmed agent seat {grant_id}; sealed welcome bundle posted."
+            )))
         }
-        AgentCommand::Revoke { grant_id, .. } => {
+        AgentCommand::List { json, .. } => {
+            let seats = manager.list_seats()?;
+            if json {
+                let text = serde_json::to_string_pretty(&seats).map_err(|err| {
+                    CliError::general(format!("failed serializing seat list JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format_seat_list(&seats)))
+        }
+        AgentCommand::Extend {
+            grant_id,
+            ttl_secs,
+            expires_at,
+            ..
+        } => {
+            let new_expires_at = match (expires_at, ttl_secs) {
+                (Some(ts), _) => ts,
+                (None, Some(0)) => {
+                    return Err(CliError::usage("--ttl-secs must be greater than zero"));
+                }
+                (None, Some(delta)) => now_unix_secs().saturating_add(delta),
+                (None, None) => now_unix_secs().saturating_add(3_600),
+            };
+            let updated = manager.extend_seat(&grant_id, new_expires_at).await?;
+            Ok(CommandOutput::stdout(format!(
+                "Extended agent seat {} ({}) until {} (unix secs).",
+                updated.grant_id, updated.label, updated.expires_at_unix_secs
+            )))
+        }
+        AgentCommand::Revoke {
+            grant_id, no_wipe, ..
+        } => {
+            let wipe = !no_wipe;
+            manager.revoke_seat(&grant_id, wipe).await?;
+            let wipe_note = if wipe {
+                "advisory wipe requested"
+            } else {
+                "existing open proposals left reviewable"
+            };
+            Ok(CommandOutput::stdout(format!(
+                "Revoked agent seat {grant_id} ({wipe_note})."
+            )))
+        }
+        AgentCommand::Proposals { json, .. } => {
+            let proposals = manager.list_proposals()?;
+            if json {
+                let rows: Vec<serde_json::Value> = proposals
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "proposal_id": hex::encode(p.proposal_id),
+                            "share_id": p.share_id.to_hex(),
+                            "seat_seq": p.seat_seq,
+                            "created_at_unix_secs": p.created_at_unix_secs,
+                            "state": p.state.as_str(),
+                            "op_result_count": p.op_results.len(),
+                        })
+                    })
+                    .collect();
+                let text = serde_json::to_string_pretty(&rows).map_err(|err| {
+                    CliError::general(format!("failed serializing proposals JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format_proposals(&proposals)))
+        }
+        AgentCommand::Merge { proposal_id, .. } => {
+            manager.merge_proposal(&proposal_id).await?;
+            Ok(CommandOutput::stdout(format!(
+                "Merged agent proposal {proposal_id}."
+            )))
+        }
+        AgentCommand::Reject {
+            proposal_id,
+            reason,
+            ..
+        } => {
             manager
-                .revoke_seat(&grant_id, true)
-                .await
-                .map_err(|err| CommandError::from(format!("failed to revoke agent seat: {err}")))?;
-            Ok(CommandOutput {
-                stdout: format!("Revoked agent seat {grant_id} (advisory wipe requested)."),
-                stderr_warning: None,
-            })
+                .reject_proposal(&proposal_id, reason.as_deref())
+                .await?;
+            Ok(CommandOutput::stdout(format!(
+                "Rejected agent proposal {proposal_id}."
+            )))
         }
-        AgentCommand::Audit { limit, .. } => {
-            let entries = manager.audit_trail(limit).map_err(|err| {
-                CommandError::from(format!("failed to read agent audit log: {err}"))
-            })?;
-            Ok(CommandOutput {
-                stdout: format_audit_entries(&entries),
-                stderr_warning: None,
-            })
+        AgentCommand::Audit { limit, json, .. } => {
+            let entries = manager.audit_trail(limit)?;
+            if json {
+                let text = serde_json::to_string_pretty(&entries).map_err(|err| {
+                    CliError::general(format!("failed serializing audit JSON: {err}"))
+                })?;
+                return Ok(CommandOutput::stdout(text));
+            }
+            Ok(CommandOutput::stdout(format_audit_entries(&entries)))
         }
     }
 }
 
-fn parse_item_ids(raw_ids: &[String]) -> Result<Vec<ItemId>, CommandError> {
+fn parse_item_ids(raw_ids: &[String]) -> Result<Vec<ItemId>, CliError> {
     if raw_ids.is_empty() {
-        return Err(CommandError::from(
-            "at least one --item <UUID> is required to scope an agent seat".to_owned(),
+        return Err(CliError::usage(
+            "at least one --item <UUID> is required to scope an agent seat",
         ));
     }
     let mut parsed = Vec::with_capacity(raw_ids.len());
     for raw in raw_ids {
         let id = ItemId::parse_str(raw.trim())
-            .map_err(|err| CommandError::from(format!("invalid --item UUID '{raw}': {err}")))?;
+            .map_err(|err| CliError::usage(format!("invalid --item UUID '{raw}': {err}")))?;
         parsed.push(id);
     }
     Ok(parsed)
@@ -348,6 +437,30 @@ fn format_seat_list(seats: &[SeatGrantSummary]) -> String {
     out.trim_end_matches('\n').to_owned()
 }
 
+fn format_proposals(proposals: &[SeatProposalRecord]) -> String {
+    if proposals.is_empty() {
+        return "No agent seat proposals found.".to_owned();
+    }
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{:<32}  {:<10}  {:<6}  {:<12}  SHARE_ID",
+        "PROPOSAL_ID", "STATE", "SEQ", "CREATED"
+    );
+    for p in proposals {
+        let _ = writeln!(
+            out,
+            "{:<32}  {:<10}  {:<6}  {:<12}  {}",
+            hex::encode(p.proposal_id),
+            p.state.as_str(),
+            p.seat_seq,
+            p.created_at_unix_secs,
+            p.share_id.to_hex()
+        );
+    }
+    out.trim_end_matches('\n').to_owned()
+}
+
 fn format_audit_entries(entries: &[AgentAuditEntry]) -> String {
     if entries.is_empty() {
         return "No agent seat audit entries recorded.".to_owned();
@@ -372,6 +485,8 @@ fn format_audit_entries(entries: &[AgentAuditEntry]) -> String {
 mod tests {
     use super::*;
     use basepass_agent::CLOUD_MODEL_DISCLOSURE_PREFIX;
+    use basepass_crypto::secret_string;
+    use basepass_store::{VaultOpenOptions, VaultProfile};
     use clap::Parser;
 
     #[derive(Debug, Parser)]
@@ -382,13 +497,15 @@ mod tests {
 
     #[derive(Debug, Subcommand)]
     enum TestTop {
-        Agent(AgentArgs),
+        #[command(visible_alias = "agent")]
+        Seats(AgentArgs),
     }
 
     #[test]
-    fn clap_parses_all_agent_subcommands() {
+    fn clap_parses_all_seats_and_agent_alias_subcommands() {
         let item_id = ItemId::new_v7(1_767_052_800_000, [3; 10]).to_string();
 
+        // Backward-compatible Wave 2 `basepass agent grant ...` syntax.
         let parsed = TestCli::try_parse_from([
             "basepass",
             "agent",
@@ -405,9 +522,11 @@ mod tests {
             "--cloud-provider",
             "Anthropic",
             "--acknowledge-cloud",
+            "--seat-key",
+            "pbseatpk1_examplekey",
         ])
         .expect("parse grant");
-        let TestTop::Agent(args) = parsed.command;
+        let TestTop::Seats(args) = parsed.command;
         match args.command {
             AgentCommand::Grant {
                 vault,
@@ -417,54 +536,70 @@ mod tests {
                 allow_propose,
                 cloud_provider,
                 acknowledge_cloud,
+                seat_key,
             } => {
-                assert_eq!(vault, PathBuf::from("/tmp/personal.db"));
+                assert_eq!(vault, Some(PathBuf::from("/tmp/personal.db")));
                 assert_eq!(label, "Claude Code");
                 assert_eq!(item_ids, vec![item_id]);
                 assert_eq!(ttl_secs, 7200);
                 assert!(allow_propose);
                 assert_eq!(cloud_provider.as_deref(), Some("Anthropic"));
                 assert!(acknowledge_cloud);
+                assert_eq!(seat_key.as_deref(), Some("pbseatpk1_examplekey"));
             }
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let list = TestCli::try_parse_from(["basepass", "agent", "list", "--vault", "v.db"])
-            .expect("parse list");
-        assert!(matches!(
-            list.command,
-            TestTop::Agent(AgentArgs {
-                command: AgentCommand::List { .. }
-            })
-        ));
-
-        let revoke = TestCli::try_parse_from([
-            "basepass",
-            "agent",
-            "revoke",
-            "--vault",
-            "v.db",
-            "--grant-id",
-            "00112233445566778899aabbccddeeff",
-        ])
-        .expect("parse revoke");
-        assert!(matches!(
-            revoke.command,
-            TestTop::Agent(AgentArgs {
-                command: AgentCommand::Revoke { .. }
-            })
-        ));
-
-        let audit = TestCli::try_parse_from([
-            "basepass", "agent", "audit", "--vault", "v.db", "--limit", "25",
-        ])
-        .expect("parse audit");
-        assert!(matches!(
-            audit.command,
-            TestTop::Agent(AgentArgs {
-                command: AgentCommand::Audit { limit: 25, .. }
-            })
-        ));
+        for argv in [
+            vec!["bp", "seats", "list", "--vault", "v.db"],
+            vec![
+                "bp",
+                "seats",
+                "confirm",
+                "--grant-id",
+                "00112233445566778899aabbccddeeff",
+            ],
+            vec![
+                "bp",
+                "seats",
+                "extend",
+                "--grant-id",
+                "00112233445566778899aabbccddeeff",
+                "--ttl-secs",
+                "1800",
+            ],
+            vec![
+                "bp",
+                "seats",
+                "revoke",
+                "--vault",
+                "v.db",
+                "--grant-id",
+                "00112233445566778899aabbccddeeff",
+            ],
+            vec!["bp", "seats", "proposals", "--json"],
+            vec![
+                "bp",
+                "seats",
+                "merge",
+                "--proposal-id",
+                "00112233445566778899aabbccddeeff",
+            ],
+            vec![
+                "bp",
+                "seats",
+                "reject",
+                "--proposal-id",
+                "00112233445566778899aabbccddeeff",
+                "--reason",
+                "stale",
+            ],
+            vec![
+                "basepass", "agent", "audit", "--vault", "v.db", "--limit", "25",
+            ],
+        ] {
+            TestCli::try_parse_from(argv).expect("parse seats/agent subcommand");
+        }
     }
 
     #[test]
@@ -489,6 +624,7 @@ mod tests {
     #[test]
     fn formatters_render_cloud_warning_and_empty_states() {
         assert_eq!(format_seat_list(&[]), "No agent seats granted.");
+        assert_eq!(format_proposals(&[]), "No agent seat proposals found.");
         assert_eq!(
             format_audit_entries(&[]),
             "No agent seat audit entries recorded."
@@ -515,7 +651,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn cli_grant_cloud_disclosure_list_audit_and_revoke_flow() {
+    async fn cli_grant_cloud_disclosure_seat_key_list_audit_and_revoke_flow() {
+        use basepass_agent::{AgentSeat, SeatOptions};
         use basepass_core::item::{
             ItemContent, ItemMetadata, ItemPayload, SecureNoteItem, VaultItem,
         };
@@ -555,21 +692,23 @@ mod tests {
             .expect("valid note item");
         vault.put_item(&item, now_ms).await.expect("put item");
 
-        // Unacknowledged cloud grant must fail with CLOUD MODEL WARNING.
+        // Unacknowledged cloud grant must fail with PlanOrPolicyDenied and CLOUD MODEL WARNING.
         let unack = execute_agent_command(
             &vault,
             AgentCommand::Grant {
-                vault: db_path.clone(),
+                vault: Some(db_path.clone()),
                 label: "Cloud Bot".to_owned(),
                 item_ids: vec![item_id.to_string()],
                 ttl_secs: 3600,
                 allow_propose: false,
                 cloud_provider: Some("OpenAI".to_owned()),
                 acknowledge_cloud: false,
+                seat_key: None,
             },
         )
         .await
         .expect_err("cloud grant without acknowledgment must fail");
+        assert_eq!(unack.exit_code, CliExitCode::PlanOrPolicyDenied);
         assert!(unack.message.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
         assert!(
             unack
@@ -578,21 +717,26 @@ mod tests {
                 .is_some_and(|w| w.starts_with(CLOUD_MODEL_DISCLOSURE_PREFIX))
         );
 
-        // Acknowledged cloud grant succeeds and surfaces warning.
+        // Acknowledged cloud grant bound to an explicit PQ `--seat-key` succeeds.
+        let seat = AgentSeat::create(SeatOptions::default()).expect("create seat key");
+        let seat_pk = seat.public_key().expect("export seat public key");
+        seat.close();
+
         let granted = execute_agent_command(
             &vault,
             AgentCommand::Grant {
-                vault: db_path.clone(),
+                vault: Some(db_path.clone()),
                 label: "Cloud Bot".to_owned(),
                 item_ids: vec![item_id.to_string()],
                 ttl_secs: 3600,
                 allow_propose: false,
                 cloud_provider: Some("OpenAI".to_owned()),
                 acknowledge_cloud: true,
+                seat_key: Some(seat_pk),
             },
         )
         .await
-        .expect("acknowledged cloud grant");
+        .expect("acknowledged cloud grant with --seat-key");
         assert!(granted.stdout.contains("Granted agent seat:"));
         assert!(granted.stdout.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
 
@@ -605,7 +749,8 @@ mod tests {
         let listed = execute_agent_command(
             &vault,
             AgentCommand::List {
-                vault: db_path.clone(),
+                vault: Some(db_path.clone()),
+                json: false,
             },
         )
         .await
@@ -613,11 +758,36 @@ mod tests {
         assert!(listed.stdout.contains(&grant_id));
         assert!(listed.stdout.contains("Cloud Bot"));
 
+        let extended = execute_agent_command(
+            &vault,
+            AgentCommand::Extend {
+                vault: Some(db_path.clone()),
+                grant_id: grant_id.clone(),
+                ttl_secs: Some(7200),
+                expires_at: None,
+            },
+        )
+        .await
+        .expect("cli extend");
+        assert!(extended.stdout.contains(&grant_id));
+
+        let proposals = execute_agent_command(
+            &vault,
+            AgentCommand::Proposals {
+                vault: Some(db_path.clone()),
+                json: false,
+            },
+        )
+        .await
+        .expect("cli proposals");
+        assert_eq!(proposals.stdout, "No agent seat proposals found.");
+
         let audited = execute_agent_command(
             &vault,
             AgentCommand::Audit {
-                vault: db_path.clone(),
+                vault: Some(db_path.clone()),
                 limit: 20,
+                json: false,
             },
         )
         .await
@@ -627,8 +797,9 @@ mod tests {
         let revoked = execute_agent_command(
             &vault,
             AgentCommand::Revoke {
-                vault: db_path,
+                vault: Some(db_path),
                 grant_id: grant_id.clone(),
+                no_wipe: false,
             },
         )
         .await
