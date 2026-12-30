@@ -1,0 +1,510 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+/**
+ * Pure, DOM-independent Send portal controller built directly over `basepass-wasm`'s
+ * `viewer.rs` exports (`parse_link_fragment_json`, `open_send_bundle_at_json`).
+ *
+ * Security invariants:
+ * - Never persists secrets, `#1` link fragments, or passwords in browser storage.
+ * - Scrubs `window.location.hash` immediately via `history.replaceState` before any fetch.
+ * - Never echoes bearer secrets, passwords, or decrypted payloads in error messages.
+ * - Enforces Send vs Request (`is_collect === false`) kind matching and maps `E7800`/`E7801`/
+ *   `E7806` to an unambiguous unavailable ("gone") state.
+ */
+
+export const SEND_PORTAL_META_CSP =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' https: wss:; font-src 'none'; form-action 'none'; base-uri 'none'";
+
+export const RECOMMENDED_SEND_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "Content-Security-Policy": `${SEND_PORTAL_META_CSP}; frame-ancestors 'none'`,
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Robots-Tag": "noindex, nofollow",
+});
+
+export type ParsedLinkHint =
+  | { readonly kind: "lan"; readonly addr: string }
+  | { readonly kind: "relay"; readonly ws_url: string; readonly inbox_hex: string }
+  | { readonly kind: "store"; readonly base_url: string }
+  | { readonly kind: "counted_store"; readonly base_url: string }
+  | { readonly kind: "unknown"; readonly hint_kind: number; readonly body_len: number };
+
+export interface ParsedLinkFragment {
+  readonly kind: "send" | "request";
+  readonly is_collect: boolean;
+  readonly locator_hex: string;
+  readonly link_fingerprint_hex: string;
+  readonly password_required: boolean;
+  readonly live: boolean;
+  readonly edit: boolean;
+  readonly joinable: boolean;
+  readonly expires_at_ms: number | null;
+  readonly hints: readonly ParsedLinkHint[];
+}
+
+export interface SendPayloadView {
+  readonly schema_version: number;
+  readonly kind: string;
+  readonly hide_sender: boolean;
+  readonly text?: string;
+  readonly username?: string;
+  readonly password?: string;
+  readonly notes?: string;
+  readonly file_name?: string;
+  readonly file_mime?: string;
+  readonly file_size_bytes?: number;
+  readonly attachment_path?: string;
+}
+
+export interface OpenedSendEntryMeta {
+  readonly path: string;
+  readonly mime: string;
+  readonly size: number;
+  readonly content_hash_hex: string;
+  readonly chunk_ids_hex: readonly string[];
+}
+
+export interface OpenedSendBundle {
+  readonly locator_hex: string;
+  readonly title: string | null;
+  readonly kind: "rows" | "file" | "folder";
+  readonly version: number;
+  readonly built_at_ms: number;
+  readonly expires_at_ms: number;
+  readonly send_payload?: SendPayloadView;
+  readonly raw_utf8?: string;
+  readonly raw_b64?: string;
+  readonly entries: readonly OpenedSendEntryMeta[];
+}
+
+export interface SendWasmBridge {
+  parse_link_fragment_json(fragment: string): string;
+  open_send_bundle_at_json(
+    fragment: string,
+    manifestBytes: Uint8Array,
+    rowsBytes: Uint8Array,
+    password: string | undefined,
+    nowMs: bigint | number,
+  ): string;
+}
+
+export interface SealedSendBundleBytes {
+  readonly manifestBytes: Uint8Array;
+  readonly rowsBytes: Uint8Array;
+}
+
+export interface SendBundleFetcher {
+  fetchBundle(fragment: ParsedLinkFragment): Promise<SealedSendBundleBytes>;
+}
+
+export interface LocationHistoryAdapter {
+  readonly pathname: string;
+  readonly search: string;
+  readonly hash: string;
+  replaceState(data: unknown, unused: string, url: string): void;
+}
+
+export type SendPortalState =
+  | { readonly phase: "missing_fragment"; readonly message: string }
+  | { readonly phase: "ready"; readonly fragment: ParsedLinkFragment }
+  | {
+      readonly phase: "gone";
+      readonly code: string;
+      readonly title: string;
+      readonly message: string;
+    }
+  | {
+      readonly phase: "error";
+      readonly code: string | null;
+      readonly message: string;
+      readonly fragment: ParsedLinkFragment | null;
+    }
+  | {
+      readonly phase: "opened";
+      readonly fragment: ParsedLinkFragment;
+      readonly bundle: OpenedSendBundle;
+    };
+
+/**
+ * Extract the Private Base / `link-core` error code (e.g. `E7806`) from an error message.
+ */
+export function extractLinkErrorCode(err: unknown): string | null {
+  const raw = err instanceof Error ? err.message : String(err);
+  const match = /\b(E\d{4})\b/.exec(raw);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Map a `link-core` error code to a safe, user-facing message that never echoes secrets.
+ */
+export function describeSendError(err: unknown): {
+  readonly code: string | null;
+  readonly gone: boolean;
+  readonly title: string;
+  readonly message: string;
+} {
+  const code = extractLinkErrorCode(err);
+  switch (code) {
+    case "E7800":
+      return {
+        code,
+        gone: true,
+        title: "This BasePass Send has expired",
+        message: "The link passed its signed expiry timestamp and can no longer be decrypted.",
+      };
+    case "E7801":
+      return {
+        code,
+        gone: true,
+        title: "This BasePass Send was revoked",
+        message: "The sender revoked this link before it was opened.",
+      };
+    case "E7806":
+      return {
+        code,
+        gone: true,
+        title: "This BasePass Send has reached its view limit",
+        message: "All allowed views have been used (burn-after-read).",
+      };
+    case "E7803":
+      return {
+        code,
+        gone: false,
+        title: "Wrong password",
+        message: "The password does not match this Send. Ask the sender for the correct password.",
+      };
+    case "E7804":
+      return {
+        code,
+        gone: false,
+        title: "Password required",
+        message: "This Send is password-protected. Enter the password shared separately by the sender.",
+      };
+    case "E7809":
+      return {
+        code,
+        gone: false,
+        title: "Missing decryption key",
+        message: "This URL is missing its #1 fragment key. Ask the sender to copy the full link.",
+      };
+    case "E7812":
+      return {
+        code,
+        gone: false,
+        title: "Invalid link",
+        message: "This Send link is malformed or damaged. Ask the sender to share it again.",
+      };
+    case "E7813":
+      return {
+        code,
+        gone: false,
+        title: "Integrity verification failed",
+        message:
+          "The Send signature or content digest failed ML-DSA-65 + Ed25519 verification and was not displayed.",
+      };
+    case "E7822":
+      return {
+        code,
+        gone: false,
+        title: "Wrong portal for this link",
+        message: "This link is a BasePass Request link, not a Send. Open it in the Request portal.",
+      };
+    default:
+      return {
+        code,
+        gone: false,
+        title: "Unable to open Send",
+        message: "The encrypted Send could not be retrieved or verified right now.",
+      };
+  }
+}
+
+/**
+ * Scrub `#1...` from the browser address bar immediately after capture so the bearer key
+ * is not retained in browser history or leaked via window navigation.
+ */
+export function captureAndScrubFragment(loc: LocationHistoryAdapter): string {
+  const captured = loc.hash.trim();
+  if (captured.length > 0) {
+    const cleanUrl = `${loc.pathname || "/"}${loc.search || ""}`;
+    loc.replaceState(null, "", cleanUrl);
+  }
+  return captured;
+}
+
+/**
+ * Build the `link-core` object fetch URLs for a store/counted_store hint:
+ * `<base_url>/<locator_hex>/m` and `<base_url>/<locator_hex>/c/<chunk_id_hex>`.
+ */
+export function buildStoreManifestUrl(baseUrl: string, locatorHex: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  return `${trimmed}/${locatorHex}/m`;
+}
+
+export function buildStoreChunkUrl(
+  baseUrl: string,
+  locatorHex: string,
+  chunkIdHex: string,
+): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  return `${trimmed}/${locatorHex}/c/${chunkIdHex}`;
+}
+
+/**
+ * Default static HTTP fetcher for store-backed Send bundles (manifest + single rows chunk).
+ * Maps HTTP 404/410 responses to `E7801` / `E7806` so callers get clean gone states.
+ */
+export class HttpSendBundleFetcher implements SendBundleFetcher {
+  private readonly fetchImpl: typeof fetch;
+  private readonly rowsChunkId: string;
+
+  /**
+   * Local offline fixture fetcher over Private Base `link-core` `/m` and `/c/<chunk>` paths.
+   *
+   * Production browser Send fetching is executed by Private Base's hosted
+   * `crates/link-viewer/web/viewer.js` over Private Base `LinkClient` hints (never by a
+   * BasePass-operated server).
+   */
+  constructor(
+    fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+    rowsChunkId = "rows",
+  ) {
+    this.fetchImpl = fetchImpl;
+    this.rowsChunkId = rowsChunkId;
+  }
+
+  async fetchBundle(fragment: ParsedLinkFragment): Promise<SealedSendBundleBytes> {
+    const storeHint = fragment.hints.find(
+      (hint): hint is Extract<ParsedLinkHint, { kind: "store" | "counted_store" }> =>
+        hint.kind === "store" || hint.kind === "counted_store",
+    );
+    if (!storeHint) {
+      throw new Error("E7802: no HTTPS store hint found in Send link fragment");
+    }
+
+    const manifestUrl = buildStoreManifestUrl(storeHint.base_url, fragment.locator_hex);
+    const manifestRes = await this.fetchImpl(manifestUrl, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+
+    if (manifestRes.status === 410) {
+      throw new Error(
+        storeHint.kind === "counted_store"
+          ? "E7806: Send open limit reached"
+          : "E7801: Send is no longer available",
+      );
+    }
+    if (manifestRes.status === 404) {
+      throw new Error("E7801: Send object not found");
+    }
+    if (!manifestRes.ok) {
+      throw new Error(`E7802: store returned HTTP ${manifestRes.status}`);
+    }
+
+    const manifestBytes = new Uint8Array(await manifestRes.arrayBuffer());
+    const rowsUrl = buildStoreChunkUrl(
+      storeHint.base_url,
+      fragment.locator_hex,
+      this.rowsChunkId,
+    );
+
+    const rowsRes = await this.fetchImpl(rowsUrl, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    if (rowsRes.status === 410) {
+      throw new Error("E7806: Send open limit reached");
+    }
+    if (!rowsRes.ok) {
+      throw new Error(`E7802: chunk store returned HTTP ${rowsRes.status}`);
+    }
+
+    const rowsBytes = new Uint8Array(await rowsRes.arrayBuffer());
+    return { manifestBytes, rowsBytes };
+  }
+}
+
+export class SendPortalController {
+  private readonly wasm: SendWasmBridge;
+  private readonly fetcher: SendBundleFetcher;
+  private readonly nowMs: () => number;
+  private rawFragment: string | null = null;
+  private parsedFragment: ParsedLinkFragment | null = null;
+  private state: SendPortalState = {
+    phase: "missing_fragment",
+    message: "Open a BasePass Send link containing a #1 encrypted fragment.",
+  };
+
+  constructor(
+    wasm: SendWasmBridge,
+    fetcher: SendBundleFetcher,
+    nowMs: () => number = () => Date.now(),
+  ) {
+    this.wasm = wasm;
+    this.fetcher = fetcher;
+    this.nowMs = nowMs;
+  }
+
+  getState(): SendPortalState {
+    return this.state;
+  }
+
+  /**
+   * Capture `#1...` from `location`, immediately scrub the URL bar via `history.replaceState`,
+   * and parse non-secret link metadata through `basepass-wasm`.
+   */
+  initializeFromLocation(loc: LocationHistoryAdapter): SendPortalState {
+    const raw = captureAndScrubFragment(loc);
+    return this.initializeFromFragment(raw);
+  }
+
+  /**
+   * Parse a captured `#1...` fragment and validate that it is a Send link (`!is_collect`).
+   */
+  initializeFromFragment(rawFragment: string): SendPortalState {
+    const trimmed = rawFragment.trim();
+    if (!trimmed) {
+      this.rawFragment = null;
+      this.parsedFragment = null;
+      this.state = {
+        phase: "missing_fragment",
+        message: "This link is missing its #1 decryption key fragment.",
+      };
+      return this.state;
+    }
+
+    try {
+      const parsed = JSON.parse(this.wasm.parse_link_fragment_json(trimmed)) as ParsedLinkFragment;
+      if (parsed.is_collect || parsed.kind !== "send") {
+        this.rawFragment = null;
+        this.parsedFragment = null;
+        const info = describeSendError(new Error("E7822: kind mismatch"));
+        this.state = {
+          phase: "error",
+          code: info.code,
+          message: info.message,
+          fragment: null,
+        };
+        return this.state;
+      }
+
+      if (parsed.expires_at_ms !== null && this.nowMs() >= parsed.expires_at_ms) {
+        this.rawFragment = null;
+        this.parsedFragment = null;
+        const info = describeSendError(new Error("E7800: expired"));
+        this.state = {
+          phase: "gone",
+          code: info.code ?? "E7800",
+          title: info.title,
+          message: info.message,
+        };
+        return this.state;
+      }
+
+      this.rawFragment = trimmed;
+      this.parsedFragment = parsed;
+      this.state = { phase: "ready", fragment: parsed };
+      return this.state;
+    } catch (err) {
+      this.rawFragment = null;
+      this.parsedFragment = null;
+      const info = describeSendError(err);
+      this.state = info.gone
+        ? {
+            phase: "gone",
+            code: info.code ?? "E7801",
+            title: info.title,
+            message: info.message,
+          }
+        : {
+            phase: "error",
+            code: info.code,
+            message: info.message,
+            fragment: null,
+          };
+      return this.state;
+    }
+  }
+
+  /**
+   * Fetch sealed Send bytes, verify ML-DSA-65 + Ed25519 manifest signature and BLAKE3 chunk
+   * digest through `basepass-wasm`, and return the decrypted Send bundle.
+   */
+  async open(password?: string | undefined): Promise<SendPortalState> {
+    if (!this.rawFragment || !this.parsedFragment) {
+      this.state = {
+        phase: "missing_fragment",
+        message: "No Send link fragment is loaded.",
+      };
+      return this.state;
+    }
+
+    if (this.parsedFragment.password_required && (!password || password.trim().length === 0)) {
+      const info = describeSendError(new Error("E7804: password required"));
+      this.state = {
+        phase: "error",
+        code: info.code,
+        message: info.message,
+        fragment: this.parsedFragment,
+      };
+      return this.state;
+    }
+
+    try {
+      const sealed = await this.fetcher.fetchBundle(this.parsedFragment);
+      const openedJson = this.wasm.open_send_bundle_at_json(
+        this.rawFragment,
+        sealed.manifestBytes,
+        sealed.rowsBytes,
+        password,
+        BigInt(Math.max(0, Math.trunc(this.nowMs()))),
+      );
+      const bundle = JSON.parse(openedJson) as OpenedSendBundle;
+      this.state = {
+        phase: "opened",
+        fragment: this.parsedFragment,
+        bundle,
+      };
+      return this.state;
+    } catch (err) {
+      const info = describeSendError(err);
+      if (info.gone) {
+        this.rawFragment = null;
+        this.state = {
+          phase: "gone",
+          code: info.code ?? "E7801",
+          title: info.title,
+          message: info.message,
+        };
+      } else {
+        this.state = {
+          phase: "error",
+          code: info.code,
+          message: info.message,
+          fragment: this.parsedFragment,
+        };
+      }
+      return this.state;
+    }
+  }
+
+  /**
+   * Drop the in-memory `#1` fragment and decrypted payload from controller state.
+   */
+  clearSecrets(): SendPortalState {
+    this.rawFragment = null;
+    this.parsedFragment = null;
+    this.state = {
+      phase: "missing_fragment",
+      message: "Decrypted content and link key cleared from memory.",
+    };
+    return this.state;
+  }
+}

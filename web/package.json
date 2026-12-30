@@ -1,0 +1,20 @@
+{
+  "name": "basepass-web-portals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0 OR MIT",
+  "description": "BasePass Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero BasePass server).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:send": "node scripts/build.mjs --target=send",
+    "build:request": "node scripts/build.mjs --target=request",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:bun": "bun test tests"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.3"
+  }
+}
