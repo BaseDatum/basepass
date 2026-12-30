@@ -1,0 +1,22 @@
+{
+  "name": "basepass-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0 OR MIT",
+  "description": "BasePass MV3 cross-browser WebExtension (Chrome, Firefox, Edge, Safari) powered by basepass-wasm and basepass-native-host.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:chrome": "node scripts/build.mjs --target=chrome",
+    "build:firefox": "node scripts/build.mjs --target=firefox",
+    "build:edge": "node scripts/build.mjs --target=edge",
+    "build:safari": "node scripts/build.mjs --target=safari",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:bun": "bun test tests"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.3"
+  }
+}

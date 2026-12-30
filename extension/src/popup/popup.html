@@ -1,0 +1,122 @@
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BasePass</title>
+    <link rel="stylesheet" href="tokens/basepass.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="bp-shell" id="bp-app">
+      <header class="bp-topbar">
+        <div class="bp-brand">
+          <img class="bp-mark" src="icons/icon.svg" alt="" width="24" height="24" />
+          <div class="bp-brand-copy">
+            <h1 class="bp-title">BasePass</h1>
+            <span class="bp-subtitle" id="bp-status-label">Connecting…</span>
+          </div>
+        </div>
+        <div class="bp-actions">
+          <button type="button" class="bp-btn bp-btn-ghost" id="bp-lock-btn" hidden>Lock</button>
+        </div>
+      </header>
+
+      <nav class="bp-tabs" aria-label="BasePass sections" id="bp-nav-tabs" hidden>
+        <button type="button" class="bp-tab bp-tab-active" data-tab="vault">Vault</button>
+        <button type="button" class="bp-tab" data-tab="generator">Generator</button>
+        <button type="button" class="bp-tab" data-tab="security">Security</button>
+      </nav>
+
+      <div class="bp-banner" id="bp-banner" role="status" hidden></div>
+
+      <!-- Unpaired View -->
+      <section class="bp-panel" id="bp-view-unpaired" hidden>
+        <h2 class="bp-heading">Pair with BasePass Desktop</h2>
+        <p class="bp-copy">
+          BasePass pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
+          XChaCha20-Poly1305. No secrets are stored in browser storage.
+        </p>
+        <div class="bp-sas-box" id="bp-sas-box" hidden>
+          <span class="bp-sas-caption">Confirm this 6-digit code in BasePass Desktop</span>
+          <strong class="bp-sas-code" id="bp-sas-code">000-000</strong>
+          <button type="button" class="bp-btn bp-btn-primary" id="bp-pair-finish-btn">
+            I confirmed in Desktop
+          </button>
+        </div>
+        <button type="button" class="bp-btn bp-btn-primary" id="bp-pair-start-btn">
+          Start X-Wing Pairing
+        </button>
+      </section>
+
+      <!-- Locked View -->
+      <section class="bp-panel" id="bp-view-locked" hidden>
+        <h2 class="bp-heading">Vault Locked</h2>
+        <p class="bp-copy">
+          Unlock BasePass Desktop with biometrics or your master passphrase to autofill logins and
+          passkeys.
+        </p>
+        <div class="bp-stack">
+          <button type="button" class="bp-btn bp-btn-primary" id="bp-unlock-bio-btn">
+            Unlock with Biometrics
+          </button>
+          <button type="button" class="bp-btn bp-btn-secondary" id="bp-unlock-desktop-btn">
+            Unlock in Desktop App
+          </button>
+        </div>
+      </section>
+
+      <!-- Unlocked Vault View -->
+      <section class="bp-panel" id="bp-view-vault" hidden>
+        <label class="bp-search-wrap" for="bp-search-input">
+          <input
+            type="search"
+            id="bp-search-input"
+            class="bp-input"
+            placeholder="Search logins, passkeys, items…"
+            autocomplete="off"
+          />
+        </label>
+        <div class="bp-list" id="bp-item-list" role="list"></div>
+      </section>
+
+      <!-- Generator View -->
+      <section class="bp-panel" id="bp-view-generator" hidden>
+        <div class="bp-segmented" role="group" aria-label="Secret type">
+          <button type="button" class="bp-seg bp-seg-active" data-gen-kind="password">Password</button>
+          <button type="button" class="bp-seg" data-gen-kind="passphrase">Passphrase</button>
+          <button type="button" class="bp-seg" data-gen-kind="pin">PIN</button>
+        </div>
+        <div class="bp-secret-well">
+          <code class="bp-generated-code" id="bp-generated-value">—</code>
+        </div>
+        <div class="bp-strength-row" id="bp-strength-row"></div>
+        <div class="bp-row">
+          <button type="button" class="bp-btn bp-btn-primary" id="bp-gen-refresh-btn">Regenerate</button>
+          <button type="button" class="bp-btn bp-btn-secondary" id="bp-gen-copy-btn">Copy</button>
+        </div>
+      </section>
+
+      <!-- Security / Pairing Info View -->
+      <section class="bp-panel" id="bp-view-security" hidden>
+        <h2 class="bp-heading">Paired Mode Transport</h2>
+        <dl class="bp-meta-grid">
+          <dt>Key Exchange</dt>
+          <dd id="bp-meta-kem">X-Wing (X25519 + ML-KEM-768)</dd>
+          <dt>Session Cipher</dt>
+          <dd id="bp-meta-aead">XChaCha20-Poly1305</dd>
+          <dt>WASM Core</dt>
+          <dd id="bp-meta-wasm">basepass-wasm</dd>
+          <dt>Desktop App</dt>
+          <dd id="bp-meta-app">—</dd>
+        </dl>
+        <button type="button" class="bp-btn bp-btn-danger" id="bp-unpair-btn">
+          Unpair Extension
+        </button>
+      </section>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,862 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+/**
+ * Core MV3 Background Service Worker controller (`extension/src/background/service.ts`).
+ *
+ * Security & privacy guarantees:
+ *   - Decrypted secrets are NEVER persisted to `chrome.storage` / `browser.storage`.
+ *     `storage.local` (if provided) stores strictly non-secret UI preferences only.
+ *   - `QUERY_MATCHES` returns strictly metadata-only `MatchCandidate[]`.
+ *   - `REQUEST_FILL` requires `userGesture === true`, checks page/frame security policy
+ *     (`classifyPageSecurity`), refuses insecure `http://` unless `allowInsecureHttp === true`,
+ *     fetches secrets transiently from `basepass-native-host`, and returns a single-use
+ *     fill instruction without retaining secrets in service-worker memory.
+ *   - `PASSKEY_CREATE_REQUEST` / `PASSKEY_GET_REQUEST` validate `rpId` against `origin`
+ *     via `WasmCryptoBridge.isValidRpId` BEFORE forwarding to desktop IPC and preserve
+ *     post-quantum COSE algorithms (`ML-DSA-65 (-49)`, `ML-DSA-44 (-48)`) whenever offered.
+ *   - `POPUP_COPY_SECRET` delegates to desktop `clipboard_copy` with `concealed: true`
+ *     and auto-clear countdown so plaintext secrets never sit unguarded in browser clipboard.
+ */
+
+import type { StorageAreaLike, TabsApiLike } from "../shared/browser_api.ts";
+import type {
+  ContentApplyFillMessage,
+  ExtensionMessage,
+  MatchCandidate,
+  PasskeyCreateReply,
+  PasskeyGetReply,
+  PopupActionReply,
+  PopupStateReply,
+  QueryMatchesReply,
+  RequestFillReply,
+  SingleUseFillInstruction,
+} from "../shared/messages.ts";
+import {
+  AEAD_ALG_XCHACHA20_POLY1305_V1,
+  COSE_ALG_ML_DSA_44,
+  COSE_ALG_ML_DSA_65,
+  KEM_ALG_XWING_V1,
+} from "../shared/protocol.ts";
+import type { ItemSummary } from "../shared/protocol.ts";
+import { classifyPageSecurity } from "../shared/uri_policy.ts";
+import type { WasmCryptoBridge } from "../wasm/loader.ts";
+import { NativeHostClient, NativeHostError } from "./native_host.ts";
+
+export interface BackgroundServiceOptions {
+  readonly nativeHost: NativeHostClient;
+  readonly wasm: WasmCryptoBridge;
+  readonly tabs?: TabsApiLike;
+  readonly storage?: StorageAreaLike;
+  readonly defaultClientLabel?: string;
+}
+
+const DEFAULT_CLIENT_LABEL = "BasePass Browser Extension";
+const DEFAULT_CLIPBOARD_CLEAR_SECS = 30;
+
+function toMatchCandidate(summary: ItemSummary): MatchCandidate {
+  return {
+    vaultId: summary.vault_id,
+    itemId: summary.item_id,
+    itemType: summary.item_type,
+    title: summary.title,
+    subtitle: summary.subtitle ?? null,
+    hasTotp: summary.has_totp ?? false,
+    hasPasskey: summary.has_passkey ?? false,
+  };
+}
+
+function kemAlgorithmLabel(algId: number): string {
+  return algId === KEM_ALG_XWING_V1 ? "X-Wing (X25519 + ML-KEM-768)" : `Unknown KEM (0x${algId.toString(16)})`;
+}
+
+function aeadAlgorithmLabel(algId: number): string {
+  return algId === AEAD_ALG_XCHACHA20_POLY1305_V1
+    ? "XChaCha20-Poly1305"
+    : `Unknown AEAD (0x${algId.toString(16)})`;
+}
+
+function isPqCoseAlgorithm(alg: number): boolean {
+  return alg === COSE_ALG_ML_DSA_65 || alg === COSE_ALG_ML_DSA_44;
+}
+
+export class BackgroundService {
+  private readonly nativeHost: NativeHostClient;
+  private readonly wasm: WasmCryptoBridge;
+  private readonly tabs: TabsApiLike | null;
+  private readonly storage: StorageAreaLike | null;
+  private readonly defaultClientLabel: string;
+
+  /** Non-secret 6-digit SAS code while an interactive pairing ceremony is awaiting desktop approval. */
+  private pendingPairingCode: string | null = null;
+
+  constructor(options: BackgroundServiceOptions) {
+    this.nativeHost = options.nativeHost;
+    this.wasm = options.wasm;
+    this.tabs = options.tabs ?? null;
+    this.storage = options.storage ?? null;
+    this.defaultClientLabel = options.defaultClientLabel ?? DEFAULT_CLIENT_LABEL;
+  }
+
+  /** Dispatch one message from a content script or extension popup. */
+  async handleMessage(message: ExtensionMessage): Promise<unknown> {
+    switch (message.type) {
+      case "QUERY_MATCHES":
+        return await this.handleQueryMatches(message.pageUrl, message.frameUrl, message.isTopFrame);
+      case "REQUEST_FILL":
+        return await this.handleRequestFill(message);
+      case "PASSKEY_CREATE_REQUEST":
+        return await this.handlePasskeyCreate(message);
+      case "PASSKEY_GET_REQUEST":
+        return await this.handlePasskeyGet(message);
+      case "POPUP_GET_STATE":
+        return await this.handlePopupGetState(message.activeTabUrl);
+      case "POPUP_PAIR_START":
+        return await this.handlePairStart(message.clientLabel);
+      case "POPUP_PAIR_FINISH":
+        return await this.handlePairFinish();
+      case "POPUP_UNPAIR":
+        return await this.handleUnpair();
+      case "POPUP_UNLOCK":
+        return await this.handleUnlock(message.method);
+      case "POPUP_LOCK":
+        return await this.handleLock();
+      case "POPUP_SEARCH_ITEMS":
+        return await this.handleSearchItems(message.query, message.uri);
+      case "POPUP_FILL_TAB":
+        return await this.handlePopupFillTab(
+          message.tabId,
+          message.vaultId,
+          message.itemId,
+          message.allowInsecureHttp ?? false,
+        );
+      case "POPUP_COPY_SECRET":
+        return await this.handlePopupCopySecret(
+          message.vaultId,
+          message.itemId,
+          message.field,
+          message.clearAfterSecs,
+        );
+      case "POPUP_GENERATE_SECRET":
+        return this.handleGenerateSecret(message.config);
+      case "POPUP_ESTIMATE_STRENGTH":
+        return this.handleEstimateStrength(message.password, message.userInputs);
+      case "POPUP_GET_TOTP":
+        return await this.handlePopupGetTotp(message.vaultId, message.itemId);
+    }
+  }
+
+  /** Rank and filter desktop item summaries for `targetUrl` using `WasmCryptoBridge.matchUri`. */
+  filterMatchingItems(items: readonly ItemSummary[], targetUrl: string): MatchCandidate[] {
+    const matched: Array<{ candidate: MatchCandidate; rank: number }> = [];
+
+    for (const item of items) {
+      if (item.item_type !== "login" && item.item_type !== "passkey") {
+        continue;
+      }
+      const uris = item.uris ?? [];
+      if (uris.length === 0) {
+        // Desktop already filtered by `uri`; accept with lower rank when no URIs were returned.
+        matched.push({ candidate: toMatchCandidate(item), rank: 3 });
+        continue;
+      }
+
+      let bestRank = Number.POSITIVE_INFINITY;
+      for (const storedUri of uris) {
+        try {
+          if (this.wasm.matchUri(storedUri, targetUrl, "exact")) {
+            bestRank = Math.min(bestRank, 0);
+          } else if (this.wasm.matchUri(storedUri, targetUrl, "host")) {
+            bestRank = Math.min(bestRank, 1);
+          } else if (this.wasm.matchUri(storedUri, targetUrl, "domain")) {
+            bestRank = Math.min(bestRank, 2);
+          }
+        } catch {
+          // Invalid stored URI fails closed and does not match.
+        }
+      }
+      if (Number.isFinite(bestRank)) {
+        matched.push({ candidate: toMatchCandidate(item), rank: bestRank });
+      }
+    }
+
+    matched.sort((a, b) => a.rank - b.rank || a.candidate.title.localeCompare(b.candidate.title));
+    return matched.map((entry) => entry.candidate);
+  }
+
+  /** Return non-secret connection status for keepalive alarms without caching any secrets. */
+  async checkConnectionHealth(): Promise<{ hostAvailable: boolean; paired: boolean; locked: boolean }> {
+    try {
+      const info = await this.nativeHost.hostInfo();
+      if (!info.paired) {
+        return { hostAvailable: true, paired: false, locked: true };
+      }
+      const st = await this.nativeHost.status();
+      return { hostAvailable: true, paired: true, locked: st.locked };
+    } catch {
+      return { hostAvailable: false, paired: false, locked: true };
+    }
+  }
+
+  // --- Content Script Handlers ---
+
+  private async handleQueryMatches(
+    pageUrl: string,
+    frameUrl: string,
+    isTopFrame: boolean,
+  ): Promise<QueryMatchesReply> {
+    const security = classifyPageSecurity(pageUrl, frameUrl, isTopFrame);
+    if (!security.eligible) {
+      return {
+        ok: true,
+        paired: false,
+        locked: true,
+        hostAvailable: true,
+        security,
+        matches: [],
+      };
+    }
+
+    // In cross-origin iframes, match against the active frame's own URL so parent credentials
+    // are never leaked to a third-party embedded iframe!
+    const matchTargetUrl = security.isCrossOriginFrame ? frameUrl : pageUrl;
+
+    try {
+      const info = await this.nativeHost.hostInfo();
+      if (!info.paired) {
+        return {
+          ok: true,
+          paired: false,
+          locked: true,
+          hostAvailable: true,
+          security,
+          matches: [],
+        };
+      }
+
+      const status = await this.nativeHost.status();
+      if (status.locked) {
+        return {
+          ok: true,
+          paired: true,
+          locked: true,
+          hostAvailable: true,
+          security,
+          matches: [],
+        };
+      }
+
+      const queried = await this.nativeHost.itemQuery({
+        uri: matchTargetUrl,
+        item_type: "login",
+        limit: 25,
+      });
+
+      const matches = this.filterMatchingItems(queried.items, matchTargetUrl);
+      return {
+        ok: true,
+        paired: true,
+        locked: false,
+        hostAvailable: true,
+        security,
+        matches,
+      };
+    } catch (err) {
+      return this.queryErrorReply(security, err);
+    }
+  }
+
+  private async handleRequestFill(
+    msg: Extract<ExtensionMessage, { readonly type: "REQUEST_FILL" }>,
+  ): Promise<RequestFillReply> {
+    if (!msg.userGesture) {
+      return {
+        ok: false,
+        warningCode: "user_gesture_required",
+        error: "Autofill requires an explicit user click or keyboard gesture.",
+      };
+    }
+
+    const security = classifyPageSecurity(msg.pageUrl, msg.frameUrl, msg.isTopFrame);
+    if (!security.eligible) {
+      return {
+        ok: false,
+        error: security.warning ?? "Page is not eligible for autofill.",
+      };
+    }
+
+    if (security.isInsecureHttp && !msg.allowInsecureHttp) {
+      return {
+        ok: false,
+        warningCode: "insecure_http",
+        error:
+          security.warning ??
+          "Refusing to fill credentials on an unencrypted HTTP page without explicit confirmation.",
+      };
+    }
+
+    try {
+      if (msg.targetKind === "totp") {
+        const totp = await this.nativeHost.totpCode(msg.vaultId, msg.itemId);
+        return {
+          ok: true,
+          instruction: {
+            username: null,
+            secret: null,
+            totpCode: totp.code,
+          },
+        };
+      }
+
+      const includeSecrets = msg.targetKind === "login";
+      const detail = await this.nativeHost.itemGet(msg.vaultId, msg.itemId, includeSecrets);
+      let totpCode: string | null = null;
+      if (msg.targetKind === "login" && detail.item.summary.has_totp) {
+        try {
+          const totp = await this.nativeHost.totpCode(msg.vaultId, msg.itemId);
+          totpCode = totp.code;
+        } catch {
+          // TOTP is optional during login fill.
+        }
+      }
+
+      const instruction: SingleUseFillInstruction = {
+        username: detail.item.username ?? null,
+        secret: includeSecrets ? (detail.item.password ?? null) : null,
+        totpCode,
+      };
+      return { ok: true, instruction };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to fetch fill credentials.",
+      };
+    }
+  }
+
+  private async handlePasskeyCreate(
+    msg: Extract<ExtensionMessage, { readonly type: "PASSKEY_CREATE_REQUEST" }>,
+  ): Promise<PasskeyCreateReply> {
+    if (!msg.userGesture) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: "Passkey creation requires an explicit user gesture.",
+      };
+    }
+
+    if (!this.wasm.isValidRpId(msg.options.rpId, msg.origin)) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${msg.origin}".`,
+      };
+    }
+
+    try {
+      const params: {
+        origin: string;
+        rpId: string;
+        rpName?: string;
+        userIdB64: string;
+        userName: string;
+        userDisplayName?: string;
+        challengeB64: string;
+        pubKeyCredParams: readonly number[];
+        excludeCredentialIdsB64?: readonly string[];
+        userVerification?: "required" | "preferred" | "discouraged";
+        discoverable?: boolean;
+        prfEvalFirstB64?: string;
+      } = {
+        origin: msg.origin,
+        rpId: msg.options.rpId,
+        userIdB64: msg.options.userIdB64,
+        userName: msg.options.userName,
+        challengeB64: msg.options.challengeB64,
+        pubKeyCredParams: msg.options.pubKeyCredParams,
+      };
+      if (msg.options.rpName !== undefined) params.rpName = msg.options.rpName;
+      if (msg.options.userDisplayName !== undefined) {
+        params.userDisplayName = msg.options.userDisplayName;
+      }
+      if (msg.options.excludeCredentialIdsB64 !== undefined) {
+        params.excludeCredentialIdsB64 = msg.options.excludeCredentialIdsB64;
+      }
+      if (msg.options.userVerification !== undefined) {
+        params.userVerification = msg.options.userVerification;
+      }
+      if (msg.options.discoverable !== undefined) params.discoverable = msg.options.discoverable;
+      if (msg.options.prfEvalFirstB64 !== undefined) {
+        params.prfEvalFirstB64 = msg.options.prfEvalFirstB64;
+      }
+
+      const created = await this.nativeHost.passkeyCreate(params);
+      const reply: {
+        ok: boolean;
+        credentialIdB64: string;
+        attestationObjectB64: string;
+        clientDataJsonB64: string;
+        publicKeyB64: string;
+        algorithm: number;
+        isPostQuantum: boolean;
+        transports?: readonly string[];
+        prfEnabled?: boolean;
+        prfFirstB64?: string;
+      } = {
+        ok: true,
+        credentialIdB64: created.credential_id_b64,
+        attestationObjectB64: created.attestation_object_b64,
+        clientDataJsonB64: created.client_data_json_b64,
+        publicKeyB64: created.public_key_b64,
+        algorithm: created.algorithm,
+        isPostQuantum: isPqCoseAlgorithm(created.algorithm),
+      };
+      if (created.transports !== undefined) reply.transports = created.transports;
+      if (created.prf_enabled !== undefined) reply.prfEnabled = created.prf_enabled;
+      if (created.prf_first_b64 !== undefined) reply.prfFirstB64 = created.prf_first_b64;
+      return reply;
+    } catch (err) {
+      const shouldFallback =
+        err instanceof NativeHostError &&
+        (err.code === "host_unavailable" ||
+          err.code === "pairing_required" ||
+          err.code === "not_paired" ||
+          err.code === "vault_locked" ||
+          err.code === "user_denied");
+      return {
+        ok: false,
+        fallbackToBrowser: shouldFallback,
+        error: err instanceof Error ? err.message : "Passkey creation failed.",
+      };
+    }
+  }
+
+  private async handlePasskeyGet(
+    msg: Extract<ExtensionMessage, { readonly type: "PASSKEY_GET_REQUEST" }>,
+  ): Promise<PasskeyGetReply> {
+    if (!msg.userGesture) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: "Passkey authentication requires an explicit user gesture.",
+      };
+    }
+
+    if (!this.wasm.isValidRpId(msg.options.rpId, msg.origin)) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${msg.origin}".`,
+      };
+    }
+
+    try {
+      const params: {
+        origin: string;
+        rpId: string;
+        challengeB64: string;
+        allowCredentialIdsB64?: readonly string[];
+        userVerification?: "required" | "preferred" | "discouraged";
+        prfEvalFirstB64?: string;
+        prfEvalSecondB64?: string;
+      } = {
+        origin: msg.origin,
+        rpId: msg.options.rpId,
+        challengeB64: msg.options.challengeB64,
+      };
+      if (msg.options.allowCredentialIdsB64 !== undefined) {
+        params.allowCredentialIdsB64 = msg.options.allowCredentialIdsB64;
+      }
+      if (msg.options.userVerification !== undefined) {
+        params.userVerification = msg.options.userVerification;
+      }
+      if (msg.options.prfEvalFirstB64 !== undefined) {
+        params.prfEvalFirstB64 = msg.options.prfEvalFirstB64;
+      }
+      if (msg.options.prfEvalSecondB64 !== undefined) {
+        params.prfEvalSecondB64 = msg.options.prfEvalSecondB64;
+      }
+
+      const assertion = await this.nativeHost.passkeyGet(params);
+      const reply: {
+        ok: boolean;
+        credentialIdB64: string;
+        authenticatorDataB64: string;
+        clientDataJsonB64: string;
+        signatureB64: string;
+        userHandleB64?: string;
+        prfFirstB64?: string;
+        prfSecondB64?: string;
+      } = {
+        ok: true,
+        credentialIdB64: assertion.credential_id_b64,
+        authenticatorDataB64: assertion.authenticator_data_b64,
+        clientDataJsonB64: assertion.client_data_json_b64,
+        signatureB64: assertion.signature_b64,
+      };
+      if (assertion.user_handle_b64 !== undefined) {
+        reply.userHandleB64 = assertion.user_handle_b64;
+      }
+      if (assertion.prf_first_b64 !== undefined) reply.prfFirstB64 = assertion.prf_first_b64;
+      if (assertion.prf_second_b64 !== undefined) reply.prfSecondB64 = assertion.prf_second_b64;
+      return reply;
+    } catch (err) {
+      const shouldFallback =
+        err instanceof NativeHostError &&
+        (err.code === "host_unavailable" ||
+          err.code === "pairing_required" ||
+          err.code === "not_paired" ||
+          err.code === "vault_locked" ||
+          err.code === "not_found" ||
+          err.code === "user_denied");
+      return {
+        ok: false,
+        fallbackToBrowser: shouldFallback,
+        error: err instanceof Error ? err.message : "Passkey assertion failed.",
+      };
+    }
+  }
+
+  // --- Popup Handlers ---
+
+  private async handlePopupGetState(activeTabUrl?: string): Promise<PopupStateReply> {
+    try {
+      const info = await this.nativeHost.hostInfo();
+      if (!info.paired) {
+        return {
+          ok: true,
+          hostAvailable: true,
+          paired: false,
+          locked: true,
+          clientLabel: null,
+          appVersion: null,
+          kemAlgorithm: kemAlgorithmLabel(info.kem_alg_id),
+          aeadAlgorithm: aeadAlgorithmLabel(info.aead_alg_id),
+          wasmBackend: this.wasm.backend,
+          pendingPairingCode: this.pendingPairingCode,
+          matches: [],
+        };
+      }
+
+      const st = await this.nativeHost.status();
+      let matches: MatchCandidate[] = [];
+      if (!st.locked && activeTabUrl !== undefined) {
+        const sec = classifyPageSecurity(activeTabUrl, activeTabUrl, true);
+        if (sec.eligible) {
+          const queried = await this.nativeHost.itemQuery({
+            uri: activeTabUrl,
+            limit: 25,
+          });
+          matches = this.filterMatchingItems(queried.items, activeTabUrl);
+        }
+      }
+
+      return {
+        ok: true,
+        hostAvailable: true,
+        paired: true,
+        locked: st.locked,
+        clientLabel: info.client_label ?? null,
+        appVersion: st.app_version,
+        kemAlgorithm: kemAlgorithmLabel(info.kem_alg_id),
+        aeadAlgorithm: aeadAlgorithmLabel(info.aead_alg_id),
+        wasmBackend: this.wasm.backend,
+        pendingPairingCode: null,
+        matches,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        hostAvailable: false,
+        paired: false,
+        locked: true,
+        clientLabel: null,
+        appVersion: null,
+        kemAlgorithm: kemAlgorithmLabel(KEM_ALG_XWING_V1),
+        aeadAlgorithm: aeadAlgorithmLabel(AEAD_ALG_XCHACHA20_POLY1305_V1),
+        wasmBackend: this.wasm.backend,
+        pendingPairingCode: this.pendingPairingCode,
+        matches: [],
+        error:
+          err instanceof Error
+            ? err.message
+            : "BasePass desktop or native host is not reachable. Run `bp browser install` and open BasePass.",
+      };
+    }
+  }
+
+  private async handlePairStart(clientLabel?: string): Promise<PopupActionReply> {
+    try {
+      const challenge = await this.nativeHost.pairStart(clientLabel ?? this.defaultClientLabel);
+      this.pendingPairingCode = challenge.code;
+      return {
+        ok: true,
+        code: challenge.code,
+        message: "Confirm the 6-digit code in BasePass Desktop to finish pairing.",
+      };
+    } catch (err) {
+      this.pendingPairingCode = null;
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to start pairing ceremony.",
+      };
+    }
+  }
+
+  private async handlePairFinish(): Promise<PopupActionReply> {
+    try {
+      const completed = await this.nativeHost.pairFinish();
+      this.pendingPairingCode = null;
+      if (this.storage !== null) {
+        // Store strictly non-secret UI metadata only (zero keys, zero secrets).
+        await this.storage.set({
+          basepass_paired_label: completed.label,
+        });
+      }
+      return {
+        ok: true,
+        message: `Paired with BasePass Desktop as "${completed.label}".`,
+      };
+    } catch (err) {
+      this.pendingPairingCode = null;
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Pairing confirmation failed or timed out.",
+      };
+    }
+  }
+
+  private async handleUnpair(): Promise<PopupActionReply> {
+    try {
+      await this.nativeHost.unpair();
+      this.pendingPairingCode = null;
+      if (this.storage !== null) {
+        await this.storage.remove(["basepass_paired_label"]);
+      }
+      return { ok: true, message: "Extension unpaired from BasePass Desktop." };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to unpair extension.",
+      };
+    }
+  }
+
+  private async handleUnlock(method: "biometric" | "interactive"): Promise<PopupActionReply> {
+    try {
+      const unlockMethod =
+        method === "biometric"
+          ? ({ kind: "biometric", prompt: "Unlock BasePass for browser autofill" } as const)
+          : ({ kind: "interactive" } as const);
+      await this.nativeHost.unlock(unlockMethod);
+      return { ok: true, message: "Vault unlocked." };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Unlock failed or canceled.",
+      };
+    }
+  }
+
+  private async handleLock(): Promise<PopupActionReply> {
+    try {
+      await this.nativeHost.lock();
+      return { ok: true, message: "Vault locked." };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to lock vault.",
+      };
+    }
+  }
+
+  private async handleSearchItems(query: string, uri?: string): Promise<PopupActionReply> {
+    try {
+      const filter: { text?: string; uri?: string; limit: number } = { limit: 30 };
+      if (query.trim().length > 0) filter.text = query.trim();
+      if (uri !== undefined && uri.trim().length > 0) filter.uri = uri.trim();
+      const result = await this.nativeHost.itemQuery(filter);
+      return {
+        ok: true,
+        items: result.items.map(toMatchCandidate),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Search failed.",
+      };
+    }
+  }
+
+  private async handlePopupFillTab(
+    tabId: number,
+    vaultId: string,
+    itemId: string,
+    allowInsecureHttp: boolean,
+  ): Promise<PopupActionReply> {
+    if (this.tabs === null) {
+      return { ok: false, error: "Tabs API unavailable." };
+    }
+    try {
+      const detail = await this.nativeHost.itemGet(vaultId, itemId, true);
+      let totpCode: string | null = null;
+      if (detail.item.summary.has_totp) {
+        try {
+          const totp = await this.nativeHost.totpCode(vaultId, itemId);
+          totpCode = totp.code;
+        } catch {
+          // Optional TOTP
+        }
+      }
+      const payload: ContentApplyFillMessage = {
+        type: "APPLY_FILL_FROM_POPUP",
+        instruction: {
+          username: detail.item.username ?? null,
+          secret: detail.item.password ?? null,
+          totpCode,
+        },
+        allowInsecureHttp,
+      };
+      await this.tabs.sendMessage(tabId, payload);
+      return { ok: true, message: `Filled "${detail.item.summary.title}".` };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to autofill active tab.",
+      };
+    }
+  }
+
+  private async handlePopupCopySecret(
+    vaultId: string,
+    itemId: string,
+    field: "username" | "password" | "totp",
+    clearAfterSecs?: number,
+  ): Promise<PopupActionReply> {
+    try {
+      let valueToCopy: string | undefined;
+      if (field === "totp") {
+        const totp = await this.nativeHost.totpCode(vaultId, itemId);
+        valueToCopy = totp.code;
+      } else {
+        const detail = await this.nativeHost.itemGet(vaultId, itemId, field === "password");
+        valueToCopy = field === "password" ? detail.item.password : detail.item.username;
+      }
+
+      if (valueToCopy === undefined || valueToCopy.length === 0) {
+        return { ok: false, error: `Selected item has no ${field} field.` };
+      }
+
+      const copied = await this.nativeHost.clipboardCopy({
+        value: valueToCopy,
+        concealed: field !== "username",
+        clearAfterSecs: clearAfterSecs ?? DEFAULT_CLIPBOARD_CLEAR_SECS,
+      });
+      return {
+        ok: true,
+        clearAfterSecs: copied.clear_after_secs ?? DEFAULT_CLIPBOARD_CLEAR_SECS,
+        message: `Copied ${field} via BasePass Desktop (auto-clears in ${copied.clear_after_secs ?? DEFAULT_CLIPBOARD_CLEAR_SECS}s).`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Clipboard copy denied or failed.",
+      };
+    }
+  }
+
+  private handleGenerateSecret(
+    config: Extract<ExtensionMessage, { readonly type: "POPUP_GENERATE_SECRET" }>["config"],
+  ): PopupActionReply {
+    try {
+      const generated = this.wasm.generateSecret(config);
+      const strength = this.wasm.estimateStrength(generated.value);
+      return { ok: true, generated, strength };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to generate secret.",
+      };
+    }
+  }
+
+  private handleEstimateStrength(
+    password: string,
+    userInputs?: readonly string[],
+  ): PopupActionReply {
+    try {
+      const strength = this.wasm.estimateStrength(password, userInputs);
+      return { ok: true, strength };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Strength check failed.",
+      };
+    }
+  }
+
+  private async handlePopupGetTotp(vaultId: string, itemId: string): Promise<PopupActionReply> {
+    try {
+      const totp = await this.nativeHost.totpCode(vaultId, itemId);
+      return {
+        ok: true,
+        totp: {
+          code: totp.code,
+          remaining_secs: totp.remaining_secs,
+          period: totp.period_secs,
+        },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to fetch TOTP code.",
+      };
+    }
+  }
+
+  private queryErrorReply(
+    security: ReturnType<typeof classifyPageSecurity>,
+    err: unknown,
+  ): QueryMatchesReply {
+    if (err instanceof NativeHostError) {
+      if (err.code === "pairing_required" || err.code === "not_paired") {
+        return {
+          ok: true,
+          paired: false,
+          locked: true,
+          hostAvailable: true,
+          security,
+          matches: [],
+        };
+      }
+      if (err.code === "vault_locked") {
+        return {
+          ok: true,
+          paired: true,
+          locked: true,
+          hostAvailable: true,
+          security,
+          matches: [],
+        };
+      }
+      return {
+        ok: false,
+        paired: false,
+        locked: true,
+        hostAvailable: err.code !== "host_unavailable",
+        security,
+        matches: [],
+        error: err.message,
+      };
+    }
+    return {
+      ok: false,
+      paired: false,
+      locked: true,
+      hostAvailable: false,
+      security,
+      matches: [],
+      error: err instanceof Error ? err.message : "Unknown native host error.",
+    };
+  }
+}

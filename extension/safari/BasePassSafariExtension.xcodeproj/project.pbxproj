@@ -1,0 +1,210 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BP0000010000000000000001 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = BP0000020000000000000001 /* SafariWebExtensionHandler.swift */; };
+		BP0000010000000000000002 /* safari in Resources */ = {isa = PBXBuildFile; fileRef = BP0000020000000000000004 /* safari */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BP0000020000000000000001 /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
+		BP0000020000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BP0000020000000000000003 /* BasePassSafariExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BasePassSafariExtension.entitlements; sourceTree = "<group>"; };
+		BP0000020000000000000004 /* safari */ = {isa = PBXFileReference; lastKnownFileType = folder; name = safari; path = ../dist/safari; sourceTree = "<group>"; };
+		BP0000020000000000000005 /* BasePassSafariExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BasePassSafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		BP0000030000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		BP0000040000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				BP0000040000000000000002 /* Shared (Extension) */,
+				BP0000040000000000000003 /* Web Resources */,
+				BP0000040000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BP0000040000000000000002 /* Shared (Extension) */ = {
+			isa = PBXGroup;
+			children = (
+				BP0000020000000000000001 /* SafariWebExtensionHandler.swift */,
+				BP0000020000000000000002 /* Info.plist */,
+				BP0000020000000000000003 /* BasePassSafariExtension.entitlements */,
+			);
+			path = "Shared (Extension)";
+			sourceTree = "<group>";
+		};
+		BP0000040000000000000003 /* Web Resources */ = {
+			isa = PBXGroup;
+			children = (
+				BP0000020000000000000004 /* safari */,
+			);
+			name = "Web Resources";
+			sourceTree = "<group>";
+		};
+		BP0000040000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BP0000020000000000000005 /* BasePassSafariExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BP0000050000000000000001 /* BasePassSafariExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BP0000080000000000000002 /* Build configuration list for PBXNativeTarget "BasePassSafariExtension" */;
+			buildPhases = (
+				BP0000060000000000000001 /* Sources */,
+				BP0000030000000000000001 /* Frameworks */,
+				BP0000070000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BasePassSafariExtension;
+			productName = BasePassSafariExtension;
+			productReference = BP0000020000000000000005 /* BasePassSafariExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BP0000090000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = BP0000080000000000000001 /* Build configuration list for PBXProject "BasePassSafariExtension" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = BP0000040000000000000001;
+			productRefGroup = BP0000040000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BP0000050000000000000001 /* BasePassSafariExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		BP0000070000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BP0000010000000000000002 /* safari in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		BP0000060000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BP0000010000000000000001 /* SafariWebExtensionHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		BP0000100000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		BP0000100000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BP0000100000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "Shared (Extension)/BasePassSafariExtension.entitlements";
+				INFOPLIST_FILE = "Shared (Extension)/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = io.basepass.app.safari-extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		BP0000100000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "Shared (Extension)/BasePassSafariExtension.entitlements";
+				INFOPLIST_FILE = "Shared (Extension)/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = io.basepass.app.safari-extension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		BP0000080000000000000001 /* Build configuration list for PBXProject "BasePassSafariExtension" */ = {
+			isa = XCBuildConfigurationList;
+			buildConfigurations = (
+				BP0000100000000000000001 /* Debug */,
+				BP0000100000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BP0000080000000000000002 /* Build configuration list for PBXNativeTarget "BasePassSafariExtension" */ = {
+			isa = XCBuildConfigurationList;
+			buildConfigurations = (
+				BP0000100000000000000003 /* Debug */,
+				BP0000100000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = BP0000090000000000000001 /* Project object */;
+}
