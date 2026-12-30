@@ -10,3 +10,19 @@ target/
 node_modules/
 extension/dist/
 extension/wasm/
+
+# Apple (XcodeGen, UniFFI XCFramework, local signing)
+platforms/apple/BasePass.xcodeproj/
+platforms/apple/Generated/
+platforms/apple/Config/Signing.local.xcconfig
+
+# Android (Gradle, UniFFI JNI libs, local SDK paths)
+platforms/android/.gradle/
+platforms/android/build/
+platforms/android/app/build/
+platforms/android/local.properties
+
+# Web portals & Playwright E2E reports
+web/dist/
+e2e/web/playwright-report/
+e2e/web/test-results/

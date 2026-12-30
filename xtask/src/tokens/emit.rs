@@ -221,10 +221,10 @@ pub fn emit_swift(tokens: &ResolvedTokens) -> String {
         "    public static func palette(dark: Bool, increasedContrast: Bool = false) -> BasePassPalette {{"
     );
     let _ = writeln!(out, "        switch (dark, increasedContrast) {{");
-    let _ = writeln!(out, "        case (false, false): return light");
-    let _ = writeln!(out, "        case (true, false): return dark");
-    let _ = writeln!(out, "        case (false, true): return lightContrast");
-    let _ = writeln!(out, "        case (true, true): return darkContrast");
+    let _ = writeln!(out, "        case (false, false): return Self.light");
+    let _ = writeln!(out, "        case (true, false): return Self.dark");
+    let _ = writeln!(out, "        case (false, true): return Self.lightContrast");
+    let _ = writeln!(out, "        case (true, true): return Self.darkContrast");
     let _ = writeln!(out, "        }}");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
@@ -303,10 +303,10 @@ pub fn emit_kotlin(tokens: &ResolvedTokens) -> String {
         out,
         "    fun palette(dark: Boolean, highContrast: Boolean = false): BasePassPalette = when {{"
     );
-    let _ = writeln!(out, "        !dark && !highContrast -> light");
-    let _ = writeln!(out, "        dark && !highContrast -> dark");
-    let _ = writeln!(out, "        !dark && highContrast -> lightContrast");
-    let _ = writeln!(out, "        else -> darkContrast");
+    let _ = writeln!(out, "        !dark && !highContrast -> this.light");
+    let _ = writeln!(out, "        dark && !highContrast -> this.dark");
+    let _ = writeln!(out, "        !dark && highContrast -> this.lightContrast");
+    let _ = writeln!(out, "        else -> this.darkContrast");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(out, "    object Metrics {{");

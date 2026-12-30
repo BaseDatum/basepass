@@ -183,10 +183,10 @@ object BasePassTokens {
     )
 
     fun palette(dark: Boolean, highContrast: Boolean = false): BasePassPalette = when {
-        !dark && !highContrast -> light
-        dark && !highContrast -> dark
-        !dark && highContrast -> lightContrast
-        else -> darkContrast
+        !dark && !highContrast -> this.light
+        dark && !highContrast -> this.dark
+        !dark && highContrast -> this.lightContrast
+        else -> this.darkContrast
     }
 
     object Metrics {

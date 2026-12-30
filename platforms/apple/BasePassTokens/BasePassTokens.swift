@@ -209,10 +209,10 @@ public enum BasePassTokens: Sendable {
 
     public static func palette(dark: Bool, increasedContrast: Bool = false) -> BasePassPalette {
         switch (dark, increasedContrast) {
-        case (false, false): return light
-        case (true, false): return dark
-        case (false, true): return lightContrast
-        case (true, true): return darkContrast
+        case (false, false): return Self.light
+        case (true, false): return Self.dark
+        case (false, true): return Self.lightContrast
+        case (true, true): return Self.darkContrast
         }
     }
 

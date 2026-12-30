@@ -1221,7 +1221,22 @@ dependencies = [
 name = "basepass-win-plugin"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "basepass-core",
+ "basepass-crypto",
+ "basepass-ipc",
+ "basepass-platform",
+ "ciborium",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "windows 0.62.2",
+ "windows-core",
+ "zeroize",
 ]
 
 [[package]]
