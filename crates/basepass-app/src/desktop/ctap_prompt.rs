@@ -21,16 +21,17 @@ use basepass_crypto::SecretString;
 use basepass_crypto::secret::{ExposeSecret, secret_string};
 use basepass_ipc::generate_client_id;
 use basepass_store::BasePassVault;
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, LiveRegion, Tx, col, el, row, text};
+use basepass_theme::{BasePassExt, Kit, brand, icons, metrics};
+use rune::{El, FocusGroupMove, LiveRegion, Tx, col, el, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, Dialog, Field, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton, IconButtonVariant, TextInput,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::desktop_state::{CtapPromptKind, CtapPromptState, DesktopCommand, DesktopEvent};
 use crate::state::AppState;
+use crate::views::components::{self, AvatarSize, PillTone};
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
 
 /// Default Relying Party ID used for BasePass local Passkey PRF vault unlock.
@@ -453,68 +454,137 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
         | CtapPromptKind::ChooseAccount { rp_id, .. } => rp_id.as_str(),
     };
 
-    let rp_badge = row()
+    let hairline = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_muted
+    };
+
+    let header_bar = row()
+        .key("ctap/header")
+        .w_full()
+        .px(16.0)
+        .py(14.0)
+        .gap(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], hairline)
+        .child(
+            brand::mark_xs(k.dark, 20.0)
+                .key("ctap/brand-mark")
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .key("ctap/header-text")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text("Hardware Security Key")
+                        .key("ctap/title")
+                        .role("heading")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong)
+                        .truncate(),
+                )
+                .child(
+                    text("FIDO2 CTAP2 Passkey PRF authentication")
+                        .key("ctap/subtitle")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_faint)
+                        .truncate(),
+                ),
+        )
+        .child(
+            IconButton::new(k.glyph.close)
+                .variant(IconButtonVariant::Ghost)
+                .control_size(ControlSize::Regular)
+                .label("Close")
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
+                .build(k)
+                .key("ctap/close-btn"),
+        );
+
+    let rp_row = row()
         .key("ctap/rp-row")
         .w_full()
+        .flex_wrap()
         .justify_between()
         .items_center()
         .gap(8.0)
         .child(
-            Badge::new(format!("RP: {rp_id}"))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::KEY_ROUND)
-                .mono()
-                .build(k)
-                .key("ctap/rp-badge"),
+            components::status_pill(
+                "ctap/rp-badge",
+                format!("RP: {rp_id}"),
+                Some(&icons::raw::KEY_ROUND),
+                PillTone::Muted,
+                k,
+                ext,
+            )
+            .max_w_full(),
         )
         .child(
-            Badge::new("CTAP2 hmac-secret PRF")
-                .variant(BadgeVariant::Accent)
-                .icon(&icons::raw::SHIELD_CHECK)
-                .build(k)
-                .key("ctap/proto-badge"),
+            components::status_pill(
+                "ctap/proto-badge",
+                "CTAP2 PRF",
+                Some(&icons::raw::SHIELD_CHECK),
+                PillTone::Accent,
+                k,
+                ext,
+            )
+            .max_w_full(),
         );
 
-    let mut body = col().key("ctap/body").w_full().gap(14.0).child(rp_badge);
+    let mut body = col()
+        .key("ctap/body")
+        .w_full()
+        .px(16.0)
+        .py(14.0)
+        .gap(12.0)
+        .child(rp_row);
 
     let footer = match &prompt.kind {
         CtapPromptKind::TouchKey { .. } => {
-            body = body.child(
-                col()
-                    .key("ctap/touch-card")
-                    .w_full()
-                    .padding(20.0)
-                    .items_center()
-                    .gap(10.0)
-                    .radius(k.radius.lg)
-                    .fill(k.c.layer_03)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
-                    .child(
-                        el().key("ctap/touch-icon-well")
-                            .size(52.0, 52.0)
-                            .radius(26.0)
-                            .fill(ext.primary_soft)
-                            .center()
-                            .child(
-                                icons::fingerprint_pattern(26.0, k.c.icon_accent)
-                                    .key("ctap/touch-icon"),
-                            ),
-                    )
-                    .child(
-                        text("Touch your security key")
-                            .key("ctap/touch-title")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_strong),
-                    )
-                    .child(
-                        text("Tap the sensor on your connected USB or NFC FIDO2 security key to unlock BasePass.")
-                            .key("ctap/touch-help")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .wrap()
-                            .w_full(),
-                    ),
-            );
+            let touch_card = components::field_card("ctap/touch-card")
+                .gap(10.0)
+                .child(
+                    col()
+                        .key("ctap/touch-content")
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(10.0)
+                        .child(
+                            el().key("ctap/touch-icon-well")
+                                .size(48.0, 48.0)
+                                .radius(24.0)
+                                .fill(ext.primary_soft)
+                                .center()
+                                .child(
+                                    icons::fingerprint_pattern(24.0, k.c.icon_accent)
+                                        .key("ctap/touch-icon")
+                                        .a11y_hidden(),
+                                ),
+                        )
+                        .child(
+                            text("Touch your security key")
+                                .key("ctap/touch-title")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong),
+                        )
+                        .child(
+                            text("Tap the sensor on your connected USB or NFC FIDO2 security key to unlock BasePass.")
+                                .key("ctap/touch-help")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        ),
+                )
+                .build(k, ext);
+
+            body = body.child(touch_card);
 
             row().key("ctap/footer").gap(8.0).items_center().child(
                 Button::new("Cancel")
@@ -526,35 +596,48 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
             )
         }
         CtapPromptKind::EnterPin { retries_left, .. } => {
-            if let Some(retries) = *retries_left {
-                let low = retries <= 3;
-                body = body.child(
-                    Callout::warning()
-                        .title(if low {
-                            "Low PIN Attempts Remaining"
-                        } else {
-                            "Security Key PIN Required"
-                        })
-                        .description(format!(
-                            "Enter your FIDO2 client PIN ({retries} attempt(s) remaining), then touch your security key."
-                        ))
-                        .build(k)
-                        .key("ctap/pin-retries-callout"),
-                );
+            let pin_border = if k.is_increased_contrast() {
+                k.c.border_strong
             } else {
-                body = body.child(
-                    text("Enter your FIDO2 security key PIN, then touch your key when prompted.")
-                        .key("ctap/pin-help")
-                        .font(k.ty.ui)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
-                );
-            }
+                ext.border_control
+            };
 
+            let pin_guidance = if let Some(retries) = *retries_left {
+                let low = retries <= 3;
+                let callout = if low {
+                    Callout::danger()
+                } else {
+                    Callout::warning()
+                };
+                callout
+                    .title(if low {
+                        "Low PIN Attempts Remaining"
+                    } else {
+                        "Security Key PIN Required"
+                    })
+                    .description(format!(
+                        "Enter your FIDO2 client PIN ({retries} attempt(s) remaining), then touch your security key."
+                    ))
+                    .role("alert")
+                    .build(k)
+                    .key("ctap/pin-retries-callout")
+            } else {
+                text("Enter your FIDO2 security key PIN, then touch your key when prompted.")
+                    .key("ctap/pin-help")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full()
+            };
+
+            let pin_input_h = if k.touch_controls() {
+                metrics::LOCK_INPUT_H.max(metrics::TOUCH_TARGET_MIN)
+            } else {
+                metrics::LOCK_INPUT_H
+            };
             let pin_input = TextInput::new(&prompt.pin_edit)
                 .secure()
-                .large()
+                .height(pin_input_h)
                 .placeholder("Security key PIN")
                 .label("Security key PIN")
                 .width(None)
@@ -563,15 +646,26 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
                 })
                 .on_submit(|s: &mut AppState, tx: &mut Tx| submit_pin(s, tx))
                 .build(k)
-                .key("ctap/pin-input");
+                .key("ctap/pin-input")
+                .fill(ext.surface_muted)
+                .border(1.0, pin_border)
+                .radius(k.radius.md)
+                .w_full();
 
-            body = body.child(
-                Field::new()
-                    .label("FIDO2 Client PIN")
-                    .control(pin_input)
-                    .build(k)
-                    .key("ctap/pin-field"),
-            );
+            let pin_card = components::field_card("ctap/pin-card")
+                .title("FIDO2 Client PIN")
+                .gap(10.0)
+                .child(pin_guidance)
+                .child(
+                    col()
+                        .key("ctap/pin-field")
+                        .w_full()
+                        .gap(6.0)
+                        .child(pin_input),
+                )
+                .build(k, ext);
+
+            body = body.child(pin_card);
 
             row()
                 .key("ctap/footer")
@@ -597,60 +691,113 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
                 )
         }
         CtapPromptKind::ChooseAccount { accounts, .. } => {
-            body = body.child(
-                text("Multiple discoverable passkeys were found on this security key. Choose the account to unlock:")
-                    .key("ctap/accounts-help")
-                    .font(k.ty.ui)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
+            let mut list = col()
+                .key("ctap/accounts-list")
+                .role("listbox")
+                .label("Discoverable passkey accounts")
+                .focus_group()
+                .w_full()
+                .gap(6.0)
+                .on_focus_group_move(|s: &mut AppState, mv: FocusGroupMove, _tx: &mut Tx| {
+                    if let Some(p) = s.desktop.ctap_prompt.as_mut() {
+                        p.selected_account_index = mv.index;
+                    }
+                });
 
-            let mut list = col().key("ctap/accounts-list").w_full().gap(6.0);
+            let row_min_h = metrics::TOUCH_TARGET_MIN;
             for (idx, account_label) in accounts.iter().enumerate() {
                 let selected = idx == prompt.selected_account_index;
-                list = list.child(
-                    row()
-                        .key(format!("ctap/account/{idx}"))
-                        .w_full()
-                        .px(12.0)
-                        .py(10.0)
-                        .gap(8.0)
-                        .items_center()
-                        .radius(k.radius.md)
-                        .role("option")
-                        .label(account_label.clone())
-                        .a11y_selected(selected)
-                        .focusable(true)
-                        .press_on_return()
-                        .fill(if selected {
-                            ext.primary_soft
-                        } else {
-                            k.c.layer_02
-                        })
-                        .hover_fill(if selected {
-                            ext.primary_soft
-                        } else {
-                            k.c.hover
-                        })
-                        .on_press(move |s: &mut AppState| {
-                            if let Some(p) = s.desktop.ctap_prompt.as_mut() {
-                                p.selected_account_index = idx;
-                            }
-                        })
-                        .child(icons::user(15.0, k.c.icon_accent).key("icon"))
-                        .child(
-                            text(account_label.as_str())
-                                .key("label")
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_strong)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        ),
-                );
+                let mut account_row = row()
+                    .key(format!("ctap/account/{idx}"))
+                    .w_full()
+                    .min_h(row_min_h)
+                    .px(10.0)
+                    .py(8.0)
+                    .gap(10.0)
+                    .items_center()
+                    .radius(k.radius.md)
+                    .role("option")
+                    .label(account_label.clone())
+                    .a11y_selected(selected)
+                    .focus_selected(selected)
+                    .focusable(true)
+                    .press_on_return()
+                    .fill(if selected {
+                        ext.primary_soft
+                    } else {
+                        k.c.layer_01
+                    })
+                    .hover_fill(if selected {
+                        ext.primary_soft
+                    } else {
+                        k.c.hover
+                    })
+                    .on_press(move |s: &mut AppState| {
+                        if let Some(p) = s.desktop.ctap_prompt.as_mut() {
+                            p.selected_account_index = idx;
+                        }
+                    });
+
+                if selected {
+                    let accent_border = if k.is_increased_contrast() {
+                        k.c.text_accent
+                    } else {
+                        k.c.bg_accent
+                    };
+                    let widths = if k.is_increased_contrast() {
+                        [1.0, 1.0, 1.0, 2.0]
+                    } else {
+                        [0.0, 0.0, 0.0, 2.0]
+                    };
+                    account_row = account_row.border_sides(widths, accent_border);
+                } else {
+                    account_row = account_row.border(1.0, hairline);
+                }
+
+                account_row = account_row
+                    .child(components::monogram_avatar(
+                        format!("ctap/account/{idx}/avatar"),
+                        account_label,
+                        AvatarSize::Sm,
+                        k,
+                        ext,
+                    ))
+                    .child(
+                        text(account_label.as_str())
+                            .key("label")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_strong)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    );
+
+                if selected {
+                    account_row = account_row.child(
+                        icons::check(k.text_size(14.0), k.c.icon_accent)
+                            .key("selected-icon")
+                            .a11y_hidden(),
+                    );
+                }
+
+                list = list.child(account_row);
             }
-            body = body.child(list);
+
+            let accounts_card = components::field_card("ctap/accounts-card")
+                .title("Discoverable Accounts")
+                .gap(10.0)
+                .child(
+                    text("Multiple discoverable passkeys were found on this security key. Choose the account to unlock:")
+                        .key("ctap/accounts-help")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(list)
+                .build(k, ext);
+
+            body = body.child(accounts_card);
 
             row()
                 .key("ctap/footer")
@@ -681,10 +828,12 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec
         .content_key("lock/ctap-dialog")
         .description("FIDO2 CTAP2 Passkey PRF authentication.")
         .open(true)
+        .header(false)
         .width(460.0)
         .fit()
-        .body_padded(true)
+        .body_padded(false)
         .body_scrollable(true)
+        .child(header_bar)
         .child(body)
         .footer(footer)
         .on_close_tx(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))

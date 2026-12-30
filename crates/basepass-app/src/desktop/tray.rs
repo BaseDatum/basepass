@@ -24,12 +24,12 @@ pub const TRAY_MENU_QUICK_ACCESS: &str = "basepass.tray.quick-access";
 pub const TRAY_MENU_LOCK: &str = "basepass.tray.lock";
 pub const TRAY_MENU_QUIT: &str = "basepass.tray.quit";
 
-/// Build BasePass's monochrome template tray icon (`1x` 22x22 + `2x` 44x44 RGBA masks) without
-/// any runtime file I/O or PNG decoding.
+/// Build BasePass's monochrome template tray icon from the canonical P2 Diamond Ring mark
+/// (`1x` 22x22 + `2x` 44x44 straight-RGBA bitmaps) with zero runtime file I/O.
 #[must_use]
 pub fn build_tray_icon() -> TrayIcon {
-    let rgba_1x = rasterize_shield_mask(22);
-    let rgba_2x = rasterize_shield_mask(44);
+    let rgba_1x = rasterize_brand_mark_rgba(22);
+    let rgba_2x = rasterize_brand_mark_rgba(44);
     TrayIcon::rgba(22, 22, rgba_1x)
         .with_rgba(44, 44, rgba_2x)
         .point_size(22.0, 22.0)
@@ -153,51 +153,41 @@ impl DesktopTrayHandle {
     }
 }
 
-/// Rasterize a clean, anti-aliased monochrome template shield + keyhole glyph of `size x size`
-/// straight RGBA pixels (`width * height * 4` bytes).
-fn rasterize_shield_mask(size: u32) -> Vec<u8> {
-    let dim = size as usize;
-    let mut rgba = vec![0u8; dim * dim * 4];
-    let inv = 1.0_f32 / (size as f32);
+/// Rasterize BasePass's monochrome P2 Diamond Ring (`MARK_XS_MONO`) into a `px x px`
+/// straight-RGBA template bitmap (white RGB + anti-aliased coverage alpha, `px * px * 4` bytes).
+fn rasterize_brand_mark_rgba(px: u32) -> Vec<u8> {
+    let coverage = rune::text::icon_coverage(&basepass_theme::brand::MARK_XS_MONO, px);
+    let mut rgba = vec![0u8; coverage.len() * 4];
+    for (pixel, &alpha) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&coverage) {
+        pixel[0] = 255;
+        pixel[1] = 255;
+        pixel[2] = 255;
+        pixel[3] = alpha;
+    }
+    rgba
+}
 
-    for py in 0..dim {
-        let y = (py as f32 + 0.5) * inv;
-        for px in 0..dim {
-            let x = (px as f32 + 0.5) * inv;
-            let dx = (x - 0.5).abs();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-            // Simple symmetric shield silhouette with top arch and tapered point.
-            let in_shield = if !(0.12..=0.88).contains(&y) {
-                false
-            } else if y < 0.50 {
-                let half_w = 0.34;
-                let top_curve = 0.12 + 0.08 * (dx / half_w).min(1.0);
-                dx <= half_w && y >= top_curve
-            } else {
-                let t = (y - 0.50) / 0.38;
-                let half_w = 0.34 * (1.0 - t * t).max(0.0);
-                dx <= half_w
-            };
-
-            // Cut out a centered keyhole circle + stem inside the shield.
-            let kx = x - 0.5;
-            let ky = y - 0.44;
-            let in_keyhole_head = kx * kx + ky * ky <= 0.095 * 0.095;
-            let in_keyhole_stem = dx <= 0.045 && (0.48..=0.66).contains(&y);
-
-            let alpha = if in_shield && !in_keyhole_head && !in_keyhole_stem {
-                255u8
-            } else {
-                0u8
-            };
-
-            let off = (py * dim + px) * 4;
-            rgba[off] = 255;
-            rgba[off + 1] = 255;
-            rgba[off + 2] = 255;
-            rgba[off + 3] = alpha;
+    #[test]
+    fn tray_brand_mark_rasterizes_at_1x_and_2x_with_ink() {
+        for px in [22u32, 44u32] {
+            let rgba = rasterize_brand_mark_rgba(px);
+            assert_eq!(rgba.len(), (px as usize) * (px as usize) * 4);
+            let lit = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+            assert!(
+                lit > 0,
+                "P2 Diamond Ring tray icon rasterized empty at {px}x{px}"
+            );
+            assert!(
+                rgba.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[0] == 255 && p[1] == 255 && p[2] == 255),
+                "template tray bitmap must use pure white RGB channels"
+            );
         }
     }
-
-    rgba
 }

@@ -26,13 +26,14 @@ use crate::state::{AppState, ZeroizingVaultState};
 /// Configure desktop-shell hooks (chrome, global shortcuts, native menus, close-request policy)
 /// on a [`rune::App<AppState>`] builder.
 ///
-/// On headless CLI audit/help invocations (`--scene`, `--tree`, `--snap`, `--help`, `-h`, or
+/// On headless CLI audit/help invocations (`--scene`, `--list-scenes`, `--list-keys`, `--tree`,
+/// `--snap`, `--script`, `--trace`, `--strip`, `--video`, `--help`, `-h`, or
 /// `rune::is_headless()`), only window chrome is configured — global shortcuts, native menus,
 /// and tray close-request interception are skipped so headless runs stay pure and side-effect-free.
 #[must_use]
 pub fn configure_app_desktop_shell(app: App<AppState>) -> App<AppState> {
     let app = app.chrome(shortcuts::desktop_chrome());
-    if is_headless_cli_invocation() {
+    if rune::is_headless() || is_headless_cli_invocation() {
         return app;
     }
     let quick_accel = crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT;
@@ -42,22 +43,39 @@ pub fn configure_app_desktop_shell(app: App<AppState>) -> App<AppState> {
     shortcuts::register_native_menus(app)
 }
 
-/// Return `true` when the process was launched for a headless Rune scene/tree/snapshot/help
+/// Return `true` when the process was launched for a headless Rune tooling/audit/help
 /// invocation (works with or without `--features tooling`).
 #[must_use]
 pub fn is_headless_cli_invocation() -> bool {
     if rune::is_headless() {
         return true;
     }
-    std::env::args_os().skip(1).any(|arg| {
-        let s = arg.to_string_lossy();
-        matches!(
-            s.as_ref(),
-            "--scene" | "--list-scenes" | "--tree" | "--snap" | "--help" | "-h"
-        ) || s.starts_with("--scene=")
-            || s.starts_with("--tree=")
-            || s.starts_with("--snap=")
-    })
+    std::env::args_os()
+        .skip(1)
+        .any(|arg| is_headless_cli_arg(&arg.to_string_lossy()))
+}
+
+fn is_headless_cli_arg(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--scene"
+            | "--list-scenes"
+            | "--list-keys"
+            | "--tree"
+            | "--snap"
+            | "--script"
+            | "--trace"
+            | "--strip"
+            | "--video"
+            | "--help"
+            | "-h"
+    ) || arg.starts_with("--scene=")
+        || arg.starts_with("--tree=")
+        || arg.starts_with("--snap=")
+        || arg.starts_with("--script=")
+        || arg.starts_with("--trace=")
+        || arg.starts_with("--strip=")
+        || arg.starts_with("--video=")
 }
 
 /// Mount all active unlocked-workspace desktop overlays (Quick Access, Desktop Security &
@@ -192,7 +210,8 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
 pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let primary = ev.mods.primary();
 
-    // `Cmd/Ctrl + ,` toggles the Desktop Security & Shortcuts settings modal when unlocked.
+    // `Cmd/Ctrl + ,` opens the unified Settings view (`NavSection::Settings`) when unlocked
+    // (Contract §5.9 / W8 Seam Blocker B7).
     if primary
         && !ev.mods.alt
         && !ev.mods.shift
@@ -201,9 +220,8 @@ pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> b
     {
         if state.desktop.security.settings_modal_open {
             security::close_settings_modal(state);
-        } else {
-            security::open_settings_modal(state);
         }
+        state.select_nav(crate::state::NavSection::Settings);
         return true;
     }
 
@@ -257,4 +275,40 @@ pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> b
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_headless_cli_arg;
+
+    #[test]
+    fn headless_cli_arg_matches_all_rune_tooling_flags() {
+        for flag in [
+            "--scene",
+            "--scene=workspace-dark",
+            "--list-scenes",
+            "--list-keys",
+            "--tree",
+            "--tree=out.json",
+            "--snap",
+            "--snap=out.png",
+            "--script",
+            "--script=flow.txt",
+            "--trace",
+            "--trace=out.json",
+            "--strip",
+            "--strip=out.png",
+            "--video",
+            "--video=out.mp4",
+            "--help",
+            "-h",
+        ] {
+            assert!(
+                is_headless_cli_arg(flag),
+                "expected headless CLI flag to match: {flag}"
+            );
+        }
+        assert!(!is_headless_cli_arg("--vault"));
+        assert!(!is_headless_cli_arg("workspace-dark"));
+    }
 }

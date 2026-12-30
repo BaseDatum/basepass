@@ -94,8 +94,8 @@ pub fn register_global_shortcuts(
 }
 
 /// Platform-appropriate [`rune::Chrome`] configuration:
-/// - macOS: full-size content under a transparent titlebar with explicit traffic-light inset and
-///   `.window_drag()` regions.
+/// - macOS: full-size content under a transparent `38 pt` titlebar with vertically centered
+///   traffic-light inset (`(14.0, 12.0)`) and `.window_drag()` regions.
 /// - Linux & Windows: native server-side / standard OS window decorations so Wayland/X11 SSD and
 ///   Win32 window frames remain idiomatic.
 #[must_use]
@@ -104,7 +104,7 @@ pub const fn desktop_chrome() -> Chrome {
     {
         Chrome {
             full_size_content: true,
-            traffic_lights: Some((14.0, 14.0)),
+            traffic_lights: Some((14.0, 12.0)),
             drag_regions: true,
         }
     }
@@ -115,6 +115,19 @@ pub const fn desktop_chrome() -> Chrome {
             traffic_lights: None,
             drag_regions: false,
         }
+    }
+}
+
+/// OS-appropriate keyboard shortcut hint (`"⌘K"` on macOS, `"Ctrl+K"` on Linux/Windows).
+#[must_use]
+pub fn format_shortcut_hint(key: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        format!("⌘{key}")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        format!("Ctrl+{key}")
     }
 }
 
@@ -141,14 +154,12 @@ pub fn build_native_menu_items() -> Vec<MenuItem<AppState>> {
         lock_item = lock_item.key_equivalent(sc);
     }
 
-    let mut settings_item = MenuItem::new(
-        "Desktop Security & Shortcuts...",
-        |s: &mut AppState, _tx: &mut Tx| {
-            if s.session.is_unlocked() {
-                security::open_settings_modal(s);
-            }
-        },
-    )
+    let mut settings_item = MenuItem::new("Settings...", |s: &mut AppState, _tx: &mut Tx| {
+        if s.session.is_unlocked() {
+            security::close_settings_modal(s);
+            s.select_nav(crate::state::NavSection::Settings);
+        }
+    })
     .id("basepass.menu.security-settings")
     .menu("Vault");
     if let Ok(sc) = parse_accelerator("mod+comma") {
@@ -178,4 +189,35 @@ pub fn register_native_menus(mut app: App<AppState>) -> App<AppState> {
         app = app.menu_item(item);
     }
     app
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_chrome_matches_platform_titlebar_geometry() {
+        let chrome = desktop_chrome();
+        #[cfg(target_os = "macos")]
+        {
+            assert!(chrome.full_size_content);
+            assert_eq!(chrome.traffic_lights, Some((14.0, 12.0)));
+            assert!(chrome.drag_regions);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!chrome.full_size_content);
+            assert_eq!(chrome.traffic_lights, None);
+            assert!(!chrome.drag_regions);
+        }
+    }
+
+    #[test]
+    fn format_shortcut_hint_uses_platform_modifier() {
+        let hint = format_shortcut_hint("K");
+        #[cfg(target_os = "macos")]
+        assert_eq!(hint, "⌘K");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(hint, "Ctrl+K");
+    }
 }

@@ -11,8 +11,7 @@ use std::time::Duration;
 use basepass_theme::{BasePassExt, Kit, icons};
 use rune::{El, LiveRegion, Tx, WakeKey, col, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Progress,
-    ShortcutRecorder, Switch,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Progress, ShortcutRecorder, Switch,
 };
 
 use crate::desktop::shortcuts;
@@ -21,6 +20,7 @@ use crate::desktop_state::{
     DEFAULT_QUICK_ACCESS_SHORTCUT, DesktopCommand,
 };
 use crate::state::AppState;
+use crate::views::components::{PillTone, field_card, field_row, status_pill};
 use crate::worker::WorkerCommand;
 
 /// Keyed timer wake for system-idle auto-lock checks (polled at most once every 5 seconds).
@@ -165,7 +165,7 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
     let sec = &state.desktop.security;
     let sc = &state.desktop.shortcuts;
 
-    // 1. Auto-lock idle & power policy section
+    // 1. Auto-lock idle & power policy card
     let mut presets_row = row()
         .key("desktop/idle-presets")
         .w_full()
@@ -192,65 +192,82 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
         );
     }
 
-    let auto_lock_section = col()
-        .key("desktop/section-autolock")
-        .w_full()
+    let auto_lock_section = field_card("desktop/section-autolock")
+        .title("Auto-Lock & Session Protection")
         .gap(10.0)
-        .child(section_heading(
-            "Auto-Lock & Session Protection",
-            &icons::raw::CLOCK,
+        .child(modal_switch_row(
+            "desktop/auto-lock-row",
+            "desktop/auto-lock-switch",
+            "Auto-lock vault after system inactivity",
+            sec.auto_lock_enabled,
+            false,
             k,
+            |s: &mut AppState| {
+                s.desktop.security.auto_lock_enabled = !s.desktop.security.auto_lock_enabled;
+            },
         ))
-        .child(
-            Switch::new(sec.auto_lock_enabled)
-                .label("Auto-lock vault after system inactivity")
-                .on_toggle(|s: &mut AppState| {
-                    s.desktop.security.auto_lock_enabled = !s.desktop.security.auto_lock_enabled;
-                })
-                .build(k)
-                .key("desktop/auto-lock-switch"),
-        )
-        .child(presets_row)
-        .child(
-            Switch::new(sec.lock_on_sleep)
-                .label("Lock immediately on system sleep")
-                .on_toggle(|s: &mut AppState| {
-                    s.desktop.security.lock_on_sleep = !s.desktop.security.lock_on_sleep;
-                })
-                .build(k)
-                .key("desktop/lock-sleep-switch"),
-        )
-        .child(
-            Switch::new(sec.lock_on_screen_lock)
-                .label("Lock immediately when screen locks or session switches")
-                .on_toggle(|s: &mut AppState| {
-                    s.desktop.security.lock_on_screen_lock =
-                        !s.desktop.security.lock_on_screen_lock;
-                })
-                .build(k)
-                .key("desktop/lock-screen-switch"),
-        );
+        .child(field_row("desktop/idle-presets-row", "Idle timeout", presets_row).build(k))
+        .child(modal_switch_row(
+            "desktop/lock-sleep-row",
+            "desktop/lock-sleep-switch",
+            "Lock immediately on system sleep",
+            sec.lock_on_sleep,
+            false,
+            k,
+            |s: &mut AppState| {
+                s.desktop.security.lock_on_sleep = !s.desktop.security.lock_on_sleep;
+            },
+        ))
+        .child(modal_switch_row(
+            "desktop/lock-screen-row",
+            "desktop/lock-screen-switch",
+            "Lock immediately when screen locks or session switches",
+            sec.lock_on_screen_lock,
+            false,
+            k,
+            |s: &mut AppState| {
+                s.desktop.security.lock_on_screen_lock = !s.desktop.security.lock_on_screen_lock;
+            },
+        ))
+        .build(k, ext);
 
-    // 2. Screen-capture protection section (honest OS support reporting, WCAG 1.4.1 icon + text)
+    // 2. Screen-capture protection card (honest OS support reporting, WCAG 1.4.1 icon + text)
     let capture_supported = sec.capture_support == CaptureProtectionSupport::Supported;
-    let capture_badge = Badge::new(sec.capture_support.badge_label())
-        .variant(if capture_supported {
-            BadgeVariant::Success
-        } else {
-            BadgeVariant::Warning
-        })
-        .icon(if capture_supported {
+    let capture_badge = status_pill(
+        "desktop/capture-support-badge",
+        sec.capture_support.badge_label(),
+        Some(if capture_supported {
             &icons::raw::SHIELD_CHECK
         } else {
             &icons::raw::TRIANGLE_ALERT
-        })
-        .build(k)
-        .key("desktop/capture-support-badge");
+        }),
+        if capture_supported {
+            PillTone::Success
+        } else {
+            PillTone::Warning
+        },
+        k,
+        ext,
+    );
 
-    let mut capture_section = col()
-        .key("desktop/section-capture")
-        .w_full()
-        .gap(8.0)
+    let capture_detail = if !capture_supported {
+        Callout::warning()
+            .title("Linux Compositor Limitation")
+            .description(sec.capture_support.explanation())
+            .build(k)
+            .key("desktop/capture-linux-callout")
+    } else {
+        text(sec.capture_support.explanation())
+            .key("desktop/capture-help")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full()
+    };
+
+    let capture_section = field_card("desktop/section-capture")
+        .title("Screen-Capture Protection")
+        .gap(10.0)
         .child(
             row()
                 .key("desktop/capture-header")
@@ -258,47 +275,35 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
                 .justify_between()
                 .items_center()
                 .gap(8.0)
-                .child(section_heading(
-                    "Screen-Capture Protection",
-                    &icons::raw::MONITOR,
-                    k,
-                ))
+                .child(
+                    text("OS window exclusion support")
+                        .key("desktop/capture-header-label")
+                        .font(k.ty.ui_compact)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
                 .child(capture_badge),
         )
-        .child(
-            Switch::new(sec.exclude_from_capture && capture_supported)
-                .label("Exclude BasePass window from screenshots and screen sharing")
-                .disabled(!capture_supported)
-                .on_toggle(|s: &mut AppState| {
-                    if s.desktop.security.capture_support == CaptureProtectionSupport::Supported {
-                        s.desktop.security.exclude_from_capture =
-                            !s.desktop.security.exclude_from_capture;
-                    }
-                })
-                .build(k)
-                .key("desktop/capture-switch"),
-        );
+        .child(modal_switch_row(
+            "desktop/capture-row",
+            "desktop/capture-switch",
+            "Exclude BasePass window from screenshots and screen sharing",
+            sec.exclude_from_capture && capture_supported,
+            !capture_supported,
+            k,
+            |s: &mut AppState| {
+                if s.desktop.security.capture_support == CaptureProtectionSupport::Supported {
+                    s.desktop.security.exclude_from_capture =
+                        !s.desktop.security.exclude_from_capture;
+                }
+            },
+        ))
+        .child(capture_detail)
+        .build(k, ext);
 
-    if !capture_supported {
-        capture_section = capture_section.child(
-            Callout::warning()
-                .title("Linux Compositor Limitation")
-                .description(sec.capture_support.explanation())
-                .build(k)
-                .key("desktop/capture-linux-callout"),
-        );
-    } else {
-        capture_section = capture_section.child(
-            text(sec.capture_support.explanation())
-                .key("desktop/capture-help")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-        );
-    }
-
-    // 3. Global keyboard shortcuts section (`rune_kit_core::ShortcutRecorder`)
+    // 3. Global keyboard shortcuts card (`rune_kit_core::ShortcutRecorder`)
     let quick_recorder = ShortcutRecorder::new(
         "desktop/shortcut-quick-access",
         &sc.quick_access_recorder,
@@ -333,15 +338,9 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
     })
     .build(k);
 
-    let shortcuts_section = col()
-        .key("desktop/section-shortcuts")
-        .w_full()
+    let shortcuts_section = field_card("desktop/section-shortcuts")
+        .title("Global Shortcuts")
         .gap(10.0)
-        .child(section_heading(
-            "Global Shortcuts",
-            &icons::raw::SPARKLES,
-            k,
-        ))
         .child(shortcut_row(
             "desktop/shortcut-row-quick",
             "Quick Access Overlay",
@@ -355,46 +354,49 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
             &sc.lock_accelerator,
             lock_recorder,
             k,
-        ));
+        ))
+        .build(k, ext);
 
-    // 4. Local IPC & System Tray status section
+    // 4. Local IPC & System Tray status card
     let ipc_listening = state.desktop.ipc_listening;
-    let ipc_badge = Badge::new(if ipc_listening {
-        "IPC Listening (X-Wing)"
-    } else {
-        "IPC Stopped"
-    })
-    .variant(if ipc_listening {
-        BadgeVariant::Success
-    } else {
-        BadgeVariant::Subtle
-    })
-    .icon(if ipc_listening {
-        &icons::raw::SHIELD_CHECK
-    } else {
-        &icons::raw::WIFI_OFF
-    })
-    .build(k)
-    .key("desktop/ipc-status-badge");
+    let ipc_badge = status_pill(
+        "desktop/ipc-status-badge",
+        if ipc_listening {
+            "IPC Listening (X-Wing)"
+        } else {
+            "IPC Stopped"
+        },
+        Some(if ipc_listening {
+            &icons::raw::SHIELD_CHECK
+        } else {
+            &icons::raw::WIFI_OFF
+        }),
+        if ipc_listening {
+            PillTone::Success
+        } else {
+            PillTone::Muted
+        },
+        k,
+        ext,
+    );
 
-    let (tray_label, tray_variant, tray_icon) = match state.desktop.tray_host_shown {
-        Some(true) => (
-            "Tray Active",
-            BadgeVariant::Success,
-            &icons::raw::CIRCLE_CHECK,
-        ),
+    let (tray_label, tray_tone, tray_icon) = match state.desktop.tray_host_shown {
+        Some(true) => ("Tray Active", PillTone::Success, &icons::raw::CIRCLE_CHECK),
         Some(false) => (
             "No Tray Host",
-            BadgeVariant::Warning,
+            PillTone::Warning,
             &icons::raw::TRIANGLE_ALERT,
         ),
-        None => ("Tray Pending", BadgeVariant::Subtle, &icons::raw::INFO),
+        None => ("Tray Pending", PillTone::Muted, &icons::raw::INFO),
     };
-    let tray_badge = Badge::new(tray_label)
-        .variant(tray_variant)
-        .icon(tray_icon)
-        .build(k)
-        .key("desktop/tray-status-badge");
+    let tray_badge = status_pill(
+        "desktop/tray-status-badge",
+        tray_label,
+        Some(tray_icon),
+        tray_tone,
+        k,
+        ext,
+    );
 
     let ipc_toggle_btn = Button::new(if ipc_listening {
         "Stop IPC"
@@ -419,15 +421,9 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
     .build(k)
     .key("desktop/ipc-toggle-btn");
 
-    let runtime_section = col()
-        .key("desktop/section-runtime")
-        .w_full()
-        .gap(8.0)
-        .child(section_heading(
-            "Local IPC & System Tray",
-            &icons::raw::TERMINAL,
-            k,
-        ))
+    let runtime_section = field_card("desktop/section-runtime")
+        .title("Local IPC & System Tray")
+        .gap(10.0)
         .child(
             row()
                 .key("desktop/runtime-badges")
@@ -440,22 +436,23 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
                         .key("desktop/runtime-badge-group")
                         .gap(6.0)
                         .items_center()
+                        .flex_wrap()
+                        .grow(1.0)
+                        .min_w(0.0)
                         .child(ipc_badge)
                         .child(tray_badge),
                 )
                 .child(ipc_toggle_btn),
-        );
+        )
+        .build(k, ext);
 
     let body = col()
         .key("desktop/security-body")
         .w_full()
-        .gap(14.0)
+        .gap(12.0)
         .child(auto_lock_section)
-        .child(Divider::horizontal().build(k).key("desktop/div-1"))
         .child(capture_section)
-        .child(Divider::horizontal().build(k).key("desktop/div-2"))
         .child(shortcuts_section)
-        .child(Divider::horizontal().build(k).key("desktop/div-3"))
         .child(runtime_section);
 
     let footer = row()
@@ -471,7 +468,6 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: 
                 .key("desktop/security-done-btn"),
         );
 
-    let _ = ext; // reserved for specular rim styling if needed
     Dialog::new("desktop/security-dialog", "Desktop Security & Shortcuts")
         .content_key("desktop/security-dialog")
         .description("Configure auto-lock, screen-capture protection, global shortcuts, and local X-Wing IPC.")
@@ -500,6 +496,11 @@ pub fn clipboard_countdown_toast(
     let remaining = cd.remaining_secs(state.clock);
     let progress = cd.progress(state.clock);
     let urgent = remaining <= 5;
+    let border = if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_muted
+    };
 
     let card = col()
         .key("desktop/clipboard-toast")
@@ -509,9 +510,9 @@ pub fn clipboard_countdown_toast(
         .px(14.0)
         .py(10.0)
         .gap(8.0)
-        .radius(k.radius.lg)
+        .radius(10.0)
         .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
+        .border(1.0, border)
         .child(
             row()
                 .key("desktop/clipboard-toast-head")
@@ -535,7 +536,8 @@ pub fn clipboard_countdown_toast(
                                     k.c.icon_accent
                                 },
                             )
-                            .key("desktop/clipboard-toast-icon"),
+                            .key("desktop/clipboard-toast-icon")
+                            .a11y_hidden(),
                         )
                         .child(
                             col()
@@ -591,27 +593,52 @@ pub fn clipboard_countdown_toast(
     layer.push(
         row()
             .key("desktop/clipboard-toast-overlay")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_end()
-            .justify_end()
-            .padding(20.0)
+            .pin(None, None, Some(20.0), Some(20.0))
+            .wheel_passes_below()
             .child(card),
     );
 }
 
-fn section_heading(title: &str, glyph: &'static rune::Icon, k: &Kit) -> El {
+fn modal_switch_row(
+    row_key: &str,
+    switch_key: &str,
+    label: &str,
+    checked: bool,
+    disabled: bool,
+    k: &Kit,
+    on_toggle: impl Fn(&mut AppState) + 'static,
+) -> El {
+    let mut label_key = String::with_capacity(row_key.len() + 6);
+    label_key.push_str(row_key);
+    label_key.push_str("/label");
+
     row()
-        .key(format!("desktop/heading/{title}"))
-        .gap(6.0)
+        .key(row_key)
+        .w_full()
+        .gap(12.0)
         .items_center()
-        .child(icons::render(glyph, 15.0, k.c.icon_accent).key("icon"))
+        .justify_between()
         .child(
-            text(title)
-                .key("label")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong),
+            text(label)
+                .key(label_key)
+                .font(k.ty.ui_compact)
+                .color(if disabled {
+                    k.c.text_faint
+                } else {
+                    k.c.text_base
+                })
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Switch::new(checked)
+                .key(switch_key)
+                .label(label)
+                .hide_label()
+                .disabled(disabled)
+                .on_toggle(on_toggle)
+                .build(k),
         )
 }
 
@@ -648,7 +675,7 @@ fn shortcut_row(key: &str, title: &str, accel_hint: &str, recorder: El, k: &Kit)
         .child(recorder)
 }
 
-fn format_idle_preset(secs: u64) -> String {
+pub(crate) fn format_idle_preset(secs: u64) -> String {
     let mins = secs / 60;
     if mins == 1 {
         "1 min".to_owned()
