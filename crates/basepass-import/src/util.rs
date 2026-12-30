@@ -62,7 +62,10 @@ pub(crate) fn parse_totp(
         return Err(TotpError::EmptySecret);
     }
 
-    if trimmed.len() >= 10 && trimmed[..10].eq_ignore_ascii_case("otpauth://") {
+    if trimmed
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("otpauth://"))
+    {
         let normalized = if trimmed.starts_with("otpauth://") {
             Zeroizing::new(trimmed.to_owned())
         } else {
@@ -71,7 +74,10 @@ pub(crate) fn parse_totp(
         return TotpSecret::from_otpauth_uri(&normalized);
     }
 
-    if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("steam://") {
+    if trimmed
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("steam://"))
+    {
         let seed = trimmed[8..].trim();
         return TotpSecret::from_base32(
             seed,
@@ -371,6 +377,16 @@ mod tests {
             .expect("raw base32");
         assert_eq!(raw.issuer(), Some("Work  Portal"));
         assert_eq!(raw.account(), Some("alice"));
+    }
+
+    #[test]
+    fn parse_totp_handles_multibyte_utf8_without_panicking() {
+        // FUZZ-01 regression: multi-byte UTF-8 where byte offsets 8 or 10 fall mid-codepoint.
+        assert!(parse_totp("€€€€", None, None).is_err());
+        assert!(parse_totp("€€€", None, None).is_err());
+        assert!(parse_totp("🔐🔐🔐🔐", None, None).is_err());
+        assert!(parse_totp("otpauth://€€", None, None).is_err());
+        assert!(parse_totp("steam://€€", None, None).is_err());
     }
 
     #[test]
