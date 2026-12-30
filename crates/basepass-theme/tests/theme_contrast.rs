@@ -11,8 +11,8 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use basepass_theme::{
-    BasePassExt, Kit, KitEnv, THEME_JSON, ThemeMode, fonts, icons, kit_for_env, kit_theme, palette,
-    try_theme,
+    BasePassExt, Kit, KitEnv, THEME_JSON, ThemeMode, brand, fonts, icons, kit_for_env, kit_theme,
+    metrics, palette, try_theme, typography,
 };
 use rune::{Theme, hex};
 
@@ -62,6 +62,8 @@ fn rune_theme_from_json_parses_light_and_dark() {
         "spacing-unit",
         "sidebar-w",
         "list-w",
+        "titlebar-h",
+        "field-label-w",
         "row-h",
         "touch-target-min",
     ];
@@ -82,6 +84,16 @@ fn rune_theme_from_json_parses_light_and_dark() {
                 "expected positive number token {num:?} in dark={dark}"
             );
         }
+        assert_eq!(parsed.num("sidebar-w"), 200.0);
+        assert_eq!(parsed.num("list-w"), 300.0);
+        assert_eq!(parsed.num("titlebar-h"), 38.0);
+        assert_eq!(parsed.num("field-label-w"), 92.0);
+        assert_eq!(parsed.num("sidebar-w"), metrics::SIDEBAR_W);
+        assert_eq!(parsed.num("list-w"), metrics::LIST_W);
+        assert_eq!(parsed.num("titlebar-h"), metrics::TITLEBAR_H);
+        assert_eq!(parsed.num("field-label-w"), metrics::FIELD_LABEL_W);
+        assert_eq!(parsed.num("row-h"), metrics::ROW_H);
+        assert_eq!(parsed.num("touch-target-min"), metrics::TOUCH_TARGET_MIN);
     }
 }
 
@@ -129,10 +141,25 @@ fn kit_ext_and_motion_springs_match_design_contract() {
             );
             assert!(ext.primary_glow.a > 0.0 && ext.primary_glow.a < 1.0);
             assert!(ext.rim_specular.a > 0.0 && ext.rim_specular.a < 1.0);
+            assert!(ext.surface_well.a > 0.0);
+            assert!(ext.surface_muted.a > 0.0);
+            assert!(ext.border_control.a > 0.0);
             assert!(ext.secret_mono.features.contains("'zero' 1"));
             assert!(ext.secret_mono.features.contains("'tnum' 1"));
             assert!(ext.totp_hero.features.contains("'zero' 1"));
             assert!(ext.totp_hero.features.contains("'tnum' 1"));
+            assert!(ext.generator_mono.features.contains("'zero' 1"));
+            assert!(ext.generator_mono.features.contains("'tnum' 1"));
+            assert!(ext.watchtower_stat.features.contains("'tnum' 1"));
+            assert_eq!(ext.wordmark, typography::BRAND_WORDMARK);
+            assert_eq!(ext.wordmark_sm, typography::BRAND_WORDMARK_SM);
+            assert_eq!(ext.section_label, typography::SECTION_LABEL);
+            assert_eq!(ext.phone_title, typography::PHONE_TITLE);
+            assert_eq!(ext.item_title, typography::ITEM_TITLE);
+            assert_eq!(ext.item_subtitle, typography::ITEM_SUBTITLE);
+            assert_eq!(ext.generator_mono, typography::GENERATOR_MONO);
+            assert_eq!(ext.watchtower_stat, typography::WATCHTOWER_STAT);
+            assert_eq!(ext.badge_caps, typography::BADGE_CAPS);
 
             // All springs must be critically damped (zero playful bounce).
             assert_eq!(kit.motion.control.bounce, 0.0);
@@ -141,11 +168,12 @@ fn kit_ext_and_motion_springs_match_design_contract() {
         }
     }
 
-    // Fallback derivation on neutral Kit also succeeds cleanly.
+    // Fallback derivation on neutral Kit also succeeds cleanly and resolves Egyptian Plum.
     let neutral = Kit::neutral(true);
     let derived = neutral.ext::<BasePassExt>();
     assert!(matches!(derived, Cow::Owned(_)));
     assert_eq!(derived.secret_alpha, neutral.c.text_base);
+    assert_ne!(derived.secret_symbol, neutral.c.info.fg);
 }
 
 #[test]
@@ -158,7 +186,49 @@ fn kit_respects_dynamic_text_scaling() {
         scaled.ty.ui.size,
         base.ty.ui.size
     );
+    let base_ext = base.ext::<BasePassExt>();
+    let scaled_ext = scaled.ext::<BasePassExt>();
+    assert!(scaled_ext.wordmark.size > base_ext.wordmark.size);
+    assert!(scaled_ext.wordmark_sm.size > base_ext.wordmark_sm.size);
+    assert!(scaled_ext.section_label.size > base_ext.section_label.size);
+    assert!(scaled_ext.phone_title.size > base_ext.phone_title.size);
+    assert!(scaled_ext.item_title.size > base_ext.item_title.size);
+    assert!(scaled_ext.item_subtitle.size > base_ext.item_subtitle.size);
+    assert!(scaled_ext.generator_mono.size > base_ext.generator_mono.size);
+    assert!(scaled_ext.watchtower_stat.size > base_ext.watchtower_stat.size);
+    assert!(scaled_ext.display_h1.size > base_ext.display_h1.size);
+    assert!(scaled_ext.totp_hero.size > base_ext.totp_hero.size);
     assert!(scaled.text_short_of_floor().is_empty());
+}
+
+#[test]
+fn brand_assets_have_valid_png_magic_and_svg_view_boxes() {
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    assert!(
+        brand::APP_ICON_PNG.starts_with(PNG_MAGIC),
+        "brand::APP_ICON_PNG must start with PNG magic bytes"
+    );
+    assert!(
+        brand::APP_ICON_PNG.len() > 1024,
+        "brand::APP_ICON_PNG unexpectedly small ({} bytes)",
+        brand::APP_ICON_PNG.len()
+    );
+
+    for mark in [
+        &brand::MARK_L_DARK,
+        &brand::MARK_L_LIGHT,
+        &brand::MARK_XS_DARK,
+        &brand::MARK_XS_LIGHT,
+        &brand::MARK_L_MONO,
+        &brand::MARK_XS_MONO,
+    ] {
+        assert_eq!(
+            mark.view_box(),
+            Some([0.0, 0.0, 64.0, 64.0]),
+            "brand mark {} must resolve a 64x64 viewBox",
+            mark.name
+        );
+    }
 }
 
 #[test]

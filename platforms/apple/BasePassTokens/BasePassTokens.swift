@@ -217,7 +217,8 @@ public enum BasePassTokens: Sendable {
     }
 
     public enum Metrics: Sendable {
-        public static let listW: Double = 320.0
+        public static let fieldLabelW: Double = 92.0
+        public static let listW: Double = 300.0
         public static let radiusFull: Double = 9999.0
         public static let radiusLg: Double = 12.0
         public static let radiusMd: Double = 8.0
@@ -225,8 +226,9 @@ public enum BasePassTokens: Sendable {
         public static let radiusXl: Double = 16.0
         public static let radiusXs: Double = 4.0
         public static let rowH: Double = 56.0
-        public static let sidebarW: Double = 228.0
+        public static let sidebarW: Double = 200.0
         public static let spacingUnit: Double = 4.0
+        public static let titlebarH: Double = 38.0
         public static let touchTargetMin: Double = 44.0
     }
 }

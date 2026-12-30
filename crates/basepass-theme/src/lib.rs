@@ -17,6 +17,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod brand;
 pub mod fonts;
 #[rustfmt::skip]
 pub mod icons;
@@ -31,6 +32,27 @@ pub use fonts::{
     DISPLAY, DISPLAY_FAMILY, FAMILIES, FONTS, MONO, MONO_FAMILY, SANS, SANS_FAMILY, SECRET_FEATURES,
 };
 pub use tokens::{Palette, THEME_JSON, ThemeMode, palette, theme, try_theme};
+pub use typography::{
+    BRAND_WORDMARK, BRAND_WORDMARK_SM, GENERATOR_MONO, ITEM_SUBTITLE, ITEM_TITLE, PHONE_TITLE,
+    SECTION_LABEL, WATCHTOWER_STAT,
+};
+
+/// Canonical Wave 8 layout metrics matching `design/ui-mock/basepass-ui-mock.html`
+/// and `tokens/basepass.tokens.json`.
+pub mod metrics {
+    pub const SIDEBAR_W: f32 = 200.0;
+    pub const SIDEBAR_MIN_W: f32 = 180.0;
+    pub const SIDEBAR_MAX_W: f32 = 280.0;
+    pub const LIST_W: f32 = 300.0;
+    pub const TITLEBAR_H: f32 = 38.0;
+    pub const FIELD_LABEL_W: f32 = 92.0;
+    pub const ROW_H: f32 = 56.0;
+    pub const AVATAR_SM: f32 = 32.0;
+    pub const AVATAR_LG: f32 = 44.0;
+    pub const LOCK_INPUT_W: f32 = 280.0;
+    pub const LOCK_INPUT_H: f32 = 40.0;
+    pub const TOUCH_TARGET_MIN: f32 = 44.0;
+}
 
 /// Critically damped (`bounce = 0.0`) analytic springs and timing constants for BasePass.
 pub mod motion {
@@ -125,6 +147,52 @@ pub mod typography {
         .tracking(1.9)
         .family(MONO)
         .features(SECRET_FEATURES);
+
+    /// Uppercase badge / micro-label style: Inter Medium (500) 11 / 14, tracking +0.22 pt.
+    pub const BADGE_CAPS: TextStyle = CAPTION;
+
+    /// Brand wordmark ("BasePass") for desktop sidebar & lock screen (`18/22`, Space Grotesk 700, `-0.02em`).
+    pub const BRAND_WORDMARK: TextStyle = TextStyle::new(18.0, 700.0)
+        .family(DISPLAY)
+        .lh(22.0)
+        .tracking(-0.36);
+
+    /// Compact brand wordmark for phone topbar (`15/19`, Space Grotesk 700, `-0.02em`).
+    pub const BRAND_WORDMARK_SM: TextStyle = TextStyle::new(15.0, 700.0)
+        .family(DISPLAY)
+        .lh(19.0)
+        .tracking(-0.30);
+
+    /// Sidebar / settings uppercase section label (`11/14`, Inter 500, `+0.04em`).
+    pub const SECTION_LABEL: TextStyle = TextStyle::new(11.0, 500.0)
+        .lh(14.0)
+        .tracking(0.44)
+        .family(SANS);
+
+    /// Phone large page title (`26/32`, Space Grotesk 600, `-0.02em`).
+    pub const PHONE_TITLE: TextStyle = TextStyle::new(26.0, 600.0)
+        .family(DISPLAY)
+        .lh(32.0)
+        .tracking(-0.52);
+
+    /// List item primary title (`13.5/18`, Inter 500).
+    pub const ITEM_TITLE: TextStyle = TextStyle::new(13.5, 500.0).lh(18.0).family(SANS);
+
+    /// List item secondary subtitle (`11.5/15`, Inter 400).
+    pub const ITEM_SUBTITLE: TextStyle = TextStyle::new(11.5, 400.0).lh(15.0).family(SANS);
+
+    /// Generator centered preview monospace (`17/22`, JetBrains Mono 500, `+0.04em`).
+    pub const GENERATOR_MONO: TextStyle = TextStyle::new(17.0, 500.0)
+        .mono()
+        .lh(22.0)
+        .tracking(0.68)
+        .features(SECRET_FEATURES);
+
+    /// Watchtower summary metric count (`22/26`, Space Grotesk 600, `tnum`).
+    pub const WATCHTOWER_STAT: TextStyle = TextStyle::new(22.0, 600.0)
+        .family(DISPLAY)
+        .lh(26.0)
+        .features("'tnum' 1");
 }
 
 /// BasePass-specific design tokens attached to [`Kit`] via [`Kit::with_ext`] and read via
@@ -141,15 +209,21 @@ pub struct BasePassExt {
     pub totp_urgent: Color,
     /// Hover emphasis for primary Faience CTA surfaces.
     pub primary_hover: Color,
-    /// Translucent Faience wash for selected rows and badges.
+    /// Translucent Faience wash for selected rows and badges (`primary-soft`).
     pub primary_soft: Color,
-    /// Subtle Resend-style Faience eclipse corona glow behind the lock mark.
+    /// Subtle Resend-style Faience eclipse corona glow behind the lock mark (`primary-glow`).
     pub primary_glow: Color,
     /// 1 px top-edge specular rim highlight on elevated cards and secret wells.
     pub rim_specular: Color,
-    /// Display headline style (Space Grotesk Medium 28/34).
+    /// Recessed sidebar & TOTP/generator well fill (`surface-well`).
+    pub surface_well: Color,
+    /// Subtle muted surface (`surface-muted`).
+    pub surface_muted: Color,
+    /// Control border (`border-control`).
+    pub border_control: Color,
+    /// Display headline style (Space Grotesk Medium 28/34, scaled with `Kit::text_scale()`).
     pub display_h1: TextStyle,
-    /// Vault item / section heading style (Space Grotesk SemiBold 20/26).
+    /// Vault item / section heading style (Space Grotesk SemiBold 20/26, scaled with `Kit::text_scale()`).
     pub display_h2: TextStyle,
     /// Framed secret-well monospace style (JetBrains Mono 13/20, slashed zero + tabular figures).
     pub secret_mono: TextStyle,
@@ -157,6 +231,24 @@ pub struct BasePassExt {
     pub secret_mono_medium: TextStyle,
     /// Large TOTP code display style (JetBrains Mono 24/30, slashed zero + tabular figures).
     pub totp_hero: TextStyle,
+    /// Uppercase badge / micro-label style (Inter Medium 11/14, scaled with `Kit::text_scale()`).
+    pub badge_caps: TextStyle,
+    /// Desktop `"BasePass"` wordmark style (`18/22`, Space Grotesk 700, scaled).
+    pub wordmark: TextStyle,
+    /// Compact phone `"BasePass"` wordmark style (`15/19`, Space Grotesk 700, scaled).
+    pub wordmark_sm: TextStyle,
+    /// Sidebar / settings uppercase section label style (`11/14`, Inter 500, scaled).
+    pub section_label: TextStyle,
+    /// Phone large page title style (`26/32`, Space Grotesk 600, scaled).
+    pub phone_title: TextStyle,
+    /// List item primary title style (`13.5/18`, Inter 500, scaled).
+    pub item_title: TextStyle,
+    /// List item secondary subtitle style (`11.5/15`, Inter 400, scaled).
+    pub item_subtitle: TextStyle,
+    /// Generator centered preview monospace style (`17/22`, JetBrains Mono 500, scaled).
+    pub generator_mono: TextStyle,
+    /// Watchtower summary metric count style (`22/26`, Space Grotesk 600, `tnum`, scaled).
+    pub watchtower_stat: TextStyle,
     /// Lock-screen eclipse reveal sweep duration in seconds.
     pub eclipse_unlock_secs: f32,
     /// Invalid master-password horizontal shake duration in seconds.
@@ -165,20 +257,35 @@ pub struct BasePassExt {
 
 impl KitExt for BasePassExt {
     fn derive(kit: &Kit) -> Self {
+        let section = tokens::section_name(kit.dark, kit.is_increased_contrast());
+        let secret_symbol = tokens::section_color(section, "secret-symbol", kit.blend_over)
+            .unwrap_or(kit.c.info.fg);
         Self {
             secret_alpha: kit.c.text_base,
             secret_digit: kit.c.text_accent,
-            secret_symbol: kit.c.info.fg,
+            secret_symbol,
             totp_urgent: kit.c.danger.fg,
             primary_hover: kit.c.bg_accent,
             primary_soft: kit.alpha(kit.c.bg_accent, 0.14),
             primary_glow: kit.alpha(kit.c.bg_accent, 0.15),
             rim_specular: kit.alpha(kit.c.text_base, 0.15),
-            display_h1: typography::DISPLAY_H1,
-            display_h2: typography::DISPLAY_H2,
-            secret_mono: typography::SECRET_MONO,
-            secret_mono_medium: typography::SECRET_MONO_MEDIUM,
-            totp_hero: typography::TOTP_HERO,
+            surface_well: kit.c.layer_03,
+            surface_muted: kit.c.layer_02,
+            border_control: kit.c.border_strong,
+            display_h1: kit.text(typography::DISPLAY_H1),
+            display_h2: kit.text(typography::DISPLAY_H2),
+            secret_mono: kit.text(typography::SECRET_MONO),
+            secret_mono_medium: kit.text(typography::SECRET_MONO_MEDIUM),
+            totp_hero: kit.text(typography::TOTP_HERO),
+            badge_caps: kit.text(typography::BADGE_CAPS),
+            wordmark: kit.text(typography::BRAND_WORDMARK),
+            wordmark_sm: kit.text(typography::BRAND_WORDMARK_SM),
+            section_label: kit.text(typography::SECTION_LABEL),
+            phone_title: kit.text(typography::PHONE_TITLE),
+            item_title: kit.text(typography::ITEM_TITLE),
+            item_subtitle: kit.text(typography::ITEM_SUBTITLE),
+            generator_mono: kit.text(typography::GENERATOR_MONO),
+            watchtower_stat: kit.text(typography::WATCHTOWER_STAT),
             eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
             auth_reject_secs: motion::AUTH_REJECT_SECS,
         }
@@ -354,13 +461,21 @@ fn build_kit(env: &KitEnv) -> Kit {
         .with_hour_cycle(env.hour_cycle)
         .with_touch_controls(env.touch_controls);
 
-    // Attach BasePassExt (using curated AAA contrast section tokens when increased_contrast is on).
-    let ext_section = match (env.dark, env.increased_contrast) {
-        (false, false) => "light",
-        (true, false) => "dark",
-        (false, true) => "light-contrast",
-        (true, true) => "dark-contrast",
+    let k = if env.increased_contrast {
+        k.increased_contrast()
+    } else {
+        k
     };
+    let k = k.legible_text();
+    let k = if (env.text_scale - 1.0).abs() > f32::EPSILON {
+        k.with_text_scale(env.text_scale)
+    } else {
+        k
+    };
+
+    // Attach BasePassExt after text scaling so every TextStyle field honors `Kit::text_scale()`,
+    // using curated AAA contrast section tokens when `increased_contrast` is enabled.
+    let ext_section = tokens::section_name(env.dark, env.increased_contrast);
     let ext_color = |name: &str, fallback: Color| -> Color {
         tokens::section_color(ext_section, name, Some(bg))
             .unwrap_or_else(|| color_or(&t, name, fallback))
@@ -374,25 +489,26 @@ fn build_kit(env: &KitEnv) -> Kit {
         primary_soft: ext_color("primary-soft", primary_soft),
         primary_glow: ext_color("primary-glow", primary_glow),
         rim_specular: ext_color("rim-specular", rim_specular),
-        display_h1: typography::DISPLAY_H1,
-        display_h2: typography::DISPLAY_H2,
-        secret_mono: typography::SECRET_MONO,
-        secret_mono_medium: typography::SECRET_MONO_MEDIUM,
-        totp_hero: typography::TOTP_HERO,
+        surface_well: ext_color("surface-well", surface_well),
+        surface_muted: ext_color("surface-muted", surface_muted),
+        border_control: ext_color("border-control", border_control),
+        display_h1: k.text(typography::DISPLAY_H1),
+        display_h2: k.text(typography::DISPLAY_H2),
+        secret_mono: k.text(typography::SECRET_MONO),
+        secret_mono_medium: k.text(typography::SECRET_MONO_MEDIUM),
+        totp_hero: k.text(typography::TOTP_HERO),
+        badge_caps: k.text(typography::BADGE_CAPS),
+        wordmark: k.text(typography::BRAND_WORDMARK),
+        wordmark_sm: k.text(typography::BRAND_WORDMARK_SM),
+        section_label: k.text(typography::SECTION_LABEL),
+        phone_title: k.text(typography::PHONE_TITLE),
+        item_title: k.text(typography::ITEM_TITLE),
+        item_subtitle: k.text(typography::ITEM_SUBTITLE),
+        generator_mono: k.text(typography::GENERATOR_MONO),
+        watchtower_stat: k.text(typography::WATCHTOWER_STAT),
         eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
         auth_reject_secs: motion::AUTH_REJECT_SECS,
     };
 
-    let k = k.with_ext(ext);
-    let k = if env.increased_contrast {
-        k.increased_contrast()
-    } else {
-        k
-    };
-    let k = k.legible_text();
-    if (env.text_scale - 1.0).abs() > f32::EPSILON {
-        k.with_text_scale(env.text_scale)
-    } else {
-        k
-    }
+    k.with_ext(ext)
 }

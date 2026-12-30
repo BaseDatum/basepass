@@ -106,6 +106,17 @@ fn resolve_section_hex(section: &str, token: &str) -> &'static str {
         .unwrap_or("")
 }
 
+/// Maps `(dark, increased_contrast)` to the canonical appearance section key in [`THEME_JSON`].
+#[inline]
+pub(crate) const fn section_name(dark: bool, increased_contrast: bool) -> &'static str {
+    match (dark, increased_contrast) {
+        (false, false) => "light",
+        (true, false) => "dark",
+        (false, true) => "light-contrast",
+        (true, true) => "dark-contrast",
+    }
+}
+
 /// Resolves an authored [`Color`] from a named section (`"light"`, `"dark"`, `"light-contrast"`,
 /// `"dark-contrast"`) in [`THEME_JSON`], re-solved for the active blend mode when `blend_bg` is
 /// supplied.

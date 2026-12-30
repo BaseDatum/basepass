@@ -5,7 +5,7 @@
 //! (Inter Variable, Space Grotesk Variable, JetBrains Mono Variable with slashed zero `'zero' 1`)
 //! and code-generated Lucide `rune::Icon` vector subset inside an isolated `TextSystem`.
 
-use basepass_theme::{BasePassExt, KitCx, KitTheme, fonts, icons, kit_theme};
+use basepass_theme::{BasePassExt, KitCx, KitTheme, brand, fonts, icons, kit_theme};
 use rune::text::{TextSystem, decode_woff2, icon_coverage};
 use rune::{Cx, El, Env, PaintCommand, Runtime, col, row, text};
 
@@ -212,6 +212,185 @@ fn every_bundled_lucide_icon_rasterizes_with_ink() {
             lit_pixels > 0,
             "Lucide icon {} rasterized completely empty at 32px",
             icon.name
+        );
+    }
+}
+
+fn brand_smoke_view(state: &SmokeState, cx: &mut Cx<SmokeState>) -> El {
+    cx.with_kit(&state.theme, |cx| {
+        let kit = cx.kit();
+        let ext = kit.ext::<BasePassExt>();
+
+        let body = col()
+            .key("bp/brand/root")
+            .w_full()
+            .h_full()
+            .padding(24.0)
+            .gap(12.0)
+            .fill(kit.c.bg_base)
+            .child(
+                row()
+                    .key("bp/brand/marks")
+                    .gap(12.0)
+                    .items_center()
+                    .child(brand::mark_l(kit.dark, 56.0).key("bp/brand/mark-l"))
+                    .child(brand::mark_xs(kit.dark, 20.0).key("bp/brand/mark-xs"))
+                    .child(brand::mark_mono(20.0, kit.c.icon_accent).key("bp/brand/mark-mono"))
+                    .child(brand::mark_mono_l(36.0, kit.c.icon_faint).key("bp/brand/mark-mono-l")),
+            )
+            .child(brand::lockup(
+                &kit,
+                &ext,
+                20.0,
+                false,
+                "bp/brand/lockup-desktop",
+            ))
+            .child(brand::lockup(
+                &kit,
+                &ext,
+                18.0,
+                true,
+                "bp/brand/lockup-compact",
+            ));
+
+        rune_headless::root(body, [])
+    })
+}
+
+#[test]
+fn brand_marks_and_lockups_render_cleanly_in_dark_and_light() {
+    let window_size = (720.0, 320.0);
+
+    for dark in [true, false] {
+        let ts = TextSystem::with_config(fonts::isolated_font_config());
+        let mut rt = Runtime::with_text(
+            SmokeState { theme: kit_theme() },
+            brand_smoke_view,
+            window_size,
+            Env::new(dark, 2.0),
+            ts,
+        )
+        .strict_keys(true);
+
+        let frame = rt.frame_snapshot(0.0);
+        let warnings = rt.key_warnings().unwrap_or(&[]);
+        assert!(
+            warnings.is_empty(),
+            "unexpected Rune key warnings in dark={dark}: {warnings:?}"
+        );
+
+        let elements = rt.elements();
+        assert!(
+            !elements.is_empty(),
+            "expected mounted elements in dark={dark}"
+        );
+        for el in &elements {
+            if el.exiting || el.virtual_extent {
+                continue;
+            }
+            let [vx, vy, vw, vh] = el.visible;
+            if vw <= 0.0 || vh <= 0.0 {
+                continue;
+            }
+            assert!(
+                vx >= -1.5
+                    && vy >= -1.5
+                    && (vx + vw) <= window_size.0 + 1.5
+                    && (vy + vh) <= window_size.1 + 1.5,
+                "element {:?} visible rect {:?} overflows {:?} in dark={dark}",
+                el.path,
+                el.visible,
+                window_size
+            );
+        }
+
+        let mut icon_names = Vec::new();
+        let mut saw_desktop_wordmark = false;
+        let mut saw_compact_wordmark = false;
+        for cmd in &frame.snapshot.commands {
+            match cmd {
+                PaintCommand::Icon { name, view_box, .. } => {
+                    assert_eq!(
+                        *view_box,
+                        [0.0, 0.0, 64.0, 64.0],
+                        "brand icon {name:?} must use 64x64 viewBox"
+                    );
+                    icon_names.push(name.to_string());
+                }
+                PaintCommand::Text(run) => {
+                    let total_adv: f32 = run.clusters.iter().map(|c| c.advance).sum();
+                    assert!(
+                        total_adv > 0.0,
+                        "brand text {:?} had zero width",
+                        run.display
+                    );
+                    match run.key.as_deref() {
+                        Some("bp/brand/lockup-desktop/text") => {
+                            assert!(run.resolved_family.contains("Space Grotesk"));
+                            saw_desktop_wordmark = true;
+                        }
+                        Some("bp/brand/lockup-compact/text") => {
+                            assert!(run.resolved_family.contains("Space Grotesk"));
+                            saw_compact_wordmark = true;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let expected_l = if dark {
+            "basepass-mark-l-dark"
+        } else {
+            "basepass-mark-l-light"
+        };
+        let expected_xs = if dark {
+            "basepass-mark-xs-dark"
+        } else {
+            "basepass-mark-xs-light"
+        };
+        assert!(
+            icon_names.iter().any(|n| n == expected_l),
+            "missing {expected_l} in {icon_names:?}"
+        );
+        assert!(
+            icon_names.iter().any(|n| n == expected_xs),
+            "missing {expected_xs} in {icon_names:?}"
+        );
+        assert!(
+            icon_names.iter().any(|n| n == "basepass-mark-xs-mono"),
+            "missing basepass-mark-xs-mono in {icon_names:?}"
+        );
+        assert!(
+            icon_names.iter().any(|n| n == "basepass-mark-l-mono"),
+            "missing basepass-mark-l-mono in {icon_names:?}"
+        );
+        assert!(
+            saw_desktop_wordmark,
+            "desktop lockup wordmark did not render"
+        );
+        assert!(
+            saw_compact_wordmark,
+            "compact lockup wordmark did not render"
+        );
+    }
+}
+
+#[test]
+fn brand_mono_marks_rasterize_with_ink() {
+    for (mark, px) in [
+        (&brand::MARK_XS_MONO, 22),
+        (&brand::MARK_XS_MONO, 44),
+        (&brand::MARK_L_MONO, 64),
+    ] {
+        let mask = icon_coverage(mark, px);
+        assert_eq!(mask.len(), (px * px) as usize);
+        let lit_pixels = mask.iter().filter(|&&a| a > 0).count();
+        assert!(
+            lit_pixels > 0,
+            "brand mono mark {} rasterized completely empty at {px}px",
+            mark.name
         );
     }
 }

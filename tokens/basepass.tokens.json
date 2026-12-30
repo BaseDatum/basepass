@@ -186,8 +186,10 @@
     "radius-xl": 16,
     "radius-full": 9999,
     "spacing-unit": 4,
-    "sidebar-w": 228,
-    "list-w": 320,
+    "sidebar-w": 200,
+    "list-w": 300,
+    "titlebar-h": 38,
+    "field-label-w": 92,
     "row-h": 56,
     "touch-target-min": 44
   }

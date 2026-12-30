@@ -190,7 +190,8 @@ object BasePassTokens {
     }
 
     object Metrics {
-        const val listW: Float = 320f
+        const val fieldLabelW: Float = 92f
+        const val listW: Float = 300f
         const val radiusFull: Float = 9999f
         const val radiusLg: Float = 12f
         const val radiusMd: Float = 8f
@@ -198,8 +199,9 @@ object BasePassTokens {
         const val radiusXl: Float = 16f
         const val radiusXs: Float = 4f
         const val rowH: Float = 56f
-        const val sidebarW: Float = 228f
+        const val sidebarW: Float = 200f
         const val spacingUnit: Float = 4f
+        const val titlebarH: Float = 38f
         const val touchTargetMin: Float = 44f
     }
 }

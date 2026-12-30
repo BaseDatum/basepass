@@ -36,7 +36,8 @@
   --bp-totp-urgent: #a32428;
   --bp-warning: #825106;
   --bp-warning-bg: #8251061c;
-  --bp-list-w: 320px;
+  --bp-field-label-w: 92px;
+  --bp-list-w: 300px;
   --bp-radius-full: 9999px;
   --bp-radius-lg: 12px;
   --bp-radius-md: 8px;
@@ -44,8 +45,9 @@
   --bp-radius-xl: 16px;
   --bp-radius-xs: 4px;
   --bp-row-h: 56px;
-  --bp-sidebar-w: 228px;
+  --bp-sidebar-w: 200px;
   --bp-spacing-unit: 4px;
+  --bp-titlebar-h: 38px;
   --bp-touch-target-min: 44px;
 }
 
