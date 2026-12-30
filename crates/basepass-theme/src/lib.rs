@@ -1,124 +1,398 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Canonical visual design tokens for BasePass.
+//! Canonical BasePass Faience turquoise, Dark Ink, and Bone theme crate for `anomalyco/rune`.
 //!
-//! Defines the approved Faience turquoise, Dark Ink, Obsidian Ink, and Bone color
-//! palettes for both dark and light modes (mirrored from
-//! `design/ui-mock/basepass-ui-mock.html`), including semantic status colors and
-//! character-class password syntax tints for letters, digits, and symbols.
+//! Modeled on `rune-theme-opencode` and `theuth-rune`:
+//! - Parses all colors and metrics from `tokens/basepass.tokens.json` via [`rune::Theme::from_json`]
+//!   with **zero raw hex literals** in Rust source.
+//! - Exposes [`kit_theme`] returning a [`KitTheme`] that applies
+//!   [`Kit::increased_contrast`] + [`Kit::legible_text`] and attaches [`BasePassExt`] for
+//!   password/secret syntax tints, eclipse glow, and top-edge specular rim highlights.
+//! - Bundles SIL OFL 1.1 variable WOFF2 fonts (**Inter Variable**, **Space Grotesk Variable**,
+//!   **JetBrains Mono Variable**) via Rune's `woff2` feature.
+//! - Configures critically damped (`bounce = 0.0`) analytic springs for security-grade motion.
+//! - Ships a code-generated Lucide [`rune::Icon`] vector subset (`icons`) with zero Unicode UI
+//!   emojis.
 
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
+pub mod fonts;
+#[rustfmt::skip]
+pub mod icons;
+pub mod tokens;
 
-/// Appearance polarity supported by BasePass surfaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeMode {
-    Dark,
-    Light,
-}
-
-/// Complete BasePass semantic color palette for a single theme mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Palette {
-    pub background: &'static str,
-    pub surface: &'static str,
-    pub muted: &'static str,
-    pub well: &'static str,
-    pub text: &'static str,
-    pub text_secondary: &'static str,
-    pub text_faint: &'static str,
-    pub border: &'static str,
-    pub border_control: &'static str,
-    pub accent: &'static str,
-    pub accent_fg: &'static str,
-    pub accent_subtle: &'static str,
-    pub glow: &'static str,
-    pub success: &'static str,
-    pub success_bg: &'static str,
-    pub warning: &'static str,
-    pub warning_bg: &'static str,
-    pub danger: &'static str,
-    pub info: &'static str,
-    pub secret_alpha: &'static str,
-    pub secret_digit: &'static str,
-    pub secret_symbol: &'static str,
-}
-
-/// Dark Ink (`#12100e`) + Bone (`#e8dcc8`) + Faience turquoise (`#44c4c0`) dark palette.
-pub const DARK: Palette = Palette {
-    background: "#12100e",
-    surface: "#1a1612",
-    muted: "#211c17",
-    well: "#2a241d",
-    text: "#e8dcc8",
-    text_secondary: "#c4b59e",
-    text_faint: "#9c8d77",
-    border: "#332b24",
-    border_control: "#7a6b5c",
-    accent: "#44c4c0",
-    accent_fg: "#12100e",
-    accent_subtle: "#44c4c024",
-    glow: "#44c4c026",
-    success: "#5bc277",
-    success_bg: "#5bc27724",
-    warning: "#e5ab3c",
-    warning_bg: "#e5ab3c24",
-    danger: "#eb5e63",
-    info: "#8fa8c2",
-    secret_alpha: "#e8dcc8",
-    secret_digit: "#44c4c0",
-    secret_symbol: "#d684be",
+use rune::{Color, TextStyle, Theme};
+pub use rune_kit_core::{
+    Kit, KitCx, KitEnv, KitExt, KitTheme, Motion, Radius, StateColors, TextShortfall, Type,
 };
 
-/// Bone (`#e8dcc8`) + Obsidian Ink (`#1a1612`) + Faience turquoise (`#0b5d63`) light palette.
-pub const LIGHT: Palette = Palette {
-    background: "#e8dcc8",
-    surface: "#f2eadb",
-    muted: "#dfd2bc",
-    well: "#d6c6ac",
-    text: "#1a1612",
-    text_secondary: "#544a3e",
-    text_faint: "#635749",
-    border: "#cbbba0",
-    border_control: "#7d6e5a",
-    accent: "#0b5d63",
-    accent_fg: "#f2eadb",
-    accent_subtle: "#0b5d631a",
-    glow: "#0b5d6318",
-    success: "#246334",
-    success_bg: "#2463341c",
-    warning: "#825106",
-    warning_bg: "#8251061c",
-    danger: "#a32428",
-    info: "#435366",
-    secret_alpha: "#1a1612",
-    secret_digit: "#0b5d63",
-    secret_symbol: "#783366",
+pub use fonts::{
+    DISPLAY, DISPLAY_FAMILY, FAMILIES, FONTS, MONO, MONO_FAMILY, SANS, SANS_FAMILY, SECRET_FEATURES,
 };
+pub use tokens::{Palette, THEME_JSON, ThemeMode, palette, theme, try_theme};
 
-/// Select the canonical palette for the requested [`ThemeMode`].
-#[must_use]
-pub const fn palette(mode: ThemeMode) -> &'static Palette {
-    match mode {
-        ThemeMode::Dark => &DARK,
-        ThemeMode::Light => &LIGHT,
+/// Critically damped (`bounce = 0.0`) analytic springs and timing constants for BasePass.
+pub mod motion {
+    use rune::Spring;
+    use rune_kit_core::Motion;
+
+    /// Switches, checkboxes, and segmented controls (`160 ms`, critically damped).
+    pub const CONTROL: Spring = Spring::new(0.16, 0.0);
+    /// Popovers, command palette, and copy-confirmation toasts (`180 ms`, critically damped).
+    pub const OVERLAY: Spring = Spring::new(0.18, 0.0);
+    /// Sidebar drawers, folder disclosures, and split panes (`240 ms`, critically damped).
+    pub const DISCLOSURE: Spring = Spring::new(0.24, 0.0);
+    /// Lock-screen eclipse reveal sweep duration in seconds.
+    pub const ECLIPSE_UNLOCK_SECS: f32 = 0.32;
+    /// Invalid master-password damped horizontal shake duration in seconds.
+    pub const AUTH_REJECT_SECS: f32 = 0.28;
+
+    /// Returns BasePass's [`rune_kit_core::Motion`] bundle with critically damped springs.
+    #[must_use]
+    pub const fn kit_motion() -> Motion {
+        Motion {
+            control: CONTROL,
+            overlay: OVERLAY,
+            disclosure: DISCLOSURE,
+            hover: None,
+            press: None,
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Canonical BasePass typography styles built on bundled Inter Variable, Space Grotesk Variable,
+/// and JetBrains Mono Variable (with slashed zero `'zero' 1` and tabular figures `'tnum' 1`).
+pub mod typography {
+    use rune::TextStyle;
 
-    #[test]
-    fn brand_anchors_match_faience_spec() {
-        assert_eq!(DARK.accent, "#44c4c0");
-        assert_eq!(DARK.background, "#12100e");
-        assert_eq!(DARK.text, "#e8dcc8");
-        assert_eq!(LIGHT.accent, "#0b5d63");
-        assert_eq!(LIGHT.background, "#e8dcc8");
-        assert_eq!(LIGHT.text, "#1a1612");
+    use crate::fonts::{DISPLAY, MONO, SANS, SECRET_FEATURES};
+
+    /// Display / lock-screen headline: Space Grotesk Medium (500) 28 / 34, tracking -0.7 pt.
+    pub const DISPLAY_H1: TextStyle = TextStyle::new(28.0, 500.0)
+        .lh(34.0)
+        .tracking(-0.7)
+        .family(DISPLAY);
+
+    /// Section / vault item title: Space Grotesk SemiBold (600) 20 / 26, tracking -0.4 pt.
+    pub const DISPLAY_H2: TextStyle = TextStyle::new(20.0, 600.0)
+        .lh(26.0)
+        .tracking(-0.4)
+        .family(DISPLAY);
+
+    /// Card heading: Inter SemiBold (600) 15 / 22, tracking -0.15 pt.
+    pub const CARD_HEADING: TextStyle = TextStyle::new(15.0, 600.0)
+        .lh(22.0)
+        .tracking(-0.15)
+        .family(SANS);
+
+    /// Primary UI body copy: Inter Regular (400) 13.5 / 20.
+    pub const BODY: TextStyle = TextStyle::new(13.5, 400.0).lh(20.0).family(SANS);
+
+    /// Medium-emphasis UI control label: Inter Medium (500) 13.5 / 20.
+    pub const BODY_MEDIUM: TextStyle = TextStyle::new(13.5, 500.0).lh(20.0).family(SANS);
+
+    /// Compact control / menu item: Inter Regular (400) 13 / 16.
+    pub const COMPACT: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0).family(SANS);
+
+    /// Secondary metadata / subtitles / URLs: Inter Regular (400) 12 / 16.
+    pub const METADATA: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).family(SANS);
+
+    /// Small labels / badges: Inter Medium (500) 11 / 14, tracking +0.22 pt.
+    pub const CAPTION: TextStyle = TextStyle::new(11.0, 500.0)
+        .lh(14.0)
+        .tracking(0.22)
+        .family(SANS);
+
+    /// Password / secret value monospace: JetBrains Mono Regular (400) 13 / 20 with slashed zero &
+    /// tabular numerals.
+    pub const SECRET_MONO: TextStyle = TextStyle::new(13.0, 400.0)
+        .lh(20.0)
+        .family(MONO)
+        .features(SECRET_FEATURES);
+
+    /// Digit & symbol emphasis inside secret wells: JetBrains Mono Medium (500) 13 / 20 with
+    /// slashed zero & tabular numerals.
+    pub const SECRET_MONO_MEDIUM: TextStyle = TextStyle::new(13.0, 500.0)
+        .lh(20.0)
+        .family(MONO)
+        .features(SECRET_FEATURES);
+
+    /// Hero TOTP 6-digit code readout: JetBrains Mono Medium (500) 24 / 30, tracking +1.9 pt,
+    /// slashed zero & tabular numerals.
+    pub const TOTP_HERO: TextStyle = TextStyle::new(24.0, 500.0)
+        .lh(30.0)
+        .tracking(1.9)
+        .family(MONO)
+        .features(SECRET_FEATURES);
+}
+
+/// BasePass-specific design tokens attached to [`Kit`] via [`Kit::with_ext`] and read via
+/// `kit.ext::<BasePassExt>()`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BasePassExt {
+    /// Character-class syntax tint for alphabetic characters (`A-Z`, `a-z`).
+    pub secret_alpha: Color,
+    /// Character-class syntax tint for numeric digits (`0-9`, Faience accent).
+    pub secret_digit: Color,
+    /// Character-class syntax tint for symbols (`!@#$%^&*`, Egyptian Plum).
+    pub secret_symbol: Color,
+    /// Urgent TOTP countdown color (`< 5 s` remaining).
+    pub totp_urgent: Color,
+    /// Hover emphasis for primary Faience CTA surfaces.
+    pub primary_hover: Color,
+    /// Translucent Faience wash for selected rows and badges.
+    pub primary_soft: Color,
+    /// Subtle Resend-style Faience eclipse corona glow behind the lock mark.
+    pub primary_glow: Color,
+    /// 1 px top-edge specular rim highlight on elevated cards and secret wells.
+    pub rim_specular: Color,
+    /// Display headline style (Space Grotesk Medium 28/34).
+    pub display_h1: TextStyle,
+    /// Vault item / section heading style (Space Grotesk SemiBold 20/26).
+    pub display_h2: TextStyle,
+    /// Framed secret-well monospace style (JetBrains Mono 13/20, slashed zero + tabular figures).
+    pub secret_mono: TextStyle,
+    /// Emphasised digit/symbol secret-well monospace style (JetBrains Mono 500).
+    pub secret_mono_medium: TextStyle,
+    /// Large TOTP code display style (JetBrains Mono 24/30, slashed zero + tabular figures).
+    pub totp_hero: TextStyle,
+    /// Lock-screen eclipse reveal sweep duration in seconds.
+    pub eclipse_unlock_secs: f32,
+    /// Invalid master-password horizontal shake duration in seconds.
+    pub auth_reject_secs: f32,
+}
+
+impl KitExt for BasePassExt {
+    fn derive(kit: &Kit) -> Self {
+        Self {
+            secret_alpha: kit.c.text_base,
+            secret_digit: kit.c.text_accent,
+            secret_symbol: kit.c.info.fg,
+            totp_urgent: kit.c.danger.fg,
+            primary_hover: kit.c.bg_accent,
+            primary_soft: kit.alpha(kit.c.bg_accent, 0.14),
+            primary_glow: kit.alpha(kit.c.bg_accent, 0.15),
+            rim_specular: kit.alpha(kit.c.text_base, 0.15),
+            display_h1: typography::DISPLAY_H1,
+            display_h2: typography::DISPLAY_H2,
+            secret_mono: typography::SECRET_MONO,
+            secret_mono_medium: typography::SECRET_MONO_MEDIUM,
+            totp_hero: typography::TOTP_HERO,
+            eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
+            auth_reject_secs: motion::AUTH_REJECT_SECS,
+        }
+    }
+}
+
+/// Returns BasePass's reactive [`KitTheme`] for [`KitCx::with_kit`].
+///
+/// Automatically tracks light/dark polarity, sRGB vs. linear blend mode, OS Increased Contrast
+/// (via [`Kit::increased_contrast`] + [`Kit::legible_text`]), text scaling, hour cycle, and
+/// 44 pt coarse touch targets across macOS, Windows, Linux, iOS, and Android.
+#[must_use]
+pub fn kit_theme() -> KitTheme {
+    KitTheme::new(kit_for_env)
+}
+
+/// Builds a concrete BasePass [`Kit`] for an explicit [`KitEnv`].
+#[must_use]
+pub fn kit_for_env(env: &KitEnv) -> Kit {
+    rune::theme::with_blend(env.srgb_blend, || build_kit(env))
+}
+
+fn color_or(t: &Theme, name: &str, fallback: Color) -> Color {
+    t.try_color(name).unwrap_or(fallback)
+}
+
+fn build_kit(env: &KitEnv) -> Kit {
+    let Ok(t) = try_theme(env.dark) else {
+        return Kit::neutral(env.dark);
+    };
+
+    let mut k = Kit::neutral(env.dark);
+    let bg = color_or(&t, "bg", k.c.bg_base);
+    let surface = color_or(&t, "surface", k.c.layer_01);
+    let surface_muted = color_or(&t, "surface-muted", k.c.layer_02);
+    let surface_well = color_or(&t, "surface-well", k.c.layer_03);
+    let text = color_or(&t, "text", k.c.text_base);
+    let secondary = color_or(&t, "secondary", k.c.text_muted);
+    let text_muted = color_or(&t, "text-muted", k.c.text_faint);
+    let text_inverse = color_or(&t, "text-inverse", k.c.text_inverse);
+    let border = color_or(&t, "border", k.c.border_base);
+    let border_control = color_or(&t, "border-control", k.c.border_strong);
+    let primary = color_or(&t, "primary", k.c.bg_accent);
+    let primary_hover = color_or(&t, "primary-hover", primary);
+    let primary_fg = color_or(&t, "primary-fg", k.c.text_contrast);
+    let primary_soft = color_or(&t, "primary-soft", k.c.hover);
+    let primary_glow = color_or(&t, "primary-glow", primary_soft);
+    let hover = color_or(&t, "hover", k.c.hover);
+    let pressed = color_or(&t, "pressed", k.c.pressed);
+    let scrim = color_or(&t, "scrim", k.c.scrim);
+    let rim_specular = color_or(&t, "rim-specular", border);
+
+    let success_fg = color_or(&t, "success", k.c.success.fg);
+    let success_bg = color_or(&t, "success-bg", k.c.success.bg);
+    let warning_fg = color_or(&t, "warning", k.c.warning.fg);
+    let warning_bg = color_or(&t, "warning-bg", k.c.warning.bg);
+    let danger_fg = color_or(&t, "danger", k.c.danger.fg);
+    let danger_bg = color_or(&t, "danger-bg", k.c.danger.bg);
+    let info_fg = color_or(&t, "info", k.c.info.fg);
+    let info_bg = color_or(&t, "info-bg", k.c.info.bg);
+
+    // Surfaces
+    k.c.page = bg;
+    k.c.bg_base = bg;
+    k.c.bg_deep = surface_muted;
+    k.c.layer_01 = surface;
+    k.c.layer_02 = surface_muted;
+    k.c.layer_03 = surface_well;
+    k.c.layer_04 = surface;
+    k.c.bg_accent = primary;
+    k.c.bg_inverse = text;
+    k.c.bg_contrast = primary;
+    k.c.bg_button_neutral = surface;
+    k.c.bg_icon_button_contrast = primary;
+    k.c.submit_fg = primary_fg;
+    k.c.submit_icon = primary_fg;
+    k.c.surface_base = bg;
+    k.c.surface_weak = surface;
+    k.c.surface_hover = hover;
+    k.c.surface_raised = surface;
+    k.c.surface_raised_base = surface;
+    k.c.surface_raised_hover = surface_well;
+    k.c.surface_float = surface;
+
+    // Text & icons
+    k.c.text_base = text;
+    k.c.text_strong = text;
+    k.c.text_muted = secondary;
+    k.c.text_weak = secondary;
+    k.c.text_faint = text_muted;
+    k.c.text_inverse = text_inverse;
+    k.c.text_invert_strong = text_inverse;
+    k.c.text_contrast = primary_fg;
+    k.c.text_accent = primary;
+    k.c.std_text = text;
+
+    k.c.icon_base = text;
+    k.c.icon_muted = secondary;
+    k.c.icon_faint = text_muted;
+    k.c.icon_weaker = text_muted;
+    k.c.icon_inverse = text_inverse;
+    k.c.icon_contrast = primary_fg;
+    k.c.icon_accent = primary;
+    k.c.std_icon = text;
+    k.c.std_icon_invert = text_inverse;
+    k.c.std_icon_strong = text;
+
+    // Borders & overlays
+    k.c.border_muted = border;
+    k.c.border_weak = border;
+    k.c.border_base = border;
+    k.c.border_strong = border_control;
+    k.c.border_hover = border_control;
+    k.c.border_active = primary;
+    k.c.border_focus = primary;
+    k.c.std_border = border_control;
+    k.c.hover = hover;
+    k.c.pressed = pressed;
+    k.c.scrim = scrim;
+
+    // Status roles (distinct from sibling BaseDatum product accents)
+    k.c.success = StateColors {
+        bg: success_bg,
+        fg: success_fg,
+        border: success_fg,
+        icon: success_fg,
+    };
+    k.c.warning = StateColors {
+        bg: warning_bg,
+        fg: warning_fg,
+        border: warning_fg,
+        icon: warning_fg,
+    };
+    k.c.danger = StateColors {
+        bg: danger_bg,
+        fg: danger_fg,
+        border: danger_fg,
+        icon: danger_fg,
+    };
+    k.c.info = StateColors {
+        bg: info_bg,
+        fg: info_fg,
+        border: info_fg,
+        icon: info_fg,
+    };
+
+    // Typography, glyphs, radii & critically damped motion
+    k.glyph = icons::GLYPHS;
+    k.ty = Type {
+        ui: typography::BODY,
+        ui_medium: typography::BODY_MEDIUM,
+        ui_compact: typography::COMPACT,
+        small: typography::CAPTION,
+        small_medium: typography::CAPTION,
+        body: typography::BODY,
+        body_medium: typography::BODY_MEDIUM,
+        text_small: typography::COMPACT,
+        text_small_medium: typography::BODY_MEDIUM,
+        text_xsmall: typography::METADATA,
+        text_xsmall_medium: typography::METADATA,
+        mono: typography::SECRET_MONO,
+    };
+    k.radius = Radius {
+        xs: t.num("radius-xs"),
+        sm: t.num("radius-sm"),
+        md: t.num("radius-md"),
+        lg: t.num("radius-lg"),
+        xl: t.num("radius-xl"),
+    };
+    k.motion = motion::kit_motion();
+    k.blend_over = Some(bg);
+    let k = k
+        .with_hour_cycle(env.hour_cycle)
+        .with_touch_controls(env.touch_controls);
+
+    // Attach BasePassExt (using curated AAA contrast section tokens when increased_contrast is on).
+    let ext_section = match (env.dark, env.increased_contrast) {
+        (false, false) => "light",
+        (true, false) => "dark",
+        (false, true) => "light-contrast",
+        (true, true) => "dark-contrast",
+    };
+    let ext_color = |name: &str, fallback: Color| -> Color {
+        tokens::section_color(ext_section, name, Some(bg))
+            .unwrap_or_else(|| color_or(&t, name, fallback))
+    };
+    let ext = BasePassExt {
+        secret_alpha: ext_color("secret-alpha", text),
+        secret_digit: ext_color("secret-digit", primary),
+        secret_symbol: ext_color("secret-symbol", info_fg),
+        totp_urgent: ext_color("totp-urgent", danger_fg),
+        primary_hover: ext_color("primary-hover", primary_hover),
+        primary_soft: ext_color("primary-soft", primary_soft),
+        primary_glow: ext_color("primary-glow", primary_glow),
+        rim_specular: ext_color("rim-specular", rim_specular),
+        display_h1: typography::DISPLAY_H1,
+        display_h2: typography::DISPLAY_H2,
+        secret_mono: typography::SECRET_MONO,
+        secret_mono_medium: typography::SECRET_MONO_MEDIUM,
+        totp_hero: typography::TOTP_HERO,
+        eclipse_unlock_secs: motion::ECLIPSE_UNLOCK_SECS,
+        auth_reject_secs: motion::AUTH_REJECT_SECS,
+    };
+
+    let k = k.with_ext(ext);
+    let k = if env.increased_contrast {
+        k.increased_contrast()
+    } else {
+        k
+    };
+    let k = k.legible_text();
+    if (env.text_scale - 1.0).abs() > f32::EPSILON {
+        k.with_text_scale(env.text_scale)
+    } else {
+        k
     }
 }
