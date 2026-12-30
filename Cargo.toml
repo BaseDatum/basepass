@@ -36,19 +36,21 @@ basepass-platform = { path = "crates/basepass-platform" }
 basepass-watchtower = { path = "crates/basepass-watchtower" }
 basepass-agent = { path = "crates/basepass-agent" }
 basepass-native-host = { path = "crates/basepass-native-host" }
+basepass-import = { path = "crates/basepass-import" }
+basepass-ssh = { path = "crates/basepass-ssh" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
-privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18", default-features = false }
-evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
-privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "7cb9c50df873b018cdfe46c2f99a5d2838f62b18" }
+privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c", default-features = false }
+evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
 
 # Pinned Rune GUI crate (single exact rev from anomalyco/rune dev HEAD)
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false, features = [

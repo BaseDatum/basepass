@@ -8,3 +8,5 @@ target/
 
 # Node / browser extension / web portals
 node_modules/
+extension/dist/
+extension/wasm/
