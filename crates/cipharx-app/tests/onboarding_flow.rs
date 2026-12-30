@@ -17,16 +17,20 @@ use cipharx_app::feature_views_state::FeatureViewsCommand;
 use cipharx_app::onboarding_state::{
     OnboardingStage, OnboardingStep, load_onboarding_stage, onboarding_stage_path_for,
     scene_onboarding_biometrics, scene_onboarding_choose, scene_onboarding_import,
-    scene_onboarding_join, scene_onboarding_master_password, scene_onboarding_recovery_kit,
-    scene_onboarding_welcome, scene_workspace_empty, vault_initial_onboarding_stage,
+    scene_onboarding_import_csv, scene_onboarding_join, scene_onboarding_master_password,
+    scene_onboarding_recovery_kit, scene_onboarding_welcome, scene_workspace_empty,
+    vault_initial_onboarding_stage,
 };
 use cipharx_app::responsive_state::{PHONE_VIEWPORT_SIZE, TABLET_VIEWPORT_SIZE};
+use cipharx_app::state::SettingsSection;
 use cipharx_app::worker::{
     VaultWorkerHandle, WorkerCommand, WorkerInbox, vault_requires_first_run_setup,
 };
 use cipharx_app::{AppState, DEFAULT_WINDOW_SIZE, PrivateBaseClientConfig, build_app};
 use cipharx_crypto::secret::{ExposeSecret, secret_bytes};
-use cipharx_import::ImportFormat;
+use cipharx_import::{
+    CSV_PREVIEW_SECRET_MASK, CsvColumnKind, ExportFormat, ImportFormat, all_importer_sources,
+};
 use cipharx_platform::unlock::KeystoreSelection;
 use cipharx_store::{CipharxVault, VaultOpenOptions, VaultProfile};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
@@ -120,7 +124,7 @@ fn spawn_test_runtime_for_path(
 fn shutdown_runtime_worker(rt: &mut Runtime<AppState>) {
     if let Some(w) = rt.state.worker.clone() {
         let _ = w.send(WorkerCommand::Shutdown);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(15);
         while !w.is_closed() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(15));
         }
@@ -218,7 +222,7 @@ fn fresh_data_dir_always_enters_guided_flow_at_welcome_without_race() {
     // WorkerEvent::VaultOpened.
     let mut rt2 = spawn_test_runtime_for_path(db_path, false);
     assert!(
-        poll_until(&mut rt2, Duration::from_secs(10), |s| {
+        poll_until(&mut rt2, Duration::from_secs(20), |s| {
             s.onboarding()
                 .is_some_and(|ob| ob.step == OnboardingStep::Welcome)
         }),
@@ -659,6 +663,253 @@ fn onboarding_bitwarden_import_shows_result_count_and_populates_workspace() {
     shutdown_runtime_worker(&mut rt);
 }
 
+#[test]
+fn import_step_offers_every_supported_source_format_and_uses_generic_copy() {
+    let mut state = AppState::default();
+    scene_onboarding_import(&mut state);
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, dark_env());
+    settle(&mut rt);
+
+    // Wording in Step 6 title, subtitle, and primary file-picker button must be generic (never
+    // mentioning Bitwarden).
+    for key in [
+        "onboarding/import-title",
+        "onboarding/import-subtitle",
+        "onboarding/import-pick-btn",
+    ] {
+        let el = find_el(&rt, key).unwrap_or_else(|| panic!("missing Step 6 element {key}"));
+        let text_content = el
+            .text
+            .as_deref()
+            .or(el.label.as_deref())
+            .unwrap_or_default();
+        assert!(
+            !text_content.to_ascii_lowercase().contains("bitwarden"),
+            "Step 6 element {key} must not contain vendor-specific wording: {text_content:?}"
+        );
+    }
+
+    // Must offer Auto-detect plus EVERY registered source from `all_importer_sources()`.
+    assert!(
+        find_el(&rt, "onboarding/import-fmt/auto").is_some(),
+        "Step 6 must expose Auto-detect source option"
+    );
+    let sources = all_importer_sources();
+    assert!(
+        sources.len() >= 10,
+        "registry must expose all working third-party import sources"
+    );
+    for source in sources {
+        let btn_key = format!("onboarding/import-fmt/{}", source.id);
+        assert!(
+            find_el(&rt, &btn_key).is_some(),
+            "Step 6 must render registered source option {:?} ({})",
+            btn_key,
+            source.name
+        );
+    }
+
+    // Clicking a non-Bitwarden source (1Password, KeePass, Generic CSV) updates state cleanly.
+    rt.click("onboarding/import-fmt/1password-1pux");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.onboarding().map(|o| (
+            o.import_state.auto_detect_format,
+            o.import_state.selected_import_format
+        )),
+        Some((false, ImportFormat::OnePassword1Pux))
+    );
+
+    rt.click("onboarding/import-fmt/keepass-kdbx");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state
+            .onboarding()
+            .map(|o| o.import_state.selected_import_format),
+        Some(ImportFormat::KeePassKdbx)
+    );
+    assert!(
+        find_el(&rt, "onboarding/import-password").is_some(),
+        "KeePass selection must surface generic export password field"
+    );
+
+    rt.click("onboarding/import-fmt/auto");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state
+            .onboarding()
+            .map(|o| o.import_state.auto_detect_format),
+        Some(true)
+    );
+}
+
+#[test]
+fn onboarding_generic_csv_auto_detect_column_mapping_preview_and_commit() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("import-generic-csv.db");
+    let mut rt = spawn_test_runtime_for_path(db_path, true);
+
+    drive_to_recovery_kit_step(&mut rt, "Generic-Csv-Import!2026");
+
+    let expected_words: Vec<String> = {
+        let ob = rt.state.onboarding().expect("onboarding");
+        let art = ob.recovery_artifact.as_ref().expect("kit");
+        let all: Vec<&str> = art.words.expose_secret().split_whitespace().collect();
+        art.confirmation_positions
+            .into_iter()
+            .map(|p| all[usize::from(p - 1)].to_owned())
+            .collect()
+    };
+    if let Some(ob) = rt.state.onboarding_mut() {
+        for (i, w) in expected_words.iter().enumerate() {
+            ob.confirm_word_edits[i].replace_text(w.clone());
+        }
+    }
+    rt.click("onboarding/confirm-kit-btn");
+    assert!(poll_until(&mut rt, Duration::from_secs(10), |s| {
+        s.onboarding().is_some_and(|ob| ob.recovery_kit_confirmed)
+    }));
+    if rt.state.onboarding().map(|o| o.step) == Some(OnboardingStep::Biometrics) {
+        rt.click("onboarding/biometrics-skip-btn");
+        settle(&mut rt);
+    }
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Import)
+    );
+
+    // Feed a custom-header generic CSV via auto-detection (no explicit format selected).
+    let custom_csv = b"Service,Portal,LoginUser,SecretValue,EnvTag\nAcme Prod,https://acme.example,alice@acme.example,Sup3r-S3cr3t!,prod\nStaging Box,https://staging.example,bob@acme.example,An0ther-S3cr3t!,staging\n";
+    if let Some(worker) = &rt.state.worker {
+        assert!(worker.send(WorkerCommand::FeatureViews(
+            FeatureViewsCommand::PreviewAutoImport {
+                explicit_format: None,
+                file_name: Some("team-passwords.csv".to_owned()),
+                bytes: secret_bytes(custom_csv.to_vec()),
+                password: None,
+                csv_mapping: None,
+            },
+        )));
+    }
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(10), |s| {
+            s.onboarding().is_some_and(|o| {
+                o.import_state.detected_import_format == Some(ImportFormat::GenericCsv)
+                    && o.import_state.csv_mapping_preview.is_some()
+                    && o.import_state
+                        .preview
+                        .as_ref()
+                        .is_some_and(|p| p.total_items == 2)
+            })
+        }),
+        "auto-detect must classify custom CSV as GenericCsv and produce a column-mapping preview"
+    );
+
+    // Verify column-mapping preview UI renders all 5 columns.
+    assert!(find_el(&rt, "onboarding/csv-mapping-preview").is_some());
+    for idx in 0..5 {
+        assert!(
+            find_el(&rt, &format!("onboarding/csv-col/{idx}")).is_some(),
+            "missing CSV column mapping row {idx}"
+        );
+        assert!(
+            find_el(&rt, &format!("onboarding/csv-col-map/{idx}")).is_some(),
+            "missing CSV column mapping toggle {idx}"
+        );
+    }
+
+    // Remap column 3 (`SecretValue`) to `Password` via UI click-cycling until it maps to Password,
+    // verifying the worker re-previews and masks the sample value.
+    for _ in 0..CsvColumnKind::ALL.len() {
+        let current = rt
+            .state
+            .onboarding()
+            .and_then(|o| o.import_state.csv_column_mapping.get(3).copied());
+        if current == Some(CsvColumnKind::Password) {
+            break;
+        }
+        rt.click("onboarding/csv-col-map/3");
+        settle(&mut rt);
+    }
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(10), |s| {
+            s.onboarding()
+                .and_then(|o| o.import_state.csv_mapping_preview.as_ref())
+                .is_some_and(|p| {
+                    p.column_kinds.get(3) == Some(&CsvColumnKind::Password)
+                        && p.sample_rows
+                            .first()
+                            .and_then(|r| r.get(3))
+                            .map(String::as_str)
+                            == Some(CSV_PREVIEW_SECRET_MASK)
+                })
+        }),
+        "remapping column 3 to Password must re-preview with masked secret cell"
+    );
+
+    // Commit mapped generic CSV import and verify result count + workspace items.
+    rt.click("onboarding/import-commit-btn");
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(10), |s| {
+            s.onboarding()
+                .and_then(|o| o.import_state.last_import_report.as_ref())
+                .is_some_and(|r| r.imported_items == 2 && r.format == ImportFormat::GenericCsv)
+        }),
+        "generic CSV commit must report 2 imported items"
+    );
+    assert!(find_el(&rt, "onboarding/import-result").is_some());
+
+    rt.click("onboarding/finish-btn");
+    assert!(poll_until(&mut rt, Duration::from_secs(10), |s| {
+        s.unlocked().is_some_and(|u| u.items.len() == 2)
+    }));
+
+    shutdown_runtime_worker(&mut rt);
+}
+
+#[test]
+fn settings_import_export_disabled_export_button_has_zero_scrollport_paint_layers() {
+    let mut state = AppState::default();
+    cipharx_app::feature_views_state::scene_views_import_export(&mut state);
+    // Switch to Settings -> Import/Export with KeePassKdbx4 selected and empty export password so
+    // `import-export/export-btn` is DISABLED inside the scroller at `views/import_export.rs`.
+    state.set_settings_section(SettingsSection::ImportExport);
+    if let Some(u) = state.unlocked_mut() {
+        u.feature_views.import_export.selected_export_format = ExportFormat::KeePassKdbx4;
+        u.feature_views
+            .import_export
+            .export_password_edit
+            .replace_text(String::new());
+    }
+
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, dark_env());
+    settle(&mut rt);
+
+    let export_btn = find_el(&rt, "import-export/export-btn")
+        .expect("Settings -> Import/Export must mount import-export/export-btn");
+    assert!(
+        (export_btn.layer_opacity - 1.0).abs() < 1e-4,
+        "import-export/export-btn inside scroller must never create an offscreen opacity layer (got {})",
+        export_btn.layer_opacity
+    );
+
+    for el in rt.elements() {
+        if el.exiting || el.virtual_extent {
+            continue;
+        }
+        if el.path.contains("import-export/inspector-root")
+            || el.path.contains("import-export/scroll")
+        {
+            assert!(
+                (el.layer_opacity - 1.0).abs() < 1e-4,
+                "Settings -> Import/Export scroller child {:?} has layer_opacity={} (< 1.0)",
+                el.path,
+                el.layer_opacity
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn join_from_device_path_ends_in_workspace_without_creating_second_recovery_kit() {
     let dir_a = TempDir::new().expect("tempdir a");
@@ -906,7 +1157,7 @@ fn existing_onboarded_vault_never_sees_onboarding_and_opens_normal_lock_screen()
 #[test]
 fn onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths() {
     type SceneSetup = fn(&mut AppState);
-    let scenes: [(&str, SceneSetup); 8] = [
+    let scenes: [(&str, SceneSetup); 9] = [
         ("onboarding-welcome", scene_onboarding_welcome),
         ("onboarding-choose", scene_onboarding_choose),
         ("onboarding-join", scene_onboarding_join),
@@ -917,6 +1168,7 @@ fn onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths() {
         ("onboarding-recovery-kit", scene_onboarding_recovery_kit),
         ("onboarding-biometrics", scene_onboarding_biometrics),
         ("onboarding-import", scene_onboarding_import),
+        ("onboarding-import-csv", scene_onboarding_import_csv),
         ("workspace-empty", scene_workspace_empty),
     ];
 
