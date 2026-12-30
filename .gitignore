@@ -1,6 +1,11 @@
 # Build artifacts
 target/
+target/apple/
 /dist
+
+# Fuzzing build & crash artifacts
+fuzz/target/
+fuzz/artifacts/
 
 # OS & profiling
 .DS_Store

@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "basepass-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+arbitrary = { version = "1.4.2", features = ["derive"] }
+basepass-core = { path = "../crates/basepass-core" }
+basepass-import = { path = "../crates/basepass-import" }
+basepass-ipc = { path = "../crates/basepass-ipc" }
+basepass-native-host = { path = "../crates/basepass-native-host" }
+basepass-wasm = { path = "../crates/basepass-wasm" }
+basepass-win-plugin = { path = "../crates/basepass-win-plugin" }
+ciborium = "0.2.2"
+libfuzzer-sys = "0.4.13"
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c" }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+
+[[bin]]
+name = "import_parsers"
+path = "fuzz_targets/import_parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc_framing"
+path = "fuzz_targets/ipc_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbor_authdata"
+path = "fuzz_targets/cbor_authdata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "share_link_decoding"
+path = "fuzz_targets/share_link_decoding.rs"
+test = false
+doc = false
+bench = false

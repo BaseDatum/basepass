@@ -1,0 +1,1 @@
+	{"version": {"major": 1, "minor": 0}, "exporter": "Seed", "accounts": [{"id": "a1", "items": [{"id": "c1", "title": "Example", "credentials": [{"type": "basic-auth", "username": {"value": "user@example.invalid"}, "password": {"value": "placeholder"}}]}]}]}

@@ -1,0 +1,1 @@
+{"encrypted": false, "vaults": {"s1": {"name": "Main", "items": [{"itemId": "p1", "state": 1, "data": {"metadata": {"name": "Example", "note": "sample"}, "type": "login", "content": {"itemUsername": "user@example.invalid", "password": "placeholder", "urls": ["https://example.invalid"]}}}]}}}

@@ -1,0 +1,1 @@
+{"schema": 1, "app_name": "BasePass", "links": {"home": "javascript:alert(1)"}, "evil_css": "body{background:url(https://attacker.invalid)}"}
