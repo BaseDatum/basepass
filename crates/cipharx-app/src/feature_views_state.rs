@@ -24,8 +24,9 @@ use cipharx_crypto::secret::{
 };
 use cipharx_import::backup::privatebase_backup_v1_warning;
 use cipharx_import::{
-    BrowserFlavor, ExportFormat, ImportError, ImportFormat, ImportPreview, ImportReport,
-    ImportWarning, ImportedVaultBundle, SkippedItem,
+    BrowserFlavor, CsvColumnKind, CsvColumnMappingPreview, ExportFormat, ImportError, ImportFormat,
+    ImportPreview, ImportReport, ImportWarning, ImportedVaultBundle, SkippedItem,
+    detect_import_format, inspect_generic_csv_with_mapping, parse_with_registry,
 };
 use cipharx_store::requests::responder::OpenedRequestPrompt;
 use cipharx_store::{
@@ -326,7 +327,9 @@ pub enum ImportWizardStep {
 /// `.privatebase-backup`).
 pub struct ImportExportViewState {
     pub step: ImportWizardStep,
+    pub auto_detect_format: bool,
     pub selected_import_format: ImportFormat,
+    pub detected_import_format: Option<ImportFormat>,
     pub selected_export_format: ExportFormat,
     pub source_file_name: Option<String>,
     pub source_bytes: Option<SecretBytes>,
@@ -334,6 +337,8 @@ pub struct ImportExportViewState {
     pub export_password_edit: TextEdit,
     pub folders_as_tags: bool,
     pub preview: Option<ImportPreview>,
+    pub csv_mapping_preview: Option<CsvColumnMappingPreview>,
+    pub csv_column_mapping: Vec<CsvColumnKind>,
     pub last_import_report: Option<ImportReport>,
     pub last_export_warnings: Vec<ImportWarning>,
     pub busy: bool,
@@ -344,7 +349,9 @@ impl Default for ImportExportViewState {
     fn default() -> Self {
         Self {
             step: ImportWizardStep::ChooseFormat,
+            auto_detect_format: false,
             selected_import_format: ImportFormat::BitwardenJson,
+            detected_import_format: None,
             selected_export_format: ExportFormat::KeePassKdbx4,
             source_file_name: None,
             source_bytes: None,
@@ -352,6 +359,8 @@ impl Default for ImportExportViewState {
             export_password_edit: TextEdit::new(String::new()).secure(),
             folders_as_tags: false,
             preview: None,
+            csv_mapping_preview: None,
+            csv_column_mapping: Vec::new(),
             last_import_report: None,
             last_export_warnings: Vec::new(),
             busy: false,
@@ -364,10 +373,13 @@ impl ImportExportViewState {
     /// Reset wizard progress and wipe transient import bytes and password editors.
     pub fn reset_import_wizard(&mut self) {
         self.step = ImportWizardStep::ChooseFormat;
+        self.detected_import_format = None;
         self.source_file_name = None;
         self.source_bytes = None;
         self.import_password_edit.replace_text(String::new());
         self.preview = None;
+        self.csv_mapping_preview = None;
+        self.csv_column_mapping.clear();
         self.last_import_report = None;
         self.busy = false;
         self.error_message = None;
@@ -693,11 +705,25 @@ pub enum FeatureViewsCommand {
         bytes: SecretBytes,
         password: Option<SecretString>,
     },
+    PreviewAutoImport {
+        explicit_format: Option<ImportFormat>,
+        file_name: Option<String>,
+        bytes: SecretBytes,
+        password: Option<SecretString>,
+        csv_mapping: Option<Vec<CsvColumnKind>>,
+    },
     CommitPendingImport {
         format: ImportFormat,
         bytes: SecretBytes,
         password: Option<SecretString>,
         folders_as_tags: bool,
+    },
+    CommitMappedImport {
+        format: ImportFormat,
+        bytes: SecretBytes,
+        password: Option<SecretString>,
+        folders_as_tags: bool,
+        csv_mapping: Option<Vec<CsvColumnKind>>,
     },
     ExportVault {
         format: ExportFormat,
@@ -828,6 +854,20 @@ impl fmt::Debug for FeatureViewsCommand {
                 .field("bytes", &REDACTED)
                 .field("password", &redacted_opt(password))
                 .finish(),
+            Self::PreviewAutoImport {
+                explicit_format,
+                file_name,
+                password,
+                csv_mapping,
+                ..
+            } => f
+                .debug_struct("PreviewAutoImport")
+                .field("explicit_format", explicit_format)
+                .field("file_name", file_name)
+                .field("bytes", &REDACTED)
+                .field("password", &redacted_opt(password))
+                .field("csv_mapping_len", &csv_mapping.as_ref().map(Vec::len))
+                .finish(),
             Self::CommitPendingImport {
                 format,
                 password,
@@ -839,6 +879,20 @@ impl fmt::Debug for FeatureViewsCommand {
                 .field("bytes", &REDACTED)
                 .field("password", &redacted_opt(password))
                 .field("folders_as_tags", folders_as_tags)
+                .finish(),
+            Self::CommitMappedImport {
+                format,
+                password,
+                folders_as_tags,
+                csv_mapping,
+                ..
+            } => f
+                .debug_struct("CommitMappedImport")
+                .field("format", format)
+                .field("bytes", &REDACTED)
+                .field("password", &redacted_opt(password))
+                .field("folders_as_tags", folders_as_tags)
+                .field("csv_mapping_len", &csv_mapping.as_ref().map(Vec::len))
                 .finish(),
             Self::ExportVault {
                 format,
@@ -977,6 +1031,7 @@ pub enum FeatureViewsEvent {
         verified_offline: bool,
     },
     ImportPreviewReady(Box<ImportPreview>),
+    ImportCsvMappingReady(Box<CsvColumnMappingPreview>),
     ImportCommitted(Box<ImportReport>),
     VaultExported {
         format: ExportFormat,
@@ -1104,6 +1159,11 @@ impl fmt::Debug for FeatureViewsEvent {
                 .debug_struct("ImportPreviewReady")
                 .field("format", &preview.format)
                 .field("total_items", &preview.total_items)
+                .finish(),
+            Self::ImportCsvMappingReady(mapping) => f
+                .debug_struct("ImportCsvMappingReady")
+                .field("columns", &mapping.headers.len())
+                .field("total_rows", &mapping.total_rows)
                 .finish(),
             Self::ImportCommitted(report) => f
                 .debug_struct("ImportCommitted")
@@ -1298,7 +1358,8 @@ pub const fn export_default_filename(format: ExportFormat) -> &'static str {
     }
 }
 
-/// Parse an inbound vault export strictly in RAM using `cipharx-import`.
+/// Parse an inbound vault export strictly in RAM using `cipharx-import`'s unified importer
+/// registry.
 ///
 /// Surfaces [`cipharx_import::BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE`] cleanly for
 /// account-restricted Bitwarden JSON exports even before a password is supplied.
@@ -1309,72 +1370,7 @@ pub fn parse_import_bundle(
     vault_id: VaultId,
     now_ms: u64,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    let non_empty_password = password.filter(|pw| !pw.expose_secret().is_empty());
-    match format {
-        ImportFormat::BitwardenJson => {
-            cipharx_import::bitwarden::parse_bitwarden_json(bytes, vault_id, now_ms)
-        }
-        ImportFormat::BitwardenEncryptedJson => match non_empty_password {
-            Some(pw) => cipharx_import::bitwarden::parse_bitwarden_encrypted_json(
-                bytes, pw, vault_id, now_ms,
-            ),
-            None => {
-                // Probe unencrypted/account-restricted envelope first so account-restricted
-                // exports surface BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE immediately.
-                match cipharx_import::bitwarden::parse_bitwarden_json(bytes, vault_id, now_ms) {
-                    Err(ImportError::BitwardenAccountRestricted) => {
-                        Err(ImportError::BitwardenAccountRestricted)
-                    }
-                    Err(ImportError::PasswordRequired { .. }) | Ok(_) => {
-                        Err(ImportError::PasswordRequired {
-                            format: ImportFormat::BitwardenEncryptedJson,
-                        })
-                    }
-                    Err(other) => Err(other),
-                }
-            }
-        },
-        ImportFormat::BitwardenCsv => {
-            cipharx_import::bitwarden::parse_bitwarden_csv(bytes, vault_id, now_ms)
-        }
-        ImportFormat::BitwardenZip => cipharx_import::bitwarden::parse_bitwarden_zip(
-            bytes,
-            non_empty_password,
-            vault_id,
-            now_ms,
-        ),
-        ImportFormat::GenericCsv => {
-            cipharx_import::csv_generic::parse_generic_csv(bytes, vault_id, now_ms)
-        }
-        ImportFormat::KeePassKdbx => cipharx_import::keepass::import_kdbx(
-            bytes,
-            non_empty_password,
-            None,
-            vault_id,
-            now_ms,
-        ),
-        ImportFormat::OnePassword1Pux => {
-            cipharx_import::onepassword::import_1pux(bytes, vault_id, now_ms)
-        }
-        ImportFormat::ProtonPassZip => {
-            cipharx_import::proton::import_proton_zip(bytes, vault_id, now_ms)
-        }
-        ImportFormat::DashlaneJson => {
-            cipharx_import::dashlane::import_dashlane_json(bytes, vault_id, now_ms)
-        }
-        ImportFormat::DashlaneCsv => {
-            cipharx_import::dashlane::import_dashlane_csv(bytes, vault_id, now_ms)
-        }
-        ImportFormat::BrowserCsv(flavor) => {
-            cipharx_import::browser_csv::import_browser_csv(bytes, flavor, vault_id, now_ms)
-        }
-        ImportFormat::FidoCxf => cipharx_import::cxf::import_cxf_json(bytes, vault_id, now_ms),
-        ImportFormat::PrivateBaseBackup => Err(ImportError::MalformedInput {
-            format: ImportFormat::PrivateBaseBackup,
-            detail: "Private Base .privatebase-backup archives restore a complete vault via the Lock Screen Recovery Kit dialog."
-                .to_owned(),
-        }),
-    }
+    parse_with_registry(format, bytes, password, None, vault_id, now_ms)
 }
 
 /// Extract all stored passkeys (standalone `Passkey` items and `Login`-attached passkeys) from a
@@ -1600,6 +1596,12 @@ pub fn apply_feature_views_event(
             let ie = &mut unlocked.feature_views.import_export;
             ie.busy = false;
             ie.error_message = None;
+            ie.detected_import_format = Some(preview.format);
+            ie.selected_import_format = preview.format;
+            if preview.format != ImportFormat::GenericCsv {
+                ie.csv_mapping_preview = None;
+                ie.csv_column_mapping.clear();
+            }
             let total = preview.total_items;
             ie.preview = Some(*preview);
             ie.step = ImportWizardStep::Preview;
@@ -1608,6 +1610,11 @@ pub fn apply_feature_views_event(
                 now,
                 tx,
             );
+        }
+        FeatureViewsEvent::ImportCsvMappingReady(mapping) => {
+            let ie = &mut unlocked.feature_views.import_export;
+            ie.csv_column_mapping = mapping.column_kinds.clone();
+            ie.csv_mapping_preview = Some(*mapping);
         }
         FeatureViewsEvent::ImportCommitted(report) => {
             let ie = &mut unlocked.feature_views.import_export;
@@ -2187,11 +2194,69 @@ pub fn dispatch_feature_views_command(state: &mut AppState, cmd: FeatureViewsCom
                 }
             }
         }
+        FeatureViewsCommand::PreviewAutoImport {
+            explicit_format,
+            file_name,
+            bytes,
+            password,
+            csv_mapping,
+        } => {
+            let vault_id = active_vault_id(state);
+            let detected = explicit_format
+                .or_else(|| detect_import_format(bytes.expose_secret(), file_name.as_deref()))
+                .unwrap_or(ImportFormat::GenericCsv);
+            if detected == ImportFormat::GenericCsv
+                && let Ok(csv_preview) =
+                    inspect_generic_csv_with_mapping(bytes.expose_secret(), csv_mapping.as_deref())
+            {
+                apply_feature_views_event(
+                    state,
+                    FeatureViewsEvent::ImportCsvMappingReady(Box::new(csv_preview)),
+                    now,
+                    tx,
+                );
+            }
+            match parse_with_registry(
+                detected,
+                bytes.expose_secret(),
+                password.as_ref(),
+                csv_mapping.as_deref(),
+                vault_id,
+                now_ms,
+            ) {
+                Ok(bundle) => {
+                    let preview = bundle.preview();
+                    apply_feature_views_event(
+                        state,
+                        FeatureViewsEvent::ImportPreviewReady(Box::new(preview)),
+                        now,
+                        tx,
+                    );
+                }
+                Err(err) => {
+                    apply_feature_views_event(
+                        state,
+                        FeatureViewsEvent::Error {
+                            message: err.to_string(),
+                        },
+                        now,
+                        tx,
+                    );
+                }
+            }
+        }
         FeatureViewsCommand::CommitPendingImport {
             format,
             bytes,
             password,
             folders_as_tags,
+        }
+        | FeatureViewsCommand::CommitMappedImport {
+            format,
+            bytes,
+            password,
+            folders_as_tags,
+            csv_mapping: None,
         } => {
             let vault_id = active_vault_id(state);
             match parse_import_bundle(
@@ -2252,6 +2317,55 @@ pub fn dispatch_feature_views_command(state: &mut AppState, cmd: FeatureViewsCom
                         collections_requiring_shared_vaults,
                         skipped,
                         warnings,
+                    };
+                    apply_feature_views_event(
+                        state,
+                        FeatureViewsEvent::ImportCommitted(Box::new(report)),
+                        now,
+                        tx,
+                    );
+                }
+                Err(err) => {
+                    apply_feature_views_event(
+                        state,
+                        FeatureViewsEvent::Error {
+                            message: err.to_string(),
+                        },
+                        now,
+                        tx,
+                    );
+                }
+            }
+        }
+        FeatureViewsCommand::CommitMappedImport {
+            format,
+            bytes,
+            password,
+            folders_as_tags,
+            csv_mapping: Some(csv_mapping),
+        } => {
+            let vault_id = active_vault_id(state);
+            match parse_with_registry(
+                format,
+                bytes.expose_secret(),
+                password.as_ref(),
+                Some(&csv_mapping),
+                vault_id,
+                now_ms,
+            ) {
+                Ok(bundle) => {
+                    let report = ImportReport {
+                        format,
+                        imported_items: bundle.items.len(),
+                        imported_folders: if folders_as_tags {
+                            0
+                        } else {
+                            bundle.folders.len()
+                        },
+                        imported_attachments: 0,
+                        collections_requiring_shared_vaults: Vec::new(),
+                        skipped: bundle.skipped,
+                        warnings: bundle.warnings,
                     };
                     apply_feature_views_event(
                         state,

@@ -358,7 +358,8 @@ impl OnboardingState {
         keystore_status: KeystoreBackendStatus,
     ) -> Self {
         let mut import_state = ImportExportViewState::default();
-        import_state.selected_import_format = ImportFormat::BitwardenJson;
+        import_state.auto_detect_format = true;
+        import_state.selected_import_format = ImportFormat::GenericCsv;
         Self {
             step: OnboardingStep::Welcome,
             vault_created: false,
@@ -613,7 +614,8 @@ pub fn scene_onboarding_biometrics(state: &mut AppState) {
     state.session = VaultSession::Onboarding(Box::new(ob));
 }
 
-/// Scene `onboarding-import`: Step 6 Optional Bitwarden import (pre-import chooser + Skip).
+/// Scene `onboarding-import`: Step 6 Optional import from another password manager (auto-detect +
+/// full importer-source registry + Skip).
 pub fn scene_onboarding_import(state: &mut AppState) {
     apply_dark_onboarding_theme(state);
     state.onboarding_stage = OnboardingStage::Complete;
@@ -621,8 +623,43 @@ pub fn scene_onboarding_import(state: &mut AppState) {
     ob.step = OnboardingStep::Import;
     ob.vault_created = true;
     ob.recovery_kit_confirmed = true;
-    ob.import_state.selected_import_format = ImportFormat::BitwardenJson;
+    ob.import_state.auto_detect_format = true;
+    ob.import_state.selected_import_format = ImportFormat::GenericCsv;
     ob.import_state.step = ImportWizardStep::default();
+    state.session = VaultSession::Onboarding(Box::new(ob));
+}
+
+/// Scene `onboarding-import-csv`: Step 6 Generic CSV column-mapping preview with masked secrets.
+pub fn scene_onboarding_import_csv(state: &mut AppState) {
+    apply_dark_onboarding_theme(state);
+    state.onboarding_stage = OnboardingStage::Complete;
+    let mut ob = scene_onboarding_base();
+    ob.step = OnboardingStep::Import;
+    ob.vault_created = true;
+    ob.recovery_kit_confirmed = true;
+    ob.import_state.auto_detect_format = false;
+    ob.import_state.selected_import_format = ImportFormat::GenericCsv;
+    ob.import_state.detected_import_format = Some(ImportFormat::GenericCsv);
+    ob.import_state.source_file_name = Some("passwords-export.csv".to_owned());
+    ob.import_state.step = ImportWizardStep::Preview;
+    let sample_csv = b"Service,Website,Email,Password,Notes\nAcme Cloud,https://acme.example,alice@acme.example,S3cr3tPass!,Production console\nMail Service,https://mail.example,alice@mail.example,AnotherP4ss!,Personal inbox\n";
+    if let Ok(csv_preview) = cipharx_import::inspect_generic_csv(sample_csv) {
+        ob.import_state.csv_column_mapping = csv_preview.column_kinds.clone();
+        ob.import_state.csv_mapping_preview = Some(csv_preview);
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    counts.insert(cipharx_core::ItemType::Login, 2);
+    ob.import_state.preview = Some(cipharx_import::ImportPreview {
+        format: ImportFormat::GenericCsv,
+        total_items: 2,
+        counts_by_type: counts,
+        folder_count: 0,
+        collection_count: 0,
+        attachment_count: 0,
+        passkey_count: 0,
+        skipped: Vec::new(),
+        warnings: Vec::new(),
+    });
     state.session = VaultSession::Onboarding(Box::new(ob));
 }
 

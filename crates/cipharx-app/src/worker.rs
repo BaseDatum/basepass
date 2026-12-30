@@ -23,7 +23,7 @@ use cipharx_agent::{
 };
 use cipharx_core::ids::{AttachmentId, FolderId, ItemId};
 use cipharx_core::item::{Folder, ItemContent, ItemMetadata, VaultItem};
-use cipharx_crypto::secret::{ExposeSecret, REDACTED, SecretString};
+use cipharx_crypto::secret::{ExposeSecret, REDACTED, SecretBytes, SecretString};
 use cipharx_platform::recovery::{
     RecoveryKitArtifact, RecoveryService, export_recovery_backup, list_recovery_devices,
     list_recovery_factors, recovery_status, replace_recovery_kit,
@@ -1036,6 +1036,7 @@ struct WorkerState {
     qr_request_task: Option<tokio::task::JoinHandle<()>>,
     onboarding_stage: OnboardingStage,
     onboarding_session_password: Option<SecretString>,
+    pending_import_bytes: Option<SecretBytes>,
     watch_guard: Option<privatebase::WatchGuard>,
     blob_subscription: Option<BlobSubscription>,
     agent_event_sub_id: Option<u64>,
@@ -1076,6 +1077,7 @@ async fn run_worker_loop(
         qr_request_task: None,
         onboarding_stage: OnboardingStage::NotStarted,
         onboarding_session_password: None,
+        pending_import_bytes: None,
         watch_guard: None,
         blob_subscription: None,
         agent_event_sub_id: None,
@@ -1096,7 +1098,7 @@ async fn run_worker_loop(
             WorkerCommand::Shutdown => {
                 state.ipc_approvals.cancel_all();
                 state.ctap_bridge.cancel_all();
-                crate::feature_views_worker::clear_pending_import_bytes();
+                state.pending_import_bytes = None;
                 if let Some(mut srv) = state.ipc_server.take() {
                     srv.stop(&inbox);
                 }
@@ -1225,7 +1227,7 @@ async fn run_worker_loop(
                 {
                     let _ = vault.privatebase().agents().unsubscribe(sub_id);
                 }
-                crate::feature_views_worker::clear_pending_import_bytes();
+                state.pending_import_bytes = None;
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
                         Ok(_) => {
@@ -2504,6 +2506,7 @@ async fn run_worker_loop(
                 if crate::feature_views_worker::handle_feature_views_command(
                     state.vault.as_ref(),
                     w4_cmd,
+                    &mut state.pending_import_bytes,
                     &inbox,
                 )
                 .await

@@ -68,7 +68,8 @@ pub fn view(
 
     let card_max_w = match ob.step {
         OnboardingStep::RecoveryKit => 740.0,
-        OnboardingStep::Import | OnboardingStep::JoinDevice => 540.0,
+        OnboardingStep::Import => 640.0,
+        OnboardingStep::JoinDevice => 540.0,
         _ => 480.0,
     };
     let card_pad_x = if compact { 18.0 } else { 28.0 };

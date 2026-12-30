@@ -3683,16 +3683,31 @@ impl AppState {
                     match ev {
                         FeatureViewsEvent::ImportPreviewReady(preview) => {
                             let total = preview.total_items;
+                            let detected = preview.format;
                             ob.import_state.busy = false;
                             ob.import_state.error_message = None;
+                            ob.import_state.detected_import_format = Some(detected);
+                            ob.import_state.selected_import_format = detected;
+                            if detected != cipharx_import::ImportFormat::GenericCsv {
+                                ob.import_state.csv_mapping_preview = None;
+                                ob.import_state.csv_column_mapping.clear();
+                            }
                             ob.import_state.preview = Some(*preview);
                             ob.import_state.step = ImportWizardStep::Preview;
-                            ob.status_message =
-                                Some(format!("Import preview ready ({total} item(s) detected)"));
+                            ob.status_message = Some(format!(
+                                "Detected {} — {} item{} ready to import",
+                                crate::feature_views_state::import_format_label(detected),
+                                total,
+                                if total == 1 { "" } else { "s" },
+                            ));
                             tx.announce(
                                 format!("Import preview ready with {total} items"),
                                 LiveRegion::Polite,
                             );
+                        }
+                        FeatureViewsEvent::ImportCsvMappingReady(mapping) => {
+                            ob.import_state.csv_column_mapping = mapping.column_kinds.clone();
+                            ob.import_state.csv_mapping_preview = Some(*mapping);
                         }
                         FeatureViewsEvent::ImportCommitted(report) => {
                             let imported = report.imported_items;
@@ -3922,6 +3937,10 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "onboarding-import",
         crate::onboarding_state::scene_onboarding_import,
+    ),
+    (
+        "onboarding-import-csv",
+        crate::onboarding_state::scene_onboarding_import_csv,
     ),
     (
         "workspace-empty",

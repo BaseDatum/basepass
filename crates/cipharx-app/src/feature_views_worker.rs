@@ -11,40 +11,13 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cipharx_core::ids::ItemId;
 use cipharx_core::item::{ItemContent, VaultItem};
 use cipharx_crypto::secret::{ExposeSecret, SecretBytes, secret_string};
 use cipharx_crypto::signature::generate_signing_key;
-
-/// Off-UI-thread zeroizing staging slot for the most recently previewed import file bytes so
-/// file picker reads never bounce raw export payloads back to the UI thread. Cleared immediately
-/// on vault lock, commit, or reset.
-static PENDING_IMPORT_BYTES: Mutex<Option<SecretBytes>> = Mutex::new(None);
-
-/// Zeroize and clear any staged off-UI-thread import payload bytes (called on lock/shutdown).
-pub fn clear_pending_import_bytes() {
-    stash_pending_import_bytes(None);
-}
-
-fn stash_pending_import_bytes(bytes: Option<SecretBytes>) {
-    let old = {
-        let Ok(mut slot) = PENDING_IMPORT_BYTES.lock() else {
-            return;
-        };
-        std::mem::replace(&mut *slot, bytes)
-    };
-    drop(old);
-}
-
-fn take_pending_import_bytes() -> Option<SecretBytes> {
-    let Ok(mut slot) = PENDING_IMPORT_BYTES.lock() else {
-        return None;
-    };
-    slot.take()
-}
 use cipharx_import::{
     ExportFormat, ImportCommitOptions, ImportWarning, ImportedAttachment, commit_import,
 };
@@ -238,6 +211,7 @@ fn load_shared_vaults_snapshot(
 pub async fn handle_feature_views_command(
     vault: Option<&Arc<CipharxVault>>,
     cmd: FeatureViewsCommand,
+    pending_import_bytes: &mut Option<SecretBytes>,
     inbox: &WorkerInbox,
 ) -> bool {
     let Some(vault) = vault else {
@@ -248,7 +222,7 @@ pub async fn handle_feature_views_command(
     };
 
     if vault.is_locked() {
-        stash_pending_import_bytes(None);
+        *pending_import_bytes = None;
         inbox.push(WorkerEvent::VaultLocked {
             reason: "Vault locked".to_owned(),
         });
@@ -589,6 +563,13 @@ pub async fn handle_feature_views_command(
             bytes,
             password,
         } => {
+            if format == cipharx_import::ImportFormat::GenericCsv
+                && let Ok(csv_preview) = cipharx_import::inspect_generic_csv(bytes.expose_secret())
+            {
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::ImportCsvMappingReady(Box::new(csv_preview)),
+                ));
+            }
             match parse_import_bundle(
                 format,
                 bytes.expose_secret(),
@@ -601,13 +582,89 @@ pub async fn handle_feature_views_command(
                     // Drop `bundle` immediately so decrypted secrets do not linger; stash raw
                     // source bytes off-UI-thread until the user commits or locks the vault.
                     drop(bundle);
-                    stash_pending_import_bytes(Some(bytes));
+                    *pending_import_bytes = Some(bytes);
                     inbox.push(WorkerEvent::FeatureViews(
                         FeatureViewsEvent::ImportPreviewReady(Box::new(preview)),
                     ));
                 }
                 Err(err) => {
-                    stash_pending_import_bytes(None);
+                    *pending_import_bytes = None;
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                        message: err.to_string(),
+                    }));
+                }
+            }
+            false
+        }
+        FeatureViewsCommand::PreviewAutoImport {
+            explicit_format,
+            file_name,
+            bytes,
+            password,
+            csv_mapping,
+        } => {
+            let effective_bytes = if bytes.expose_secret().is_empty() {
+                match pending_import_bytes.clone() {
+                    Some(stashed) => stashed,
+                    None => {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                            message: "No pending import file loaded in memory.".to_owned(),
+                        }));
+                        return false;
+                    }
+                }
+            } else {
+                bytes
+            };
+            let Some(resolved_format) = explicit_format.or_else(|| {
+                cipharx_import::detect_import_format(
+                    effective_bytes.expose_secret(),
+                    file_name.as_deref(),
+                )
+            }) else {
+                *pending_import_bytes = None;
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                    message: "Could not detect the file format. Select a source format manually and try again."
+                        .to_owned(),
+                }));
+                return false;
+            };
+            if resolved_format == cipharx_import::ImportFormat::GenericCsv
+                && let Ok(csv_preview) = cipharx_import::inspect_generic_csv_with_mapping(
+                    effective_bytes.expose_secret(),
+                    csv_mapping.as_deref(),
+                )
+            {
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::ImportCsvMappingReady(Box::new(csv_preview)),
+                ));
+            }
+            match cipharx_import::parse_with_registry(
+                resolved_format,
+                effective_bytes.expose_secret(),
+                password.as_ref(),
+                csv_mapping.as_deref(),
+                vault.vault_id(),
+                now_unix_ms(),
+            ) {
+                Ok(bundle) => {
+                    let preview = bundle.preview();
+                    drop(bundle);
+                    *pending_import_bytes = Some(effective_bytes);
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::ImportPreviewReady(Box::new(preview)),
+                    ));
+                }
+                Err(err) => {
+                    // Keep stashed bytes when Generic CSV mapping needs user adjustment or a
+                    // password-protected format asks for a decryption password.
+                    let keep_stashed = resolved_format == cipharx_import::ImportFormat::GenericCsv
+                        || matches!(err, cipharx_import::ImportError::PasswordRequired { .. });
+                    if keep_stashed {
+                        *pending_import_bytes = Some(effective_bytes);
+                    } else {
+                        *pending_import_bytes = None;
+                    }
                     inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
                         message: err.to_string(),
                     }));
@@ -623,7 +680,7 @@ pub async fn handle_feature_views_command(
         } => {
             let now_ms = now_unix_ms();
             let effective_bytes = if bytes.expose_secret().is_empty() {
-                match take_pending_import_bytes() {
+                match pending_import_bytes.take() {
                     Some(stashed) => stashed,
                     None => {
                         inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
@@ -633,13 +690,71 @@ pub async fn handle_feature_views_command(
                     }
                 }
             } else {
-                stash_pending_import_bytes(None);
+                *pending_import_bytes = None;
                 bytes
             };
             let bundle = match parse_import_bundle(
                 format,
                 effective_bytes.expose_secret(),
                 password.as_ref(),
+                vault.vault_id(),
+                now_ms,
+            ) {
+                Ok(bundle) => bundle,
+                Err(err) => {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                        message: err.to_string(),
+                    }));
+                    return false;
+                }
+            };
+            drop(effective_bytes);
+            let opts = ImportCommitOptions {
+                folders_as_tags,
+                target_folder_id: None,
+            };
+            match commit_import(vault.as_ref(), bundle, &opts, now_ms).await {
+                Ok(report) => {
+                    inbox.push(WorkerEvent::FeatureViews(
+                        FeatureViewsEvent::ImportCommitted(Box::new(report)),
+                    ));
+                    true
+                }
+                Err(err) => {
+                    inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                        message: format!("Import commit failed: {err}"),
+                    }));
+                    false
+                }
+            }
+        }
+        FeatureViewsCommand::CommitMappedImport {
+            format,
+            bytes,
+            password,
+            folders_as_tags,
+            csv_mapping,
+        } => {
+            let now_ms = now_unix_ms();
+            let effective_bytes = if bytes.expose_secret().is_empty() {
+                match pending_import_bytes.take() {
+                    Some(stashed) => stashed,
+                    None => {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                            message: "No pending import file loaded in memory.".to_owned(),
+                        }));
+                        return false;
+                    }
+                }
+            } else {
+                *pending_import_bytes = None;
+                bytes
+            };
+            let bundle = match cipharx_import::parse_with_registry(
+                format,
+                effective_bytes.expose_secret(),
+                password.as_ref(),
+                csv_mapping.as_deref(),
                 vault.vault_id(),
                 now_ms,
             ) {
