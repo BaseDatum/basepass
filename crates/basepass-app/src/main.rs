@@ -77,7 +77,7 @@ fn main() {
     // Keep `--scene ... --tree ... --snap ...` headless audits deterministic with zero background
     // threads or filesystem side effects; load env-overridable client config and spawn the
     // dedicated Tokio worker + native system tray + local X-Wing IPC server on live GUI launches.
-    if !rune::is_headless() {
+    if !basepass_app::desktop::is_headless_cli_invocation() {
         state = state.with_client_config(PrivateBaseClientConfig::from_env());
         if let Ok(worker) = VaultWorkerHandle::spawn(state.inbox.clone()) {
             let db_path = default_personal_vault_path();

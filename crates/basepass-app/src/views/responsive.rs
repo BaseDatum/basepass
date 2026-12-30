@@ -347,8 +347,10 @@ fn phone_list_topbar(
         .key("responsive/phone-title-group")
         .grow(1.0)
         .min_w(0.0)
+        .self_stretch()
         .gap(6.0)
         .items_center()
+        .window_drag()
         .child(
             text(title)
                 .key("responsive/phone-title")
@@ -449,7 +451,8 @@ fn phone_detail_topbar(title: &str, show_actions: bool, safe: [f32; 4], k: &Kit)
                 .color(k.c.text_strong)
                 .truncate()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .window_drag(),
         );
 
     if show_actions {
@@ -1794,7 +1797,13 @@ fn medium_tablet_shell(
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(drawer_btn)
         .child(search_wrap)
-        .child(el().key("responsive/tablet-spacer").grow(1.0).min_w(0.0));
+        .child(
+            el().key("responsive/tablet-spacer")
+                .grow(1.0)
+                .min_w(0.0)
+                .self_stretch()
+                .window_drag(),
+        );
 
     if usable_w >= 720.0
         && let Some(summary) = &unlocked.watchtower_summary

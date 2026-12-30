@@ -25,15 +25,39 @@ use crate::state::{AppState, ZeroizingVaultState};
 
 /// Configure desktop-shell hooks (chrome, global shortcuts, native menus, close-request policy)
 /// on a [`rune::App<AppState>`] builder.
+///
+/// On headless CLI audit/help invocations (`--scene`, `--tree`, `--snap`, `--help`, `-h`, or
+/// `rune::is_headless()`), only window chrome is configured — global shortcuts, native menus,
+/// and tray close-request interception are skipped so headless runs stay pure and side-effect-free.
 #[must_use]
 pub fn configure_app_desktop_shell(app: App<AppState>) -> App<AppState> {
+    let app = app.chrome(shortcuts::desktop_chrome());
+    if is_headless_cli_invocation() {
+        return app;
+    }
     let quick_accel = crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT;
     let lock_accel = crate::desktop_state::DEFAULT_LOCK_SHORTCUT;
-    let app = app
-        .chrome(shortcuts::desktop_chrome())
-        .on_close_request(tray::handle_close_request);
+    let app = app.on_close_request(tray::handle_close_request);
     let app = shortcuts::register_global_shortcuts(app, quick_accel, lock_accel);
     shortcuts::register_native_menus(app)
+}
+
+/// Return `true` when the process was launched for a headless Rune scene/tree/snapshot/help
+/// invocation (works with or without `--features tooling`).
+#[must_use]
+pub fn is_headless_cli_invocation() -> bool {
+    if rune::is_headless() {
+        return true;
+    }
+    std::env::args_os().skip(1).any(|arg| {
+        let s = arg.to_string_lossy();
+        matches!(
+            s.as_ref(),
+            "--scene" | "--list-scenes" | "--tree" | "--snap" | "--help" | "-h"
+        ) || s.starts_with("--scene=")
+            || s.starts_with("--tree=")
+            || s.starts_with("--snap=")
+    })
 }
 
 /// Mount all active unlocked-workspace desktop overlays (Quick Access, Desktop Security &

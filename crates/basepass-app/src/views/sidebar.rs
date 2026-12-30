@@ -55,6 +55,7 @@ fn build_sidebar(unlocked: &ZeroizingVaultState, k: &Kit, compact: bool) -> El {
         .py(6.0)
         .gap(8.0)
         .items_center()
+        .window_drag()
         .child(icons::shield_check(18.0, k.c.icon_accent).key("sidebar/brand-icon"))
         .child(
             text(unlocked.vault_name.clone())

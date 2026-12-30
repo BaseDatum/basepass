@@ -314,24 +314,40 @@ pub fn view(
     }
 
     if stack_controls {
-        col()
+        let mut root = col()
             .key("lock/root")
             .w_full()
             .h_full()
             .min_h(0.0)
-            .fill(k.c.bg_base)
-            .scroll(ScrollSpec::default())
-            .child(
-                col()
-                    .key("lock/root-inner")
+            .fill(k.c.bg_base);
+        if safe[0] <= 0.0 {
+            root = root.child(
+                el().key("lock/titlebar-drag")
                     .w_full()
-                    .items_center()
-                    .pt(safe[0] + 16.0)
-                    .pb(safe[2] + 16.0)
-                    .pl(safe[3] + 16.0)
-                    .pr(safe[1] + 16.0)
-                    .child(card),
-            )
+                    .h(38.0)
+                    .window_drag(),
+            );
+        }
+        root.child(
+            col()
+                .key("lock/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    col()
+                        .key("lock/root-inner")
+                        .w_full()
+                        .items_center()
+                        .pt(safe[0] + 16.0)
+                        .pb(safe[2] + 16.0)
+                        .pl(safe[3] + 16.0)
+                        .pr(safe[1] + 16.0)
+                        .window_drag()
+                        .child(card.no_window_drag()),
+                ),
+        )
     } else {
         col()
             .key("lock/root")
@@ -340,7 +356,8 @@ pub fn view(
             .center()
             .padding(24.0)
             .fill(k.c.bg_base)
-            .child(card)
+            .window_drag()
+            .child(card.no_window_drag())
     }
 }
 

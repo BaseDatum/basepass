@@ -14,7 +14,7 @@ use basepass_core::generator::{GeneratorConfig, WordCasing, Wordlist};
 use basepass_core::strength::StrengthScore;
 use basepass_crypto::secret::ExposeSecret;
 use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{Color, El, Icon, Tx, col, rich, row, text};
+use rune::{Color, El, Icon, ScrollSpec, Tx, col, rich, row, text};
 use rune_kit_core::{
     Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Divider, IconButton,
     IconButtonVariant, Placement, Popover, Progress, SegmentedControl, Slider, Switch,
@@ -182,6 +182,9 @@ fn popover_body(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> E
     col()
         .key("generator/body")
         .w_full()
+        .max_h(360.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
         .gap(12.0)
         .child(mode_switch)
         .child(preview_well)
