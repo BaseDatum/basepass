@@ -5,40 +5,23 @@
 //!
 //! Defines the core types shared across every BasePass surface (desktop/mobile Rune app,
 //! CLI, UniFFI mobile extensions, browser WASM core, native messaging host, and MCP
-//! agent bridge): vaults, vault items, logins, passkeys, TOTP credentials, SSH keys,
-//! payment cards, and secure notes. This crate never depends on UI frameworks or OS I/O.
+//! agent bridge): identifiers, typed vault items, URI matching, password/passphrase
+//! generation, strength estimation, TOTP, QR matrices, and stored passkeys.
+//!
+//! This crate performs zero OS I/O, never reads the system clock, never depends on UI
+//! frameworks, and stays `wasm32-unknown-unknown`-clean.
 
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+pub mod ids;
+pub mod item;
+pub mod uri;
 
-/// Stable identifier for a BasePass vault (UUIDv7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct VaultId(pub Uuid);
+pub mod generator;
+pub mod qr;
+pub mod strength;
+pub mod totp;
 
-/// Stable identifier for a vault item (UUIDv7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ItemId(pub Uuid);
+pub mod passkey;
 
-/// Supported categories of encrypted vault items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemKind {
-    Login,
-    Passkey,
-    Totp,
-    SshKey,
-    SecureNote,
-    Card,
-    Identity,
-}
-
-/// Non-secret metadata header for a vault item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemSummary {
-    pub id: ItemId,
-    pub vault_id: VaultId,
-    pub kind: ItemKind,
-    pub title: String,
-}
+pub use basepass_crypto::ItemType;
