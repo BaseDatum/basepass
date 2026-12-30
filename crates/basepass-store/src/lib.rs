@@ -12,6 +12,7 @@
 
 pub mod activity;
 pub mod attachments;
+pub mod emergency;
 pub mod error;
 pub mod folders;
 pub mod history;
@@ -24,6 +25,7 @@ pub mod shared;
 pub mod tags;
 pub mod traits;
 pub mod trash;
+pub mod travel;
 pub(crate) mod util;
 pub mod vault;
 pub mod watch;
@@ -32,6 +34,13 @@ pub use activity::{ActivityAction, ActivityEvent};
 pub use basepass_core::ItemType;
 pub use basepass_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
 pub use basepass_core::item::{Folder, ItemMetadata, VaultItem};
+pub use emergency::{
+    DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,
+    EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
+    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret, MAX_EMERGENCY_WAIT_SECS,
+    MIN_EMERGENCY_WAIT_SECS, PqEmergencyEnvelope, SignedEmergencyTransition,
+    sign_emergency_transition, verify_emergency_transition,
+};
 pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
 pub use privatebase;
@@ -44,6 +53,11 @@ pub use shared::{
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};
+pub use travel::{
+    ManagedLocalVault, PurgedVaultRecord, SignedTravelAuditManifest, TRAVEL_AUDIT_SIG_CONTEXT,
+    TRAVEL_MODE_TABLE, TravelModeManager, TravelModeState, TravelPurgeReport, TravelRestoreReport,
+    VaultTravelPolicy, sign_travel_audit_manifest, verify_travel_audit_manifest,
+};
 pub use vault::{
     BasePassVault, DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_APP_ID_BYTES,
     DEFAULT_PRIVATEBASE_AUTH_ISSUER, DEFAULT_PRIVATEBASE_ENVIRONMENT, DEFAULT_PRIVATEBASE_JWKS_URL,

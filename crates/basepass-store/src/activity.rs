@@ -29,6 +29,11 @@ pub enum ActivityAction {
     VaultUnlocked,
     AgentSeatRead,
     AgentSeatProposal,
+    TravelModeEnabled,
+    TravelModeDisabled,
+    EmergencyAccessRequested,
+    EmergencyAccessResolved,
+    EmergencyAccessCompleted,
 }
 
 impl ActivityAction {
@@ -45,6 +50,11 @@ impl ActivityAction {
             Self::VaultUnlocked => "vault_unlocked",
             Self::AgentSeatRead => "agent_seat_read",
             Self::AgentSeatProposal => "agent_seat_proposal",
+            Self::TravelModeEnabled => "travel_mode_enabled",
+            Self::TravelModeDisabled => "travel_mode_disabled",
+            Self::EmergencyAccessRequested => "emergency_access_requested",
+            Self::EmergencyAccessResolved => "emergency_access_resolved",
+            Self::EmergencyAccessCompleted => "emergency_access_completed",
         }
     }
 
@@ -61,6 +71,11 @@ impl ActivityAction {
             "vault_unlocked" => Some(Self::VaultUnlocked),
             "agent_seat_read" => Some(Self::AgentSeatRead),
             "agent_seat_proposal" => Some(Self::AgentSeatProposal),
+            "travel_mode_enabled" => Some(Self::TravelModeEnabled),
+            "travel_mode_disabled" => Some(Self::TravelModeDisabled),
+            "emergency_access_requested" => Some(Self::EmergencyAccessRequested),
+            "emergency_access_resolved" => Some(Self::EmergencyAccessResolved),
+            "emergency_access_completed" => Some(Self::EmergencyAccessCompleted),
             _ => None,
         }
     }
