@@ -45,9 +45,12 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda
     "accessibility",
     "a11y-tree",
     "css-grid",
+    "dbus",
     "desktop-shell",
+    "direct-vulkan",
     "dx12-backend",
     "icons",
+    "json",
     "metal-backend",
     "partial-damage",
     "retained-paint",
@@ -55,23 +58,33 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda
     "text-full",
     "text-selection",
     "virtual-list",
+    "woff2",
+    "x11",
 ] }
+rune-kit-core = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false }
+rune-headless = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a" }
 
 # MCP stack (exact version match with Private Base's agent-seat)
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 
 # Core / serialization / CLI / async (aligned with Private Base versions)
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
+getrandom = "0.4.4"
+proptest = { version = "1.12.0", default-features = false, features = ["std", "bit-set"] }
+secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs", "signal"] }
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 
 # Audited cryptographic primitives (aligned with Private Base versions)
-blake3 = "1.8.9"
+blake3 = { version = "1.8.9", features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+x-wing = { version = "0.1.1", features = ["zeroize"] }
 
 # Mobile FFI & browser WASM bindings (aligned with Private Base versions)
 uniffi = { version = "0.31.0", features = ["tokio"] }
