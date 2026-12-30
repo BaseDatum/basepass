@@ -9,13 +9,14 @@
 //! reimplementing any seat cryptography, scope checks, or rate limiting.
 
 use std::fmt;
+#[cfg(feature = "mcp")]
 use std::net::SocketAddr;
+#[cfg(feature = "mcp")]
 use std::sync::Arc;
 
-use agent_seat::{
-    AgentSeat as RawAgentSeat, SeatBackend, SeatMcpHandler, SeatOptions, SeatRefreshReport,
-    SeatServer, SeatStatus,
-};
+use agent_seat::{AgentSeat as RawAgentSeat, SeatOptions, SeatRefreshReport, SeatStatus};
+#[cfg(feature = "mcp")]
+use agent_seat::{SeatBackend, SeatMcpHandler, SeatServer};
 use basepass_store::BasePassVault;
 use privatebase::agents::{AgentSeat as PbAgentSeat, SeatClaim};
 
@@ -118,12 +119,14 @@ impl BasePassAgentRuntime {
 
     /// Return a shared [`SeatBackend`] trait object for mounting directly inside Wave 3
     /// `basepass-mcp` (`SeatMcpHandler::new(runtime.as_seat_backend())`).
+    #[cfg(feature = "mcp")]
     #[must_use]
     pub fn as_seat_backend(&self) -> Arc<dyn SeatBackend> {
         Arc::new(self.inner.runtime().clone())
     }
 
     /// Construct a ready-to-serve [`SeatMcpHandler`] over this seat runtime for `rmcp`.
+    #[cfg(feature = "mcp")]
     #[must_use]
     pub fn mcp_handler(&self) -> SeatMcpHandler {
         SeatMcpHandler::new(self.as_seat_backend())
@@ -137,6 +140,7 @@ impl BasePassAgentRuntime {
     }
 
     /// Serve this seat's MCP tools (`privatebase-seat`) over stdio (Wave 3 BP-49 seam).
+    #[cfg(feature = "mcp")]
     pub async fn serve_stdio(&self) -> Result<SeatServer, AgentError> {
         self.inner
             .serve_stdio()
@@ -146,6 +150,7 @@ impl BasePassAgentRuntime {
 
     /// Serve this seat's MCP tools (`privatebase-seat`) over loopback Streamable HTTP with
     /// Bearer token (`pbseat_...`) authentication (Wave 3 BP-49 seam).
+    #[cfg(feature = "mcp")]
     pub async fn serve_http(
         &self,
         bind: SocketAddr,
@@ -167,6 +172,7 @@ impl BasePassAgentRuntime {
 mod tests {
     use super::*;
     use agent_seat::AGENT_SEAT_PUBLIC_KEY_PREFIX;
+    #[cfg(feature = "mcp")]
     use rmcp::ServerHandler;
 
     #[tokio::test]
@@ -181,12 +187,15 @@ mod tests {
         assert!(!dbg.contains("RootSecret"));
         assert!(!dbg.contains("DeviceKeyPair"));
 
-        let handler = runtime.mcp_handler();
-        let info = handler.get_info();
-        assert_eq!(info.server_info.name, agent_seat::mcp::MCP_SERVER_NAME);
-        assert!(info.capabilities.tools.is_some());
-        assert!(info.capabilities.resources.is_none());
-        assert!(info.capabilities.prompts.is_none());
+        #[cfg(feature = "mcp")]
+        {
+            let handler = runtime.mcp_handler();
+            let info = handler.get_info();
+            assert_eq!(info.server_info.name, agent_seat::mcp::MCP_SERVER_NAME);
+            assert!(info.capabilities.tools.is_some());
+            assert!(info.capabilities.resources.is_none());
+            assert!(info.capabilities.prompts.is_none());
+        }
 
         runtime.close().await;
     }

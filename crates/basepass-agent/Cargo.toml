@@ -11,6 +11,17 @@ repository.workspace = true
 homepage.workspace = true
 description = "Scoped, expiring, revocable AI agent access to BasePass built on Private Base agent-seat"
 
+[features]
+default = []
+# Desktop/CLI MCP server surface (`SeatBackend`, `SeatMcpHandler`, `serve_stdio`, `serve_http`,
+# `rmcp`). Off by default so mobile `basepass-app` (iOS/Android) never links `rmcp` or `axum`.
+mcp = ["agent-seat/mcp", "privatebase/mcp", "dep:rmcp"]
+
+[[test]]
+name = "seat_lifecycle"
+path = "tests/seat_lifecycle.rs"
+required-features = ["mcp"]
+
 [lints]
 workspace = true
 
@@ -22,7 +33,7 @@ basepass-store.workspace = true
 device-keys.workspace = true
 hex = "0.4.3"
 privatebase.workspace = true
-rmcp.workspace = true
+rmcp = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

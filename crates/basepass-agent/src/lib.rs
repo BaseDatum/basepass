@@ -21,12 +21,16 @@ pub mod runtime;
 pub mod scope;
 
 pub use agent_seat::{
-    self, AgentSeat, EffectiveSeatLimits, HttpAuthPolicy, SeatBackend, SeatBearerToken, SeatError,
-    SeatHttpConfig, SeatKeystoreMode, SeatMcpHandler, SeatOptions, SeatProposalRecord,
-    SeatRefreshReport, SeatScopeSummary, SeatServer, SeatServerError, SeatStatus,
-    SeatTokenVerifier,
+    self, AgentSeat, EffectiveSeatLimits, SeatError, SeatKeystoreMode, SeatOptions,
+    SeatProposalRecord, SeatRefreshReport, SeatScopeSummary, SeatStatus,
+};
+#[cfg(feature = "mcp")]
+pub use agent_seat::{
+    HttpAuthPolicy, SeatBackend, SeatBearerToken, SeatHttpConfig, SeatMcpHandler, SeatServer,
+    SeatServerError, SeatTokenVerifier,
 };
 pub use device_keys::agent_types::{AgentCapabilities, AgentModelDisclosure, AgentPlacement};
+#[cfg(feature = "mcp")]
 pub use rmcp;
 
 pub use audit::AgentAuditEntry;

@@ -23,11 +23,11 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-agent-seat.workspace = true
+agent-seat = { workspace = true, features = ["mcp"] }
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64.workspace = true
-basepass-agent.workspace = true
+basepass-agent = { workspace = true, features = ["mcp"] }
 basepass-core.workspace = true
 basepass-crypto.workspace = true
 basepass-ipc.workspace = true
@@ -35,7 +35,7 @@ basepass-platform.workspace = true
 basepass-store.workspace = true
 clap.workspace = true
 hex = "0.4.3"
-privatebase.workspace = true
+privatebase = { workspace = true, features = ["mcp"] }
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

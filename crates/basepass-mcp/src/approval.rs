@@ -8,23 +8,20 @@
 //! request and return zero secret bytes. There is no auto-approve flag.
 
 use std::fmt;
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD_NO_PAD;
 use basepass_core::ids::ItemId;
-use basepass_crypto::secret::{ExposeSecret, SecretString, serde_helpers as crypto_secret_serde};
 use basepass_ipc::{
     AgentDisclosureField, ClientCredentials, IpcErrorCode, IpcRequest, IpcResponse,
-    KEM_ALG_XWING_V1, PROTOCOL_VERSION, PairingKey,
 };
-use basepass_platform::ipc::{AuthenticatedClientChannel, IpcEndpoint, default_ipc_endpoint};
+use basepass_platform::ipc::{
+    AuthenticatedClientChannel, IpcEndpoint, IpcTransportError, PairedCredentialFile,
+    default_ipc_endpoint,
+};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use zeroize::Zeroize;
 
 use crate::error::McpError;
 use crate::secrets::{DisclosedSecret, SecretFieldResolver};
@@ -470,72 +467,28 @@ impl SecretFieldResolver for IpcStashedSecretResolver {
     }
 }
 
-/// Persisted JSON layout compatible with `basepass-native-host`'s X-Wing IPC pairing file.
-#[derive(Serialize, Deserialize)]
-struct StoredIpcPairingFile {
-    v: u16,
-    kem_alg_id: u8,
-    client_id: Uuid,
-    label: String,
-    #[serde(with = "crypto_secret_serde::secret_string")]
-    pairing_key_b64: SecretString,
-    server_ek_fingerprint_b64: String,
-}
-
 /// Load pinned X-Wing desktop IPC [`ClientCredentials`] from `path`.
 ///
-/// Never logs or exposes the decoded [`PairingKey`]. Rejects version or algorithm mismatches.
+/// Delegates to [`PairedCredentialFile`] in `basepass-platform::ipc`, enforcing owner-only
+/// permissions on Unix, symlink rejection, schema/KEM validation, and zeroized secret buffers.
 pub fn load_ipc_credentials(path: &Path) -> Result<ClientCredentials, McpError> {
-    let raw = fs::read(path)?;
-    let mut raw_zeroizing = zeroize::Zeroizing::new(raw);
-    let parsed: StoredIpcPairingFile = serde_json::from_slice(&raw_zeroizing).map_err(|err| {
-        McpError::InvalidConfiguration(format!("invalid IPC pairing file: {err}"))
-    })?;
-    raw_zeroizing.zeroize();
-
-    if parsed.v != PROTOCOL_VERSION {
-        return Err(McpError::InvalidConfiguration(format!(
-            "unsupported IPC pairing file version {}",
-            parsed.v
-        )));
+    match PairedCredentialFile::new(path).load() {
+        Ok(Some(creds)) => Ok(creds),
+        Ok(None) => Err(McpError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("IPC pairing credentials file not found: {}", path.display()),
+        ))),
+        Err(IpcTransportError::Io(err)) => Err(McpError::Io(err)),
+        Err(IpcTransportError::Credentials(msg)) => Err(McpError::InvalidConfiguration(msg)),
+        Err(other) => Err(McpError::IpcTransport(other)),
     }
-    if parsed.kem_alg_id != KEM_ALG_XWING_V1 {
-        return Err(McpError::InvalidConfiguration(format!(
-            "unsupported IPC KEM algorithm 0x{:02x}",
-            parsed.kem_alg_id
-        )));
-    }
-
-    let mut key_bytes = STANDARD_NO_PAD
-        .decode(parsed.pairing_key_b64.expose_secret())
-        .map_err(|_| McpError::InvalidConfiguration("invalid base64 pairing_key_b64".to_owned()))?;
-    let key_arr: [u8; 32] = key_bytes.as_slice().try_into().map_err(|_| {
-        key_bytes.zeroize();
-        McpError::InvalidConfiguration("pairing_key_b64 must decode to 32 bytes".to_owned())
-    })?;
-    key_bytes.zeroize();
-
-    let fp_bytes = STANDARD_NO_PAD
-        .decode(&parsed.server_ek_fingerprint_b64)
-        .map_err(|_| {
-            McpError::InvalidConfiguration("invalid base64 server_ek_fingerprint_b64".to_owned())
-        })?;
-    let server_ek_fingerprint: [u8; 32] = fp_bytes.try_into().map_err(|_| {
-        McpError::InvalidConfiguration(
-            "server_ek_fingerprint_b64 must decode to 32 bytes".to_owned(),
-        )
-    })?;
-
-    Ok(ClientCredentials {
-        client_id: parsed.client_id,
-        label: parsed.label,
-        pairing_key: PairingKey::from_bytes(key_arr),
-        server_ek_fingerprint,
-    })
 }
 
 #[cfg(test)]
 mod tests {
+    use basepass_ipc::{PairingKey, generate_client_id};
+    use basepass_platform::ipc::MCP_PAIRING_FILENAME;
+
     use super::*;
 
     fn sample_request() -> SecretDisclosureRequest {
@@ -584,5 +537,43 @@ mod tests {
             custom,
             serde_json::json!({ "kind": "custom_field", "label": "Client Secret" })
         );
+    }
+
+    #[test]
+    fn load_ipc_credentials_uses_shared_paired_credential_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(MCP_PAIRING_FILENAME);
+
+        // Missing file maps cleanly to NotFound I/O error.
+        let missing = load_ipc_credentials(&path);
+        assert!(matches!(
+            missing,
+            Err(McpError::Io(ref err)) if err.kind() == std::io::ErrorKind::NotFound
+        ));
+
+        let creds = ClientCredentials {
+            client_id: generate_client_id().unwrap(),
+            label: "BasePass MCP Server".into(),
+            pairing_key: PairingKey::generate().unwrap(),
+            server_ek_fingerprint: [0x33; 32],
+        };
+        PairedCredentialFile::new(&path).save(&creds).unwrap();
+
+        let loaded = load_ipc_credentials(&path).unwrap();
+        assert_eq!(loaded.client_id, creds.client_id);
+        assert_eq!(loaded.label, creds.label);
+        assert_eq!(
+            loaded.pairing_key.expose_bytes(),
+            creds.pairing_key.expose_bytes()
+        );
+        assert_eq!(loaded.server_ek_fingerprint, creds.server_ek_fingerprint);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let err = load_ipc_credentials(&path).unwrap_err();
+            assert!(matches!(err, McpError::InvalidConfiguration(_)));
+        }
     }
 }
