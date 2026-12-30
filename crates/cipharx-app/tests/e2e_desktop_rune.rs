@@ -254,10 +254,19 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "workspace-settings",
         "responsive-phone-generator",
         "responsive-phone-settings",
+        // Guided onboarding & empty-workspace views (8)
+        "onboarding-welcome",
+        "onboarding-choose",
+        "onboarding-join",
+        "onboarding-master-password",
+        "onboarding-recovery-kit",
+        "onboarding-biometrics",
+        "onboarding-import",
+        "workspace-empty",
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 36, "must preserve all 36 named scenes");
+    assert_eq!(actual_names.len(), 44, "must preserve all 44 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
