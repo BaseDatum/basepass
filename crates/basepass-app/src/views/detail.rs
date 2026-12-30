@@ -74,16 +74,16 @@ fn classify_secret_char(ch: char) -> CharClass {
 
 /// Render the right-hand item detail & editor pane.
 #[must_use]
-pub fn view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+pub fn view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt, layer: &mut Vec<El>) -> El {
     let Some(item) = &unlocked.selected_item else {
         return empty_detail_view(k);
     };
 
-    let header = detail_header(item, unlocked.detail_draft.editing, k, ext);
+    let header = detail_header(unlocked, item, unlocked.detail_draft.editing, k, ext, layer);
     let body_content = if unlocked.detail_draft.editing {
         editor_body(unlocked, item, k)
     } else {
-        inspector_body(unlocked, item, k, ext)
+        inspector_body(unlocked, item, k, ext, layer)
     };
 
     col()
@@ -132,7 +132,14 @@ fn empty_detail_view(k: &Kit) -> El {
         )
 }
 
-fn detail_header(item: &VaultItem, editing: bool, k: &Kit, ext: &BasePassExt) -> El {
+fn detail_header(
+    unlocked: &ZeroizingVaultState,
+    item: &VaultItem,
+    editing: bool,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
     let glyph = icon_for_item_type(item.metadata.item_type);
     let fav_icon_color = if item.metadata.favorite {
         k.c.icon_accent
@@ -141,20 +148,24 @@ fn detail_header(item: &VaultItem, editing: bool, k: &Kit, ext: &BasePassExt) ->
     };
 
     let mut actions = row().key("detail/actions").gap(6.0).items_center();
-    actions = actions.child(
-        IconButton::new(&icons::raw::STAR)
-            .variant(IconButtonVariant::GhostMuted)
-            .pressed(item.metadata.favorite)
-            .label(if item.metadata.favorite {
-                "Remove from Favorites"
-            } else {
-                "Add to Favorites"
-            })
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_selected_favorite(tx))
-            .build(k)
-            .key("detail/fav-btn"),
-    );
+    actions = actions
+        .child(crate::views::generator::popover_trigger_and_overlay(
+            unlocked, k, ext, layer,
+        ))
+        .child(
+            IconButton::new(&icons::raw::STAR)
+                .variant(IconButtonVariant::GhostMuted)
+                .pressed(item.metadata.favorite)
+                .label(if item.metadata.favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                })
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_selected_favorite(tx))
+                .build(k)
+                .key("detail/fav-btn"),
+        );
 
     if editing {
         actions = actions
@@ -281,6 +292,7 @@ fn inspector_body(
     item: &VaultItem,
     k: &Kit,
     ext: &BasePassExt,
+    layer: &mut Vec<El>,
 ) -> El {
     let mut stack = col()
         .key("detail/inspector-body")
@@ -304,15 +316,8 @@ fn inspector_body(
                     ext,
                 ));
             }
-            if let Some(totp) = &login.totp
-                && let Ok(code) = totp.code_at(unlocked.totp_now_unix_secs)
-            {
-                stack = stack.child(totp_well(
-                    code.code.expose_secret(),
-                    code.remaining_secs,
-                    k,
-                    ext,
-                ));
+            if let Some(totp) = &login.totp {
+                stack = stack.child(crate::views::totp_well::view(unlocked, totp, k, ext, layer));
             }
             for (idx, uri) in login.uris.iter().enumerate() {
                 stack = stack.child(plain_well(
@@ -558,6 +563,15 @@ fn inspector_body(
 
     stack = stack.child(notes_field);
 
+    // Sealed BlobRef attachments section + zero-disk preview modal
+    stack = stack.child(crate::views::attachments::section_view(
+        unlocked,
+        &item.metadata.attachments,
+        k,
+        ext,
+        layer,
+    ));
+
     // Tags row
     if !item.metadata.tags.is_empty() {
         let mut tag_row = row().key("detail/tags").w_full().gap(6.0).items_center();
@@ -746,14 +760,19 @@ fn secret_well(
         );
 
     if let Some(score) = strength {
-        let variant = match score {
-            StrengthScore::VeryStrong | StrengthScore::Strong => BadgeVariant::Success,
-            StrengthScore::Fair => BadgeVariant::Warning,
-            StrengthScore::Weak | StrengthScore::VeryWeak => BadgeVariant::Danger,
+        let (variant, icon) = match score {
+            StrengthScore::VeryStrong | StrengthScore::Strong => {
+                (BadgeVariant::Success, &icons::raw::SHIELD_CHECK)
+            }
+            StrengthScore::Fair => (BadgeVariant::Warning, &icons::raw::INFO),
+            StrengthScore::Weak | StrengthScore::VeryWeak => {
+                (BadgeVariant::Danger, &icons::raw::TRIANGLE_ALERT)
+            }
         };
         header_row = header_row.child(
             Badge::new(score.label())
                 .variant(variant)
+                .icon(icon)
                 .build(k)
                 .key("strength-badge"),
         );
@@ -824,79 +843,6 @@ fn secret_well(
                         })
                         .build(k)
                         .key("copy-btn"),
-                ),
-        )
-}
-
-fn totp_well(code: &str, remaining_secs: u32, k: &Kit, ext: &BasePassExt) -> El {
-    let formatted = if code.len() == 6 {
-        format!("{} {}", &code[..3], &code[3..])
-    } else {
-        code.to_owned()
-    };
-    let urgent = remaining_secs < 5;
-    let code_color = if urgent {
-        ext.totp_urgent
-    } else {
-        k.c.text_accent
-    };
-    let copy_code = code.to_owned();
-
-    col()
-        .key("detail/totp")
-        .w_full()
-        .px(14.0)
-        .py(12.0)
-        .gap(6.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_03)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-        .child(
-            row()
-                .key("totp/header")
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(
-                    text("One-Time Password (TOTP)")
-                        .key("totp/label")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    Badge::new(format!("{remaining_secs}s"))
-                        .variant(if urgent {
-                            BadgeVariant::Danger
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .mono()
-                        .build(k)
-                        .key("totp/countdown"),
-                ),
-        )
-        .child(
-            row()
-                .key("totp/code-row")
-                .w_full()
-                .justify_between()
-                .items_center()
-                .child(
-                    text(formatted)
-                        .key("totp/code")
-                        .font(ext.totp_hero)
-                        .color(code_color),
-                )
-                .child(
-                    IconButton::new(&icons::raw::COPY)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .label("Copy TOTP code")
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            s.copy_secret_value("TOTP code", &copy_code, tx);
-                        })
-                        .build(k)
-                        .key("totp/copy-btn"),
                 ),
         )
 }

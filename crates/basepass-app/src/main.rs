@@ -11,6 +11,10 @@
 
 use std::path::PathBuf;
 
+use basepass_app::desktop::tray::DesktopTrayHandle;
+use basepass_app::desktop_state::{
+    DEFAULT_LOCK_SHORTCUT, DEFAULT_QUICK_ACCESS_SHORTCUT, DesktopCommand,
+};
 use basepass_app::worker::{VaultWorkerHandle, WorkerCommand};
 use basepass_app::{AppState, PrivateBaseClientConfig, build_app};
 use basepass_store::VaultProfile;
@@ -68,9 +72,11 @@ fn main() {
 
     let mut state = AppState::default();
 
+    let mut _tray: Option<DesktopTrayHandle> = None;
+
     // Keep `--scene ... --tree ... --snap ...` headless audits deterministic with zero background
     // threads or filesystem side effects; load env-overridable client config and spawn the
-    // dedicated Tokio worker on live GUI launches.
+    // dedicated Tokio worker + native system tray + local X-Wing IPC server on live GUI launches.
     if !rune::is_headless() {
         state = state.with_client_config(PrivateBaseClientConfig::from_env());
         if let Ok(worker) = VaultWorkerHandle::spawn(state.inbox.clone()) {
@@ -81,9 +87,20 @@ fn main() {
                 profile: VaultProfile::Desktop,
                 client_config: state.client_config.clone(),
             });
+            let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::StartIpcServer));
             state.attach_worker(worker);
         }
+        if let Ok(tray) = DesktopTrayHandle::spawn(
+            state.inbox.clone(),
+            false,
+            DEFAULT_QUICK_ACCESS_SHORTCUT,
+            DEFAULT_LOCK_SHORTCUT,
+        ) {
+            state.desktop.tray_host_shown = tray.host_shown();
+            _tray = Some(tray);
+        }
+        build_app(state).keep_running().run();
+    } else {
+        build_app(state).run();
     }
-
-    build_app(state).run();
 }

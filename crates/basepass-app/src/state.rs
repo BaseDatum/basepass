@@ -91,6 +91,8 @@ pub enum NavSection {
     Tag(Uuid),
     AgentSeats,
     AuditTrail,
+    Sends,
+    Requests,
 }
 
 impl NavSection {
@@ -112,6 +114,8 @@ impl NavSection {
             Self::Tag(_) => "tag",
             Self::AgentSeats => "seats",
             Self::AuditTrail => "audit",
+            Self::Sends => "sends",
+            Self::Requests => "requests",
         }
     }
 
@@ -133,6 +137,8 @@ impl NavSection {
             Self::Tag(_) => "Tag",
             Self::AgentSeats => "Agent Seats",
             Self::AuditTrail => "Audit Trail",
+            Self::Sends => "Sends",
+            Self::Requests => "Requests",
         }
     }
 }
@@ -666,6 +672,7 @@ pub struct ZeroizingVaultState {
     pub totp_now_unix_secs: u64,
     pub toast_message: Option<String>,
     pub toast_until: Option<f64>,
+    pub views: crate::views_state::ViewsState,
 }
 
 impl ZeroizingVaultState {
@@ -705,6 +712,7 @@ impl ZeroizingVaultState {
             totp_now_unix_secs: SCENE_UNIX_SECS,
             toast_message: None,
             toast_until: None,
+            views: crate::views_state::ViewsState::default(),
         }
     }
 
@@ -795,7 +803,10 @@ impl ZeroizingVaultState {
                             .as_deref()
                             .is_some_and(|tn| meta.tags.iter().any(|t| t == tn))
                 }
-                NavSection::AgentSeats | NavSection::AuditTrail => false,
+                NavSection::AgentSeats
+                | NavSection::AuditTrail
+                | NavSection::Sends
+                | NavSection::Requests => false,
             };
             if !matches_nav {
                 continue;
@@ -921,6 +932,7 @@ impl Drop for ZeroizingVaultState {
         self.activity_events.clear();
         self.audit_rows.clear();
         self.toast_message = None;
+        self.views.clear_and_zeroize();
     }
 }
 
@@ -937,6 +949,7 @@ impl fmt::Debug for ZeroizingVaultState {
             .field("seats_len", &self.seats.len())
             .field("audit_rows_len", &self.audit_rows.len())
             .field("last_invite", &self.last_invite.as_ref().map(|_| REDACTED))
+            .field("views", &self.views)
             .finish()
     }
 }
@@ -977,6 +990,7 @@ pub struct AppState {
     pub inbox: WorkerInbox,
     pub search_latest: Latest<Vec<usize>>,
     pub clock: f64,
+    pub desktop: crate::desktop_state::DesktopState,
     biometric_available: bool,
     biometric_label: String,
     keystore_status: KeystoreBackendStatus,
@@ -995,6 +1009,7 @@ impl fmt::Debug for AppState {
             .field("client_config", &self.client_config)
             .field("theme_override", &self.theme_override)
             .field("session", &self.session)
+            .field("desktop", &self.desktop)
             .field("has_worker", &self.worker.is_some())
             .field("clock", &self.clock)
             .finish()
@@ -1018,6 +1033,7 @@ impl AppState {
             inbox: WorkerInbox::new(),
             search_latest: Latest::default(),
             clock: 0.0,
+            desktop: crate::desktop_state::DesktopState::default(),
             biometric_available: true,
             biometric_label: "Touch ID".to_owned(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
@@ -1041,6 +1057,7 @@ impl AppState {
             inbox: WorkerInbox::new(),
             search_latest: Latest::default(),
             clock: 0.0,
+            desktop: crate::desktop_state::DesktopState::default(),
             biometric_available: true,
             biometric_label: "Touch ID".to_owned(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
@@ -1125,19 +1142,16 @@ impl AppState {
         // Replacing `VaultSession::Unlocked(Box<ZeroizingVaultState>)` immediately invokes
         // `ZeroizingVaultState::drop`, zeroizing every in-memory secret buffer.
         self.session = VaultSession::Locked(locked);
+        self.desktop.on_vault_locked(tx);
         tx.clear_secret_clipboard();
         tx.blur();
         tx.instant();
         tx.announce("Vault locked", LiveRegion::Polite);
     }
 
-    /// Handle OS power / screen-lock events (`App::on_power`) by immediately locking the vault.
+    /// Handle OS power / screen-lock events (`App::on_power`) respecting desktop security policy.
     pub fn handle_power_event(&mut self, event: PowerEvent, tx: &mut Tx) {
-        if matches!(
-            event,
-            PowerEvent::WillSleep | PowerEvent::ScreenLocked | PowerEvent::SessionInactive
-        ) && self.session.is_unlocked()
-        {
+        if self.desktop.security.should_lock_on_power(event) && self.session.is_unlocked() {
             self.lock(tx);
         }
     }
@@ -1202,16 +1216,15 @@ impl AppState {
 
     /// Trigger Passkey PRF hardware unlock from the lock screen.
     pub fn trigger_passkey_unlock(&mut self, tx: &mut Tx) {
-        let now = self.clock;
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
-        if self.worker.is_some() {
-            locked.trigger_reject_shake(
-                "Connect a FIDO2 PRF security key or enter your master password.",
-                now,
-                tx,
-            );
+        if let Some(worker) = &self.worker {
+            locked.error_message = None;
+            locked.unlocking = true;
+            let _ = worker.send(WorkerCommand::UnlockPasskeyPrf {
+                rp_id: crate::desktop::ctap_prompt::BASEPASS_UNLOCK_RP_ID.to_owned(),
+            });
         } else {
             let demo = demo_vault_state(self.vault_name.clone());
             self.session = VaultSession::Unlocked(Box::new(demo));
@@ -1338,6 +1351,21 @@ impl AppState {
             unlocked.nav = nav;
             unlocked.recompute_filtered();
         }
+        if let Some(worker) = &self.worker {
+            match nav {
+                NavSection::Sends => {
+                    let _ = worker.send(WorkerCommand::Views(
+                        crate::views_state::ViewsCommand::RefreshSends,
+                    ));
+                }
+                NavSection::Requests => {
+                    let _ = worker.send(WorkerCommand::Views(
+                        crate::views_state::ViewsCommand::RefreshRequests,
+                    ));
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Select a vault item by its stable [`ItemId`] (never by list index).
@@ -1346,6 +1374,8 @@ impl AppState {
         if let Some(unlocked) = self.unlocked_mut() {
             unlocked.selected_id = Some(item_id);
             unlocked.revealed_fields.clear();
+            unlocked.views.attachments.clear_preview();
+            unlocked.views.totp.show_qr_modal = false;
             if let Some(cached) = unlocked.item_cache.get(&item_id).cloned() {
                 unlocked.detail_draft.load_from_item(&cached);
                 unlocked.selected_item = Some(cached);
@@ -1371,15 +1401,13 @@ impl AppState {
 
     /// Copy a secret string to the concealed, auto-clearing OS clipboard (`Tx::copy_secret`).
     pub fn copy_secret_value(&mut self, label: &str, value: &str, tx: &mut Tx) {
-        let _ = tx.copy_secret(value, Duration::from_secs(SECRET_CLIPBOARD_CLEAR_SECS));
-        let now = self.clock;
-        if let Some(unlocked) = self.unlocked_mut() {
-            unlocked.set_toast(
-                format!("{label} copied (clears in {SECRET_CLIPBOARD_CLEAR_SECS}s)"),
-                now,
-                tx,
-            );
-        }
+        crate::desktop::security::copy_secret_with_countdown(
+            self,
+            label,
+            value,
+            SECRET_CLIPBOARD_CLEAR_SECS,
+            tx,
+        );
     }
 
     /// Toggle favorite flag on the currently selected item.
@@ -1675,6 +1703,7 @@ impl AppState {
     ///
     /// Strictly returns `false` when idle so BasePass consumes **0% idle CPU at rest**.
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let prev_clock = self.clock;
         self.clock = now;
         let mut changed = false;
 
@@ -1711,6 +1740,45 @@ impl AppState {
             unlocked.toast_message = None;
             unlocked.toast_until = None;
             changed = true;
+        }
+
+        // 5. Poll desktop auto-lock idle threshold & concealed clipboard countdown.
+        if crate::desktop::security::poll_auto_lock_and_clipboard(self, prev_clock, now, tx) {
+            changed = true;
+        }
+
+        // 6. Live wall-clock TOTP feeding (strictly skipped in headless/workerless scenes so
+        // deterministic snapshots remain at `SCENE_UNIX_SECS` with 0% idle CPU).
+        if self.worker.is_some()
+            && !rune::is_headless()
+            && let Some(unlocked) = self.unlocked_mut()
+        {
+            let selected_totp_period = unlocked.selected_item.as_ref().and_then(|item| match &item
+                .payload
+                .content
+            {
+                ItemContent::Login(login) => login.totp.as_ref().map(|t| t.period()),
+                _ => None,
+            });
+            if let Some(period) = selected_totp_period {
+                let now_dur = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                let now_secs = now_dur.as_secs();
+                unlocked.totp_now_unix_secs = now_secs;
+                if unlocked.views.poll_live_totp(true, now_secs, period, tx) {
+                    changed = true;
+                }
+                let rem_ms = 1_000_u64
+                    .saturating_sub((now_dur.as_millis() % 1_000) as u64)
+                    .max(50);
+                tx.wake_after_key(
+                    crate::views_state::TOTP_WAKE_KEY,
+                    Duration::from_millis(rem_ms),
+                );
+            } else {
+                let _ = unlocked.views.poll_live_totp(false, 0, 0, tx);
+            }
         }
 
         changed
@@ -1838,6 +1906,12 @@ impl AppState {
                     );
                 }
             }
+            WorkerEvent::Views(ev) => {
+                crate::views_state::apply_views_event(self, ev, now, tx);
+            }
+            WorkerEvent::Desktop(ev) => {
+                crate::desktop::apply_desktop_event(self, ev, now, tx);
+            }
             WorkerEvent::Error { message } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.set_toast(message, now, tx);
@@ -1883,7 +1957,7 @@ fn format_relative_timestamp(event_ms: u64, now_ms: u64) -> String {
 /// Named scene setup entry matching `AppSpec::scenes`.
 pub type SceneEntry = (&'static str, fn(&mut AppState));
 
-/// Registered named scenes for `AppSpec::scenes` (Section 7 / Seam W2-S6).
+/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` = 18).
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
     ("lock-light", scene_lock_light),
@@ -1893,6 +1967,31 @@ pub const SCENES: &[SceneEntry] = &[
     ("workspace-10k", scene_workspace_10k),
     ("workspace-seats", scene_workspace_seats),
     ("workspace-audit", scene_workspace_audit),
+    ("views-totp", crate::views_state::scene_views_totp),
+    ("views-generator", crate::views_state::scene_views_generator),
+    (
+        "views-attachments",
+        crate::views_state::scene_views_attachments,
+    ),
+    ("views-sends", crate::views_state::scene_views_sends),
+    ("views-sends-qr", crate::views_state::scene_views_sends_qr),
+    ("views-requests", crate::views_state::scene_views_requests),
+    (
+        "desktop-quick-access",
+        crate::desktop_state::scene_desktop_quick_access,
+    ),
+    (
+        "desktop-security",
+        crate::desktop_state::scene_desktop_security,
+    ),
+    (
+        "desktop-ctap-prompt",
+        crate::desktop_state::scene_desktop_ctap_prompt,
+    ),
+    (
+        "desktop-ipc-approval",
+        crate::desktop_state::scene_desktop_ipc_approval,
+    ),
 ];
 
 /// Scene `lock-dark`: Faience eclipse lock screen in Dark Ink mode.

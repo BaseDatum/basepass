@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use basepass_agent::{
@@ -86,6 +86,8 @@ pub enum WorkerCommand {
     },
     /// Attempt OS hardware biometric unlock via `DesktopAdapterBundle`.
     UnlockBiometric,
+    /// Attempt FIDO2 CTAP2 Passkey PRF hardware security key unlock off the UI thread.
+    UnlockPasskeyPrf { rp_id: String },
     /// Reset vault lock offline using a 24-word BIP-39 Recovery Kit phrase.
     ResetLockWithRecoveryKit { kit_words: SecretString },
     /// Prepare a fresh Recovery Kit artifact for onboarding display and 3-word confirmation.
@@ -120,6 +122,10 @@ pub enum WorkerCommand {
         proposal_id: String,
         reason: Option<String>,
     },
+    /// Wave 3 feature views command (attachments, Sends, Requests).
+    Views(crate::views_state::ViewsCommand),
+    /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
+    Desktop(crate::desktop_state::DesktopCommand),
     /// Shut down the background worker cleanly.
     Shutdown,
 }
@@ -146,6 +152,10 @@ impl fmt::Debug for WorkerCommand {
                 .field("configure_if_unset", configure_if_unset)
                 .finish(),
             Self::UnlockBiometric => f.write_str("UnlockBiometric"),
+            Self::UnlockPasskeyPrf { rp_id } => f
+                .debug_struct("UnlockPasskeyPrf")
+                .field("rp_id", rp_id)
+                .finish(),
             Self::ResetLockWithRecoveryKit { .. } => f
                 .debug_struct("ResetLockWithRecoveryKit")
                 .field("kit_words", &REDACTED)
@@ -201,12 +211,15 @@ impl fmt::Debug for WorkerCommand {
                 .field("proposal_id", proposal_id)
                 .field("reason", reason)
                 .finish(),
+            Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
+            Self::Desktop(cmd) => f.debug_tuple("Desktop").field(cmd).finish(),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
 }
 
 /// Asynchronous replies and live-query events sent from the background worker to the UI thread.
+#[allow(clippy::large_enum_variant)]
 pub enum WorkerEvent {
     /// Vault opened; reports current lock state and available OS unlock adapters.
     VaultOpened {
@@ -240,6 +253,10 @@ pub enum WorkerEvent {
     SeatRevoked { grant_id: String },
     /// Proposal merged or rejected.
     ProposalResolved { proposal_id: String, merged: bool },
+    /// Wave 3 feature views event (attachments, Sends, Requests).
+    Views(crate::views_state::ViewsEvent),
+    /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
+    Desktop(crate::desktop_state::DesktopEvent),
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
     Error { message: String },
 }
@@ -307,6 +324,8 @@ impl fmt::Debug for WorkerEvent {
                 .field("proposal_id", proposal_id)
                 .field("merged", merged)
                 .finish(),
+            Self::Views(ev) => f.debug_tuple("Views").field(ev).finish(),
+            Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
             Self::Error { message } => f.debug_struct("Error").field("message", message).finish(),
         }
     }
@@ -463,6 +482,7 @@ pub fn biometric_platform_label(adapters: &DesktopAdapterBundle) -> String {
 
 struct WorkerState {
     vault: Option<Arc<BasePassVault>>,
+    shared_vault: Arc<RwLock<Option<Arc<BasePassVault>>>>,
     vault_name: String,
     adapters: DesktopAdapterBundle,
     pending_recovery_kit: Option<privatebase::RecoveryKit>,
@@ -471,6 +491,9 @@ struct WorkerState {
     watchtower: WatchtowerEngine,
     client_config: PrivateBaseProjectConfig,
     refresh_pending: Arc<AtomicBool>,
+    ipc_approvals: Arc<crate::desktop::ipc_server::IpcApprovalBridge>,
+    ipc_server: Option<crate::desktop::ipc_server::IpcServerHandle>,
+    ctap_bridge: Arc<crate::desktop::ctap_prompt::CtapPromptBridge>,
 }
 
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
@@ -487,6 +510,7 @@ async fn run_worker_loop(
     let adapters = desktop_adapters(BASEPASS_SERVICE_NAME, None);
     let mut state = WorkerState {
         vault: None,
+        shared_vault: Arc::new(RwLock::new(None)),
         vault_name: "Personal Vault".to_owned(),
         adapters,
         pending_recovery_kit: None,
@@ -495,17 +519,30 @@ async fn run_worker_loop(
         watchtower: WatchtowerEngine::new(),
         client_config: PrivateBaseProjectConfig::default(),
         refresh_pending: Arc::new(AtomicBool::new(false)),
+        ipc_approvals: Arc::new(crate::desktop::ipc_server::IpcApprovalBridge::new()),
+        ipc_server: None,
+        ctap_bridge: Arc::new(crate::desktop::ctap_prompt::CtapPromptBridge::new(
+            inbox.clone(),
+        )),
     };
 
     while let Some(cmd) = rx.recv().await {
         match cmd {
             WorkerCommand::Shutdown => {
+                state.ipc_approvals.cancel_all();
+                state.ctap_bridge.cancel_all();
+                if let Some(mut srv) = state.ipc_server.take() {
+                    srv.stop(&inbox);
+                }
                 if let Some(task) = state.change_task.take() {
                     task.abort();
                 }
                 state.watch_guard = None;
                 state.pending_recovery_kit = None;
                 state.vault = None;
+                if let Ok(mut slot) = state.shared_vault.write() {
+                    *slot = None;
+                }
                 break;
             }
             WorkerCommand::OpenVault {
@@ -526,6 +563,60 @@ async fn run_worker_loop(
             WorkerCommand::UnlockBiometric => {
                 handle_unlock_biometric(&mut state, &inbox).await;
             }
+            WorkerCommand::UnlockPasskeyPrf { rp_id } => {
+                let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                    inbox.push(WorkerEvent::UnlockRejected {
+                        message: "No vault database is open.".to_owned(),
+                        rate_limited: false,
+                    });
+                    continue;
+                };
+                // Spawn onto its own task so `run_worker_loop` stays responsive to
+                // `DesktopCommand::{SubmitCtapPin, SelectCtapAccount, CancelCtapPrompt}`!
+                let bridge = Arc::clone(&state.ctap_bridge);
+                let task_inbox = inbox.clone();
+                let vault_name = state.vault_name.clone();
+                let client_config = state.client_config.clone();
+                tokio::spawn(async move {
+                    match crate::desktop::ctap_prompt::run_passkey_prf_unlock(
+                        Arc::clone(&vault),
+                        bridge,
+                        rp_id,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            if let Err(err) = vault.on_unlocked() {
+                                task_inbox.push(WorkerEvent::Error {
+                                    message: format!(
+                                        "unlocked vault but failed to initialize schema: {err}"
+                                    ),
+                                });
+                                return;
+                            }
+                            let wt = WatchtowerEngine::new();
+                            match load_snapshot(&vault, &vault_name, &wt, &client_config).await {
+                                Ok(snapshot) => {
+                                    task_inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                                }
+                                Err(err) => {
+                                    task_inbox.push(WorkerEvent::Error {
+                                        message: format!(
+                                            "unlocked vault but failed to load items: {err}"
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                        Err(message) => {
+                            task_inbox.push(WorkerEvent::UnlockRejected {
+                                message,
+                                rate_limited: false,
+                            });
+                        }
+                    }
+                });
+            }
             WorkerCommand::ResetLockWithRecoveryKit { kit_words } => {
                 handle_reset_lock_with_kit(&mut state, &kit_words, &inbox).await;
             }
@@ -536,6 +627,7 @@ async fn run_worker_loop(
                 handle_confirm_recovery_kit(&mut state, &answers, &inbox);
             }
             WorkerCommand::Lock => {
+                state.ipc_approvals.cancel_all();
                 state.pending_recovery_kit = None;
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
@@ -726,6 +818,66 @@ async fn run_worker_loop(
                     }
                 }
             }
+            WorkerCommand::Views(views_cmd) => {
+                if crate::views_worker::handle_views_command(
+                    state.vault.as_ref(),
+                    views_cmd,
+                    &inbox,
+                )
+                .await
+                {
+                    schedule_refresh(&cmd_tx, &state.refresh_pending);
+                }
+            }
+            WorkerCommand::Desktop(desktop_cmd) => {
+                use crate::desktop_state::{DesktopCommand, DesktopEvent};
+                match desktop_cmd {
+                    DesktopCommand::StartIpcServer => {
+                        if state.ipc_server.is_none() {
+                            match crate::desktop::ipc_server::IpcServerHandle::start(
+                                None,
+                                Arc::clone(&state.shared_vault),
+                                inbox.clone(),
+                                Arc::clone(&state.ipc_approvals),
+                            ) {
+                                Ok(handle) => {
+                                    state.ipc_server = Some(handle);
+                                }
+                                Err(err) => {
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::IpcServerStatus {
+                                            listening: false,
+                                            detail: Some(format!(
+                                                "Local IPC server unavailable: {err}"
+                                            )),
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    DesktopCommand::StopIpcServer => {
+                        if let Some(mut srv) = state.ipc_server.take() {
+                            srv.stop(&inbox);
+                        }
+                    }
+                    DesktopCommand::RespondIpcApproval {
+                        request_id,
+                        approved,
+                    } => {
+                        state.ipc_approvals.resolve(request_id, approved);
+                    }
+                    DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
+                        state.ctap_bridge.submit_pin(prompt_id, pin);
+                    }
+                    DesktopCommand::SelectCtapAccount { prompt_id, index } => {
+                        state.ctap_bridge.select_account(prompt_id, index);
+                    }
+                    DesktopCommand::CancelCtapPrompt { prompt_id } => {
+                        state.ctap_bridge.cancel(prompt_id);
+                    }
+                }
+            }
         }
     }
 }
@@ -826,6 +978,9 @@ async fn handle_open_vault(
 
     state.vault_name = vault_name.clone();
     state.vault = Some(Arc::clone(&vault));
+    if let Ok(mut slot) = state.shared_vault.write() {
+        *slot = Some(Arc::clone(&vault));
+    }
 
     inbox.push(WorkerEvent::VaultOpened {
         vault_name: vault_name.clone(),

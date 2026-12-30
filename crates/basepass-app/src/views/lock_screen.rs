@@ -15,7 +15,8 @@ use rune_kit_core::{
 
 use crate::state::{AppState, LockedState, RecoveryModalMode};
 
-/// Render the Faience Eclipse lock screen and mount any active Recovery Kit modal into `layer`.
+/// Render the Faience Eclipse lock screen and mount any active Recovery Kit or FIDO2 CTAP2
+/// hardware security key prompt modal into `layer`.
 #[must_use]
 pub fn view(
     state: &AppState,
@@ -193,6 +194,9 @@ pub fn view(
 
     if locked.recovery_modal.open {
         build_recovery_dialog(locked, k, ext, layer);
+    }
+    if state.desktop.ctap_prompt.is_some() {
+        crate::desktop::ctap_prompt::dialog_view(state, k, ext, layer);
     }
 
     col()
@@ -408,6 +412,7 @@ fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &BasePassExt, layer
         );
 
     Dialog::new("lock/recovery-dialog", "Private Base Recovery Kit")
+        .content_key("lock/recovery-dialog")
         .description("Zero-knowledge offline vault recovery and 3-word confirmation.")
         .open(true)
         .width(520.0)

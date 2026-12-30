@@ -16,8 +16,12 @@ use basepass_theme::fonts;
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, PowerEvent, Tx, Waker};
 
 pub mod config;
+pub mod desktop;
+pub mod desktop_state;
 pub mod state;
 pub mod views;
+pub mod views_state;
+pub mod views_worker;
 pub mod worker;
 
 pub use config::{
@@ -63,19 +67,28 @@ fn poll_app(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let primary = ev.mods.primary();
 
-    if primary && !ev.mods.alt && !ev.mods.shift {
-        if matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("l"))
-            && state.session.is_unlocked()
-        {
-            state.lock(tx);
-            return true;
-        }
-        if matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("f"))
-            && state.session.is_unlocked()
-        {
-            tx.focus("workspace/search", true);
-            return true;
-        }
+    if primary
+        && !ev.mods.alt
+        && !ev.mods.shift
+        && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("l"))
+        && state.session.is_unlocked()
+    {
+        state.lock(tx);
+        return true;
+    }
+
+    if crate::desktop::handle_capture_key(state, ev, tx) {
+        return true;
+    }
+
+    if primary
+        && !ev.mods.alt
+        && !ev.mods.shift
+        && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("f"))
+        && state.session.is_unlocked()
+    {
+        tx.focus("workspace/search", true);
+        return true;
     }
 
     if ev.key == Key::Escape {
@@ -86,6 +99,9 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if let Some(unlocked) = state.unlocked_mut() {
+            if crate::views_state::dismiss_open_overlay(unlocked) {
+                return true;
+            }
             if unlocked.seat_modal.open {
                 unlocked.seat_modal.reset();
                 return true;
@@ -165,11 +181,12 @@ pub fn build_app_spec(initial: AppState) -> AppSpec<AppState> {
 #[must_use]
 pub fn build_app(initial: AppState) -> App<AppState> {
     let spec = base_app_spec(AppState::default);
-    App::new(spec)
+    let app = App::new(spec)
         .with_state(initial)
         .strict_keys(true)
         .exclude_from_capture(true)
         .on_power(handle_power_event)
         .on_key_capture(on_key_capture)
-        .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES)
+        .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES);
+    crate::desktop::configure_app_desktop_shell(app)
 }

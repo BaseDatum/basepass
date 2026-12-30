@@ -154,6 +154,23 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         })
         .rows(tag_rows);
 
+    let sharing_section = SidebarSection::new("Sharing")
+        .key("sidebar/section/sharing")
+        .row(nav_row(
+            NavSection::Sends,
+            &icons::raw::SEND,
+            unlocked.views.sends.sends.len(),
+            unlocked.nav == NavSection::Sends,
+            k,
+        ))
+        .row(nav_row(
+            NavSection::Requests,
+            &icons::raw::INBOX,
+            unlocked.views.requests.requests.len(),
+            unlocked.nav == NavSection::Requests,
+            k,
+        ));
+
     let active_seats = unlocked
         .seats
         .iter()
@@ -201,6 +218,7 @@ pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
         .section(categories_section)
         .section(folders_section)
         .section(tags_section)
+        .section(sharing_section)
         .section(security_section)
         .footer(lock_footer)
         .build(k)

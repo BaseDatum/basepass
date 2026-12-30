@@ -14,7 +14,7 @@ use rune_kit_core::{
 };
 
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
-use crate::views::{audit, detail, seats, sidebar};
+use crate::views::{audit, detail, requests, seats, sends, sidebar};
 
 /// Fixed row height in points for virtualized vault list items (`El::virtual_rows`).
 pub const ITEM_ROW_HEIGHT: f32 = 56.0;
@@ -33,12 +33,16 @@ pub fn view(
     let main_pane = match unlocked.nav {
         NavSection::AgentSeats => seats::main_view(unlocked, k, ext, layer),
         NavSection::AuditTrail => audit::view(state, unlocked, k, ext),
+        NavSection::Sends => sends::main_view(unlocked, k, ext, layer),
+        NavSection::Requests => requests::main_view(unlocked, k, ext, layer),
         _ => item_list_view(unlocked, k, ext),
     };
     let detail_el = match unlocked.nav {
         NavSection::AgentSeats => seats::inspector_view(unlocked, k, ext),
         NavSection::AuditTrail => audit::inspector_view(unlocked, k, ext),
-        _ => detail::view(unlocked, k, ext),
+        NavSection::Sends => sends::inspector_view(unlocked, k, ext),
+        NavSection::Requests => requests::inspector_view(unlocked, k, ext),
+        _ => detail::view(unlocked, k, ext, layer),
     };
 
     let search_input = TextInput::new(&unlocked.search_edit)
@@ -141,6 +145,8 @@ pub fn view(
                 ),
         );
     }
+
+    crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
 
     SplitView::new(main_pane)
         .key("workspace/split")

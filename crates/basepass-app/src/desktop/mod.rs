@@ -1,0 +1,207 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Desktop shell orchestration for `basepass-app` (BP-28 / Seam W3-S4):
+//! - Auto-lock idle/power policy, OS capture protection, concealed clipboard countdown (`security`)
+//! - Native system tray icon, menu, and Linux SNI host-presence safeguard (`tray`)
+//! - Global shortcuts, `ShortcutRecorder`, native menus, and OS window chrome (`shortcuts`)
+//! - Floating Quick Access search & copy overlay (`quick_access`)
+//! - Local post-quantum X-Wing IPC server & pairing/secret approval dialog (`ipc_server`)
+//! - Live FIDO2 CTAP2 hardware security key prompt bridge & lock-screen modal (`ctap_prompt`)
+
+pub mod ctap_prompt;
+pub mod ipc_server;
+pub mod quick_access;
+pub mod security;
+pub mod shortcuts;
+pub mod tray;
+
+use basepass_theme::{BasePassExt, Kit};
+use rune::{App, El, Key, KeyEvent, LiveRegion, Tx};
+
+use crate::desktop_state::{DesktopEvent, TrayActionKind};
+use crate::state::{AppState, ZeroizingVaultState};
+
+/// Configure desktop-shell hooks (chrome, global shortcuts, native menus, close-request policy)
+/// on a [`rune::App<AppState>`] builder.
+#[must_use]
+pub fn configure_app_desktop_shell(app: App<AppState>) -> App<AppState> {
+    let quick_accel = crate::desktop_state::DEFAULT_QUICK_ACCESS_SHORTCUT;
+    let lock_accel = crate::desktop_state::DEFAULT_LOCK_SHORTCUT;
+    let app = app
+        .chrome(shortcuts::desktop_chrome())
+        .on_close_request(tray::handle_close_request);
+    let app = shortcuts::register_global_shortcuts(app, quick_accel, lock_accel);
+    shortcuts::register_native_menus(app)
+}
+
+/// Mount all active unlocked-workspace desktop overlays (Quick Access, Desktop Security &
+/// Shortcuts settings modal, IPC approval dialog, and concealed clipboard countdown toast) into
+/// the root Rune overlay `layer`.
+pub fn mount_workspace_overlays(
+    state: &AppState,
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) {
+    if state.desktop.quick_access.open {
+        quick_access::overlay_view(state, unlocked, k, ext, layer);
+    }
+    if state.desktop.security.settings_modal_open {
+        security::settings_modal_view(state, k, ext, layer);
+    }
+    if state.desktop.pending_ipc_approval.is_some() {
+        ipc_server::approval_dialog_view(state, k, ext, layer);
+    }
+    if state.desktop.clipboard_countdown.is_some() {
+        security::clipboard_countdown_toast(state, k, ext, layer);
+    }
+}
+
+/// Apply a [`DesktopEvent`] delivered from the background worker, IPC server, CTAP bridge, or
+/// system tray to [`AppState`].
+pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, tx: &mut Tx) {
+    match event {
+        DesktopEvent::IpcServerStatus { listening, detail } => {
+            state.desktop.ipc_listening = listening;
+            if let Some(msg) = detail
+                && let Some(unlocked) = state.unlocked_mut()
+            {
+                unlocked.set_toast(msg, now, tx);
+            }
+        }
+        DesktopEvent::IpcApprovalRequested(prompt) => {
+            let announcement = format!(
+                "Local IPC request from {}: {}",
+                prompt.client_label, prompt.action_summary
+            );
+            state.desktop.pending_ipc_approval = Some(prompt);
+            tx.focus_window("main");
+            tx.announce(announcement, LiveRegion::Assertive);
+        }
+        DesktopEvent::IpcApprovalCleared { request_id } => {
+            if state
+                .desktop
+                .pending_ipc_approval
+                .as_ref()
+                .is_some_and(|p| p.request_id == request_id)
+            {
+                state.desktop.pending_ipc_approval = None;
+            }
+        }
+        DesktopEvent::CtapPromptUpdated(prompt) => {
+            let announcement = prompt.as_ref().map(|p| match &p.kind {
+                crate::desktop_state::CtapPromptKind::TouchKey { rp_id } => {
+                    format!("Touch your security key to unlock {rp_id}")
+                }
+                crate::desktop_state::CtapPromptKind::EnterPin { rp_id, .. } => {
+                    format!("Enter security key PIN for {rp_id}")
+                }
+                crate::desktop_state::CtapPromptKind::ChooseAccount { rp_id, .. } => {
+                    format!("Choose a passkey account for {rp_id}")
+                }
+            });
+            state.desktop.ctap_prompt = prompt;
+            if let Some(msg) = announcement {
+                tx.announce(msg, LiveRegion::Assertive);
+            }
+        }
+        DesktopEvent::TrayHostChanged { shown } => {
+            state.desktop.tray_host_shown = Some(shown);
+        }
+        DesktopEvent::TrayAction(action) => match action {
+            TrayActionKind::ShowWindow => {
+                tx.focus_window("main");
+            }
+            TrayActionKind::OpenQuickAccess => {
+                tx.focus_window("main");
+                quick_access::open(state, tx);
+            }
+            TrayActionKind::LockVault => {
+                if state.session.is_unlocked() {
+                    state.lock(tx);
+                }
+            }
+            TrayActionKind::Quit => {
+                if state.session.is_unlocked() {
+                    state.lock(tx);
+                }
+                tx.quit();
+            }
+        },
+    }
+}
+
+/// Capture-phase keyboard handler for desktop overlays and shortcuts (`App::on_key_capture`).
+///
+/// Returns `true` when the key event was consumed by an active desktop overlay or shortcut.
+pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let primary = ev.mods.primary();
+
+    // `Cmd/Ctrl + ,` toggles the Desktop Security & Shortcuts settings modal when unlocked.
+    if primary
+        && !ev.mods.alt
+        && !ev.mods.shift
+        && matches!(ev.key, Key::Text(ref t) if t == ",")
+        && state.session.is_unlocked()
+    {
+        if state.desktop.security.settings_modal_open {
+            security::close_settings_modal(state);
+        } else {
+            security::open_settings_modal(state);
+        }
+        return true;
+    }
+
+    // `Cmd/Ctrl + Shift + Space` toggles Quick Access in-window as well as globally.
+    if primary
+        && ev.mods.shift
+        && !ev.mods.alt
+        && matches!(ev.key, Key::Text(ref t) if t == " ")
+        && state.session.is_unlocked()
+    {
+        quick_access::toggle(state, tx);
+        return true;
+    }
+
+    // Keyboard navigation while Quick Access overlay is open (before focused TextInput).
+    if state.desktop.quick_access.open {
+        match ev.key {
+            Key::Escape => {
+                quick_access::close(state, tx);
+                return true;
+            }
+            Key::Down => {
+                quick_access::move_selection(state, 1);
+                return true;
+            }
+            Key::Up => {
+                quick_access::move_selection(state, -1);
+                return true;
+            }
+            Key::Enter => {
+                quick_access::activate_selected(state, tx);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    if ev.key == Key::Escape {
+        if state.desktop.ctap_prompt.is_some() {
+            ctap_prompt::cancel_prompt(state, tx);
+            return true;
+        }
+        if state.desktop.pending_ipc_approval.is_some() {
+            ipc_server::respond_approval(state, false, tx);
+            return true;
+        }
+        if state.desktop.security.settings_modal_open {
+            security::close_settings_modal(state);
+            return true;
+        }
+    }
+
+    false
+}

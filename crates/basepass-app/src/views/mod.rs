@@ -4,11 +4,16 @@
 //! Pure Rune view tree for BasePass: Faience eclipse lock screen, 3-pane vault workspace,
 //! Resend-style Secret Wells, BP-48 Agent Seats management, and unified Audit Trail.
 
+pub mod attachments;
 pub mod audit;
 pub mod detail;
+pub mod generator;
 pub mod lock_screen;
+pub mod requests;
 pub mod seats;
+pub mod sends;
 pub mod sidebar;
+pub mod totp_well;
 pub mod workspace;
 
 use basepass_theme::{BasePassExt, KitCx};

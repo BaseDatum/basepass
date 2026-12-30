@@ -1,0 +1,662 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Live FIDO2 CTAP2 hardware security key prompt bridge and lock-screen dialog.
+//!
+//! Bridges `privatebase_native::ctap::CtapUserInteraction` (invoked synchronously on a blocking
+//! worker thread during `UnlockPasskeyPrf`) to the Rune UI thread via [`CtapPromptBridge`] and
+//! [`WorkerInbox`], without ever blocking the UI thread or leaking PIN bytes in logs.
+//!
+//! - When compiled with `--features fido2` on Linux or macOS, implements
+//!   `privatebase_native::ctap::CtapUserInteraction` directly and drives
+//!   `basepass_platform::unlock::fido2_prf_authenticator` + `PasskeyPrfKeyGate`.
+//! - On platforms or default builds without `fido2`, falls back gracefully with an informative
+//!   rejection message (never panics, never deadlocks), while keeping [`CtapPromptBridge`] and the
+//!   lock-screen dialog 100% testable across all OSes.
+
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+
+use basepass_crypto::SecretString;
+use basepass_crypto::secret::{ExposeSecret, secret_string};
+use basepass_ipc::generate_client_id;
+use basepass_store::BasePassVault;
+use basepass_theme::{BasePassExt, Kit, icons};
+use rune::{El, LiveRegion, Tx, col, el, row, text};
+use rune_kit_core::{
+    Badge, BadgeVariant, Button, ButtonVariant, Callout, Dialog, Field, TextInput,
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::desktop_state::{CtapPromptKind, CtapPromptState, DesktopCommand, DesktopEvent};
+use crate::state::AppState;
+use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
+
+/// Default Relying Party ID used for BasePass local Passkey PRF vault unlock.
+pub const BASEPASS_UNLOCK_RP_ID: &str = "basepass.app";
+
+/// Maximum duration a blocking CTAP2 prompt waits for user PIN / account selection before
+/// cancelling cleanly (120 seconds).
+pub const CTAP_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+
+enum PendingCtapWaiter {
+    Pin {
+        prompt_id: Uuid,
+        tx: mpsc::SyncSender<Option<Zeroizing<String>>>,
+    },
+    Account {
+        prompt_id: Uuid,
+        tx: mpsc::SyncSender<Option<usize>>,
+    },
+}
+
+/// Thread-safe synchronous bridge between a blocking FIDO2 CTAP2 thread and the Rune UI thread.
+pub struct CtapPromptBridge {
+    inbox: WorkerInbox,
+    timeout: Duration,
+    pending: Mutex<Option<PendingCtapWaiter>>,
+}
+
+impl std::fmt::Debug for CtapPromptBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let active = self.pending.lock().map(|g| g.is_some()).unwrap_or(false);
+        f.debug_struct("CtapPromptBridge")
+            .field("active_waiter", &active)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+impl CtapPromptBridge {
+    /// Create a new CTAP prompt bridge wired to `inbox` with the default [`CTAP_PROMPT_TIMEOUT`].
+    #[must_use]
+    pub fn new(inbox: WorkerInbox) -> Self {
+        Self::with_timeout(inbox, CTAP_PROMPT_TIMEOUT)
+    }
+
+    /// Create a CTAP prompt bridge with a custom timeout (useful for deterministic unit tests).
+    #[must_use]
+    pub fn with_timeout(inbox: WorkerInbox, timeout: Duration) -> Self {
+        Self {
+            inbox,
+            timeout,
+            pending: Mutex::new(None),
+        }
+    }
+
+    /// Non-blocking touch prompt sent to the lock screen (`CtapUserInteraction::prompt_touch`).
+    pub fn prompt_touch_sync(&self, rp_id: &str) {
+        let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
+        self.inbox
+            .push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(Some(
+                CtapPromptState::new_touch(prompt_id, rp_id),
+            ))));
+    }
+
+    /// Blocking PIN prompt (`CtapUserInteraction::request_pin`).
+    ///
+    /// Returns `Some(Zeroizing<String>)` when submitted, or `None` on cancel, timeout, or drop.
+    pub fn request_pin_sync(
+        &self,
+        rp_id: &str,
+        retries_left: Option<u32>,
+    ) -> Option<Zeroizing<String>> {
+        let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
+        let (tx, rx) = mpsc::sync_channel(1);
+        let prev = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return None;
+            };
+            slot.replace(PendingCtapWaiter::Pin { prompt_id, tx })
+        };
+        cancel_waiter(prev);
+
+        self.inbox
+            .push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(Some(
+                CtapPromptState::new_pin(prompt_id, rp_id, retries_left),
+            ))));
+
+        let result = rx.recv_timeout(self.timeout).ok().flatten();
+        self.clear_if_matches(prompt_id);
+        self.clear_prompt();
+        result
+    }
+
+    /// Blocking discoverable-account picker (`CtapUserInteraction::choose_account`).
+    ///
+    /// Returns `Some(index)` when a valid account index is chosen, or `None` on cancel/timeout.
+    pub fn choose_account_sync(&self, rp_id: &str, accounts: &[String]) -> Option<usize> {
+        if accounts.is_empty() {
+            return None;
+        }
+        let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
+        let (tx, rx) = mpsc::sync_channel(1);
+        let prev = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return None;
+            };
+            slot.replace(PendingCtapWaiter::Account { prompt_id, tx })
+        };
+        cancel_waiter(prev);
+
+        self.inbox
+            .push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(Some(
+                CtapPromptState::new_choose_account(prompt_id, rp_id, accounts.to_vec()),
+            ))));
+
+        let chosen = rx
+            .recv_timeout(self.timeout)
+            .ok()
+            .flatten()
+            .filter(|&idx| idx < accounts.len());
+        self.clear_if_matches(prompt_id);
+        self.clear_prompt();
+        chosen
+    }
+
+    /// Deliver a user-entered FIDO2 PIN (or `None` to cancel) from the UI thread.
+    pub fn submit_pin(&self, prompt_id: Uuid, pin: Option<SecretString>) -> bool {
+        let taken = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return false;
+            };
+            match slot.as_ref() {
+                Some(PendingCtapWaiter::Pin { prompt_id: id, .. }) if *id == prompt_id => {
+                    slot.take()
+                }
+                _ => None,
+            }
+        };
+        match taken {
+            Some(PendingCtapWaiter::Pin { tx, .. }) => {
+                let z = pin.map(|s| Zeroizing::new(s.expose_secret().to_owned()));
+                tx.send(z).is_ok()
+            }
+            _ => false,
+        }
+    }
+
+    /// Deliver the user's chosen discoverable account index (or `None` to cancel).
+    pub fn select_account(&self, prompt_id: Uuid, index: Option<usize>) -> bool {
+        let taken = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return false;
+            };
+            match slot.as_ref() {
+                Some(PendingCtapWaiter::Account { prompt_id: id, .. }) if *id == prompt_id => {
+                    slot.take()
+                }
+                _ => None,
+            }
+        };
+        match taken {
+            Some(PendingCtapWaiter::Account { tx, .. }) => tx.send(index).is_ok(),
+            _ => false,
+        }
+    }
+
+    /// Cancel an active prompt matching `prompt_id`.
+    pub fn cancel(&self, prompt_id: Uuid) -> bool {
+        let taken = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return false;
+            };
+            let matches_id = match slot.as_ref() {
+                Some(PendingCtapWaiter::Pin { prompt_id: id, .. })
+                | Some(PendingCtapWaiter::Account { prompt_id: id, .. }) => *id == prompt_id,
+                None => false,
+            };
+            if matches_id { slot.take() } else { None }
+        };
+        let cancelled = taken.is_some();
+        cancel_waiter(taken);
+        self.clear_prompt();
+        cancelled
+    }
+
+    /// Cancel any active waiter immediately (called on shutdown / drop).
+    pub fn cancel_all(&self) {
+        let taken = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return;
+            };
+            slot.take()
+        };
+        cancel_waiter(taken);
+        self.clear_prompt();
+    }
+
+    /// Notify the UI thread to dismiss any visible CTAP prompt modal.
+    pub fn clear_prompt(&self) {
+        self.inbox
+            .push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(None)));
+    }
+
+    fn clear_if_matches(&self, prompt_id: Uuid) {
+        let _ = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return;
+            };
+            let matches_id = match slot.as_ref() {
+                Some(PendingCtapWaiter::Pin { prompt_id: id, .. })
+                | Some(PendingCtapWaiter::Account { prompt_id: id, .. }) => *id == prompt_id,
+                None => false,
+            };
+            if matches_id { slot.take() } else { None }
+        };
+    }
+}
+
+impl Drop for CtapPromptBridge {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.pending.lock() {
+            cancel_waiter(slot.take());
+        }
+    }
+}
+
+fn cancel_waiter(waiter: Option<PendingCtapWaiter>) {
+    match waiter {
+        Some(PendingCtapWaiter::Pin { tx, .. }) => {
+            let _ = tx.send(None);
+        }
+        Some(PendingCtapWaiter::Account { tx, .. }) => {
+            let _ = tx.send(None);
+        }
+        None => {}
+    }
+}
+
+#[cfg(all(feature = "fido2", any(target_os = "linux", target_os = "macos")))]
+impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
+    fn request_pin(&self, rp_id: &str, retries_left: Option<u32>) -> Option<Zeroizing<String>> {
+        self.request_pin_sync(rp_id, retries_left)
+    }
+
+    fn prompt_touch(&self, rp_id: &str) {
+        self.prompt_touch_sync(rp_id);
+    }
+
+    fn choose_account(
+        &self,
+        rp_id: &str,
+        accounts: &[privatebase_native::ctap::CtapAccount],
+    ) -> Option<usize> {
+        let labels: Vec<String> = accounts
+            .iter()
+            .map(|acc| {
+                if acc.display_name.is_empty() || acc.display_name == acc.user_name {
+                    acc.user_name.clone()
+                } else {
+                    format!("{} ({})", acc.display_name, acc.user_name)
+                }
+            })
+            .collect();
+        self.choose_account_sync(rp_id, &labels)
+    }
+}
+
+/// Execute a live Passkey PRF hardware security key unlock off the UI thread.
+///
+/// When compiled with `--features fido2` on Linux or macOS, drives `CtapPasskeyAuthenticator`
+/// through `bridge` and `UnlockController::unlock_with_passkey_prf`. Otherwise returns a clean,
+/// actionable error message without panicking or deadlocking.
+pub async fn run_passkey_prf_unlock(
+    vault: Arc<BasePassVault>,
+    bridge: Arc<CtapPromptBridge>,
+    rp_id: String,
+) -> Result<(), String> {
+    #[cfg(all(feature = "fido2", any(target_os = "linux", target_os = "macos")))]
+    {
+        let bridge_for_clear = Arc::clone(&bridge);
+        let join_res = tokio::task::spawn_blocking(move || {
+            let auth = basepass_platform::unlock::fido2_prf_authenticator(None, bridge);
+            let gate = privatebase::PasskeyPrfKeyGate::new(
+                "basepass-fido2",
+                "FIDO2 Hardware Security Key",
+                rp_id,
+                auth,
+            )
+            .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
+            vault
+                .unlock_with_key_gate(&gate)
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        })
+        .await;
+        bridge_for_clear.clear_prompt();
+        match join_res {
+            Ok(inner) => inner,
+            Err(err) => Err(format!("Passkey PRF unlock task aborted: {err}")),
+        }
+    }
+
+    #[cfg(not(all(feature = "fido2", any(target_os = "linux", target_os = "macos"))))]
+    {
+        let _ = (vault, bridge, rp_id);
+        Err(
+            "USB FIDO2 hardware security key unlock requires the optional `fido2` build feature on Linux or macOS. Unlock using biometrics or your master password."
+                .to_owned(),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lock-Screen CTAP Prompt UI Handlers & Dialog (`"lock/ctap-dialog"`)
+// ---------------------------------------------------------------------------
+
+/// Submit the entered FIDO2 client PIN from the lock-screen CTAP prompt modal.
+pub fn submit_pin(state: &mut AppState, tx: &mut Tx) {
+    let Some(prompt) = state.desktop.ctap_prompt.as_mut() else {
+        return;
+    };
+    let rp_id = match &prompt.kind {
+        CtapPromptKind::EnterPin { rp_id, .. } => rp_id.clone(),
+        _ => return,
+    };
+    if prompt.pin_edit.text.is_empty() {
+        tx.announce("Enter your security key PIN", LiveRegion::Assertive);
+        return;
+    }
+
+    let prompt_id = prompt.prompt_id;
+    let raw = std::mem::take(&mut prompt.pin_edit.text);
+    prompt.pin_edit.replace_text(String::new());
+    let pin = secret_string(raw);
+
+    if let Some(worker) = &state.worker {
+        let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::SubmitCtapPin {
+            prompt_id,
+            pin: Some(pin),
+        }));
+        // Transition to TouchKey prompt while the hardware key awaits physical presence.
+        state.desktop.ctap_prompt = Some(CtapPromptState::new_touch(prompt_id, rp_id));
+    } else {
+        state.desktop.ctap_prompt = Some(CtapPromptState::new_touch(prompt_id, rp_id));
+    }
+    tx.announce("PIN submitted; touch your security key", LiveRegion::Polite);
+}
+
+/// Confirm the selected discoverable account index in `CtapPromptKind::ChooseAccount`.
+pub fn submit_selected_account(state: &mut AppState, tx: &mut Tx) {
+    let Some(prompt) = state.desktop.ctap_prompt.take() else {
+        return;
+    };
+    let index = prompt.selected_account_index;
+    if let Some(worker) = &state.worker {
+        let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::SelectCtapAccount {
+            prompt_id: prompt.prompt_id,
+            index: Some(index),
+        }));
+    }
+    tx.announce("Account selected", LiveRegion::Polite);
+}
+
+/// Cancel the active CTAP2 prompt, wipe any entered PIN, and unblock the worker thread.
+pub fn cancel_prompt(state: &mut AppState, tx: &mut Tx) {
+    let Some(mut prompt) = state.desktop.ctap_prompt.take() else {
+        return;
+    };
+    prompt.clear_pin();
+    let prompt_id = prompt.prompt_id;
+    if let Some(worker) = &state.worker {
+        let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::CancelCtapPrompt {
+            prompt_id,
+        }));
+    }
+    if let Some(locked) = state.locked_mut() {
+        locked.unlocking = false;
+    }
+    tx.announce("Security key prompt cancelled", LiveRegion::Polite);
+}
+
+/// Mount the FIDO2 CTAP2 hardware security key prompt modal (`"lock/ctap-dialog"`) into `layer`.
+pub fn dialog_view(state: &AppState, k: &Kit, ext: &BasePassExt, layer: &mut Vec<El>) {
+    let Some(prompt) = &state.desktop.ctap_prompt else {
+        return;
+    };
+
+    let rp_id = match &prompt.kind {
+        CtapPromptKind::TouchKey { rp_id }
+        | CtapPromptKind::EnterPin { rp_id, .. }
+        | CtapPromptKind::ChooseAccount { rp_id, .. } => rp_id.as_str(),
+    };
+
+    let rp_badge = row()
+        .key("ctap/rp-row")
+        .w_full()
+        .justify_between()
+        .items_center()
+        .gap(8.0)
+        .child(
+            Badge::new(format!("RP: {rp_id}"))
+                .variant(BadgeVariant::Subtle)
+                .icon(&icons::raw::KEY_ROUND)
+                .mono()
+                .build(k)
+                .key("ctap/rp-badge"),
+        )
+        .child(
+            Badge::new("CTAP2 hmac-secret PRF")
+                .variant(BadgeVariant::Accent)
+                .icon(&icons::raw::SHIELD_CHECK)
+                .build(k)
+                .key("ctap/proto-badge"),
+        );
+
+    let mut body = col().key("ctap/body").w_full().gap(14.0).child(rp_badge);
+
+    let footer = match &prompt.kind {
+        CtapPromptKind::TouchKey { .. } => {
+            body = body.child(
+                col()
+                    .key("ctap/touch-card")
+                    .w_full()
+                    .padding(20.0)
+                    .items_center()
+                    .gap(10.0)
+                    .radius(k.radius.lg)
+                    .fill(k.c.layer_03)
+                    .border_gradient(1.0, ext.rim_specular, k.c.border_strong)
+                    .child(
+                        el().key("ctap/touch-icon-well")
+                            .size(52.0, 52.0)
+                            .radius(26.0)
+                            .fill(ext.primary_soft)
+                            .center()
+                            .child(
+                                icons::fingerprint_pattern(26.0, k.c.icon_accent)
+                                    .key("ctap/touch-icon"),
+                            ),
+                    )
+                    .child(
+                        text("Touch your security key")
+                            .key("ctap/touch-title")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_strong),
+                    )
+                    .child(
+                        text("Tap the sensor on your connected USB or NFC FIDO2 security key to unlock BasePass.")
+                            .key("ctap/touch-help")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .w_full(),
+                    ),
+            );
+
+            row().key("ctap/footer").gap(8.0).items_center().child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
+                    .build(k)
+                    .key("ctap/cancel-btn"),
+            )
+        }
+        CtapPromptKind::EnterPin { retries_left, .. } => {
+            if let Some(retries) = *retries_left {
+                let low = retries <= 3;
+                body = body.child(
+                    Callout::warning()
+                        .title(if low {
+                            "Low PIN Attempts Remaining"
+                        } else {
+                            "Security Key PIN Required"
+                        })
+                        .description(format!(
+                            "Enter your FIDO2 client PIN ({retries} attempt(s) remaining), then touch your security key."
+                        ))
+                        .build(k)
+                        .key("ctap/pin-retries-callout"),
+                );
+            } else {
+                body = body.child(
+                    text("Enter your FIDO2 security key PIN, then touch your key when prompted.")
+                        .key("ctap/pin-help")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+            }
+
+            let pin_input = TextInput::new(&prompt.pin_edit)
+                .secure()
+                .large()
+                .placeholder("Security key PIN")
+                .label("Security key PIN")
+                .width(None)
+                .on_edit_opt(|s: &mut AppState| {
+                    s.desktop.ctap_prompt.as_mut().map(|p| &mut p.pin_edit)
+                })
+                .on_submit(|s: &mut AppState, tx: &mut Tx| submit_pin(s, tx))
+                .build(k)
+                .key("ctap/pin-input");
+
+            body = body.child(
+                Field::new()
+                    .label("FIDO2 Client PIN")
+                    .control(pin_input)
+                    .build(k)
+                    .key("ctap/pin-field"),
+            );
+
+            row()
+                .key("ctap/footer")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
+                        .build(k)
+                        .key("ctap/cancel-btn"),
+                )
+                .child(
+                    Button::new("Verify PIN")
+                        .variant(ButtonVariant::Contrast)
+                        .icon(&icons::raw::KEY_ROUND)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| submit_pin(s, tx))
+                        .build(k)
+                        .key("ctap/submit-pin-btn")
+                        .default_button(),
+                )
+        }
+        CtapPromptKind::ChooseAccount { accounts, .. } => {
+            body = body.child(
+                text("Multiple discoverable passkeys were found on this security key. Choose the account to unlock:")
+                    .key("ctap/accounts-help")
+                    .font(k.ty.ui)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            );
+
+            let mut list = col().key("ctap/accounts-list").w_full().gap(6.0);
+            for (idx, account_label) in accounts.iter().enumerate() {
+                let selected = idx == prompt.selected_account_index;
+                list = list.child(
+                    row()
+                        .key(format!("ctap/account/{idx}"))
+                        .w_full()
+                        .px(12.0)
+                        .py(10.0)
+                        .gap(8.0)
+                        .items_center()
+                        .radius(k.radius.md)
+                        .role("option")
+                        .label(account_label.clone())
+                        .a11y_selected(selected)
+                        .focusable(true)
+                        .press_on_return()
+                        .fill(if selected {
+                            ext.primary_soft
+                        } else {
+                            k.c.layer_02
+                        })
+                        .hover_fill(if selected {
+                            ext.primary_soft
+                        } else {
+                            k.c.hover
+                        })
+                        .on_press(move |s: &mut AppState| {
+                            if let Some(p) = s.desktop.ctap_prompt.as_mut() {
+                                p.selected_account_index = idx;
+                            }
+                        })
+                        .child(icons::user(15.0, k.c.icon_accent).key("icon"))
+                        .child(
+                            text(account_label.as_str())
+                                .key("label")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                );
+            }
+            body = body.child(list);
+
+            row()
+                .key("ctap/footer")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
+                        .build(k)
+                        .key("ctap/cancel-btn"),
+                )
+                .child(
+                    Button::new("Continue")
+                        .variant(ButtonVariant::Contrast)
+                        .icon(&icons::raw::LOCK_OPEN)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| submit_selected_account(s, tx))
+                        .build(k)
+                        .key("ctap/select-account-btn")
+                        .default_button(),
+                )
+        }
+    };
+
+    Dialog::new("lock/ctap-dialog", "Hardware Security Key")
+        .content_key("lock/ctap-dialog")
+        .description("FIDO2 CTAP2 Passkey PRF authentication.")
+        .open(true)
+        .width(460.0)
+        .fit()
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body)
+        .footer(footer)
+        .on_close_tx(|s: &mut AppState, tx: &mut Tx| cancel_prompt(s, tx))
+        .build(k, layer);
+}

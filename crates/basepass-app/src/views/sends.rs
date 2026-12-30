@@ -1,0 +1,837 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! BasePass Sends views (`"sends/root"`, `"sends/list"`, `"sends/create-modal"`,
+//! `"sends/qr-modal"`, `"sends/plan-callout"`, `"sends/inspector-root"`).
+//!
+//! Displays active/expired/revoked ephemeral Sends over Private Base Share Links, the Create Send
+//! dialog, a pure GPU vector `fast_qr` QR modal (zero raw hex literals), concealed bearer URL
+//! copy (`Tx::copy_secret`), revocation, and the `E6012` offline-plan callout.
+
+use basepass_core::qr::{ErrorCorrection, QrMatrix};
+use basepass_crypto::secret::ExposeSecret;
+use basepass_store::sends::{SendKind, SendRecord, SendStatus};
+use basepass_theme::{BasePassExt, Kit, icons};
+use privatebase::LinkAvailability;
+use rune::{El, Icon, ScrollSpec, Tx, col, row, text};
+use rune_kit_core::{
+    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field,
+    IconButton, IconButtonVariant, TextArea, TextInput,
+};
+
+use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::totp_well::qr_canvas;
+use crate::views_state::{ViewsCommand, dispatch_views_command, submit_create_send};
+
+/// Render the Sends main pane and mount Create Send / QR modals into `layer` when open
+/// (Seam W3-S3 frozen signature).
+#[must_use]
+pub fn main_view(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let sends_state = &unlocked.views.sends;
+
+    let header = row()
+        .key("sends/header")
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .child(
+            col()
+                .key("sends/header-copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text("BasePass Sends")
+                        .key("sends/title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong),
+                )
+                .child(
+                    text("Ephemeral end-to-end encrypted links served through Private Base.")
+                        .key("sends/subtitle")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .w_full(),
+                ),
+        )
+        .child(
+            row()
+                .key("sends/header-actions")
+                .gap(6.0)
+                .items_center()
+                .child(
+                    IconButton::new(&icons::raw::REFRESH_CW)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .label("Refresh Sends")
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            dispatch_views_command(s, ViewsCommand::RefreshSends, tx);
+                        })
+                        .build(k)
+                        .key("sends/refresh-btn"),
+                )
+                .child(
+                    Button::new("New Send")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::PLUS)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.sends.reset_create_modal();
+                                u.views.sends.create_modal_open = true;
+                            }
+                        })
+                        .build(k)
+                        .key("sends/new-btn"),
+                ),
+        );
+
+    let mut list_col = col().key("sends/list").w_full().padding(16.0).gap(10.0);
+
+    if let Some(plan_msg) = &sends_state.plan_required_notice {
+        list_col = list_col.child(
+            Callout::warning()
+                .title("Offline Send Plan Required (E6012)")
+                .description(plan_msg.clone())
+                .icon(&icons::raw::SHIELD_ALERT)
+                .role("alert")
+                .build(k)
+                .key("sends/plan-callout"),
+        );
+    }
+
+    if sends_state.sends.is_empty() {
+        list_col = list_col.child(
+            col()
+                .key("sends/empty")
+                .w_full()
+                .padding(24.0)
+                .items_center()
+                .gap(8.0)
+                .child(icons::send(28.0, k.c.icon_faint).key("sends/empty-icon"))
+                .child(
+                    text("No encrypted Sends yet")
+                        .key("sends/empty-title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    text("Create an expiring Send to share text, credentials, or files without exposing your vault.")
+                        .key("sends/empty-desc")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_faint)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    } else {
+        for send in &sends_state.sends {
+            let selected = sends_state.selected_send_id == Some(send.id);
+            list_col = list_col.child(send_card(
+                send,
+                selected,
+                unlocked.totp_now_unix_secs,
+                k,
+                ext,
+            ));
+        }
+    }
+
+    if sends_state.create_modal_open {
+        mount_create_send_modal(unlocked, k, layer);
+    }
+    if sends_state.qr_modal_open
+        && let Some(created) = &sends_state.last_created
+    {
+        mount_send_qr_modal(created, k, layer);
+    }
+
+    col()
+        .key("sends/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(Divider::horizontal().build(k).key("sends/divider"))
+        .child(
+            col()
+                .key("sends/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list_col),
+        )
+}
+
+/// Render the right-hand Send detail & bearer-link inspector pane (Seam W3-S3 frozen signature).
+#[must_use]
+pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+    let sends_state = &unlocked.views.sends;
+    let mut body = col()
+        .key("sends/inspector-body")
+        .w_full()
+        .padding(20.0)
+        .gap(14.0);
+
+    if let Some(created) = &sends_state.last_created {
+        let copy_url = created.url.expose_secret().to_owned();
+        let (avail_label, avail_variant, avail_icon) = availability_badge(created.availability);
+
+        let mut created_card = col()
+            .key("sends/created-card")
+            .w_full()
+            .padding(14.0)
+            .gap(10.0)
+            .radius(k.radius.lg)
+            .fill(k.c.layer_03)
+            .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+            .child(
+                row()
+                    .key("created-head")
+                    .w_full()
+                    .gap(8.0)
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        text(format!("Shareable Link: {}", created.record.name))
+                            .key("created-title")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_strong)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        Badge::new(avail_label)
+                            .variant(avail_variant)
+                            .icon(avail_icon)
+                            .build(k)
+                            .key("created-avail"),
+                    ),
+            )
+            .child(
+                text("Bearer URL carries the #1 fragment key. Copy via concealed clipboard or display the QR code.")
+                    .key("created-hint")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .key("created-actions")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        Button::new("Copy Link")
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::COPY)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                s.copy_secret_value("Send link", &copy_url, tx);
+                            })
+                            .build(k)
+                            .key("sends/copy-link-btn"),
+                    )
+                    .child(
+                        Button::new("Show QR")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::QR_CODE)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState| {
+                                if let Some(u) = s.unlocked_mut() {
+                                    u.views.sends.qr_modal_open = true;
+                                }
+                            })
+                            .build(k)
+                            .key("sends/open-qr-btn"),
+                    ),
+            );
+
+        if let Some(gen_pw) = &created.generated_password {
+            let copy_pw = gen_pw.expose_secret().to_owned();
+            created_card = created_card.child(
+                Button::new("Copy Generated Passphrase")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::KEY)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        s.copy_secret_value("Send passphrase", &copy_pw, tx);
+                    })
+                    .build(k)
+                    .key("sends/copy-passphrase-btn"),
+            );
+        }
+
+        body = body.child(created_card);
+    }
+
+    let selected = sends_state
+        .selected_send_id
+        .and_then(|id| sends_state.sends.iter().find(|s| s.id == id))
+        .or_else(|| sends_state.sends.first());
+
+    if let Some(send) = selected {
+        let send_id = send.id;
+        let opens_text = match send.max_opens {
+            Some(max) => format!("{} / {} opens used", send.opens, max),
+            None => format!("{} opens (unlimited)", send.opens),
+        };
+        let expiry_text =
+            format_expiry_label(send.expires_at_ms, unlocked.totp_now_unix_secs * 1_000);
+
+        body = body
+            .child(
+                text(send.name.as_str())
+                    .key("sends/inspector-title")
+                    .font(ext.display_h2)
+                    .color(k.c.text_strong),
+            )
+            .child(
+                row()
+                    .key("sends/inspector-badges")
+                    .gap(6.0)
+                    .items_center()
+                    .child(send_status_badge(send.status, k).key("status"))
+                    .child(
+                        Badge::new(send_kind_label(send.kind))
+                            .variant(BadgeVariant::Subtle)
+                            .icon(send_kind_icon(send.kind))
+                            .build(k)
+                            .key("kind"),
+                    ),
+            )
+            .child(
+                col()
+                    .key("sends/inspector-meta")
+                    .w_full()
+                    .padding(12.0)
+                    .gap(6.0)
+                    .radius(k.radius.lg)
+                    .fill(k.c.layer_01)
+                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                    .child(
+                        text(format!("Link ID: {}", send.pb_link_id))
+                            .key("link-id")
+                            .font(ext.secret_mono)
+                            .color(k.c.text_muted),
+                    )
+                    .child(
+                        text(opens_text)
+                            .key("opens")
+                            .font(k.ty.ui)
+                            .color(k.c.text_base),
+                    )
+                    .child(
+                        text(expiry_text)
+                            .key("expiry")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_muted),
+                    ),
+            );
+
+        if send.status == SendStatus::Active {
+            body = body.child(
+                Button::new("Revoke Send & Shred Payload")
+                    .variant(ButtonVariant::Danger)
+                    .control_size(ControlSize::Regular)
+                    .icon(&icons::raw::TRASH)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        dispatch_views_command(s, ViewsCommand::RevokeSend { send_id }, tx);
+                    })
+                    .build(k)
+                    .key("sends/inspector-revoke-btn"),
+            );
+        }
+    } else {
+        body = body.child(
+            text("Select a Send to inspect open counts, expiry status, or revoke access.")
+                .key("sends/inspector-empty")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+
+    col()
+        .key("sends/inspector-root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .scroll(ScrollSpec::default())
+        .child(body)
+}
+
+fn send_card(
+    send: &SendRecord,
+    selected: bool,
+    now_unix_secs: u64,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let select_id = send.id;
+    let revoke_id = send.id;
+    let opens_str = match send.max_opens {
+        Some(max) => format!("{} / {} opens", send.opens, max),
+        None => format!("{} opens", send.opens),
+    };
+    let meta_line = format!(
+        "{} · {} · {}",
+        send_kind_label(send.kind),
+        opens_str,
+        format_expiry_label(send.expires_at_ms, now_unix_secs * 1_000),
+    );
+
+    let mut card = row()
+        .key(format!("sends/row/{}", send.id))
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(10.0)
+        .items_center()
+        .justify_between()
+        .radius(k.radius.lg)
+        .fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.layer_01
+        })
+        .hover_fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .on_press(move |s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.sends.selected_send_id = Some(select_id);
+            }
+        })
+        .child(
+            col()
+                .key("info")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(
+                    row()
+                        .key("title-row")
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(
+                            icons::render(send_kind_icon(send.kind), 15.0, k.c.icon_accent)
+                                .key("icon"),
+                        )
+                        .child(
+                            text(send.name.as_str())
+                                .key("name")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(send_status_badge(send.status, k).key("status")),
+                )
+                .child(
+                    text(meta_line)
+                        .key("meta")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .w_full(),
+                ),
+        );
+
+    if send.status == SendStatus::Active {
+        card = card.child(
+            Button::new("Revoke")
+                .variant(ButtonVariant::Danger)
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    dispatch_views_command(s, ViewsCommand::RevokeSend { send_id: revoke_id }, tx);
+                })
+                .build(k)
+                .key("revoke-btn"),
+        );
+    }
+
+    card
+}
+
+fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
+    let sends = &unlocked.views.sends;
+
+    let expiry_presets: [(&str, u64); 4] = [
+        ("1 hour", 1),
+        ("24 hours", 24),
+        ("7 days", 168),
+        ("30 days", 720),
+    ];
+    let mut expiry_row = row().key("sends/expiry-row").w_full().gap(6.0).flex_wrap();
+    for (label, hours) in expiry_presets {
+        let active = sends.create_expiry_hours == hours;
+        expiry_row = expiry_row.child(
+            Button::new(label)
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.sends.create_expiry_hours = hours;
+                    }
+                })
+                .build(k)
+                .key(format!("sends/expiry/{hours}")),
+        );
+    }
+
+    let open_presets: [(&str, Option<u32>); 4] = [
+        ("Unlimited", None),
+        ("1 open", Some(1)),
+        ("5 opens", Some(5)),
+        ("10 opens", Some(10)),
+    ];
+    let mut opens_row = row().key("sends/opens-row").w_full().gap(6.0).flex_wrap();
+    for (label, limit) in open_presets {
+        let active = sends.create_max_opens == limit;
+        opens_row = opens_row.child(
+            Button::new(label)
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.sends.create_max_opens = limit;
+                    }
+                })
+                .build(k)
+                .key(format!("sends/max-opens/{label}")),
+        );
+    }
+
+    let form = col()
+        .key("sends/create-form")
+        .w_full()
+        .gap(12.0)
+        .child(
+            Field::new()
+                .label("Send Name")
+                .control(
+                    TextInput::new(&sends.create_name_edit)
+                        .label("Send Name")
+                        .placeholder("e.g. Staging API Key Handoff")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.sends.create_name_edit)
+                        })
+                        .build(k)
+                        .key("sends/create-name-input"),
+                )
+                .build(k)
+                .key("sends/create-name-field"),
+        )
+        .child(
+            Field::new()
+                .label("Secret Text")
+                .control(
+                    TextArea::new(&sends.create_text_edit)
+                        .rows(4)
+                        .width(None)
+                        .label("Secret Text")
+                        .placeholder("Enter the sensitive text to share...")
+                        .return_inserts_newline(true)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.sends.create_text_edit)
+                        })
+                        .build(k)
+                        .key("sends/create-text-input"),
+                )
+                .build(k)
+                .key("sends/create-text-field"),
+        )
+        .child(
+            Field::new()
+                .label("Optional Access Password")
+                .control(
+                    TextInput::new(&sends.create_password_edit)
+                        .secure()
+                        .label("Optional Access Password")
+                        .placeholder("Leave empty for bearer link only")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.sends.create_password_edit)
+                        })
+                        .build(k)
+                        .key("sends/create-password-input"),
+                )
+                .build(k)
+                .key("sends/create-password-field"),
+        )
+        .child(
+            col()
+                .key("sends/expiry-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Expiration")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(expiry_row),
+        )
+        .child(
+            col()
+                .key("sends/opens-group")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Open Limit")
+                        .key("label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(opens_row),
+        );
+
+    let can_submit = !sends.create_name_edit.text.trim().is_empty()
+        && !sends.create_text_edit.text.trim().is_empty();
+
+    let footer = row()
+        .key("sends/create-footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.sends.reset_create_modal();
+                    }
+                })
+                .build(k)
+                .key("sends/create-cancel-btn"),
+        )
+        .child(
+            Button::new("Create Send")
+                .variant(ButtonVariant::Contrast)
+                .icon(&icons::raw::SEND)
+                .disabled(!can_submit)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| submit_create_send(s, tx))
+                .build(k)
+                .key("sends/create-submit-btn"),
+        );
+
+    Dialog::new("sends/create-modal", "Create Encrypted Send")
+        .content_key("sends/create-modal")
+        .description(
+            "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
+        )
+        .open(true)
+        .width(520.0)
+        .height(540.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(form)
+        .footer(footer)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.sends.reset_create_modal();
+            }
+        })
+        .build(k, layer);
+}
+
+fn mount_send_qr_modal(created: &basepass_store::sends::CreatedSend, k: &Kit, layer: &mut Vec<El>) {
+    let qr_el = match QrMatrix::encode_secret(&created.url, ErrorCorrection::Medium) {
+        Ok(matrix) => qr_canvas(&matrix, 224.0, "Encrypted Send link QR code", k),
+        Err(err) => Callout::danger()
+            .title("QR Code Unavailable")
+            .description(err.to_string())
+            .role("alert")
+            .build(k)
+            .key("sends/qr-error"),
+    };
+
+    let (avail_label, avail_variant, avail_icon) = availability_badge(created.availability);
+    let copy_url = created.url.expose_secret().to_owned();
+
+    let content = col()
+        .key("sends/qr-body")
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .child(
+            row()
+                .key("sends/qr-head-row")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text(created.record.name.as_str())
+                        .key("sends/qr-send-name")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong),
+                )
+                .child(
+                    Badge::new(avail_label)
+                        .variant(avail_variant)
+                        .icon(avail_icon)
+                        .build(k)
+                        .key("sends/qr-avail-badge"),
+                ),
+        )
+        .child(qr_el)
+        .child(
+            Callout::info()
+                .title("End-to-End Encrypted Bearer Link")
+                .description(
+                    "Scan this vector QR code to open the Send in any browser. The decryption \
+                     key stays in the #1 URL fragment and never reaches any server.",
+                )
+                .icon(&icons::raw::SHIELD_CHECK)
+                .build(k)
+                .key("sends/qr-info"),
+        );
+
+    let footer = row()
+        .key("sends/qr-footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Copy Bearer URL")
+                .variant(ButtonVariant::Outline)
+                .icon(&icons::raw::COPY)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    s.copy_secret_value("Send link", &copy_url, tx);
+                })
+                .build(k)
+                .key("sends/qr-copy-btn"),
+        )
+        .child(
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.sends.qr_modal_open = false;
+                    }
+                })
+                .build(k)
+                .key("sends/qr-close-btn"),
+        );
+
+    Dialog::new("sends/qr-modal", "Share Send via QR Code")
+        .content_key("sends/qr-modal")
+        .description("Rendered directly with GPU vector quads from fast_qr.")
+        .open(true)
+        .width(440.0)
+        .fit()
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(content)
+        .footer(footer)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.sends.qr_modal_open = false;
+            }
+        })
+        .build(k, layer);
+}
+
+fn send_status_badge(status: SendStatus, k: &Kit) -> El {
+    let (label, variant, icon) = match status {
+        SendStatus::Active => ("Active", BadgeVariant::Success, &icons::raw::CIRCLE_CHECK),
+        SendStatus::Expired => ("Expired", BadgeVariant::Warning, &icons::raw::CLOCK),
+        SendStatus::Revoked => ("Revoked", BadgeVariant::Danger, &icons::raw::CIRCLE_X),
+    };
+    Badge::new(label).variant(variant).icon(icon).build(k)
+}
+
+fn send_kind_label(kind: SendKind) -> &'static str {
+    match kind {
+        SendKind::Text => "Text",
+        SendKind::Credential => "Credential",
+        SendKind::File => "File",
+    }
+}
+
+fn send_kind_icon(kind: SendKind) -> &'static Icon {
+    match kind {
+        SendKind::Text => &icons::raw::FILE_TEXT,
+        SendKind::Credential => &icons::raw::KEY,
+        SendKind::File => &icons::raw::PAPERCLIP,
+    }
+}
+
+fn availability_badge(avail: LinkAvailability) -> (&'static str, BadgeVariant, &'static Icon) {
+    match avail {
+        LinkAvailability::Anytime => (
+            "Available Anytime",
+            BadgeVariant::Success,
+            &icons::raw::GLOBE,
+        ),
+        LinkAvailability::WhileYourDevicesAreOnline => (
+            "While Devices Online",
+            BadgeVariant::Warning,
+            &icons::raw::MONITOR,
+        ),
+        LinkAvailability::SameNetworkOnly => (
+            "Same Network Only",
+            BadgeVariant::Subtle,
+            &icons::raw::WIFI_OFF,
+        ),
+    }
+}
+
+fn format_expiry_label(expires_at_ms: Option<u64>, now_ms: u64) -> String {
+    let Some(exp) = expires_at_ms else {
+        return "No expiry".to_owned();
+    };
+    if exp <= now_ms {
+        return "Expired".to_owned();
+    }
+    let rem_secs = (exp - now_ms) / 1_000;
+    if rem_secs < 3_600 {
+        format!("Expires in {}m", (rem_secs / 60).max(1))
+    } else if rem_secs < 86_400 {
+        format!("Expires in {}h", rem_secs / 3_600)
+    } else {
+        format!("Expires in {}d", rem_secs / 86_400)
+    }
+}

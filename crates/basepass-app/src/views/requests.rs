@@ -1,0 +1,845 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! BasePass Sensitive-Data Requests views (`"requests/root"`, `"requests/list"`,
+//! `"requests/create-modal"`, `"requests/inspector-root"`, `"requests/submissions-section"`).
+//!
+//! Creates one-way post-quantum X-Wing (`X25519 + ML-KEM-768`) Request Links where `sk_req`
+//! stays strictly inside the user's encrypted vault, polls sealed submissions, reveals/copies
+//! decrypted answers safely (`Tx::copy_secret`), imports submissions into `vault_items`, and
+//! revokes Request Links.
+
+use basepass_crypto::secret::ExposeSecret;
+use basepass_store::requests::{
+    DataRequestRecord, MAX_REQUEST_SUBMISSION_BYTES, RequestFieldKindDto, RequestStatus,
+    RequestSubmissionRecord, SubmittedAnswerValue,
+};
+use basepass_theme::{BasePassExt, Kit, icons};
+use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune_kit_core::{
+    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field,
+    IconButton, IconButtonVariant, TextArea, TextInput,
+};
+
+use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::detail::CONCEALED_MASK;
+use crate::views_state::{
+    ViewsCommand, dispatch_views_command, format_byte_size, submit_create_request,
+};
+
+/// Render the Requests main pane and mount the Create Request dialog into `layer` when open
+/// (Seam W3-S3 frozen signature).
+#[must_use]
+pub fn main_view(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let req_state = &unlocked.views.requests;
+    let poll_target = req_state
+        .selected_request_id
+        .or_else(|| req_state.requests.first().map(|r| r.id));
+
+    let header = row()
+        .key("requests/header")
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(8.0)
+        .items_center()
+        .justify_between()
+        .child(
+            col()
+                .key("requests/header-copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text("Sensitive-Data Requests")
+                        .key("requests/title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong),
+                )
+                .child(
+                    text("One-way X-Wing (PQ hybrid) collection links; sk_req never leaves your vault.")
+                        .key("requests/subtitle")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .w_full(),
+                ),
+        )
+        .child(
+            row()
+                .key("requests/header-actions")
+                .gap(6.0)
+                .items_center()
+                .child(
+                    Button::new(if req_state.polling { "Polling..." } else { "Poll" })
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::REFRESH_CW)
+                        .disabled(req_state.polling || poll_target.is_none())
+                        .press_on_return(true)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(request_id) = poll_target {
+                                if let Some(u) = s.unlocked_mut() {
+                                    u.views.requests.polling = true;
+                                }
+                                dispatch_views_command(
+                                    s,
+                                    ViewsCommand::PollRequestSubmissions { request_id },
+                                    tx,
+                                );
+                            }
+                        })
+                        .build(k)
+                        .key("requests/poll-btn"),
+                )
+                .child(
+                    Button::new("New Request")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Regular)
+                        .icon(&icons::raw::PLUS)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.requests.reset_create_modal();
+                                u.views.requests.create_modal_open = true;
+                            }
+                        })
+                        .build(k)
+                        .key("requests/new-btn"),
+                ),
+        );
+
+    let mut list_col = col().key("requests/list").w_full().padding(16.0).gap(10.0);
+
+    if let Some(err) = &req_state.error_message {
+        list_col = list_col.child(
+            Callout::danger()
+                .title("Request Error")
+                .description(err.clone())
+                .role("alert")
+                .build(k)
+                .key("requests/error-callout"),
+        );
+    }
+
+    if req_state.requests.is_empty() {
+        list_col = list_col.child(
+            col()
+                .key("requests/empty")
+                .w_full()
+                .padding(24.0)
+                .items_center()
+                .gap(8.0)
+                .child(icons::inbox(28.0, k.c.icon_faint).key("requests/empty-icon"))
+                .child(
+                    text("No data requests created yet")
+                        .key("requests/empty-title")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    text("Create a Request Link to collect credentials or small files sealed directly to your vault's X-Wing public key.")
+                        .key("requests/empty-desc")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_faint)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    } else {
+        for req in &req_state.requests {
+            let selected = req_state.selected_request_id == Some(req.id);
+            list_col = list_col.child(request_card(req, selected, k, ext));
+        }
+    }
+
+    if req_state.create_modal_open {
+        mount_create_request_modal(unlocked, k, layer);
+    }
+
+    col()
+        .key("requests/root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .child(header)
+        .child(Divider::horizontal().build(k).key("requests/divider"))
+        .child(
+            col()
+                .key("requests/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(list_col),
+        )
+}
+
+/// Render the right-hand Request detail & sealed submission inbox inspector pane
+/// (Seam W3-S3 frozen signature).
+#[must_use]
+pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+    let req_state = &unlocked.views.requests;
+    let mut body = col()
+        .key("requests/inspector-body")
+        .w_full()
+        .padding(20.0)
+        .gap(14.0);
+
+    if let Some(created) = &req_state.last_created {
+        let copy_url = created.url.expose_secret().to_owned();
+        body = body.child(
+            col()
+                .key("requests/created-card")
+                .w_full()
+                .padding(14.0)
+                .gap(8.0)
+                .radius(k.radius.lg)
+                .fill(k.c.layer_03)
+                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                .child(
+                    row()
+                        .key("created-head")
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .gap(8.0)
+                        .child(
+                            text(format!("Request Link: {}", created.record.title))
+                                .key("title")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            Button::new("Copy Link")
+                                .variant(ButtonVariant::Contrast)
+                                .control_size(ControlSize::Small)
+                                .icon(&icons::raw::COPY)
+                                .press_on_return(true)
+                                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                    s.copy_secret_value("Request link", &copy_url, tx);
+                                })
+                                .build(k)
+                                .key("requests/copy-link-btn"),
+                        ),
+                )
+                .child(
+                    text("Responses are sealed to this link's ephemeral X-Wing pk_req; only your vault holds sk_req.")
+                        .key("note")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    }
+
+    let selected = req_state
+        .selected_request_id
+        .and_then(|id| req_state.requests.iter().find(|r| r.id == id))
+        .or_else(|| req_state.requests.first());
+
+    if let Some(req) = selected {
+        let req_id = req.id;
+        let mut fields_row = row()
+            .key("requests/field-badges")
+            .w_full()
+            .gap(6.0)
+            .flex_wrap();
+        for (idx, field) in req.fields.iter().enumerate() {
+            let kind_tag = match field.kind {
+                RequestFieldKindDto::Text => "Text",
+                RequestFieldKindDto::Secret => "Secret",
+                RequestFieldKindDto::Multiline => "Notes",
+                RequestFieldKindDto::File => "File",
+            };
+            fields_row = fields_row.child(
+                Badge::new(format!("{} ({kind_tag})", field.label))
+                    .variant(BadgeVariant::Subtle)
+                    .build(k)
+                    .key(format!("requests/field/{idx}/{}", field.name)),
+            );
+        }
+
+        let mut actions_row = row()
+            .key("requests/inspector-actions")
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                Button::new("Poll Submissions")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::REFRESH_CW)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if let Some(u) = s.unlocked_mut() {
+                            u.views.requests.polling = true;
+                        }
+                        dispatch_views_command(
+                            s,
+                            ViewsCommand::PollRequestSubmissions { request_id: req_id },
+                            tx,
+                        );
+                    })
+                    .build(k)
+                    .key("requests/inspector-poll-btn"),
+            );
+
+        if req.status == RequestStatus::Open {
+            actions_row = actions_row.child(
+                Button::new("Revoke Link")
+                    .variant(ButtonVariant::Danger)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::TRASH)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        dispatch_views_command(
+                            s,
+                            ViewsCommand::RevokeRequest { request_id: req_id },
+                            tx,
+                        );
+                    })
+                    .build(k)
+                    .key("requests/inspector-revoke-btn"),
+            );
+        }
+
+        body = body
+            .child(
+                text(req.title.as_str())
+                    .key("requests/inspector-title")
+                    .font(ext.display_h2)
+                    .color(k.c.text_strong),
+            )
+            .child(
+                row()
+                    .key("requests/inspector-badges")
+                    .gap(6.0)
+                    .items_center()
+                    .child(request_status_badge(req.status, k).key("status"))
+                    .child(
+                        Badge::new(format!(
+                            "{} / {} received",
+                            req.submission_count, req.max_submissions
+                        ))
+                        .variant(BadgeVariant::Neutral)
+                        .mono()
+                        .build(k)
+                        .key("count"),
+                    )
+                    .child(
+                        Badge::new("X-Wing PQ")
+                            .variant(BadgeVariant::Accent)
+                            .icon(&icons::raw::SHIELD_CHECK)
+                            .build(k)
+                            .key("pq-badge"),
+                    ),
+            )
+            .child(fields_row)
+            .child(actions_row)
+            .child(Divider::horizontal().build(k).key("requests/inbox-divider"));
+
+        // Sealed Submission Inbox
+        let matching: Vec<&RequestSubmissionRecord> = req_state
+            .submissions
+            .iter()
+            .filter(|s| s.request_id == req.id)
+            .collect();
+
+        let mut inbox_col = col()
+            .key("requests/submissions-section")
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .key("requests/submissions-header")
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        text(format!("Submission Inbox ({})", matching.len()))
+                            .key("heading")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_strong),
+                    ),
+            );
+
+        if matching.is_empty() {
+            inbox_col = inbox_col.child(
+                text("No submissions unwrapped yet. Click Poll Submissions to check for sealed responses.")
+                    .key("requests/submissions-empty")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .wrap()
+                    .w_full(),
+            );
+        } else {
+            for sub in matching {
+                inbox_col = inbox_col.child(submission_card(unlocked, req, sub, k, ext));
+            }
+        }
+
+        body = body.child(inbox_col);
+    } else {
+        body = body.child(
+            text(
+                "Select a Request to poll sealed submissions and import responses into your vault.",
+            )
+            .key("requests/inspector-empty")
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+        );
+    }
+
+    col()
+        .key("requests/inspector-root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base)
+        .scroll(ScrollSpec::default())
+        .child(body)
+}
+
+fn request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePassExt) -> El {
+    let select_id = req.id;
+    let revoke_id = req.id;
+    let meta_line = format!(
+        "{} / {} submissions · {} field(s){}",
+        req.submission_count,
+        req.max_submissions,
+        req.fields.len(),
+        if req.auto_revoke_on_fulfilled {
+            " · Auto-revoke"
+        } else {
+            ""
+        }
+    );
+
+    let mut card = row()
+        .key(format!("requests/row/{}", req.id))
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(10.0)
+        .items_center()
+        .justify_between()
+        .radius(k.radius.lg)
+        .fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.layer_01
+        })
+        .hover_fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .on_press(move |s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.requests.selected_request_id = Some(select_id);
+            }
+        })
+        .child(
+            col()
+                .key("info")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(
+                    row()
+                        .key("title-row")
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(icons::inbox(15.0, k.c.icon_accent).key("icon"))
+                        .child(
+                            text(req.title.as_str())
+                                .key("title")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(request_status_badge(req.status, k).key("status")),
+                )
+                .child(
+                    text(meta_line)
+                        .key("meta")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .w_full(),
+                ),
+        );
+
+    if req.status == RequestStatus::Open {
+        card = card.child(
+            Button::new("Revoke")
+                .variant(ButtonVariant::Danger)
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    dispatch_views_command(
+                        s,
+                        ViewsCommand::RevokeRequest {
+                            request_id: revoke_id,
+                        },
+                        tx,
+                    );
+                })
+                .build(k)
+                .key("revoke-btn"),
+        );
+    }
+
+    card
+}
+
+fn submission_card(
+    unlocked: &ZeroizingVaultState,
+    req: &DataRequestRecord,
+    sub: &RequestSubmissionRecord,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let responder = sub
+        .responder_label
+        .as_deref()
+        .unwrap_or("Anonymous Responder");
+    let sub_id = sub.id;
+    let import_title = format!("{} — {responder}", req.title);
+
+    let action_el = if sub.imported_item_id.is_some() {
+        Badge::new("Saved to Vault")
+            .variant(BadgeVariant::Success)
+            .icon(&icons::raw::CIRCLE_CHECK)
+            .build(k)
+            .key("imported-badge")
+    } else {
+        Button::new("Save to Vault")
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::DOWNLOAD)
+            .press_on_return(true)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                dispatch_views_command(
+                    s,
+                    ViewsCommand::ImportSubmission {
+                        submission_id: sub_id,
+                        title: import_title.clone(),
+                    },
+                    tx,
+                );
+            })
+            .build(k)
+            .key("import-btn")
+    };
+
+    let mut card = col()
+        .key(format!("requests/submission/{}", sub.id))
+        .w_full()
+        .padding(12.0)
+        .gap(8.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .child(
+            row()
+                .key("sub-header")
+                .w_full()
+                .gap(8.0)
+                .justify_between()
+                .items_center()
+                .child(
+                    row()
+                        .key("responder-group")
+                        .gap(6.0)
+                        .items_center()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(icons::user(14.0, k.c.icon_accent).key("icon"))
+                        .child(
+                            text(responder)
+                                .key("responder")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .child(action_el),
+        );
+
+    for (idx, answer) in sub.answers.iter().enumerate() {
+        match &answer.value {
+            SubmittedAnswerValue::Text(secret) => {
+                let field_key = format!("req-sub/{}/{idx}", sub.id);
+                let revealed = unlocked.revealed_fields.contains(&field_key);
+                let reveal_toggle_key = field_key.clone();
+                let copy_label = answer.name.clone();
+                let copy_val = secret.expose_secret().to_owned();
+                let displayed = if revealed {
+                    secret.expose_secret()
+                } else {
+                    CONCEALED_MASK
+                };
+
+                card = card.child(
+                    row()
+                        .key(format!("answer-{idx}"))
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .gap(6.0)
+                        .items_center()
+                        .radius(k.radius.md)
+                        .fill(k.c.layer_03)
+                        .child(
+                            col()
+                                .key("copy")
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(
+                                    text(answer.name.as_str())
+                                        .key("name")
+                                        .font(k.ty.small_medium)
+                                        .color(k.c.text_muted),
+                                )
+                                .child(
+                                    text(displayed)
+                                        .key("val")
+                                        .font(ext.secret_mono)
+                                        .color(if revealed {
+                                            ext.secret_digit
+                                        } else {
+                                            k.c.text_muted
+                                        })
+                                        .truncate()
+                                        .w_full(),
+                                ),
+                        )
+                        .child(
+                            IconButton::new(if revealed {
+                                &icons::raw::EYE_OFF
+                            } else {
+                                &icons::raw::EYE
+                            })
+                            .variant(IconButtonVariant::GhostMuted)
+                            .label(if revealed {
+                                "Hide submitted secret"
+                            } else {
+                                "Reveal submitted secret"
+                            })
+                            .press_on_return(true)
+                            .on_press(move |s: &mut AppState| {
+                                s.toggle_reveal_field(&reveal_toggle_key);
+                            })
+                            .build(k)
+                            .key("reveal-btn"),
+                        )
+                        .child(
+                            IconButton::new(&icons::raw::COPY)
+                                .variant(IconButtonVariant::GhostMuted)
+                                .label(format!("Copy {}", answer.name))
+                                .press_on_return(true)
+                                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                    s.copy_secret_value(&copy_label, &copy_val, tx);
+                                })
+                                .build(k)
+                                .key("copy-btn"),
+                        ),
+                );
+            }
+            SubmittedAnswerValue::File { name, mime, bytes } => {
+                let size_str = format_byte_size(bytes.expose_secret().len() as u64);
+                card = card.child(
+                    row()
+                        .key(format!("answer-{idx}"))
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .gap(8.0)
+                        .items_center()
+                        .radius(k.radius.md)
+                        .fill(k.c.layer_02)
+                        .child(icons::paperclip(14.0, k.c.icon_accent).key("icon"))
+                        .child(
+                            text(name.as_str())
+                                .key("file-name")
+                                .font(k.ty.ui_compact)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            Badge::new(mime.as_str())
+                                .variant(BadgeVariant::Subtle)
+                                .build(k)
+                                .key("mime"),
+                        )
+                        .child(
+                            Badge::new(size_str)
+                                .variant(BadgeVariant::Neutral)
+                                .mono()
+                                .build(k)
+                                .key("size"),
+                        ),
+                );
+            }
+        }
+    }
+
+    card
+}
+
+fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
+    let req_state = &unlocked.views.requests;
+
+    let form = col()
+        .key("requests/create-form")
+        .w_full()
+        .gap(12.0)
+        .child(
+            Field::new()
+                .label("Request Title")
+                .control(
+                    TextInput::new(&req_state.create_title_edit)
+                        .label("Request Title")
+                        .placeholder("e.g. Vendor Webhook Signing Secret")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.create_title_edit)
+                        })
+                        .build(k)
+                        .key("requests/create-title-input"),
+                )
+                .build(k)
+                .key("requests/create-title-field"),
+        )
+        .child(
+            Field::new()
+                .label("Primary Prompt Field Label")
+                .control(
+                    TextInput::new(&req_state.create_field_label_edit)
+                        .label("Primary Prompt Field Label")
+                        .placeholder("e.g. API Key or Secret Value")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.create_field_label_edit)
+                        })
+                        .build(k)
+                        .key("requests/create-field-label-input"),
+                )
+                .build(k)
+                .key("requests/create-field-label-field"),
+        )
+        .child(
+            Field::new()
+                .label("Instructions for Responder (optional)")
+                .control(
+                    TextArea::new(&req_state.create_message_edit)
+                        .rows(3)
+                        .width(None)
+                        .label("Instructions")
+                        .placeholder("Explain what credential or certificate to submit...")
+                        .return_inserts_newline(true)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .map(|u| &mut u.views.requests.create_message_edit)
+                        })
+                        .build(k)
+                        .key("requests/create-message-input"),
+                )
+                .build(k)
+                .key("requests/create-message-field"),
+        )
+        .child(
+            Callout::info()
+                .title("Post-Quantum Sealed Intake")
+                .description(format!(
+                    "Responders seal submissions to an ephemeral X-Wing (X25519 + ML-KEM-768) \
+                     public key. Inline file answers are limited to {} bytes ({:.1} KiB) in v1.",
+                    MAX_REQUEST_SUBMISSION_BYTES,
+                    MAX_REQUEST_SUBMISSION_BYTES as f64 / 1024.0,
+                ))
+                .icon(&icons::raw::SHIELD_CHECK)
+                .build(k)
+                .key("requests/create-pq-callout"),
+        );
+
+    let can_submit = !req_state.create_title_edit.text.trim().is_empty();
+
+    let footer = row()
+        .key("requests/create-footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.views.requests.reset_create_modal();
+                    }
+                })
+                .build(k)
+                .key("requests/create-cancel-btn"),
+        )
+        .child(
+            Button::new("Create Request")
+                .variant(ButtonVariant::Contrast)
+                .icon(&icons::raw::INBOX)
+                .disabled(!can_submit)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| submit_create_request(s, tx))
+                .build(k)
+                .key("requests/create-submit-btn"),
+        );
+
+    Dialog::new("requests/create-modal", "Create Sensitive-Data Request")
+        .content_key("requests/create-modal")
+        .description("Generate a one-way collection link encrypted directly to your vault.")
+        .open(true)
+        .width(520.0)
+        .height(500.0)
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(form)
+        .footer(footer)
+        .on_close(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.requests.reset_create_modal();
+            }
+        })
+        .build(k, layer);
+}
+
+fn request_status_badge(status: RequestStatus, k: &Kit) -> El {
+    let (label, variant, icon) = match status {
+        RequestStatus::Open => ("Open", BadgeVariant::Success, &icons::raw::INBOX),
+        RequestStatus::Fulfilled => ("Fulfilled", BadgeVariant::Accent, &icons::raw::CIRCLE_CHECK),
+        RequestStatus::Expired => ("Expired", BadgeVariant::Warning, &icons::raw::CLOCK),
+        RequestStatus::Revoked => ("Revoked", BadgeVariant::Danger, &icons::raw::CIRCLE_X),
+    };
+    Badge::new(label).variant(variant).icon(icon).build(k)
+}
