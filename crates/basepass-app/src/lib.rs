@@ -36,7 +36,10 @@ pub use config::{
     ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION, PrivateBaseClientConfig,
     PrivateBaseProjectConfig,
 };
-pub use state::{AppState, LockedState, NavSection, VaultSession, ZeroizingVaultState};
+pub use state::{
+    AppState, LockedState, NavSection, SettingsSection, ThemePreference, VaultSession,
+    ZeroizingVaultState,
+};
 
 /// Default logical desktop window dimensions in points.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (1180.0, 740.0);
@@ -66,7 +69,9 @@ fn poll_app(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 ///
 /// Handles:
 /// - `Cmd/Ctrl + L`: immediate zeroizing lock even while typing inside a field.
-/// - `Cmd/Ctrl + F`: focus the workspace search bar when unlocked.
+/// - `Cmd/Ctrl + ,`: open unified Settings (`NavSection::Settings`) when unlocked (in `desktop`).
+/// - `Cmd/Ctrl + F` / `Cmd/Ctrl + K`: focus the workspace search bar when unlocked.
+/// - `Cmd/Ctrl + G`: open standalone Password Generator (`NavSection::Generator`) when unlocked.
 /// - `Escape`: dismiss open Recovery Kit / Grant Agent Seat dialogs or cancel detail edits.
 fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let primary = ev.mods.primary();
@@ -88,12 +93,24 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if primary
         && !ev.mods.alt
         && !ev.mods.shift
-        && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("f"))
+        && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("f") || t.eq_ignore_ascii_case("k"))
         && state.session.is_unlocked()
     {
         state.responsive.mobile_search_open = true;
         tx.focus("workspace/search", true);
         tx.focus_when_shown("workspace/search", true);
+        return true;
+    }
+
+    if primary
+        && !ev.mods.alt
+        && !ev.mods.shift
+        && matches!(ev.key, Key::Text(ref t) if t.eq_ignore_ascii_case("g"))
+        && state.session.is_unlocked()
+        && !state.desktop.quick_access.open
+        && !state.desktop.security.settings_modal_open
+    {
+        state.select_nav(NavSection::Generator);
         return true;
     }
 

@@ -1,30 +1,34 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! BP-48 Unified Vault & Agent Seat Audit Trail (`rune_kit_core::Table`).
+//! BP-48 Unified Vault & Agent Seat Audit Trail (`rune_kit_core::Table` on desktop,
+//! recessed card list on Compact phones).
 //!
 //! Renders strictly metadata-only audit events combining `BasePassAgentManager::audit_trail`
 //! and `VaultStore::list_activity`. Zero secrets ever enter audit rows.
 
 use std::borrow::Cow;
 
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, LiveRegion, ScrollSpec, Tx, col, row, text};
-use rune_kit_core::{Badge, BadgeVariant, ButtonVariant, Cell, Divider, Table, TableColumn};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
+use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use rune_kit_core::{ButtonVariant, Cell, Divider, Table, TableColumn};
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::field_card::{field_card, field_row};
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::compact_inspector_button;
 
 /// Render the unified Audit Trail table in the workspace main pane.
 #[must_use]
-pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &BasePassExt) -> El {
+pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
     let header = row()
         .key("audit/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(4.0)
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -34,9 +38,9 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text("Vault & Agent Audit Trail")
+                    text("Audit trail")
                         .key("audit/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
@@ -48,13 +52,14 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
                         .w_full(),
                 ),
         )
-        .child(
-            Badge::new(format!("{} events", unlocked.audit_rows.len()))
-                .variant(BadgeVariant::Subtle)
-                .mono()
-                .build(k)
-                .key("audit/count-badge"),
-        );
+        .child(status_pill(
+            "audit/count-badge",
+            format!("{} events", unlocked.audit_rows.len()),
+            Some(&icons::raw::CLOCK),
+            PillTone::Muted,
+            k,
+            ext,
+        ));
 
     let table_el = if unlocked.audit_rows.is_empty() {
         col()
@@ -69,7 +74,7 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
             .child(
                 text("No audit activity recorded yet")
                     .key("audit/empty-title")
-                    .font(k.ty.ui_medium)
+                    .font(ext.item_title)
                     .color(k.c.text_muted),
             )
     } else {
@@ -110,7 +115,18 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(table.grow(1.0).min_h(0.0))
+            .padding(16.0)
+            .child(
+                col()
+                    .key("audit/table-card")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .radius(10.0)
+                    .fill(k.c.bg_base)
+                    .border(1.0, card_border(k))
+                    .child(table.grow(1.0).min_h(0.0)),
+            )
     };
 
     col()
@@ -118,7 +134,8 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
+        .child(drag_strip("audit/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("audit/divider"))
         .child(table_el)
@@ -128,7 +145,7 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, _ext: &Ba
 /// `Table` (Seam W6-S6).
 ///
 /// Renders zero-overflow vertical event cards (`>= 44 pt` touch targets, WCAG 1.4.1 icon+text
-/// badges) where tapping any card or the header `"Inspector"` button pushes `MobilePane::Detail`
+/// pills) where tapping any card or the header `"Inspector"` button pushes `MobilePane::Detail`
 /// to show [`inspector_view`].
 #[must_use]
 pub fn compact_view(
@@ -152,24 +169,22 @@ pub fn compact_view(
                 .items_center()
                 .justify_between()
                 .child(
-                    text("Vault & Agent Audit Trail")
+                    text("Audit trail")
                         .key("audit/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new(format!("{} events", unlocked.audit_rows.len()))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::CLOCK)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("audit/count-badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "audit/count-badge",
+                    format!("{} events", unlocked.audit_rows.len()),
+                    Some(&icons::raw::CLOCK),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text(
@@ -212,7 +227,7 @@ pub fn compact_view(
             .child(
                 text("No audit activity recorded yet")
                     .key("audit/empty-title")
-                    .font(k.ty.ui_medium)
+                    .font(ext.item_title)
                     .color(k.c.text_muted)
                     .wrap()
                     .w_full(),
@@ -227,10 +242,10 @@ pub fn compact_view(
             .gap(8.0);
 
         for audit_row in &unlocked.audit_rows {
-            let (kind_label, kind_variant, kind_icon) = if audit_row.is_agent {
-                ("Agent", BadgeVariant::Accent, &icons::raw::BOT)
+            let (kind_label, kind_tone, kind_icon) = if audit_row.is_agent {
+                ("Agent", PillTone::Accent, &icons::raw::BOT)
             } else {
-                ("Device", BadgeVariant::Subtle, &icons::raw::MONITOR)
+                ("Device", PillTone::Muted, &icons::raw::MONITOR)
             };
             let accessible_label = format!(
                 "{} ({kind_label}): {} on {}, {}",
@@ -244,15 +259,15 @@ pub fn compact_view(
                 .focusable(true)
                 .press_on_return()
                 .w_full()
-                .min_h(MOBILE_TOUCH_TARGET_PT)
+                .min_h(metrics::TOUCH_TARGET_MIN)
                 .px(12.0)
                 .py(10.0)
                 .gap(6.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
+                .radius(10.0)
+                .fill(k.c.bg_base)
                 .hover_fill(k.c.hover)
                 .press_fill(k.c.pressed)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                .border(1.0, card_border(k))
                 .on_press(|s: &mut AppState, tx: &mut Tx| {
                     s.responsive.open_detail();
                     tx.announce("Opened Audit Trail details", LiveRegion::Polite);
@@ -267,7 +282,7 @@ pub fn compact_view(
                         .child(
                             text(audit_row.actor.as_str())
                                 .key("actor")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
@@ -282,25 +297,22 @@ pub fn compact_view(
                         .gap(6.0)
                         .flex_wrap()
                         .items_center()
-                        .child(
-                            Badge::new(kind_label)
-                                .variant(kind_variant)
-                                .icon(kind_icon)
-                                .truncate()
-                                .build(k)
-                                .key("kind-badge")
-                                .max_w_full(),
-                        )
-                        .child(
-                            Badge::new(audit_row.action.as_str())
-                                .variant(BadgeVariant::Neutral)
-                                .icon(&icons::raw::SHIELD)
-                                .mono()
-                                .truncate()
-                                .build(k)
-                                .key("action-badge")
-                                .max_w_full(),
-                        )
+                        .child(status_pill(
+                            "kind-badge",
+                            kind_label,
+                            Some(kind_icon),
+                            kind_tone,
+                            k,
+                            ext,
+                        ))
+                        .child(status_pill(
+                            "action-badge",
+                            audit_row.action.as_str(),
+                            Some(&icons::raw::SHIELD),
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        ))
                         .child(
                             text(audit_row.time_label.as_str())
                                 .key("time")
@@ -311,7 +323,7 @@ pub fn compact_view(
                 .child(
                     text(audit_row.target.as_str())
                         .key("target")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
@@ -333,7 +345,7 @@ pub fn compact_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("audit/divider"))
         .child(body)
@@ -349,7 +361,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .key("audit/inspector-body")
         .w_full()
         .padding(20.0)
-        .gap(12.0)
+        .gap(14.0)
         .child(
             text("Audit Integrity")
                 .key("audit/inspector-title")
@@ -359,40 +371,70 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                 .w_full(),
         )
         .child(
-            text("Every AI agent seat grant, read, write proposal, and revocation is signed with ML-DSA-65 + Ed25519 in Private Base's tamper-evident audit chain.")
-                .key("audit/inspector-desc")
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-        )
-        .child(
-            row()
-                .key("audit/summary-badges")
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .gap(8.0)
-                .flex_wrap()
-                .items_center()
+            field_card("audit/inspector-card")
+                .title("SIGNING & COVERAGE")
+                .gap(10.0)
                 .child(
-                    Badge::new(format!("Agent: {agent_events}"))
-                        .variant(BadgeVariant::Accent)
-                        .icon(&icons::raw::BOT)
-                        .truncate()
-                        .build(k)
-                        .key("audit/agent-count")
-                        .max_w_full(),
+                    text("Every AI agent seat grant, read, write proposal, and revocation is signed with ML-DSA-65 + Ed25519 in Private Base's tamper-evident audit chain.")
+                        .key("audit/inspector-desc")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
                 )
                 .child(
-                    Badge::new(format!("Device: {device_events}"))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::MONITOR)
-                        .truncate()
-                        .build(k)
-                        .key("audit/device-count")
-                        .max_w_full(),
-                ),
+                    field_row(
+                        "audit/signing-row",
+                        "Signature",
+                        text("ML-DSA-65 + Ed25519")
+                            .key("signing-alg")
+                            .font(ext.secret_mono)
+                            .color(k.c.text_strong)
+                            .truncate()
+                            .w_full(),
+                    )
+                    .build(k),
+                )
+                .child(
+                    field_row(
+                        "audit/scope-row",
+                        "Payload",
+                        text("Metadata only (zero secrets)")
+                            .key("payload-policy")
+                            .font(k.ty.ui_compact)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .build(k),
+                )
+                .child(
+                    row()
+                        .key("audit/summary-badges")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .w_full()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .items_center()
+                        .child(status_pill(
+                            "audit/agent-count",
+                            format!("Agent: {agent_events}"),
+                            Some(&icons::raw::BOT),
+                            PillTone::Accent,
+                            k,
+                            ext,
+                        ))
+                        .child(status_pill(
+                            "audit/device-count",
+                            format!("Device: {device_events}"),
+                            Some(&icons::raw::MONITOR),
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        )),
+                )
+                .build(k, ext),
         );
 
     col()
@@ -400,7 +442,15 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
+}
+
+fn card_border(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
 }

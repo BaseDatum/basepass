@@ -12,6 +12,7 @@
 //!   sidebar collapsed into a slide-over `Drawer`.
 //! - [`LayoutClass::Expanded`] (`>= 1024 pt`): desktop 3-pane `SplitView` (untouched).
 
+use basepass_core::ItemType;
 use basepass_core::ids::ItemId;
 use rune_kit_core::{DrawerState, SheetState, SwipeState};
 
@@ -64,28 +65,28 @@ pub enum MobilePane {
     Detail,
 }
 
-/// Primary bottom-bar tab buckets in [`LayoutClass::Compact`] (phone) mode.
+/// Primary bottom-bar tab buckets in [`LayoutClass::Compact`] (phone) mode (Wave 8 §5.8).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MobileTab {
     #[default]
     Vault,
-    Watchtower,
-    Sharing,
-    Security,
+    Generator,
+    Sends,
+    Settings,
 }
 
 impl MobileTab {
     /// All primary phone bottom tabs in left-to-right display order.
-    pub const ALL: [Self; 4] = [Self::Vault, Self::Watchtower, Self::Sharing, Self::Security];
+    pub const ALL: [Self; 4] = [Self::Vault, Self::Generator, Self::Sends, Self::Settings];
 
     /// Stable kebab-case slug used for `"responsive/tab/{slug}"` widget keys.
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Vault => "vault",
-            Self::Watchtower => "watchtower",
-            Self::Sharing => "sharing",
-            Self::Security => "security",
+            Self::Generator => "generator",
+            Self::Sends => "sends",
+            Self::Settings => "settings",
         }
     }
 
@@ -94,9 +95,9 @@ impl MobileTab {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Vault => "Vault",
-            Self::Watchtower => "Watchtower",
-            Self::Sharing => "Sharing",
-            Self::Security => "Security",
+            Self::Generator => "Generator",
+            Self::Sends => "Sends",
+            Self::Settings => "Settings",
         }
     }
 
@@ -105,28 +106,34 @@ impl MobileTab {
     pub const fn default_nav(self) -> NavSection {
         match self {
             Self::Vault => NavSection::All,
-            Self::Watchtower => NavSection::Watchtower,
-            Self::Sharing => NavSection::SharedVaults,
-            Self::Security => NavSection::AgentSeats,
+            Self::Generator => NavSection::Generator,
+            Self::Sends => NavSection::Sends,
+            Self::Settings => NavSection::Settings,
         }
     }
 
     /// Map any [`NavSection`] to its owning primary phone tab bucket.
+    ///
+    /// Borrows `&NavSection` so `NavSection::SharedVault(String)` (Seam W8-S3) never requires
+    /// cloning when computing the active tab.
     #[must_use]
-    pub const fn for_nav(nav: NavSection) -> Self {
+    pub fn for_nav(nav: &NavSection) -> Self {
         match nav {
             NavSection::All
             | NavSection::Favorites
             | NavSection::Trash
             | NavSection::ItemType(_)
             | NavSection::Folder(_)
-            | NavSection::Tag(_) => Self::Vault,
-            NavSection::Watchtower => Self::Watchtower,
-            NavSection::SharedVaults | NavSection::Sends | NavSection::Requests => Self::Sharing,
-            NavSection::AgentSeats
-            | NavSection::AuditTrail
-            | NavSection::Passkeys
-            | NavSection::ImportExport => Self::Security,
+            | NavSection::Tag(_)
+            | NavSection::SharedVault(_)
+            | NavSection::Passkeys => Self::Vault,
+            NavSection::Generator => Self::Generator,
+            NavSection::Sends | NavSection::Requests | NavSection::SharedVaults => Self::Sends,
+            NavSection::Settings
+            | NavSection::ImportExport
+            | NavSection::Watchtower
+            | NavSection::AgentSeats
+            | NavSection::AuditTrail => Self::Settings,
         }
     }
 }
@@ -140,6 +147,9 @@ pub struct ResponsiveState {
     pub mobile_pane: MobilePane,
     pub mobile_tab: MobileTab,
     pub mobile_search_open: bool,
+    /// Quiet horizontal kind-filter chip selection on phone vault lists (`All`, `Logins`,
+    /// `Passkeys`, `Cards`, `Notes`). `None` shows all items in the active vault section.
+    pub mobile_kind_filter: Option<ItemType>,
     /// Optional explicit override for unit tests; live & CLI `--size` scenes use `None` (driven
     /// by `cx.window_width()`).
     pub forced_class: Option<LayoutClass>,
@@ -186,13 +196,14 @@ impl ResponsiveState {
 
     /// Synchronize responsive shell state after switching [`NavSection`] (for example from a
     /// `SidebarRow` inside the navigation drawer).
-    pub fn on_nav_selected(&mut self, nav: NavSection) {
+    pub fn on_nav_selected(&mut self, nav: &NavSection) {
         self.close_nav_drawer();
         self.close_actions_sheet();
         drop(self.swipe_state.close());
         drop(self.swipe_state.close_context_menu());
         self.mobile_tab = MobileTab::for_nav(nav);
         self.mobile_pane = MobilePane::List;
+        self.mobile_kind_filter = None;
     }
 
     /// Dismiss the topmost open responsive overlay (actions sheet, navigation drawer, swipe
@@ -232,6 +243,7 @@ impl ResponsiveState {
         self.mobile_pane = MobilePane::List;
         self.mobile_tab = MobileTab::Vault;
         self.mobile_search_open = false;
+        self.mobile_kind_filter = None;
     }
 }
 
@@ -285,11 +297,11 @@ pub fn adapt_lock_screen_width(window_width: f32, safe_area: [f32; 4]) -> f32 {
 // Named Headless Rune Scenes (Contract Section 9.2)
 // ---------------------------------------------------------------------------
 
-/// Named Wave 4 + Wave 6 responsive scenes appended to `state::SCENES` by the integrator.
+/// Named Wave 4 + Wave 6 + Wave 8 responsive scenes appended to `state::SCENES` by the integrator.
 ///
-/// Preserves the 4 Wave 4 scenes at indices `0..4` and adds the 4 Wave 6 compact phone feature
-/// scenes (`responsive-phone-watchtower`, `responsive-phone-import-export`,
-/// `responsive-phone-audit`, `responsive-phone-passkeys`).
+/// Preserves the 4 Wave 4 scenes at indices `0..4`, the 4 Wave 6 compact phone feature scenes at
+/// indices `4..8`, and appends the 2 Wave 8 compact phone scenes (`responsive-phone-generator`,
+/// `responsive-phone-settings`) at indices `8..10`.
 ///
 /// Each scene keeps `forced_class = None` so it renders in its target responsive tier under
 /// `--size 390x844` / `--size 820x1180` AND renders cleanly with 0 overflows at
@@ -309,6 +321,11 @@ pub const RESPONSIVE_SCENES: &[SceneEntry] = &[
     ),
     ("responsive-phone-audit", scene_responsive_phone_audit),
     ("responsive-phone-passkeys", scene_responsive_phone_passkeys),
+    (
+        "responsive-phone-generator",
+        scene_responsive_phone_generator,
+    ),
+    ("responsive-phone-settings", scene_responsive_phone_settings),
 ];
 
 /// Scene `responsive-phone-list`: Unlocked dark workspace in phone `Compact` layout showing the
@@ -377,7 +394,7 @@ pub fn scene_responsive_phone_watchtower(state: &mut AppState) {
     crate::w4_views_state::scene_views_watchtower(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
-    state.responsive.mobile_tab = MobileTab::Watchtower;
+    state.responsive.mobile_tab = MobileTab::Settings;
     state.responsive.forced_class = None;
 }
 
@@ -388,7 +405,7 @@ pub fn scene_responsive_phone_import_export(state: &mut AppState) {
     crate::w4_views_state::scene_views_import_export(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
-    state.responsive.mobile_tab = MobileTab::Security;
+    state.responsive.mobile_tab = MobileTab::Settings;
     state.responsive.forced_class = None;
 }
 
@@ -399,7 +416,7 @@ pub fn scene_responsive_phone_audit(state: &mut AppState) {
     crate::state::scene_workspace_audit(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
-    state.responsive.mobile_tab = MobileTab::Security;
+    state.responsive.mobile_tab = MobileTab::Settings;
     state.responsive.forced_class = None;
 }
 
@@ -410,7 +427,50 @@ pub fn scene_responsive_phone_passkeys(state: &mut AppState) {
     crate::w4_views_state::scene_views_passkeys(state);
     state.responsive = ResponsiveState::default();
     state.responsive.mobile_pane = MobilePane::List;
-    state.responsive.mobile_tab = MobileTab::Security;
+    state.responsive.mobile_tab = MobileTab::Vault;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-generator`: Unlocked dark workspace on `NavSection::Generator` in phone
+/// `Compact` layout (`390x844`) verifying the standalone Generator tab view and bottom navigation.
+pub fn scene_responsive_phone_generator(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut vault = demo_vault_state("Personal Vault");
+    let cfg = basepass_core::generator::PasswordConfig::default();
+    let entropy_bits = cfg.estimated_entropy_bits();
+    let sample = basepass_crypto::secret::SecretString::from("Faience-9482!Obsidian#77");
+    let score = basepass_core::strength::estimate_password_strength(&sample, &[]).score;
+    vault.views.generator.config = basepass_core::generator::GeneratorConfig::Password(cfg);
+    vault.views.generator.preview = Some(basepass_core::generator::GeneratedSecret {
+        value: sample,
+        entropy_bits,
+    });
+    vault.views.generator.preview_strength = Some(score);
+    vault.nav = NavSection::Generator;
+    state.session = VaultSession::Unlocked(Box::new(vault));
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Generator;
+    state.responsive.forced_class = None;
+}
+
+/// Scene `responsive-phone-settings`: Unlocked dark workspace on `NavSection::Settings` in phone
+/// `Compact` layout (`390x844`) verifying the unified Settings & About tab view and bottom
+/// navigation.
+pub fn scene_responsive_phone_settings(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut vault = demo_vault_state("Personal Vault");
+    vault.nav = NavSection::Settings;
+    state.session = VaultSession::Unlocked(Box::new(vault));
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Settings;
     state.responsive.forced_class = None;
 }
 
@@ -492,25 +552,46 @@ mod tests {
         assert!(st.dismiss_overlays());
         assert!(!st.actions_sheet.is_open());
 
-        // Reset on lock clears overlays, search, pane, and tab.
+        // Reset on lock clears overlays, search, filter chip, pane, and tab.
         st.open_detail();
         st.open_actions_sheet();
-        st.mobile_tab = MobileTab::Security;
+        st.mobile_tab = MobileTab::Settings;
         st.mobile_search_open = true;
+        st.mobile_kind_filter = Some(ItemType::Login);
         st.reset_on_lock();
         assert!(!st.nav_drawer.is_open());
         assert!(!st.actions_sheet.is_open());
         assert_eq!(st.mobile_pane, MobilePane::List);
         assert_eq!(st.mobile_tab, MobileTab::Vault);
         assert!(!st.mobile_search_open);
+        assert_eq!(st.mobile_kind_filter, None);
     }
 
     #[test]
     fn mobile_tab_nav_mapping_is_consistent() {
         for tab in MobileTab::ALL {
-            assert_eq!(MobileTab::for_nav(tab.default_nav()), tab);
+            let nav = tab.default_nav();
+            assert_eq!(MobileTab::for_nav(&nav), tab);
             assert!(!tab.slug().is_empty());
             assert!(!tab.label().is_empty());
         }
+        assert_eq!(
+            MobileTab::for_nav(&NavSection::SharedVault("family-vault".to_owned())),
+            MobileTab::Vault
+        );
+    }
+
+    #[test]
+    fn on_nav_selected_clears_kind_filter_and_syncs_tab() {
+        let mut st = ResponsiveState {
+            mobile_kind_filter: Some(ItemType::Card),
+            ..Default::default()
+        };
+        st.open_detail();
+
+        st.on_nav_selected(&NavSection::Generator);
+        assert_eq!(st.mobile_tab, MobileTab::Generator);
+        assert_eq!(st.mobile_pane, MobilePane::List);
+        assert_eq!(st.mobile_kind_filter, None);
     }
 }

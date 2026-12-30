@@ -1,26 +1,28 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Shared Vaults & Collections views (`"shared-vaults/root"`, `"shared-vaults/list"`,
-//! `"shared-vaults/members-section"`, `"shared-vaults/invite-modal"`,
+//! Shared Vaults & Collections views (`"shared-vaults/root"`, `"shared-vaults/titlebar-drag"`,
+//! `"shared-vaults/list"`, `"shared-vaults/members-section"`, `"shared-vaults/invite-modal"`,
 //! `"shared-vaults/inspector-root"`, `"shared-vaults/evidence-card"`).
 //!
 //! Renders Private Base `roles-v1` Shared Vaults (`Owner`/`Admin`/`Editor`/`Viewer`/`Custom`),
-//! member RBAC table, Invite Member dialog (`.content_key`, `.body_padded(true)`,
+//! member RBAC rows, Invite Member dialog (`.content_key`, `.body_padded(true)`,
 //! `.body_scrollable(true)`, `.fit()`), PQ X-Wing + ML-DSA-65 key-rotation status, `.pbevidence`
 //! compliance pack export & offline verification, and the mandatory personal-vault isolation notice.
 
 use basepass_crypto::secret::ExposeSecret;
 use basepass_store::{MAX_SHARED_VAULT_MEMBERS, SharedMemberInfo, SharedVaultSummary, VaultRole};
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
+use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field,
-    IconButton, IconButtonVariant, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field, IconButton,
+    IconButtonVariant, TextInput,
 };
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::field_card::{field_card, field_row};
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_icon_button, compact_inspector_button};
 use crate::w4_views_state::{W4ViewsCommand, dispatch_w4_views_command, submit_shared_invite};
 
@@ -43,9 +45,10 @@ pub fn main_view(
     let header = row()
         .key("shared-vaults/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(4.0)
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -55,9 +58,9 @@ pub fn main_view(
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text("Shared Vaults & Collections")
+                    text("Shared Vaults")
                         .key("shared-vaults/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
@@ -106,7 +109,7 @@ pub fn main_view(
     let mut body = col()
         .key("shared-vaults/list")
         .w_full()
-        .padding(16.0)
+        .padding(20.0)
         .gap(12.0)
         .child(
             Callout::info()
@@ -133,30 +136,32 @@ pub fn main_view(
 
     if sv.vaults.is_empty() {
         body = body.child(
-            col()
-                .key("shared-vaults/empty")
-                .w_full()
-                .padding(24.0)
-                .items_center()
+            field_card("shared-vaults/empty")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                .child(icons::users(28.0, k.c.icon_faint).key("empty-icon"))
                 .child(
-                    text("No Shared Vaults yet")
-                        .key("empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
+                    col()
+                        .key("shared-vaults/empty-inner")
+                        .w_full()
+                        .py(12.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::users(28.0, k.c.icon_faint).key("empty-icon"))
+                        .child(
+                            text("No Shared Vaults yet")
+                                .key("empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted),
+                        )
+                        .child(
+                            text("Share a collection or accept a privatebase://share/v1 invite to collaborate with up to 50 team members under end-to-end PQ X-Wing key wrapping.")
+                                .key("empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Share a collection or accept a privatebase://share/v1 invite to collaborate with up to 50 team members under end-to-end PQ X-Wing key wrapping.")
-                        .key("empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         for vault in &sv.vaults {
@@ -184,7 +189,8 @@ pub fn main_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
+        .child(drag_strip("shared-vaults/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("shared-vaults/divider"))
         .child(
@@ -223,9 +229,9 @@ pub fn compact_main_view(
         .py(12.0)
         .gap(8.0)
         .child(
-            text("Shared Vaults & Collections")
+            text("Shared Vaults")
                 .key("shared-vaults/title")
-                .font(k.ty.ui_medium)
+                .font(ext.display_h2)
                 .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
@@ -311,34 +317,36 @@ pub fn compact_main_view(
 
     if sv.vaults.is_empty() {
         body = body.child(
-            col()
-                .key("shared-vaults/empty")
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .padding(20.0)
-                .items_center()
+            field_card("shared-vaults/empty")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                .child(icons::users(28.0, k.c.icon_faint).key("empty-icon"))
                 .child(
-                    text("No Shared Vaults yet")
-                        .key("empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
+                    col()
+                        .key("shared-vaults/empty-inner")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::users(28.0, k.c.icon_faint).key("empty-icon"))
+                        .child(
+                            text("No Shared Vaults yet")
+                                .key("empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .child(
+                            text("Share a collection or accept a privatebase://share/v1 invite to collaborate with up to 50 team members under end-to-end PQ X-Wing key wrapping.")
+                                .key("empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Share a collection or accept a privatebase://share/v1 invite to collaborate with up to 50 team members under end-to-end PQ X-Wing key wrapping.")
-                        .key("empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         for vault in &sv.vaults {
@@ -366,7 +374,7 @@ pub fn compact_main_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("shared-vaults/divider"))
         .child(
@@ -408,15 +416,15 @@ fn compact_shared_vault_card(
         .focusable(true)
         .press_on_return()
         .w_full()
-        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .min_h(metrics::TOUCH_TARGET_MIN)
         .px(12.0)
         .py(10.0)
         .gap(6.0)
-        .radius(k.radius.lg)
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -424,7 +432,7 @@ fn compact_shared_vault_card(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.shared_vaults.selected_share_id = Some(select_id.clone());
@@ -442,7 +450,7 @@ fn compact_shared_vault_card(
                 .child(
                     text(vault.name.as_str())
                         .key("name")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
@@ -457,16 +465,15 @@ fn compact_shared_vault_card(
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(role_badge(&vault.my_role, k).key("role"))
-                .child(
-                    Badge::new("X-Wing PQ")
-                        .variant(BadgeVariant::Success)
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .truncate()
-                        .build(k)
-                        .key("pq-badge")
-                        .max_w_full(),
-                ),
+                .child(role_pill("role", &vault.my_role, k, ext))
+                .child(status_pill(
+                    "pq-badge",
+                    "X-Wing PQ",
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text(format!(
@@ -474,7 +481,7 @@ fn compact_shared_vault_card(
                 vault.member_count, vault.key_version
             ))
             .key("meta")
-            .font(k.ty.text_xsmall)
+            .font(ext.item_subtitle)
             .color(k.c.text_muted)
             .wrap()
             .w_full(),
@@ -502,21 +509,20 @@ fn compact_members_rbac_section(
                 .child(
                     text(format!("Members & RBAC — {}", vault.name))
                         .key("heading")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new(format!("{} / {}", members.len(), MAX_SHARED_VAULT_MEMBERS))
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("count")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "count",
+                    format!("{} / {}", members.len(), MAX_SHARED_VAULT_MEMBERS),
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
 
     if members.is_empty() {
@@ -531,7 +537,11 @@ fn compact_members_rbac_section(
                 .w_full(),
         );
     } else {
-        for member in members {
+        let mut card = field_card("shared-vaults/members-card").gap(0.0);
+        let divider_color = card_border(k);
+        let total = members.len();
+
+        for (idx, member) in members.iter().enumerate() {
             let display = member
                 .label
                 .as_deref()
@@ -553,56 +563,57 @@ fn compact_members_rbac_section(
                 .flex_wrap()
                 .items_center();
             if member.is_local {
-                badges = badges.child(
-                    Badge::new("Local")
-                        .variant(BadgeVariant::Subtle)
-                        .truncate()
-                        .build(k)
-                        .key("local-badge")
-                        .max_w_full(),
-                );
+                badges = badges.child(status_pill(
+                    "local-badge",
+                    "Local",
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ));
             }
-            badges = badges.child(role_badge(&member.role, k).key("role-badge"));
+            badges = badges.child(role_pill("role-badge", &member.role, k, ext));
 
-            section = section.child(
-                col()
-                    .key(format!("shared-vaults/member/{}", member.member_id_hex))
-                    .w_full()
-                    .min_h(MOBILE_TOUCH_TARGET_PT)
-                    .px(12.0)
-                    .py(10.0)
-                    .gap(6.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.layer_01)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                    .child(
-                        row()
-                            .key("name-row")
-                            .w_full()
-                            .gap(6.0)
-                            .items_center()
-                            .child(icons::user(14.0, k.c.icon_muted).key("icon"))
-                            .child(
-                                text(display)
-                                    .key("name")
-                                    .font(k.ty.ui_compact)
-                                    .color(k.c.text_strong)
-                                    .truncate()
-                                    .grow(1.0)
-                                    .min_w(0.0),
-                            ),
-                    )
-                    .child(badges)
-                    .child(
-                        text(format!("ID {short_id}... · {perms}"))
-                            .key("meta")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .wrap()
-                            .w_full(),
-                    ),
-            );
+            let mut member_col = col()
+                .key(format!("shared-vaults/member/{}", member.member_id_hex))
+                .w_full()
+                .min_h(metrics::TOUCH_TARGET_MIN)
+                .py(8.0)
+                .gap(6.0)
+                .child(
+                    row()
+                        .key("name-row")
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(icons::user(14.0, k.c.icon_muted).key("icon"))
+                        .child(
+                            text(display)
+                                .key("name")
+                                .font(ext.item_title)
+                                .color(k.c.text_strong)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .child(badges)
+                .child(
+                    text(format!("ID {short_id}... · {perms}"))
+                        .key("meta")
+                        .font(ext.item_subtitle)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+
+            if idx + 1 < total {
+                member_col = member_col.border_sides([0.0, 0.0, 1.0, 0.0], divider_color);
+            }
+            card = card.child(member_col);
         }
+
+        section = section.child(card.build(k, ext));
     }
 
     section
@@ -622,14 +633,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
     if let Some(invite_uri) = &sv.last_invite_uri {
         let copy_uri = invite_uri.expose_secret().to_owned();
         body = body.child(
-            col()
-                .key("shared-vaults/invite-uri-card")
-                .w_full()
-                .padding(14.0)
+            field_card("shared-vaults/invite-uri-card")
+                .title("SHARE INVITE")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_03)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
                 .child(
                     row()
                         .key("head")
@@ -641,7 +647,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .child(
                             text("Single-Use Share Invite Ready")
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
@@ -668,7 +674,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
-                ),
+                )
+                .build(k, ext),
         );
     }
 
@@ -697,29 +704,26 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     .gap(6.0)
                     .flex_wrap()
                     .items_center()
-                    .child(role_badge(&vault.my_role, k).key("my-role"))
-                    .child(
-                        Badge::new(format!("Key v{} · X-Wing PQ", vault.key_version))
-                            .variant(BadgeVariant::Accent)
-                            .icon(&icons::raw::SHIELD_CHECK)
-                            .truncate()
-                            .build(k)
-                            .key("key-version")
-                            .max_w_full(),
-                    )
-                    .child(
-                        Badge::new(format!(
+                    .child(role_pill("my-role", &vault.my_role, k, ext))
+                    .child(status_pill(
+                        "key-version",
+                        format!("Key v{} · X-Wing PQ", vault.key_version),
+                        Some(&icons::raw::SHIELD_CHECK),
+                        PillTone::Accent,
+                        k,
+                        ext,
+                    ))
+                    .child(status_pill(
+                        "member-count",
+                        format!(
                             "{} / {} Members",
                             vault.member_count, MAX_SHARED_VAULT_MEMBERS
-                        ))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::USERS)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("member-count")
-                        .max_w_full(),
-                    ),
+                        ),
+                        Some(&icons::raw::USERS),
+                        PillTone::Muted,
+                        k,
+                        ext,
+                    )),
             )
             .child(rotation_status_card(
                 vault,
@@ -749,7 +753,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
 }
@@ -761,22 +765,32 @@ fn shared_vault_card(vault: &SharedVaultSummary, selected: bool, k: &Kit, ext: &
         .tenant_id_hex
         .as_deref()
         .map_or("Independent Team Share", |_| "Enterprise Tenant Anchored");
+    let accessible = format!(
+        "{}, role {}, {} members, Key v{}",
+        vault.name,
+        role_label(&vault.my_role),
+        vault.member_count,
+        vault.key_version
+    );
 
     row()
         .key(format!("shared-vaults/vault/{}", vault.share_id))
+        .role("button")
+        .label(accessible)
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .px(14.0)
-        .py(12.0)
+        .py(11.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.lg)
-        .focusable(true)
-        .press_on_return()
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -784,7 +798,7 @@ fn shared_vault_card(vault: &SharedVaultSummary, selected: bool, k: &Kit, ext: &
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.shared_vaults.selected_share_id = Some(select_id.clone());
@@ -795,24 +809,24 @@ fn shared_vault_card(vault: &SharedVaultSummary, selected: bool, k: &Kit, ext: &
                 .key("info")
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(4.0)
+                .gap(3.0)
                 .child(
                     row()
                         .key("title-row")
                         .w_full()
                         .gap(6.0)
                         .items_center()
-                        .child(icons::users(16.0, k.c.icon_accent).key("icon"))
+                        .child(icons::users(15.0, k.c.icon_accent).key("icon"))
                         .child(
                             text(vault.name.as_str())
                                 .key("name")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
                                 .min_w(0.0),
                         )
-                        .child(role_badge(&vault.my_role, k).key("role")),
+                        .child(role_pill("role", &vault.my_role, k, ext)),
                 )
                 .child(
                     text(format!(
@@ -820,18 +834,26 @@ fn shared_vault_card(vault: &SharedVaultSummary, selected: bool, k: &Kit, ext: &
                         vault.member_count, vault.key_version
                     ))
                     .key("meta")
-                    .font(k.ty.text_xsmall)
+                    .font(ext.item_subtitle)
                     .color(k.c.text_muted)
                     .truncate()
                     .w_full(),
                 ),
         )
         .child(
-            Badge::new("X-Wing PQ")
-                .variant(BadgeVariant::Success)
-                .icon(&icons::raw::SHIELD_CHECK)
-                .build(k)
-                .key("pq-badge"),
+            row()
+                .key("trailing")
+                .gap(8.0)
+                .items_center()
+                .child(status_pill(
+                    "pq-badge",
+                    "X-Wing PQ",
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                ))
+                .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
         )
 }
 
@@ -855,19 +877,20 @@ fn members_rbac_section(
                 .child(
                     text(format!("Members & RBAC — {}", vault.name))
                         .key("heading")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new(format!("{} / {}", members.len(), MAX_SHARED_VAULT_MEMBERS))
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .build(k)
-                        .key("count"),
-                ),
+                .child(status_pill(
+                    "count",
+                    format!("{} / {}", members.len(), MAX_SHARED_VAULT_MEMBERS),
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
 
     if members.is_empty() {
@@ -878,7 +901,11 @@ fn members_rbac_section(
                 .color(k.c.text_faint),
         );
     } else {
-        for member in members {
+        let mut card = field_card("shared-vaults/members-card").gap(0.0);
+        let divider_color = card_border(k);
+        let total = members.len();
+
+        for (idx, member) in members.iter().enumerate() {
             let display = member
                 .label
                 .as_deref()
@@ -896,14 +923,10 @@ fn members_rbac_section(
             let mut member_row = row()
                 .key(format!("shared-vaults/member/{}", member.member_id_hex))
                 .w_full()
-                .px(12.0)
-                .py(10.0)
+                .py(8.0)
                 .gap(8.0)
                 .items_center()
                 .justify_between()
-                .radius(k.radius.md)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
                 .child(
                     col()
                         .key("copy")
@@ -920,7 +943,7 @@ fn members_rbac_section(
                                 .child(
                                     text(display)
                                         .key("name")
-                                        .font(k.ty.ui_compact)
+                                        .font(ext.item_title)
                                         .color(k.c.text_strong)
                                         .truncate()
                                         .grow(1.0)
@@ -930,24 +953,34 @@ fn members_rbac_section(
                         .child(
                             text(format!("ID {short_id}... · {perms}"))
                                 .key("meta")
-                                .font(k.ty.text_xsmall)
+                                .font(ext.item_subtitle)
                                 .color(k.c.text_muted)
                                 .truncate()
                                 .w_full(),
                         ),
                 );
 
+            let mut pills = row().key("pills").gap(6.0).items_center();
             if member.is_local {
-                member_row = member_row.child(
-                    Badge::new("Local")
-                        .variant(BadgeVariant::Subtle)
-                        .build(k)
-                        .key("local-badge"),
-                );
+                pills = pills.child(status_pill(
+                    "local-badge",
+                    "Local",
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ));
             }
-            member_row = member_row.child(role_badge(&member.role, k).key("role-badge"));
-            section = section.child(member_row);
+            pills = pills.child(role_pill("role-badge", &member.role, k, ext));
+            member_row = member_row.child(pills);
+
+            if idx + 1 < total {
+                member_row = member_row.border_sides([0.0, 0.0, 1.0, 0.0], divider_color);
+            }
+            card = card.child(member_row);
         }
+
+        section = section.child(card.build(k, ext));
     }
 
     section
@@ -959,14 +992,9 @@ fn rotation_status_card(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let mut card = col()
-        .key("shared-vaults/rotation-card")
-        .w_full()
-        .padding(14.0)
+    let mut card = field_card("shared-vaults/rotation-card")
+        .title("KEY ROTATION")
         .gap(8.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             row()
                 .key("head")
@@ -978,22 +1006,20 @@ fn rotation_status_card(
                 .child(
                     text("Post-Quantum Key Rotation")
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new(format!("v{}", vault.key_version))
-                        .variant(BadgeVariant::Success)
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("ver-badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "ver-badge",
+                    format!("v{} · X-Wing + ML-DSA-65", vault.key_version),
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text("Evicting any member rotates VaultItemKey, re-wraps every item key, and seals recipient handoffs with HPKE X-Wing (X25519 + ML-KEM-768) attested by ML-DSA-65 + Ed25519.")
@@ -1006,30 +1032,40 @@ fn rotation_status_card(
 
     if let Some(rep) = rotation {
         card = card.child(
-            text(format!(
-                "Last eviction rotation: v{} -> v{} ({} item keys re-wrapped)",
-                rep.previous_key_version, rep.new_key_version, rep.items_rewrapped
-            ))
-            .key("last-rotation")
-            .font(ext.secret_mono)
-            .color(k.c.text_base)
-            .wrap()
-            .w_full(),
+            field_row(
+                "last-rotation-row",
+                "Last rotation",
+                text(format!(
+                    "v{} -> v{} ({} item keys re-wrapped)",
+                    rep.previous_key_version, rep.new_key_version, rep.items_rewrapped
+                ))
+                .key("last-rotation")
+                .font(ext.secret_mono)
+                .color(k.c.text_base)
+                .wrap()
+                .w_full(),
+            )
+            .build(k),
         );
     }
 
     if let Some(tenant) = &vault.tenant_id_hex {
         card = card.child(
-            text(format!("Enterprise Tenant ID: {tenant}"))
-                .key("tenant-id")
-                .font(ext.secret_mono)
-                .color(k.c.text_muted)
-                .truncate()
-                .w_full(),
+            field_row(
+                "tenant-id-row",
+                "Tenant ID",
+                text(tenant.as_str())
+                    .key("tenant-id")
+                    .font(ext.secret_mono)
+                    .color(k.c.text_muted)
+                    .truncate()
+                    .w_full(),
+            )
+            .build(k),
         );
     }
 
-    card
+    card.build(k, ext)
 }
 
 fn evidence_export_card(
@@ -1039,14 +1075,9 @@ fn evidence_export_card(
     ext: &BasePassExt,
 ) -> El {
     let export_share_id = share_id.to_owned();
-    let mut card = col()
-        .key("shared-vaults/evidence-card")
-        .w_full()
-        .padding(14.0)
+    let mut card = field_card("shared-vaults/evidence-card")
+        .title("COMPLIANCE EVIDENCE")
         .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             row()
                 .key("head")
@@ -1056,23 +1087,22 @@ fn evidence_export_card(
                 .items_center()
                 .justify_between()
                 .child(
-                    text("Compliance Evidence (.pbevidence)")
+                    text("Evidence Pack (.pbevidence)")
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new("ML-DSA-65 + BLAKE3")
-                        .variant(BadgeVariant::Accent)
-                        .icon(&icons::raw::FILE_TEXT)
-                        .truncate()
-                        .build(k)
-                        .key("alg-badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "alg-badge",
+                    "ML-DSA-65 + BLAKE3",
+                    Some(&icons::raw::FILE_TEXT),
+                    PillTone::Accent,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text("Export a hash-chained, composite-signed .pbevidence compliance pack covering membership, role changes, and write rejections, verified offline with zero network calls.")
@@ -1091,25 +1121,26 @@ fn evidence_export_card(
                 .gap(8.0)
                 .flex_wrap()
                 .items_center()
-                .child(
-                    Badge::new(if ev.verified_offline {
+                .child(status_pill(
+                    "verified-badge",
+                    if ev.verified_offline {
                         "Verified Offline"
                     } else {
                         "Unverified"
-                    })
-                    .variant(if ev.verified_offline {
-                        BadgeVariant::Success
-                    } else {
-                        BadgeVariant::Warning
-                    })
-                    .icon(if ev.verified_offline {
+                    },
+                    Some(if ev.verified_offline {
                         &icons::raw::CIRCLE_CHECK
                     } else {
                         &icons::raw::TRIANGLE_ALERT
-                    })
-                    .build(k)
-                    .key("verified-badge"),
-                )
+                    }),
+                    if ev.verified_offline {
+                        PillTone::Success
+                    } else {
+                        PillTone::Warning
+                    },
+                    k,
+                    ext,
+                ))
                 .child(
                     text(format!("{} bytes JSONL", ev.pack_bytes.len()))
                         .key("pack-bytes")
@@ -1139,6 +1170,7 @@ fn evidence_export_card(
         .key("shared-vaults/export-evidence-btn")
         .w_full(),
     )
+    .build(k, ext)
 }
 
 fn mount_invite_member_modal(
@@ -1269,6 +1301,26 @@ fn mount_invite_member_modal(
         .build(k, layer);
 }
 
+fn card_border(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
+}
+
+fn row_border(selected: bool, k: &Kit) -> Color {
+    if selected {
+        if k.is_increased_contrast() {
+            k.c.text_accent
+        } else {
+            k.alpha(k.c.text_accent, 0.35)
+        }
+    } else {
+        card_border(k)
+    }
+}
+
 fn role_label(role: &VaultRole) -> String {
     match role {
         VaultRole::Owner => "Owner".to_owned(),
@@ -1279,18 +1331,13 @@ fn role_label(role: &VaultRole) -> String {
     }
 }
 
-fn role_badge(role: &VaultRole, k: &Kit) -> El {
-    let (variant, icon): (BadgeVariant, &'static Icon) = match role {
-        VaultRole::Owner => (BadgeVariant::Accent, &icons::raw::SHIELD_CHECK),
-        VaultRole::Admin => (BadgeVariant::Success, &icons::raw::SHIELD),
-        VaultRole::Editor => (BadgeVariant::Warning, &icons::raw::PENCIL),
-        VaultRole::Viewer => (BadgeVariant::Subtle, &icons::raw::EYE),
-        VaultRole::Custom { .. } => (BadgeVariant::Neutral, &icons::raw::SETTINGS),
+fn role_pill(key: &str, role: &VaultRole, k: &Kit, ext: &BasePassExt) -> El {
+    let (tone, icon): (PillTone, &'static Icon) = match role {
+        VaultRole::Owner => (PillTone::Accent, &icons::raw::SHIELD_CHECK),
+        VaultRole::Admin => (PillTone::Success, &icons::raw::SHIELD),
+        VaultRole::Editor => (PillTone::Warning, &icons::raw::PENCIL),
+        VaultRole::Viewer => (PillTone::Muted, &icons::raw::EYE),
+        VaultRole::Custom { .. } => (PillTone::Muted, &icons::raw::SETTINGS),
     };
-    Badge::new(role_label(role))
-        .variant(variant)
-        .icon(icon)
-        .truncate()
-        .build(k)
-        .max_w_full()
+    status_pill(key, role_label(role), Some(icon), tone, k, ext)
 }

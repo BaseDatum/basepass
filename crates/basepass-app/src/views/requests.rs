@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! BasePass Sensitive-Data Requests views (`"requests/root"`, `"requests/list"`,
-//! `"requests/create-modal"`, `"requests/inspector-root"`, `"requests/submissions-section"`).
+//! BasePass Sensitive-Data Requests views (`"requests/root"`, `"requests/titlebar-drag"`,
+//! `"requests/list"`, `"requests/create-modal"`, `"requests/inspector-root"`,
+//! `"requests/submissions-section"`).
 //!
 //! Creates one-way post-quantum X-Wing (`X25519 + ML-KEM-768`) Request Links where `sk_req`
 //! stays strictly inside the user's encrypted vault, polls sealed submissions, reveals/copies
@@ -14,15 +15,17 @@ use basepass_store::requests::{
     DataRequestRecord, MAX_REQUEST_SUBMISSION_BYTES, RequestFieldKindDto, RequestStatus,
     RequestSubmissionRecord, SubmittedAnswerValue,
 };
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, LiveRegion, ScrollSpec, Tx, col, row, text};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
+use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field,
-    IconButton, IconButtonVariant, TextArea, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Divider, Field, IconButton,
+    IconButtonVariant, TextArea, TextInput,
 };
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::field_card::field_card;
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::detail::CONCEALED_MASK;
 use crate::views::responsive::{compact_button, compact_inspector_button};
 use crate::views_state::{
@@ -46,9 +49,10 @@ pub fn main_view(
     let header = row()
         .key("requests/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(4.0)
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -58,9 +62,9 @@ pub fn main_view(
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text("Sensitive-Data Requests")
+                    text("Requests")
                         .key("requests/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
@@ -116,7 +120,13 @@ pub fn main_view(
                 ),
         );
 
-    let mut list_col = col().key("requests/list").w_full().padding(16.0).gap(10.0);
+    let mut list_col = col()
+        .key("requests/list")
+        .role("list")
+        .label("Sensitive-data requests")
+        .w_full()
+        .padding(20.0)
+        .gap(10.0);
 
     if let Some(err) = &req_state.error_message {
         list_col = list_col.child(
@@ -131,27 +141,32 @@ pub fn main_view(
 
     if req_state.requests.is_empty() {
         list_col = list_col.child(
-            col()
-                .key("requests/empty")
-                .w_full()
-                .padding(24.0)
-                .items_center()
+            field_card("requests/empty")
                 .gap(8.0)
-                .child(icons::inbox(28.0, k.c.icon_faint).key("requests/empty-icon"))
                 .child(
-                    text("No data requests created yet")
-                        .key("requests/empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
+                    col()
+                        .key("requests/empty-inner")
+                        .w_full()
+                        .py(12.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::inbox(28.0, k.c.icon_faint).key("requests/empty-icon"))
+                        .child(
+                            text("No data requests created yet")
+                                .key("requests/empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted),
+                        )
+                        .child(
+                            text("Create a Request Link to collect credentials or small files sealed directly to your vault's X-Wing public key.")
+                                .key("requests/empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Create a Request Link to collect credentials or small files sealed directly to your vault's X-Wing public key.")
-                        .key("requests/empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         for req in &req_state.requests {
@@ -169,7 +184,8 @@ pub fn main_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
+        .child(drag_strip("requests/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("requests/divider"))
         .child(
@@ -207,9 +223,9 @@ pub fn compact_main_view(
         .py(12.0)
         .gap(8.0)
         .child(
-            text("Sensitive-Data Requests")
+            text("Requests")
                 .key("requests/title")
-                .font(k.ty.ui_medium)
+                .font(ext.display_h2)
                 .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
@@ -302,31 +318,36 @@ pub fn compact_main_view(
 
     if req_state.requests.is_empty() {
         list_col = list_col.child(
-            col()
-                .key("requests/empty")
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .padding(20.0)
-                .items_center()
+            field_card("requests/empty")
                 .gap(8.0)
-                .child(icons::inbox(28.0, k.c.icon_faint).key("requests/empty-icon"))
                 .child(
-                    text("No data requests created yet")
-                        .key("requests/empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
+                    col()
+                        .key("requests/empty-inner")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::inbox(28.0, k.c.icon_faint).key("requests/empty-icon"))
+                        .child(
+                            text("No data requests created yet")
+                                .key("requests/empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .child(
+                            text("Create a Request Link to collect credentials or small files sealed directly to your vault's X-Wing public key.")
+                                .key("requests/empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Create a Request Link to collect credentials or small files sealed directly to your vault's X-Wing public key.")
-                        .key("requests/empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         for req in &req_state.requests {
@@ -344,7 +365,7 @@ pub fn compact_main_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("requests/divider"))
         .child(
@@ -360,7 +381,6 @@ pub fn compact_main_view(
 
 fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePassExt) -> El {
     let select_id = req.id;
-    let revoke_id = req.id;
     let meta_line = format!(
         "{} / {} submissions · {} field(s){}",
         req.submission_count,
@@ -373,7 +393,7 @@ fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &
         }
     );
 
-    let mut card = col()
+    col()
         .key(format!("requests/row/{}", req.id))
         .role("button")
         .label(format!("{} — {meta_line}", req.title))
@@ -381,15 +401,15 @@ fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &
         .focusable(true)
         .press_on_return()
         .w_full()
-        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .min_h(metrics::TOUCH_TARGET_MIN)
         .px(12.0)
         .py(10.0)
         .gap(6.0)
-        .radius(k.radius.lg)
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -397,7 +417,7 @@ fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
                 u.views.requests.selected_request_id = Some(select_id);
@@ -415,7 +435,7 @@ fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &
                 .child(
                     text(req.title.as_str())
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
@@ -430,42 +450,16 @@ fn compact_request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(request_status_badge(req.status, k).key("status")),
+                .child(request_status_pill("status", req.status, k, ext)),
         )
         .child(
             text(meta_line)
                 .key("meta")
-                .font(k.ty.text_xsmall)
+                .font(ext.item_subtitle)
                 .color(k.c.text_muted)
                 .wrap()
                 .w_full(),
-        );
-
-    if req.status == RequestStatus::Open {
-        card = card.child(
-            row().key("actions").w_full().gap(8.0).flex_wrap().child(
-                compact_button(
-                    "Revoke",
-                    ButtonVariant::Danger,
-                    Some(&icons::raw::TRASH),
-                    false,
-                    k,
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        dispatch_views_command(
-                            s,
-                            ViewsCommand::RevokeRequest {
-                                request_id: revoke_id,
-                            },
-                            tx,
-                        );
-                    },
-                )
-                .key("revoke-btn"),
-            ),
-        );
-    }
-
-    card
+        )
 }
 
 /// Render the right-hand Request detail & sealed submission inbox inspector pane
@@ -482,14 +476,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
     if let Some(created) = &req_state.last_created {
         let copy_url = created.url.expose_secret().to_owned();
         body = body.child(
-            col()
-                .key("requests/created-card")
-                .w_full()
-                .padding(14.0)
+            field_card("requests/created-card")
+                .title("REQUEST LINK")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_03)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
                 .child(
                     row()
                         .key("created-head")
@@ -499,9 +488,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .items_center()
                         .gap(8.0)
                         .child(
-                            text(format!("Request Link: {}", created.record.title))
+                            text(created.record.title.as_str())
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
@@ -528,7 +517,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
-                ),
+                )
+                .build(k, ext),
         );
     }
 
@@ -551,14 +541,14 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                 RequestFieldKindDto::Multiline => "Notes",
                 RequestFieldKindDto::File => "File",
             };
-            fields_row = fields_row.child(
-                Badge::new(format!("{} ({kind_tag})", field.label))
-                    .variant(BadgeVariant::Subtle)
-                    .truncate()
-                    .build(k)
-                    .key(format!("requests/field/{idx}/{}", field.name))
-                    .max_w_full(),
-            );
+            fields_row = fields_row.child(status_pill(
+                format!("requests/field/{idx}/{}", field.name),
+                format!("{} ({kind_tag})", field.label),
+                None,
+                PillTone::Muted,
+                k,
+                ext,
+            ));
         }
 
         let mut actions_row = row()
@@ -624,30 +614,34 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     .gap(6.0)
                     .flex_wrap()
                     .items_center()
-                    .child(request_status_badge(req.status, k).key("status"))
-                    .child(
-                        Badge::new(format!(
+                    .child(request_status_pill("status", req.status, k, ext))
+                    .child(status_pill(
+                        "count",
+                        format!(
                             "{} / {} received",
                             req.submission_count, req.max_submissions
-                        ))
-                        .variant(BadgeVariant::Neutral)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("count")
-                        .max_w_full(),
-                    )
-                    .child(
-                        Badge::new("X-Wing PQ")
-                            .variant(BadgeVariant::Accent)
-                            .icon(&icons::raw::SHIELD_CHECK)
-                            .truncate()
-                            .build(k)
-                            .key("pq-badge")
-                            .max_w_full(),
-                    ),
+                        ),
+                        None,
+                        PillTone::Muted,
+                        k,
+                        ext,
+                    ))
+                    .child(status_pill(
+                        "pq-badge",
+                        "X-Wing PQ",
+                        Some(&icons::raw::SHIELD_CHECK),
+                        PillTone::Accent,
+                        k,
+                        ext,
+                    )),
             )
-            .child(fields_row)
+            .child(
+                field_card("requests/fields-card")
+                    .title("REQUESTED FIELDS")
+                    .gap(8.0)
+                    .child(fields_row)
+                    .build(k, ext),
+            )
             .child(actions_row)
             .child(Divider::horizontal().build(k).key("requests/inbox-divider"));
 
@@ -671,7 +665,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     .child(
                         text(format!("Submission Inbox ({})", matching.len()))
                             .key("heading")
-                            .font(k.ty.ui_medium)
+                            .font(ext.item_title)
                             .color(k.c.text_strong),
                     ),
             );
@@ -710,14 +704,13 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
 }
 
 fn request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePassExt) -> El {
     let select_id = req.id;
-    let revoke_id = req.id;
     let meta_line = format!(
         "{} / {} submissions · {} field(s){}",
         req.submission_count,
@@ -730,26 +723,32 @@ fn request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePass
         }
     );
 
-    let mut card = row()
+    row()
         .key(format!("requests/row/{}", req.id))
+        .role("button")
+        .label(format!("{} — {meta_line}", req.title))
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .px(14.0)
-        .py(12.0)
+        .py(11.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.lg)
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
         } else {
             k.c.hover
         })
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .press_fill(k.c.pressed)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.views.requests.selected_request_id = Some(select_id);
@@ -760,7 +759,7 @@ fn request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePass
                 .key("info")
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(4.0)
+                .gap(3.0)
                 .child(
                     row()
                         .key("title-row")
@@ -771,45 +770,30 @@ fn request_card(req: &DataRequestRecord, selected: bool, k: &Kit, ext: &BasePass
                         .child(
                             text(req.title.as_str())
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
                                 .min_w(0.0),
-                        )
-                        .child(request_status_badge(req.status, k).key("status")),
+                        ),
                 )
                 .child(
                     text(meta_line)
                         .key("meta")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .truncate()
                         .w_full(),
                 ),
-        );
-
-    if req.status == RequestStatus::Open {
-        card = card.child(
-            Button::new("Revoke")
-                .variant(ButtonVariant::Danger)
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    dispatch_views_command(
-                        s,
-                        ViewsCommand::RevokeRequest {
-                            request_id: revoke_id,
-                        },
-                        tx,
-                    );
-                })
-                .build(k)
-                .key("revoke-btn"),
-        );
-    }
-
-    card
+        )
+        .child(
+            row()
+                .key("trailing")
+                .gap(8.0)
+                .items_center()
+                .child(request_status_pill("status", req.status, k, ext))
+                .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
+        )
 }
 
 fn submission_card(
@@ -827,13 +811,14 @@ fn submission_card(
     let import_title = format!("{} — {responder}", req.title);
 
     let action_el = if sub.imported_item_id.is_some() {
-        Badge::new("Saved to Vault")
-            .variant(BadgeVariant::Success)
-            .icon(&icons::raw::CIRCLE_CHECK)
-            .truncate()
-            .build(k)
-            .key("imported-badge")
-            .max_w_full()
+        status_pill(
+            "imported-badge",
+            "Saved to Vault",
+            Some(&icons::raw::CIRCLE_CHECK),
+            PillTone::Success,
+            k,
+            ext,
+        )
     } else {
         compact_button(
             "Save to Vault",
@@ -855,14 +840,8 @@ fn submission_card(
         .key("import-btn")
     };
 
-    let mut card = col()
-        .key(format!("requests/submission/{}", sub.id))
-        .w_full()
-        .padding(12.0)
+    let mut card = field_card(format!("requests/submission/{}", sub.id))
         .gap(8.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             row()
                 .key("sub-header")
@@ -882,7 +861,7 @@ fn submission_card(
                         .child(
                             text(responder)
                                 .key("responder")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
@@ -914,8 +893,9 @@ fn submission_card(
                         .py(6.0)
                         .gap(6.0)
                         .items_center()
-                        .radius(k.radius.md)
-                        .fill(k.c.layer_03)
+                        .radius(8.0)
+                        .fill(ext.surface_well)
+                        .border(1.0, card_border(k))
                         .child(
                             col()
                                 .key("copy")
@@ -926,7 +906,7 @@ fn submission_card(
                                     text(answer.name.as_str())
                                         .key("name")
                                         .font(k.ty.small_medium)
-                                        .color(k.c.text_muted),
+                                        .color(k.c.text_faint),
                                 )
                                 .child(
                                     text(displayed)
@@ -984,8 +964,9 @@ fn submission_card(
                         .gap(8.0)
                         .flex_wrap()
                         .items_center()
-                        .radius(k.radius.md)
-                        .fill(k.c.layer_02)
+                        .radius(8.0)
+                        .fill(ext.surface_well)
+                        .border(1.0, card_border(k))
                         .child(icons::paperclip(14.0, k.c.icon_accent).key("icon"))
                         .child(
                             text(name.as_str())
@@ -996,29 +977,21 @@ fn submission_card(
                                 .grow(1.0)
                                 .min_w(0.0),
                         )
-                        .child(
-                            Badge::new(mime.as_str())
-                                .variant(BadgeVariant::Subtle)
-                                .truncate()
-                                .build(k)
-                                .key("mime")
-                                .max_w_full(),
-                        )
-                        .child(
-                            Badge::new(size_str)
-                                .variant(BadgeVariant::Neutral)
-                                .mono()
-                                .truncate()
-                                .build(k)
-                                .key("size")
-                                .max_w_full(),
-                        ),
+                        .child(status_pill(
+                            "mime",
+                            mime.as_str(),
+                            None,
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        ))
+                        .child(status_pill("size", size_str, None, PillTone::Muted, k, ext)),
                 );
             }
         }
     }
 
-    card
+    card.build(k, ext)
 }
 
 fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
@@ -1145,17 +1118,32 @@ fn mount_create_request_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &m
         .build(k, layer);
 }
 
-fn request_status_badge(status: RequestStatus, k: &Kit) -> El {
-    let (label, variant, icon) = match status {
-        RequestStatus::Open => ("Open", BadgeVariant::Success, &icons::raw::INBOX),
-        RequestStatus::Fulfilled => ("Fulfilled", BadgeVariant::Accent, &icons::raw::CIRCLE_CHECK),
-        RequestStatus::Expired => ("Expired", BadgeVariant::Warning, &icons::raw::CLOCK),
-        RequestStatus::Revoked => ("Revoked", BadgeVariant::Danger, &icons::raw::CIRCLE_X),
+fn card_border(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
+}
+
+fn row_border(selected: bool, k: &Kit) -> Color {
+    if selected {
+        if k.is_increased_contrast() {
+            k.c.text_accent
+        } else {
+            k.alpha(k.c.text_accent, 0.35)
+        }
+    } else {
+        card_border(k)
+    }
+}
+
+fn request_status_pill(key: &str, status: RequestStatus, k: &Kit, ext: &BasePassExt) -> El {
+    let (label, tone, icon) = match status {
+        RequestStatus::Open => ("Open", PillTone::Success, &icons::raw::INBOX),
+        RequestStatus::Fulfilled => ("Fulfilled", PillTone::Accent, &icons::raw::CIRCLE_CHECK),
+        RequestStatus::Expired => ("Expired", PillTone::Warning, &icons::raw::CLOCK),
+        RequestStatus::Revoked => ("Revoked", PillTone::Danger, &icons::raw::CIRCLE_X),
     };
-    Badge::new(label)
-        .variant(variant)
-        .icon(icon)
-        .truncate()
-        .build(k)
-        .max_w_full()
+    status_pill(key, label, Some(icon), tone, k, ext)
 }

@@ -1,27 +1,27 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Watchtower security dashboard views (`"watchtower/root"`, `"watchtower/hero-card"`,
-//! `"watchtower/filters"`, `"watchtower/hibp-card"`, `"watchtower/findings"`,
-//! `"watchtower/inspector-root"`).
+//! Watchtower security dashboard views (`"watchtower/root"`, `"watchtower/titlebar-drag"`,
+//! `"watchtower/hero-card"`, `"watchtower/filters"`, `"watchtower/hibp-card"`,
+//! `"watchtower/findings"`, `"watchtower/inspector-root"`).
 //!
-//! Displays the overall 0..=100 vault health score gauge (`ProgressCircle`), severity counts
-//! paired with icons + text (WCAG 1.4.1), category filter pills, an explicit opt-in HIBP
-//! k-anonymity privacy card (5-char SHA-1 prefix + `Add-Padding: true` over PQ TLS), and
-//! actionable finding rows that jump directly to the affected vault item.
+//! Displays the overall 0..=100 vault health score gauge (`ProgressCircle`), a recessed
+//! Watchtower summary metric card (`ext.watchtower_stat`), severity pills paired with icons
+//! and text (WCAG 1.4.1), category filter controls, an explicit opt-in HIBP k-anonymity
+//! privacy card (5-char SHA-1 prefix + `Add-Padding: true` over PQ TLS), and single-target
+//! finding rows that open the inspector and jump directly to the affected vault item.
 
-use basepass_theme::{BasePassExt, Kit, icons};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
 use basepass_watchtower::{
     IssueSeverity, WatchtowerFinding, WatchtowerIssueKind, WatchtowerReport,
 };
 use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
-use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Divider, ProgressCircle,
-    Switch,
-};
+use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, ProgressCircle, Switch};
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
+use crate::views::components::field_card::{field_card, field_row};
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
 use crate::w4_views_state::{W4ViewsCommand, WatchtowerFilter, dispatch_w4_views_command};
 
@@ -33,9 +33,10 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
     let header = row()
         .key("watchtower/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(4.0)
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -45,17 +46,17 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text("Watchtower Security Dashboard")
+                    text("Watchtower")
                         .key("watchtower/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
-                    text("Offline vault hygiene checks plus opt-in padded HIBP breach screening.")
+                    text("Offline vault hygiene and opt-in HIBP breach screening.")
                         .key("watchtower/subtitle")
                         .font(k.ty.text_xsmall)
                         .color(k.c.text_muted)
-                        .truncate()
+                        .wrap()
                         .w_full(),
                 ),
         )
@@ -75,8 +76,8 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
     let mut content = col()
         .key("watchtower/content")
         .w_full()
-        .padding(16.0)
-        .gap(14.0);
+        .padding(14.0)
+        .gap(10.0);
 
     if let Some(report) = &wt.report {
         content = content
@@ -99,46 +100,48 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
     } else {
         content = content
             .child(
-                col()
-                    .key("watchtower/empty-report")
-                    .w_full()
-                    .padding(24.0)
-                    .items_center()
+                field_card("watchtower/empty-report")
                     .gap(10.0)
-                    .radius(k.radius.lg)
-                    .fill(k.c.layer_01)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                    .child(icons::shield_check(30.0, k.c.icon_accent).key("empty-icon"))
                     .child(
-                        text("No Watchtower audit run yet")
-                            .key("empty-title")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_strong),
+                        col()
+                            .key("watchtower/empty-inner")
+                            .w_full()
+                            .py(12.0)
+                            .items_center()
+                            .gap(10.0)
+                            .child(icons::shield_check(28.0, k.c.icon_accent).key("empty-icon"))
+                            .child(
+                                text("No Watchtower audit run yet")
+                                    .key("empty-title")
+                                    .font(ext.item_title)
+                                    .color(k.c.text_strong),
+                            )
+                            .child(
+                                text("Run an offline security audit to check for weak, reused, or aged passwords, insecure HTTP URLs, expiring cards, and missing 2FA without touching the network.")
+                                    .key("empty-desc")
+                                    .font(k.ty.text_xsmall)
+                                    .color(k.c.text_muted)
+                                    .wrap()
+                                    .w_full(),
+                            )
+                            .child(
+                                Button::new("Run Offline Audit")
+                                    .variant(ButtonVariant::Contrast)
+                                    .control_size(ControlSize::Regular)
+                                    .icon(&icons::raw::SHIELD_CHECK)
+                                    .press_on_return(true)
+                                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                        dispatch_w4_views_command(
+                                            s,
+                                            W4ViewsCommand::RunOfflineWatchtower,
+                                            tx,
+                                        );
+                                    })
+                                    .build(k)
+                                    .key("watchtower/empty-run-btn"),
+                            ),
                     )
-                    .child(
-                        text("Run an offline security audit to check for weak, reused, or aged passwords, insecure HTTP URLs, expiring cards, and missing 2FA without touching the network.")
-                            .key("empty-desc")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .wrap()
-                            .w_full(),
-                    )
-                    .child(
-                        Button::new("Run Offline Audit")
-                            .variant(ButtonVariant::Contrast)
-                            .control_size(ControlSize::Regular)
-                            .icon(&icons::raw::SHIELD_CHECK)
-                            .press_on_return(true)
-                            .on_press(|s: &mut AppState, tx: &mut Tx| {
-                                dispatch_w4_views_command(
-                                    s,
-                                    W4ViewsCommand::RunOfflineWatchtower,
-                                    tx,
-                                );
-                            })
-                            .build(k)
-                            .key("watchtower/empty-run-btn"),
-                    ),
+                    .build(k, ext),
             )
             .child(hibp_privacy_card(
                 wt.hibp_opt_in,
@@ -154,7 +157,8 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
+        .child(drag_strip("watchtower/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("watchtower/divider"))
         .child(
@@ -184,9 +188,9 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
         .py(12.0)
         .gap(8.0)
         .child(
-            text("Watchtower Security Dashboard")
+            text("Watchtower")
                 .key("watchtower/title")
-                .font(k.ty.ui_medium)
+                .font(ext.display_h2)
                 .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
@@ -255,52 +259,54 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
     } else {
         content = content
             .child(
-                col()
-                    .key("watchtower/empty-report")
-                    .role("status")
-                    .live_region(LiveRegion::Polite)
-                    .w_full()
-                    .padding(16.0)
-                    .items_center()
+                field_card("watchtower/empty-report")
                     .gap(10.0)
-                    .radius(k.radius.lg)
-                    .fill(k.c.layer_01)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                    .child(icons::shield_check(28.0, k.c.icon_accent).key("empty-icon"))
                     .child(
-                        text("No Watchtower audit run yet")
-                            .key("empty-title")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_strong)
-                            .wrap()
-                            .w_full(),
+                        col()
+                            .key("watchtower/empty-inner")
+                            .role("status")
+                            .live_region(LiveRegion::Polite)
+                            .w_full()
+                            .py(6.0)
+                            .items_center()
+                            .gap(10.0)
+                            .child(icons::shield_check(28.0, k.c.icon_accent).key("empty-icon"))
+                            .child(
+                                text("No Watchtower audit run yet")
+                                    .key("empty-title")
+                                    .font(ext.item_title)
+                                    .color(k.c.text_strong)
+                                    .wrap()
+                                    .w_full(),
+                            )
+                            .child(
+                                text("Run an offline security audit to check for weak, reused, or aged passwords, insecure HTTP URLs, expiring cards, and missing 2FA without touching the network.")
+                                    .key("empty-desc")
+                                    .font(k.ty.text_xsmall)
+                                    .color(k.c.text_muted)
+                                    .wrap()
+                                    .w_full(),
+                            )
+                            .child(
+                                compact_button(
+                                    "Run Offline Audit",
+                                    ButtonVariant::Contrast,
+                                    Some(&icons::raw::SHIELD_CHECK),
+                                    false,
+                                    k,
+                                    |s: &mut AppState, tx: &mut Tx| {
+                                        dispatch_w4_views_command(
+                                            s,
+                                            W4ViewsCommand::RunOfflineWatchtower,
+                                            tx,
+                                        );
+                                    },
+                                )
+                                .key("watchtower/empty-run-btn")
+                                .w_full(),
+                            ),
                     )
-                    .child(
-                        text("Run an offline security audit to check for weak, reused, or aged passwords, insecure HTTP URLs, expiring cards, and missing 2FA without touching the network.")
-                            .key("empty-desc")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .wrap()
-                            .w_full(),
-                    )
-                    .child(
-                        compact_button(
-                            "Run Offline Audit",
-                            ButtonVariant::Contrast,
-                            Some(&icons::raw::SHIELD_CHECK),
-                            false,
-                            k,
-                            |s: &mut AppState, tx: &mut Tx| {
-                                dispatch_w4_views_command(
-                                    s,
-                                    W4ViewsCommand::RunOfflineWatchtower,
-                                    tx,
-                                );
-                            },
-                        )
-                        .key("watchtower/empty-run-btn")
-                        .w_full(),
-                    ),
+                    .build(k, ext),
             )
             .child(compact_hibp_privacy_card(
                 wt.hibp_opt_in,
@@ -316,7 +322,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("watchtower/divider"))
         .child(
@@ -330,9 +336,110 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
         )
 }
 
+fn watchtower_summary_rows(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt) -> El {
+    let s = &report.summary;
+    let metrics_rows: [(&str, usize, &str, &str, Color); 4] = [
+        (
+            "breached",
+            s.breached_count,
+            "Breached passwords",
+            "Matched in opt-in HIBP k-anonymity screening",
+            if s.breached_count > 0 {
+                k.c.danger.fg
+            } else {
+                k.c.text_faint
+            },
+        ),
+        (
+            "reused",
+            s.reused_count,
+            "Reused passwords",
+            "Shared across two or more vault items",
+            if s.reused_count > 0 {
+                k.c.warning.fg
+            } else {
+                k.c.text_faint
+            },
+        ),
+        (
+            "weak",
+            s.weak_count,
+            "Weak passwords",
+            "Below recommended offline cracking entropy",
+            if s.weak_count > 0 {
+                k.c.warning.fg
+            } else {
+                k.c.text_faint
+            },
+        ),
+        (
+            "missing-2fa",
+            s.missing_2fa_count,
+            "Missing 2FA",
+            "Accounts supporting passkeys or TOTP",
+            if s.missing_2fa_count > 0 {
+                k.c.text_accent
+            } else {
+                k.c.text_faint
+            },
+        ),
+    ];
+
+    let divider_color = card_border(k);
+    let total = metrics_rows.len();
+    let mut stack = col().key("watchtower/summary-rows").w_full();
+
+    for (idx, (slug, count, title, desc, stat_color)) in metrics_rows.into_iter().enumerate() {
+        let mut wt_row = row()
+            .key(format!("watchtower/summary/{slug}"))
+            .w_full()
+            .gap(12.0)
+            .py(5.0)
+            .items_center()
+            .child(
+                text(count.to_string())
+                    .key("stat")
+                    .w(36.0)
+                    .font(ext.watchtower_stat)
+                    .color(stat_color),
+            )
+            .child(
+                col()
+                    .key("copy")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        text(title)
+                            .key("label")
+                            .font(ext.item_title)
+                            .color(k.c.text_strong)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        text(desc)
+                            .key("desc")
+                            .font(ext.item_subtitle)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .w_full(),
+                    ),
+            );
+
+        if idx + 1 < total {
+            wt_row = wt_row.border_sides([0.0, 0.0, 1.0, 0.0], divider_color);
+        }
+
+        stack = stack.child(wt_row);
+    }
+
+    stack
+}
+
 fn compact_hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt) -> El {
     let score = report.summary.health_score;
-    let (score_color, status_label, status_variant, status_icon) = score_presentation(score, k);
+    let (score_color, status_label, status_tone, status_icon) = score_presentation(score, k);
     let track_color = k.alpha(score_color, 0.2);
 
     let critical_count = report
@@ -352,7 +459,7 @@ fn compact_hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt
         .count();
 
     let gauge = ProgressCircle::new(f32::from(score) / 100.0)
-        .size(56.0)
+        .size(52.0)
         .thickness(5.0)
         .color(score_color)
         .track_color(track_color)
@@ -366,11 +473,11 @@ fn compact_hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt
         .role("status")
         .live_region(LiveRegion::Polite)
         .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(12.0)
+        .fill(k.c.bg_base)
+        .border(1.0, card_border(k))
         .child(
             row()
                 .key("watchtower/hero-top")
@@ -393,15 +500,14 @@ fn compact_hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt
                                 .truncate()
                                 .w_full(),
                         )
-                        .child(
-                            Badge::new(status_label)
-                                .variant(status_variant)
-                                .icon(status_icon)
-                                .truncate()
-                                .build(k)
-                                .key("watchtower/score-status-badge")
-                                .max_w_full(),
-                        )
+                        .child(status_pill(
+                            "watchtower/score-status-badge",
+                            status_label,
+                            Some(status_icon),
+                            status_tone,
+                            k,
+                            ext,
+                        ))
                         .child(
                             text(format!(
                                 "{} item(s) audited",
@@ -416,47 +522,50 @@ fn compact_hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt
                 ),
         )
         .child(
+            Divider::horizontal()
+                .build(k)
+                .key("watchtower/hero-divider"),
+        )
+        .child(watchtower_summary_rows(report, k, ext))
+        .child(
             row()
                 .key("watchtower/severity-counts")
                 .w_full()
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(
-                    Badge::new(format!("{critical_count} Critical"))
-                        .variant(if critical_count > 0 {
-                            BadgeVariant::Danger
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .icon(&icons::raw::OCTAGON_ALERT)
-                        .truncate()
-                        .build(k)
-                        .key("watchtower/count-critical")
-                        .max_w_full(),
-                )
-                .child(
-                    Badge::new(format!("{warning_count} Warnings"))
-                        .variant(if warning_count > 0 {
-                            BadgeVariant::Warning
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .icon(&icons::raw::TRIANGLE_ALERT)
-                        .truncate()
-                        .build(k)
-                        .key("watchtower/count-warning")
-                        .max_w_full(),
-                )
-                .child(
-                    Badge::new(format!("{info_count} Info"))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::INFO)
-                        .truncate()
-                        .build(k)
-                        .key("watchtower/count-info")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "watchtower/count-critical",
+                    format!("{critical_count} Critical"),
+                    Some(&icons::raw::OCTAGON_ALERT),
+                    if critical_count > 0 {
+                        PillTone::Danger
+                    } else {
+                        PillTone::Muted
+                    },
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "watchtower/count-warning",
+                    format!("{warning_count} Warnings"),
+                    Some(&icons::raw::TRIANGLE_ALERT),
+                    if warning_count > 0 {
+                        PillTone::Warning
+                    } else {
+                        PillTone::Muted
+                    },
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "watchtower/count-info",
+                    format!("{info_count} Info"),
+                    Some(&icons::raw::INFO),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         )
 }
 
@@ -515,23 +624,27 @@ fn compact_hibp_privacy_card(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let mut card = col()
-        .key("watchtower/hibp-card")
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+    let mut card = field_card("watchtower/hibp-card")
+        .title("BREACH SCREENING")
+        .gap(8.0)
         .child(
-            Callout::info()
-                .title("Opt-In Breach Screening (HIBP k-Anonymity + PQ TLS)")
-                .description(
-                    "Disabled by default. When enabled, BasePass sends only the first 5 uppercase SHA-1 hex characters with Add-Padding: true over post-quantum rustls TLS (X25519MLKEM768). Plaintext passwords and 35-character suffixes never leave your device.",
-                )
-                .icon(&icons::raw::SHIELD)
-                .build(k)
-                .key("watchtower/hibp-privacy-callout"),
+            row()
+                .key("watchtower/hibp-privacy-callout")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(icons::shield(14.0, k.c.icon_accent).key("hibp-shield").a11y_hidden())
+                .child(
+                    text(
+                        "Opt-in HIBP k-anonymity: sends only a 5-char SHA-1 prefix with Add-Padding: true over PQ TLS (X25519MLKEM768).",
+                    )
+                    .key("watchtower/hibp-privacy-text")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                ),
         )
         .child(compact_switch_row(
             "watchtower/hibp-controls",
@@ -595,7 +708,7 @@ fn compact_hibp_privacy_card(
         );
     }
 
-    card
+    card.build(k, ext)
 }
 
 fn compact_findings_list(
@@ -619,7 +732,7 @@ fn compact_findings_list(
         }
         shown += 1;
         let selected = selected_idx == Some(orig_idx);
-        let (sev_label, sev_variant, sev_icon) = severity_presentation(finding.severity);
+        let (sev_label, sev_tone, sev_icon) = severity_presentation(finding.severity);
         let (cat_label, summary_line, _, _) = finding_copy(finding);
         let card_label = format!("{} — {sev_label}: {cat_label}", finding.item_title);
 
@@ -632,15 +745,15 @@ fn compact_findings_list(
                 .focusable(true)
                 .press_on_return()
                 .w_full()
-                .min_h(MOBILE_TOUCH_TARGET_PT)
+                .min_h(metrics::TOUCH_TARGET_MIN)
                 .px(12.0)
                 .py(10.0)
                 .gap(6.0)
-                .radius(k.radius.lg)
+                .radius(10.0)
                 .fill(if selected {
                     ext.primary_soft
                 } else {
-                    k.c.layer_01
+                    k.c.bg_base
                 })
                 .hover_fill(if selected {
                     ext.primary_soft
@@ -648,7 +761,7 @@ fn compact_findings_list(
                     k.c.hover
                 })
                 .press_fill(k.c.pressed)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                .border(1.0, row_border(selected, k))
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
                         u.w4_views.watchtower.selected_finding_index = Some(orig_idx);
@@ -665,7 +778,7 @@ fn compact_findings_list(
                         .child(
                             text(finding.item_title.as_str())
                                 .key("item-title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
@@ -680,29 +793,27 @@ fn compact_findings_list(
                         .gap(6.0)
                         .flex_wrap()
                         .items_center()
-                        .child(
-                            Badge::new(sev_label)
-                                .variant(sev_variant)
-                                .icon(sev_icon)
-                                .truncate()
-                                .build(k)
-                                .key("sev-badge")
-                                .max_w_full(),
-                        )
-                        .child(
-                            Badge::new(cat_label)
-                                .variant(BadgeVariant::Subtle)
-                                .icon(issue_icon(&finding.issue))
-                                .truncate()
-                                .build(k)
-                                .key("cat-badge")
-                                .max_w_full(),
-                        ),
+                        .child(status_pill(
+                            "sev-badge",
+                            sev_label,
+                            Some(sev_icon),
+                            sev_tone,
+                            k,
+                            ext,
+                        ))
+                        .child(status_pill(
+                            "cat-badge",
+                            cat_label,
+                            Some(issue_icon(&finding.issue)),
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        )),
                 )
                 .child(
                     text(summary_line)
                         .key("summary")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
@@ -712,25 +823,28 @@ fn compact_findings_list(
 
     if shown == 0 {
         list = list.child(
-            col()
-                .key("watchtower/findings-empty")
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .padding(16.0)
-                .items_center()
+            field_card("watchtower/findings-empty")
                 .gap(6.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .child(icons::circle_check(24.0, k.c.success.icon).key("ok-icon"))
                 .child(
-                    text(format!("No {} findings detected", filter.label()))
-                        .key("ok-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_strong)
-                        .wrap()
-                        .w_full(),
-                ),
+                    col()
+                        .key("watchtower/findings-empty-inner")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(6.0)
+                        .child(icons::circle_check(24.0, k.c.success.icon).key("ok-icon"))
+                        .child(
+                            text(format!("No {} findings detected", filter.label()))
+                                .key("ok-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_strong)
+                                .wrap()
+                                .w_full(),
+                        ),
+                )
+                .build(k, ext),
         );
     }
 
@@ -762,17 +876,12 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
 
     if let Some(finding) = selected_finding {
         let item_id = finding.item_id;
-        let (sev_label, sev_variant, sev_icon) = severity_presentation(finding.severity);
+        let (sev_label, sev_tone, sev_icon) = severity_presentation(finding.severity);
         let (cat_label, detail_copy, remediation, docs_url) = finding_copy(finding);
 
-        let mut detail_card = col()
-            .key("watchtower/inspector-detail")
-            .w_full()
-            .padding(14.0)
+        let mut detail_card = field_card("watchtower/inspector-detail")
+            .title("FINDING")
             .gap(10.0)
-            .radius(k.radius.lg)
-            .fill(k.c.layer_01)
-            .border_gradient(1.0, ext.rim_specular, k.c.border_base)
             .child(
                 text(finding.item_title.as_str())
                     .key("watchtower/inspector-title")
@@ -788,24 +897,22 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     .gap(6.0)
                     .flex_wrap()
                     .items_center()
-                    .child(
-                        Badge::new(sev_label)
-                            .variant(sev_variant)
-                            .icon(sev_icon)
-                            .truncate()
-                            .build(k)
-                            .key("severity")
-                            .max_w_full(),
-                    )
-                    .child(
-                        Badge::new(cat_label)
-                            .variant(BadgeVariant::Subtle)
-                            .icon(issue_icon(&finding.issue))
-                            .truncate()
-                            .build(k)
-                            .key("category")
-                            .max_w_full(),
-                    ),
+                    .child(status_pill(
+                        "severity",
+                        sev_label,
+                        Some(sev_icon),
+                        sev_tone,
+                        k,
+                        ext,
+                    ))
+                    .child(status_pill(
+                        "category",
+                        cat_label,
+                        Some(issue_icon(&finding.issue)),
+                        PillTone::Muted,
+                        k,
+                        ext,
+                    )),
             )
             .child(
                 text(detail_copy)
@@ -826,21 +933,26 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
 
         if let Some(url) = docs_url {
             detail_card = detail_card.child(
-                row()
-                    .key("watchtower/inspector-docs")
-                    .w_full()
-                    .gap(6.0)
-                    .items_center()
-                    .child(icons::external_link(14.0, k.c.icon_accent).key("docs-icon"))
-                    .child(
-                        text(format!("2FA setup guide: {url}"))
-                            .key("docs-url")
-                            .font(ext.secret_mono)
-                            .color(k.c.text_muted)
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    ),
+                field_row(
+                    "watchtower/inspector-docs",
+                    "2FA guide",
+                    row()
+                        .key("docs-inner")
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(icons::external_link(14.0, k.c.icon_accent).key("docs-icon"))
+                        .child(
+                            text(url)
+                                .key("docs-url")
+                                .font(ext.secret_mono)
+                                .color(k.c.text_muted)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                )
+                .build(k),
             );
         }
 
@@ -861,7 +973,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
             .w_full(),
         );
 
-        body = body.child(detail_card);
+        body = body.child(detail_card.build(k, ext));
     } else {
         body = body.child(
             Callout::success()
@@ -884,14 +996,14 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
 }
 
 fn hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt) -> El {
     let score = report.summary.health_score;
-    let (score_color, status_label, status_variant, status_icon) = score_presentation(score, k);
+    let (score_color, status_label, status_tone, status_icon) = score_presentation(score, k);
     let track_color = k.alpha(score_color, 0.2);
 
     let critical_count = report
@@ -911,8 +1023,8 @@ fn hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt) -> El 
         .count();
 
     let gauge = ProgressCircle::new(f32::from(score) / 100.0)
-        .size(64.0)
-        .thickness(5.5)
+        .size(48.0)
+        .thickness(5.0)
         .color(score_color)
         .track_color(track_color)
         .label("Vault Health Score")
@@ -920,95 +1032,113 @@ fn hero_score_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt) -> El 
         .build(k)
         .key("watchtower/score-ring");
 
-    row()
+    col()
         .key("watchtower/hero-card")
         .w_full()
-        .padding(16.0)
-        .gap(16.0)
-        .items_center()
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-        .child(gauge)
+        .padding(12.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(k.c.bg_base)
+        .border(1.0, card_border(k))
         .child(
-            col()
-                .key("watchtower/hero-copy")
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(8.0)
+            row()
+                .key("watchtower/hero-top")
+                .w_full()
+                .gap(14.0)
+                .items_center()
+                .child(gauge)
                 .child(
-                    row()
-                        .key("watchtower/hero-score-row")
-                        .w_full()
-                        .gap(10.0)
-                        .items_center()
-                        .flex_wrap()
-                        .child(
-                            text(format!("{score} / 100"))
-                                .key("watchtower/score-value")
-                                .font(ext.display_h2)
-                                .color(k.c.text_strong),
-                        )
-                        .child(
-                            Badge::new(status_label)
-                                .variant(status_variant)
-                                .icon(status_icon)
-                                .build(k)
-                                .key("watchtower/score-status-badge"),
-                        )
-                        .child(
-                            text(format!(
-                                "{} item(s) audited",
-                                report.summary.total_items_scanned
-                            ))
-                            .key("watchtower/scanned-count")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted),
-                        ),
-                )
-                .child(
-                    row()
-                        .key("watchtower/severity-counts")
-                        .w_full()
+                    col()
+                        .key("watchtower/hero-copy")
+                        .grow(1.0)
+                        .min_w(0.0)
                         .gap(6.0)
-                        .flex_wrap()
-                        .items_center()
                         .child(
-                            Badge::new(format!("{critical_count} Critical"))
-                                .variant(if critical_count > 0 {
-                                    BadgeVariant::Danger
-                                } else {
-                                    BadgeVariant::Subtle
-                                })
-                                .icon(&icons::raw::OCTAGON_ALERT)
-                                .build(k)
-                                .key("watchtower/count-critical"),
+                            row()
+                                .key("watchtower/hero-score-row")
+                                .w_full()
+                                .gap(10.0)
+                                .items_center()
+                                .flex_wrap()
+                                .child(
+                                    text(format!("{score} / 100"))
+                                        .key("watchtower/score-value")
+                                        .font(ext.display_h2)
+                                        .color(k.c.text_strong),
+                                )
+                                .child(status_pill(
+                                    "watchtower/score-status-badge",
+                                    status_label,
+                                    Some(status_icon),
+                                    status_tone,
+                                    k,
+                                    ext,
+                                ))
+                                .child(
+                                    text(format!(
+                                        "{} item(s) audited",
+                                        report.summary.total_items_scanned
+                                    ))
+                                    .key("watchtower/scanned-count")
+                                    .font(k.ty.text_xsmall)
+                                    .color(k.c.text_muted),
+                                ),
                         )
                         .child(
-                            Badge::new(format!("{warning_count} Warnings"))
-                                .variant(if warning_count > 0 {
-                                    BadgeVariant::Warning
-                                } else {
-                                    BadgeVariant::Subtle
-                                })
-                                .icon(&icons::raw::TRIANGLE_ALERT)
-                                .build(k)
-                                .key("watchtower/count-warning"),
-                        )
-                        .child(
-                            Badge::new(format!("{info_count} Info"))
-                                .variant(BadgeVariant::Subtle)
-                                .icon(&icons::raw::INFO)
-                                .build(k)
-                                .key("watchtower/count-info"),
+                            row()
+                                .key("watchtower/severity-counts")
+                                .w_full()
+                                .gap(6.0)
+                                .flex_wrap()
+                                .items_center()
+                                .child(status_pill(
+                                    "watchtower/count-critical",
+                                    format!("{critical_count} Critical"),
+                                    Some(&icons::raw::OCTAGON_ALERT),
+                                    if critical_count > 0 {
+                                        PillTone::Danger
+                                    } else {
+                                        PillTone::Muted
+                                    },
+                                    k,
+                                    ext,
+                                ))
+                                .child(status_pill(
+                                    "watchtower/count-warning",
+                                    format!("{warning_count} Warnings"),
+                                    Some(&icons::raw::TRIANGLE_ALERT),
+                                    if warning_count > 0 {
+                                        PillTone::Warning
+                                    } else {
+                                        PillTone::Muted
+                                    },
+                                    k,
+                                    ext,
+                                ))
+                                .child(status_pill(
+                                    "watchtower/count-info",
+                                    format!("{info_count} Info"),
+                                    Some(&icons::raw::INFO),
+                                    PillTone::Muted,
+                                    k,
+                                    ext,
+                                )),
                         ),
                 ),
         )
+        .child(
+            Divider::horizontal()
+                .build(k)
+                .key("watchtower/hero-divider"),
+        )
+        .child(watchtower_summary_rows(report, k, ext))
 }
 
 fn filter_pills_row(report: &WatchtowerReport, active: WatchtowerFilter, k: &Kit) -> El {
     let mut pills = row()
         .key("watchtower/filters")
+        .role("tablist")
+        .label("Watchtower finding filters")
         .w_full()
         .gap(6.0)
         .flex_wrap()
@@ -1038,7 +1168,8 @@ fn filter_pills_row(report: &WatchtowerReport, active: WatchtowerFilter, k: &Kit
                     }
                 })
                 .build(k)
-                .key(format!("watchtower/filter/{}", filter.slug())),
+                .key(format!("watchtower/filter/{}", filter.slug()))
+                .a11y_selected(is_active),
         );
     }
 
@@ -1052,23 +1183,27 @@ fn hibp_privacy_card(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let mut card = col()
-        .key("watchtower/hibp-card")
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+    let mut card = field_card("watchtower/hibp-card")
+        .title("BREACH SCREENING")
+        .gap(8.0)
         .child(
-            Callout::info()
-                .title("Opt-In Breach Screening (HIBP k-Anonymity + PQ TLS)")
-                .description(
-                    "Disabled by default. When enabled, BasePass sends only the first 5 uppercase SHA-1 hex characters with Add-Padding: true over post-quantum rustls TLS (X25519MLKEM768). Plaintext passwords and 35-character suffixes never leave your device.",
-                )
-                .icon(&icons::raw::SHIELD)
-                .build(k)
-                .key("watchtower/hibp-privacy-callout"),
+            row()
+                .key("watchtower/hibp-privacy-callout")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(icons::shield(14.0, k.c.icon_accent).key("hibp-shield").a11y_hidden())
+                .child(
+                    text(
+                        "Opt-in HIBP k-anonymity: sends only a 5-char SHA-1 prefix with Add-Padding: true over PQ TLS (X25519MLKEM768).",
+                    )
+                    .key("watchtower/hibp-privacy-text")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+                ),
         )
         .child(
             row()
@@ -1129,7 +1264,7 @@ fn hibp_privacy_card(
         );
     }
 
-    card
+    card.build(k, ext)
 }
 
 fn findings_list(
@@ -1139,7 +1274,12 @@ fn findings_list(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let mut list = col().key("watchtower/findings").w_full().gap(8.0);
+    let mut list = col()
+        .key("watchtower/findings")
+        .role("list")
+        .label("Watchtower findings")
+        .w_full()
+        .gap(8.0);
     let mut shown = 0usize;
 
     for (orig_idx, finding) in report.findings.iter().enumerate() {
@@ -1153,21 +1293,24 @@ fn findings_list(
 
     if shown == 0 {
         list = list.child(
-            col()
-                .key("watchtower/findings-empty")
-                .w_full()
-                .padding(20.0)
-                .items_center()
+            field_card("watchtower/findings-empty")
                 .gap(6.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .child(icons::circle_check(24.0, k.c.success.icon).key("ok-icon"))
                 .child(
-                    text(format!("No {} findings detected", filter.label()))
-                        .key("ok-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_strong),
-                ),
+                    col()
+                        .key("watchtower/findings-empty-inner")
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(6.0)
+                        .child(icons::circle_check(24.0, k.c.success.icon).key("ok-icon"))
+                        .child(
+                            text(format!("No {} findings detected", filter.label()))
+                                .key("ok-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_strong),
+                        ),
+                )
+                .build(k, ext),
         );
     }
 
@@ -1181,25 +1324,28 @@ fn finding_row(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let (sev_label, sev_variant, sev_icon) = severity_presentation(finding.severity);
+    let (sev_label, sev_tone, sev_icon) = severity_presentation(finding.severity);
     let (cat_label, summary_line, _, _) = finding_copy(finding);
-    let item_id = finding.item_id;
+    let row_label = format!("{} — {sev_label}: {cat_label}", finding.item_title);
 
     row()
         .key(format!("watchtower/finding/{orig_idx}"))
+        .role("button")
+        .label(row_label)
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .px(14.0)
         .py(11.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.lg)
-        .focusable(true)
-        .press_on_return()
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -1207,7 +1353,7 @@ fn finding_row(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.watchtower.selected_finding_index = Some(orig_idx);
@@ -1218,50 +1364,38 @@ fn finding_row(
                 .key("info")
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(4.0)
+                .gap(3.0)
                 .child(
-                    row()
-                        .key("title-row")
-                        .w_full()
-                        .gap(6.0)
-                        .items_center()
-                        .child(
-                            text(finding.item_title.as_str())
-                                .key("item-title")
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_strong)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(
-                            Badge::new(sev_label)
-                                .variant(sev_variant)
-                                .icon(sev_icon)
-                                .build(k)
-                                .key("sev-badge"),
-                        ),
+                    text(finding.item_title.as_str())
+                        .key("item-title")
+                        .font(ext.item_title)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .w_full(),
                 )
                 .child(
                     text(format!("{cat_label} · {summary_line}"))
                         .key("summary")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .truncate()
                         .w_full(),
                 ),
         )
         .child(
-            Button::new("Open")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    s.select_nav(NavSection::All);
-                    s.select_item(item_id, tx);
-                })
-                .build(k)
-                .key("open-btn"),
+            row()
+                .key("trailing")
+                .gap(8.0)
+                .items_center()
+                .child(status_pill(
+                    "sev-badge",
+                    sev_label,
+                    Some(sev_icon),
+                    sev_tone,
+                    k,
+                    ext,
+                ))
+                .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
         )
 }
 
@@ -1307,100 +1441,111 @@ fn category_breakdown_card(report: &WatchtowerReport, k: &Kit, ext: &BasePassExt
         ),
     ];
 
-    let mut card = col()
-        .key("watchtower/breakdown-card")
-        .w_full()
-        .padding(14.0)
-        .gap(8.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-        .child(
-            text("Category Breakdown")
-                .key("heading")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong)
-                .wrap()
-                .w_full(),
-        );
+    let divider_color = card_border(k);
+    let total = rows.len();
+    let mut card = field_card("watchtower/breakdown-card")
+        .title("CATEGORY BREAKDOWN")
+        .gap(0.0);
 
-    for (slug, label, count, icon) in rows {
-        card = card.child(
-            row()
-                .key(format!("watchtower/breakdown/{slug}"))
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .justify_between()
-                .child(
-                    row()
-                        .key("label-group")
-                        .gap(6.0)
-                        .items_center()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(icons::render(icon, 14.0, k.c.icon_muted).key("icon"))
-                        .child(
-                            text(label)
-                                .key("label")
-                                .font(k.ty.ui_compact)
-                                .color(k.c.text_base)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        ),
-                )
-                .child(
-                    Badge::new(count.to_string())
-                        .variant(if count > 0 {
-                            BadgeVariant::Warning
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .mono()
-                        .build(k)
-                        .key("count"),
-                ),
-        );
+    for (idx, (slug, label, count, icon)) in rows.into_iter().enumerate() {
+        let mut r = row()
+            .key(format!("watchtower/breakdown/{slug}"))
+            .w_full()
+            .py(7.0)
+            .gap(8.0)
+            .items_center()
+            .justify_between()
+            .child(
+                row()
+                    .key("label-group")
+                    .gap(6.0)
+                    .items_center()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(icons::render(icon, 14.0, k.c.icon_muted).key("icon"))
+                    .child(
+                        text(label)
+                            .key("label")
+                            .font(k.ty.ui_compact)
+                            .color(k.c.text_base)
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            )
+            .child(status_pill(
+                "count",
+                count.to_string(),
+                None,
+                if count > 0 {
+                    PillTone::Warning
+                } else {
+                    PillTone::Muted
+                },
+                k,
+                ext,
+            ));
+
+        if idx + 1 < total {
+            r = r.border_sides([0.0, 0.0, 1.0, 0.0], divider_color);
+        }
+
+        card = card.child(r);
     }
 
-    card
+    card.build(k, ext)
 }
 
-fn score_presentation(score: u8, k: &Kit) -> (Color, &'static str, BadgeVariant, &'static Icon) {
+fn card_border(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
+}
+
+fn row_border(selected: bool, k: &Kit) -> Color {
+    if selected {
+        if k.is_increased_contrast() {
+            k.c.text_accent
+        } else {
+            k.alpha(k.c.text_accent, 0.35)
+        }
+    } else {
+        card_border(k)
+    }
+}
+
+fn score_presentation(score: u8, k: &Kit) -> (Color, &'static str, PillTone, &'static Icon) {
     if score >= 85 {
         (
             k.c.success.fg,
             "Strong Health",
-            BadgeVariant::Success,
+            PillTone::Success,
             &icons::raw::SHIELD_CHECK,
         )
     } else if score >= 60 {
         (
             k.c.warning.fg,
             "Needs Attention",
-            BadgeVariant::Warning,
+            PillTone::Warning,
             &icons::raw::SHIELD_ALERT,
         )
     } else {
         (
             k.c.danger.fg,
             "At Risk",
-            BadgeVariant::Danger,
+            PillTone::Danger,
             &icons::raw::OCTAGON_ALERT,
         )
     }
 }
 
-fn severity_presentation(severity: IssueSeverity) -> (&'static str, BadgeVariant, &'static Icon) {
+fn severity_presentation(severity: IssueSeverity) -> (&'static str, PillTone, &'static Icon) {
     match severity {
-        IssueSeverity::Critical => ("Critical", BadgeVariant::Danger, &icons::raw::OCTAGON_ALERT),
-        IssueSeverity::Warning => (
-            "Warning",
-            BadgeVariant::Warning,
-            &icons::raw::TRIANGLE_ALERT,
-        ),
-        IssueSeverity::Info => ("Info", BadgeVariant::Subtle, &icons::raw::INFO),
+        IssueSeverity::Critical => ("Critical", PillTone::Danger, &icons::raw::OCTAGON_ALERT),
+        IssueSeverity::Warning => ("Warning", PillTone::Warning, &icons::raw::TRIANGLE_ALERT),
+        IssueSeverity::Info => ("Info", PillTone::Muted, &icons::raw::INFO),
     }
 }
 

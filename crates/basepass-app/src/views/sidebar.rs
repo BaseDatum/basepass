@@ -1,18 +1,61 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Left navigation sidebar inside the 3-pane `SplitView` (`"workspace/sidebar"`).
+//! Left navigation sidebar for the 3-pane desktop workspace (`"workspace/sidebar"`) and
+//! touch-friendly mobile slide-over `Drawer` (`compact_drawer_view`).
 //!
-//! Uses `rune_kit_core::{Sidebar, SidebarSection, SidebarRow}` with canonical Section 8.4 keys:
-//! `"sidebar/nav/{slug}"`, `"sidebar/folder/{uuid}"`, and `"sidebar/tag/{uuid}"`.
+//! Built directly on Rune flex primitives (`col`, `row`, `el`, `text`) with `role("list")`,
+//! `focus_group()`, and `focus_follows()` so left text baselines stay razor-aligned, section
+//! headers sit cleanly above their groups with zero jagged disclosure chevrons, tabular counts
+//! never jitter horizontally, and selected rows carry the canonical Faience `primary_soft` wash.
+//!
+//! Information architecture follows Owner Rulings #1 & #2 (`lane-reports/UI-REVIEW-RULINGS.md`):
+//! - `VAULTS`: Personal (`NavSection::All`), each shared vault (`NavSection::SharedVault`), Trash.
+//! - `KINDS`: Logins, Passkeys, Cards, Notes, Identities, SSH Keys, API Keys, Sends, Requests.
+//! - `SECURITY`: Watchtower, Generator, Agent seats, Audit trail.
+//! - `FOLDERS` / `TAGS`: hidden completely when empty; rendered as quiet wrapping filter chips
+//!   when populated.
+//! - Footer: calm E2EE sync indicator (`"Synced · Private Base · E2EE"`) paired with the Settings
+//!   gear (`key("sidebar/settings-btn")`) and Lock Vault (`key("sidebar/lock-btn")`) controls.
 
 use basepass_core::ItemType;
-use basepass_theme::{Kit, icons};
-use rune::{El, Icon, LiveRegion, Tx, row, text};
-use rune_kit_core::{Button, ButtonVariant, ControlSize, Sidebar, SidebarRow, SidebarSection};
+use basepass_theme::{BasePassExt, Kit, brand, icons};
+use rune::{Color, El, Icon, LiveRegion, ScrollSpec, TextCase, TextStyle, Tx, col, el, row, text};
+use rune_kit_core::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 
 use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
+use crate::views::components;
+
+/// Tabular-numeral typography for right-aligned sidebar item counts (`12/16`, Inter 400, `tnum`).
+const SIDEBAR_COUNT_STYLE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features("'tnum' 1");
+
+/// Desktop sidebar row height in base points (scaled via `Kit::text_size`).
+const DESKTOP_ROW_HEIGHT: f32 = 24.0;
+
+/// Desktop brand P2 mark diameter inside `brand::lockup` (Contract §5.4 & §8.2 target: `20 pt`).
+const DESKTOP_BRAND_MARK_PT: f32 = 20.0;
+
+/// Compact drawer brand P2 mark diameter.
+const COMPACT_BRAND_MARK_PT: f32 = 18.0;
+
+/// Visual emphasis for a sidebar row's trailing count readout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CountTone {
+    Neutral,
+    Warning,
+}
+
+/// Parameters for one navigation row inside the sidebar list.
+struct NavRowSpec<'a> {
+    key: String,
+    label: &'a str,
+    target: NavSection,
+    count: usize,
+    count_tone: CountTone,
+    selected: bool,
+    compact: bool,
+}
 
 /// Returns the canonical Lucide vector icon for a vault [`ItemType`].
 #[must_use]
@@ -28,228 +71,204 @@ pub fn icon_for_item_type(kind: ItemType) -> &'static Icon {
     }
 }
 
-/// Build the vault sidebar for the unlocked 3-pane desktop workspace (retains desktop shortcut
-/// hints).
+/// Build the bespoke desktop vault sidebar for the 3-pane workspace (`Seam W8-S3`).
+///
+/// Clears `titlebar_inset` (pass `cx.titlebar_inset()`) inside a `38 pt` window-drag strip at the
+/// top edge before mounting the P2 Diamond Ring + `"BasePass"` lockup.
 #[must_use]
-pub fn view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
-    build_sidebar(unlocked, k, false)
+pub fn view(unlocked: &ZeroizingVaultState, titlebar_inset: f32, k: &Kit, ext: &BasePassExt) -> El {
+    build_sidebar(unlocked, titlebar_inset, k, ext, false)
 }
 
 /// Build the touch-friendly vault sidebar for Compact phone and Medium tablet slide-over `Drawer`
-/// navigation (Seam W6-S6 / `W4-INTEGRATION §7 #25`).
+/// navigation (`Seam W8-S3`).
 ///
-/// Omits desktop `.show_shortcut()` (`⌘L`) hints and enforces `>= 44 pt` (`MOBILE_TOUCH_TARGET_PT`)
-/// row height for every navigation item.
+/// Enforces `>= 44 pt` (`MOBILE_TOUCH_TARGET_PT`) hit targets on every navigation row, filter
+/// chip, and footer button (`sidebar/settings-btn`, `sidebar/lock-btn`), and omits desktop
+/// shortcut symbols.
 #[must_use]
-pub fn compact_view(unlocked: &ZeroizingVaultState, k: &Kit) -> El {
-    build_sidebar(unlocked, k, true)
+pub fn compact_drawer_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+    build_sidebar(unlocked, 0.0, k, ext, true)
 }
 
-fn build_sidebar(unlocked: &ZeroizingVaultState, k: &Kit, compact: bool) -> El {
-    let touch_row_height = compact.then(|| k.text_size(28.0).max(MOBILE_TOUCH_TARGET_PT));
-
-    let header_bar = row()
-        .key("sidebar/brand-row")
+fn build_sidebar(
+    unlocked: &ZeroizingVaultState,
+    titlebar_inset: f32,
+    k: &Kit,
+    ext: &BasePassExt,
+    compact: bool,
+) -> El {
+    let mut nav_list = col()
+        .key("sidebar/nav-list")
+        .role("list")
+        .label("Vault Navigation")
         .w_full()
-        .px(8.0)
-        .py(6.0)
-        .gap(8.0)
-        .items_center()
-        .window_drag()
-        .child(icons::shield_check(18.0, k.c.icon_accent).key("sidebar/brand-icon"))
-        .child(
-            text(unlocked.vault_name.clone())
-                .key("sidebar/brand-name")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
+        .px(10.0)
+        .pb(8.0)
+        .gap(if compact { 2.0 } else { 1.0 })
+        .focus_group()
+        .focus_follows();
 
-    let vault_section = SidebarSection::new("Vault")
-        .key("sidebar/section/vault")
-        .row(nav_row(
-            NavSection::All,
-            &icons::raw::SHIELD,
-            unlocked.active_item_count(),
-            unlocked.nav == NavSection::All,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
-            NavSection::Favorites,
-            &icons::raw::STAR,
-            unlocked.favorite_count(),
-            unlocked.nav == NavSection::Favorites,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
-            NavSection::Trash,
-            &icons::raw::TRASH,
-            unlocked.trash_count(),
-            unlocked.nav == NavSection::Trash,
-            touch_row_height,
-            k,
-        ));
+    // 1. VAULTS (Ruling #2: Personal, then each shared vault, then Trash)
+    nav_list = nav_list.child(section_header(
+        "sidebar/section/vaults",
+        "Vaults",
+        true,
+        k,
+        ext,
+    ));
+    nav_list = nav_list.child(build_nav_row(
+        NavRowSpec {
+            key: "sidebar/nav/all".to_owned(),
+            label: "Personal",
+            target: NavSection::All,
+            count: unlocked.active_item_count(),
+            count_tone: CountTone::Neutral,
+            selected: matches!(unlocked.nav, NavSection::All),
+            compact,
+        },
+        k,
+        ext,
+    ));
 
-    let category_rows = ItemType::ALL.iter().copied().map(|kind| {
-        if kind == ItemType::Passkey {
-            let count = unlocked
-                .w4_views
-                .passkeys
-                .entries
-                .len()
-                .max(unlocked.count_by_type(ItemType::Passkey));
-            nav_row(
-                NavSection::Passkeys,
-                &icons::raw::FINGERPRINT_PATTERN,
-                count,
-                unlocked.nav == NavSection::Passkeys,
-                touch_row_height,
-                k,
-            )
+    for vault in &unlocked.w4_views.shared_vaults.vaults {
+        let vault_id_str = vault.vault_id.to_string();
+        let target = NavSection::SharedVault(vault_id_str.clone());
+        let selected = unlocked.nav == target;
+        let item_count = unlocked
+            .items
+            .iter()
+            .filter(|e| !e.metadata.is_deleted() && e.metadata.vault_id == vault.vault_id)
+            .count();
+        let display_count = if item_count > 0 {
+            item_count
         } else {
-            let target = NavSection::ItemType(kind);
-            nav_row(
+            vault.member_count
+        };
+        let mut row_key = String::with_capacity(25 + vault_id_str.len());
+        row_key.push_str("sidebar/nav/shared-vault/");
+        row_key.push_str(&vault_id_str);
+        nav_list = nav_list.child(build_nav_row(
+            NavRowSpec {
+                key: row_key,
+                label: vault.name.as_str(),
                 target,
-                icon_for_item_type(kind),
-                unlocked.count_by_type(kind),
-                unlocked.nav == target,
-                touch_row_height,
-                k,
-            )
-        }
-    });
-    let categories_section = SidebarSection::new("Categories")
-        .key("sidebar/section/categories")
-        .count(ItemType::ALL.len())
-        .collapsed(unlocked.categories_collapsed)
-        .on_toggle(|s: &mut AppState, _tx| {
-            if let Some(u) = s.unlocked_mut() {
-                u.categories_collapsed = !u.categories_collapsed;
-            }
-        })
-        .rows(category_rows);
-
-    let folder_rows = unlocked.folders.iter().map(|folder| {
-        let fid = folder.id;
-        let folder_name = folder.name.clone();
-        let announce_name = folder_name.clone();
-        let selected = unlocked.nav == NavSection::Folder(fid);
-        let count = unlocked
-            .items
-            .iter()
-            .filter(|e| !e.metadata.is_deleted() && e.metadata.folder_id == Some(fid))
-            .count();
-        let mut r = SidebarRow::new(folder_name)
-            .icon(if selected {
-                &icons::raw::FOLDER_OPEN
-            } else {
-                &icons::raw::FOLDER
-            })
-            .selected(selected)
-            .on_select(move |s: &mut AppState, tx: &mut Tx| {
-                s.select_nav(NavSection::Folder(fid));
-                if compact {
-                    tx.announce(format!("Opened folder {announce_name}"), LiveRegion::Polite);
-                }
-            });
-        if let Some(h) = touch_row_height {
-            r = r.height(h);
-        }
-        if count > 0 {
-            r = r.detail(count.to_string());
-        }
-        let built = r.build(k).key(format!("sidebar/folder/{fid}"));
-        if compact {
-            built.press_on_return().a11y_selected(selected)
-        } else {
-            built
-        }
-    });
-    let folders_section = SidebarSection::new("Folders")
-        .key("sidebar/section/folders")
-        .count(unlocked.folders.len())
-        .collapsed(unlocked.folders_collapsed)
-        .on_toggle(|s: &mut AppState, _tx| {
-            if let Some(u) = s.unlocked_mut() {
-                u.folders_collapsed = !u.folders_collapsed;
-            }
-        })
-        .rows(folder_rows);
-
-    let tag_rows = unlocked.tags.iter().map(|tag| {
-        let tid = tag.id;
-        let tag_name = tag.name.clone();
-        let announce_name = tag_name.clone();
-        let selected = unlocked.nav == NavSection::Tag(tid);
-        let count = unlocked
-            .items
-            .iter()
-            .filter(|e| !e.metadata.is_deleted() && e.metadata.tags.iter().any(|t| t == &tag_name))
-            .count();
-        let mut r = SidebarRow::new(tag.name.clone())
-            .icon(&icons::raw::TAG)
-            .selected(selected)
-            .on_select(move |s: &mut AppState, tx: &mut Tx| {
-                s.select_nav(NavSection::Tag(tid));
-                if compact {
-                    tx.announce(format!("Opened tag {announce_name}"), LiveRegion::Polite);
-                }
-            });
-        if let Some(h) = touch_row_height {
-            r = r.height(h);
-        }
-        if count > 0 {
-            r = r.detail(count.to_string());
-        }
-        let built = r.build(k).key(format!("sidebar/tag/{tid}"));
-        if compact {
-            built.press_on_return().a11y_selected(selected)
-        } else {
-            built
-        }
-    });
-    let tags_section = SidebarSection::new("Tags")
-        .key("sidebar/section/tags")
-        .count(unlocked.tags.len())
-        .collapsed(unlocked.tags_collapsed)
-        .on_toggle(|s: &mut AppState, _tx| {
-            if let Some(u) = s.unlocked_mut() {
-                u.tags_collapsed = !u.tags_collapsed;
-            }
-        })
-        .rows(tag_rows);
-
-    let sharing_section = SidebarSection::new("Sharing")
-        .key("sidebar/section/sharing")
-        .row(nav_row(
-            NavSection::SharedVaults,
-            &icons::raw::USERS,
-            unlocked.w4_views.shared_vaults.vaults.len(),
-            unlocked.nav == NavSection::SharedVaults,
-            touch_row_height,
+                count: display_count,
+                count_tone: CountTone::Neutral,
+                selected,
+                compact,
+            },
             k,
-        ))
-        .row(nav_row(
-            NavSection::Sends,
-            &icons::raw::SEND,
-            unlocked.views.sends.sends.len(),
-            unlocked.nav == NavSection::Sends,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
-            NavSection::Requests,
-            &icons::raw::INBOX,
-            unlocked.views.requests.requests.len(),
-            unlocked.nav == NavSection::Requests,
-            touch_row_height,
-            k,
+            ext,
         ));
+    }
 
+    nav_list = nav_list.child(build_nav_row(
+        NavRowSpec {
+            key: "sidebar/nav/trash".to_owned(),
+            label: "Trash",
+            target: NavSection::Trash,
+            count: unlocked.trash_count(),
+            count_tone: CountTone::Neutral,
+            selected: matches!(unlocked.nav, NavSection::Trash),
+            compact,
+        },
+        k,
+        ext,
+    ));
+
+    // 2. KINDS (Ruling #1: Logins, Passkeys, Cards, Notes, Identities, SSH Keys, API Keys,
+    //    Sends, Requests — Requests placed directly below Sends)
+    let passkeys_count = unlocked
+        .w4_views
+        .passkeys
+        .entries
+        .len()
+        .max(unlocked.count_by_type(ItemType::Passkey));
+
+    let kind_specs: [(&str, &str, NavSection, usize); 9] = [
+        (
+            "sidebar/nav/logins",
+            "Logins",
+            NavSection::ItemType(ItemType::Login),
+            unlocked.count_by_type(ItemType::Login),
+        ),
+        (
+            "sidebar/nav/passkeys",
+            "Passkeys",
+            NavSection::Passkeys,
+            passkeys_count,
+        ),
+        (
+            "sidebar/nav/cards",
+            "Cards",
+            NavSection::ItemType(ItemType::Card),
+            unlocked.count_by_type(ItemType::Card),
+        ),
+        (
+            "sidebar/nav/notes",
+            "Notes",
+            NavSection::ItemType(ItemType::SecureNote),
+            unlocked.count_by_type(ItemType::SecureNote),
+        ),
+        (
+            "sidebar/nav/identities",
+            "Identities",
+            NavSection::ItemType(ItemType::Identity),
+            unlocked.count_by_type(ItemType::Identity),
+        ),
+        (
+            "sidebar/nav/ssh-keys",
+            "SSH Keys",
+            NavSection::ItemType(ItemType::SshKey),
+            unlocked.count_by_type(ItemType::SshKey),
+        ),
+        (
+            "sidebar/nav/api-credentials",
+            "API Keys",
+            NavSection::ItemType(ItemType::ApiCredential),
+            unlocked.count_by_type(ItemType::ApiCredential),
+        ),
+        (
+            "sidebar/nav/sends",
+            "Sends",
+            NavSection::Sends,
+            unlocked.views.sends.sends.len(),
+        ),
+        (
+            "sidebar/nav/requests",
+            "Requests",
+            NavSection::Requests,
+            unlocked.views.requests.requests.len(),
+        ),
+    ];
+
+    nav_list = nav_list.child(section_header(
+        "sidebar/section/kinds",
+        "Kinds",
+        false,
+        k,
+        ext,
+    ));
+    for (row_key, label, target, count) in kind_specs {
+        let selected = unlocked.nav == target;
+        nav_list = nav_list.child(build_nav_row(
+            NavRowSpec {
+                key: row_key.to_owned(),
+                label,
+                target,
+                count,
+                count_tone: CountTone::Neutral,
+                selected,
+                compact,
+            },
+            k,
+            ext,
+        ));
+    }
+
+    // 3. SECURITY (Ruling #1: Watchtower, Generator, Agent seats, Audit trail;
+    //    Import & Export moved inside Settings)
     let active_seats = unlocked
         .seats
         .iter()
@@ -261,127 +280,601 @@ fn build_sidebar(unlocked: &ZeroizingVaultState, k: &Kit, compact: bool) -> El {
         .report
         .as_ref()
         .map_or(0, |r| r.findings.len());
-    let security_section = SidebarSection::new("Security & Agents")
-        .key("sidebar/section/security")
-        .collapsed(unlocked.security_collapsed)
-        .on_toggle(|s: &mut AppState, _tx| {
-            if let Some(u) = s.unlocked_mut() {
-                u.security_collapsed = !u.security_collapsed;
-            }
-        })
-        .row(nav_row(
+
+    let security_specs: [(&str, &str, NavSection, usize, CountTone); 4] = [
+        (
+            "sidebar/nav/watchtower",
+            "Watchtower",
             NavSection::Watchtower,
-            &icons::raw::SHIELD_ALERT,
             watchtower_findings,
-            unlocked.nav == NavSection::Watchtower,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
-            NavSection::ImportExport,
-            &icons::raw::UPLOAD,
+            CountTone::Warning,
+        ),
+        (
+            "sidebar/nav/generator",
+            "Generator",
+            NavSection::Generator,
             0,
-            unlocked.nav == NavSection::ImportExport,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
+            CountTone::Neutral,
+        ),
+        (
+            "sidebar/nav/seats",
+            "Agent seats",
             NavSection::AgentSeats,
-            &icons::raw::BOT,
             active_seats,
-            unlocked.nav == NavSection::AgentSeats,
-            touch_row_height,
-            k,
-        ))
-        .row(nav_row(
+            CountTone::Neutral,
+        ),
+        (
+            "sidebar/nav/audit",
+            "Audit trail",
             NavSection::AuditTrail,
-            &icons::raw::CLOCK,
             unlocked.audit_rows.len(),
-            unlocked.nav == NavSection::AuditTrail,
-            touch_row_height,
+            CountTone::Neutral,
+        ),
+    ];
+
+    nav_list = nav_list.child(section_header(
+        "sidebar/section/security",
+        "Security",
+        false,
+        k,
+        ext,
+    ));
+    for (row_key, label, target, count, count_tone) in security_specs {
+        let selected = unlocked.nav == target;
+        nav_list = nav_list.child(build_nav_row(
+            NavRowSpec {
+                key: row_key.to_owned(),
+                label,
+                target,
+                count,
+                count_tone,
+                selected,
+                compact,
+            },
             k,
+            ext,
+        ));
+    }
+
+    // 4. Optional quiet filter chips for Folders & Tags (Ruling #1: hidden completely when empty).
+    if !unlocked.folders.is_empty() {
+        nav_list = nav_list
+            .child(section_header(
+                "sidebar/section/folders",
+                "Folders",
+                false,
+                k,
+                ext,
+            ))
+            .child(build_folder_chips(unlocked, compact, k, ext));
+    }
+
+    if !unlocked.tags.is_empty() {
+        nav_list = nav_list
+            .child(section_header(
+                "sidebar/section/tags",
+                "Tags",
+                false,
+                k,
+                ext,
+            ))
+            .child(build_tag_chips(unlocked, compact, k, ext));
+    }
+
+    // Enforce `.min_h(0.0)` between the bounded-height sidebar root and `.scroll(...)` so the
+    // vertical scroll viewport never collapses to 0 pt.
+    let scroll_body = col()
+        .key("sidebar/scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(nav_list);
+
+    let brand_header = el()
+        .key("sidebar/brand-wrap")
+        .w_full()
+        .px(12.0)
+        .pt(if compact { 12.0 } else { 0.0 })
+        .pb(8.0)
+        .child(brand::lockup(
+            k,
+            ext,
+            if compact {
+                COMPACT_BRAND_MARK_PT
+            } else {
+                DESKTOP_BRAND_MARK_PT
+            },
+            compact,
+            "sidebar/brand",
         ));
 
-    let lock_footer = if compact {
-        Button::new("Lock Vault")
-            .label_with(|font, ink| {
-                text("Lock Vault")
-                    .font(font)
-                    .color(ink)
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0)
-            })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Regular)
-            .icon(&icons::raw::LOCK)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
-            .build(k)
-            .key("sidebar/lock-btn")
-            .w_full()
-            .max_w_full()
-            .min_h(MOBILE_TOUCH_TARGET_PT)
+    let footer = if compact {
+        build_compact_footer(unlocked, k, ext)
     } else {
-        Button::new("Lock Vault")
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Regular)
-            .icon(&icons::raw::LOCK)
-            .shortcut("cmd+l")
-            .show_shortcut()
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
-            .build(k)
-            .key("sidebar/lock-btn")
-            .w_full()
+        build_desktop_footer(unlocked, k, ext)
     };
 
-    Sidebar::new()
+    let mut root = col()
+        .key("sidebar/root")
+        .role("navigation")
         .label("Vault Navigation")
-        .header(header_bar)
-        .section(vault_section)
-        .section(categories_section)
-        .section(folders_section)
-        .section(tags_section)
-        .section(sharing_section)
-        .section(security_section)
-        .footer(lock_footer)
-        .build(k)
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(k.c.bg_base);
+
+    if !compact {
+        root = root.child(components::drag_strip(
+            "sidebar/titlebar-drag",
+            titlebar_inset,
+        ));
+    }
+
+    root.child(brand_header).child(scroll_body).child(footer)
 }
 
-fn nav_row(
-    target: NavSection,
-    glyph: &'static Icon,
+fn section_header(
+    key: &'static str,
+    label: &'static str,
+    is_first: bool,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let mut label_key = String::with_capacity(key.len() + 6);
+    label_key.push_str(key);
+    label_key.push_str("/label");
+
+    el().key(key)
+        .w_full()
+        .pt(if is_first { 2.0 } else { 8.0 })
+        .pb(2.0)
+        .px(8.0)
+        .child(
+            text(label)
+                .key(label_key)
+                .font(ext.section_label)
+                .color(k.c.text_faint)
+                .text_case(TextCase::Uppercase)
+                .nowrap(),
+        )
+}
+
+fn build_nav_row(spec: NavRowSpec<'_>, k: &Kit, ext: &BasePassExt) -> El {
+    let NavRowSpec {
+        key,
+        label,
+        target,
+        count,
+        count_tone,
+        selected,
+        compact,
+    } = spec;
+
+    let label_owned = label.to_owned();
+    let announce_label = label_owned.clone();
+    let a11y_label = if count > 0 {
+        format!("{label} ({count})")
+    } else {
+        label_owned.clone()
+    };
+
+    let mut label_key = String::with_capacity(key.len() + 6);
+    label_key.push_str(&key);
+    label_key.push_str("/label");
+
+    let count_key = (count > 0).then(|| {
+        let mut ck = String::with_capacity(key.len() + 6);
+        ck.push_str(&key);
+        ck.push_str("/count");
+        ck
+    });
+
+    let rest_fill = if selected {
+        ext.primary_soft
+    } else {
+        Color::TRANSPARENT
+    };
+    let hover_fill = if selected {
+        ext.primary_soft
+    } else {
+        k.c.hover
+    };
+    let label_color = if selected {
+        k.c.text_strong
+    } else {
+        k.c.text_muted
+    };
+    let label_font = if selected {
+        k.ty.ui_medium
+    } else {
+        k.ty.ui_compact
+    };
+    let count_color = if selected {
+        k.c.text_accent
+    } else if count_tone == CountTone::Warning {
+        k.c.warning.fg
+    } else {
+        k.c.text_faint
+    };
+
+    let row_height = if compact {
+        k.text_size(DESKTOP_ROW_HEIGHT).max(MOBILE_TOUCH_TARGET_PT)
+    } else {
+        k.text_size(DESKTOP_ROW_HEIGHT)
+    };
+
+    let mut row_el = row()
+        .key(key)
+        .role("listitem")
+        .label(a11y_label)
+        .a11y_selected(selected)
+        .focus_selected(selected)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .min_h(row_height)
+        .px(if compact { 10.0 } else { 8.0 })
+        .py(if compact { 6.0 } else { 2.0 })
+        .gap(8.0)
+        .items_center()
+        .radius(if compact { k.radius.md } else { k.radius.sm })
+        .fill(rest_fill)
+        .hover_fill(hover_fill)
+        .press_fill(k.c.pressed)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            s.select_nav(target.clone());
+            if compact {
+                tx.announce(format!("Switched to {announce_label}"), LiveRegion::Polite);
+            }
+        })
+        .child(
+            text(label_owned)
+                .key(label_key)
+                .font(label_font)
+                .color(label_color)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+
+    if selected && k.is_increased_contrast() {
+        row_el = row_el.border(1.0, k.c.border_active);
+    }
+
+    if let Some(ck) = count_key {
+        row_el = row_el.child(
+            text(count.to_string())
+                .key(ck)
+                .font(k.text(SIDEBAR_COUNT_STYLE))
+                .color(count_color)
+                .nowrap(),
+        );
+    }
+
+    row_el
+}
+
+fn build_folder_chips(
+    unlocked: &ZeroizingVaultState,
+    compact: bool,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let mut chips = Vec::with_capacity(unlocked.folders.len());
+    for folder in &unlocked.folders {
+        let fid = folder.id;
+        let name = folder.name.clone();
+        let announce_name = name.clone();
+        let selected = unlocked.nav == NavSection::Folder(fid);
+        let count = unlocked
+            .items
+            .iter()
+            .filter(|e| !e.metadata.is_deleted() && e.metadata.folder_id == Some(fid))
+            .count();
+
+        let chip_key = format!("sidebar/folder/{fid}");
+        chips.push(build_filter_chip(
+            chip_key,
+            name,
+            count,
+            selected,
+            compact,
+            k,
+            ext,
+            move |s: &mut AppState, tx: &mut Tx| {
+                s.select_nav(NavSection::Folder(fid));
+                if compact {
+                    tx.announce(format!("Opened folder {announce_name}"), LiveRegion::Polite);
+                }
+            },
+        ));
+    }
+
+    row()
+        .key("sidebar/folders-chips")
+        .w_full()
+        .px(8.0)
+        .pt(2.0)
+        .flex_wrap()
+        .gap(5.0)
+        .children(chips)
+}
+
+fn build_tag_chips(
+    unlocked: &ZeroizingVaultState,
+    compact: bool,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let mut chips = Vec::with_capacity(unlocked.tags.len());
+    for tag in &unlocked.tags {
+        let tid = tag.id;
+        let name = tag.name.clone();
+        let announce_name = name.clone();
+        let selected = unlocked.nav == NavSection::Tag(tid);
+        let count = unlocked
+            .items
+            .iter()
+            .filter(|e| !e.metadata.is_deleted() && e.metadata.tags.iter().any(|t| t == &name))
+            .count();
+
+        let chip_key = format!("sidebar/tag/{tid}");
+        let display = format!("#{name}");
+        chips.push(build_filter_chip(
+            chip_key,
+            display,
+            count,
+            selected,
+            compact,
+            k,
+            ext,
+            move |s: &mut AppState, tx: &mut Tx| {
+                s.select_nav(NavSection::Tag(tid));
+                if compact {
+                    tx.announce(format!("Opened tag {announce_name}"), LiveRegion::Polite);
+                }
+            },
+        ));
+    }
+
+    row()
+        .key("sidebar/tags-chips")
+        .w_full()
+        .px(8.0)
+        .pt(2.0)
+        .flex_wrap()
+        .gap(5.0)
+        .children(chips)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_filter_chip(
+    key: String,
+    label: String,
     count: usize,
     selected: bool,
-    touch_row_height: Option<f32>,
+    compact: bool,
     k: &Kit,
+    ext: &BasePassExt,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let announce = touch_row_height.is_some();
-    let mut row_builder = SidebarRow::new(target.label())
-        .icon(glyph)
-        .selected(selected)
-        .on_select(move |s: &mut AppState, tx: &mut Tx| {
-            s.select_nav(target);
-            if announce {
-                tx.announce(
-                    format!("Switched to {}", target.label()),
-                    LiveRegion::Polite,
-                );
-            }
-        });
-    if let Some(h) = touch_row_height {
-        row_builder = row_builder.height(h);
-    }
-    if count > 0 {
-        row_builder = row_builder.detail(count.to_string());
-    }
-    let built = row_builder
-        .build(k)
-        .key(format!("sidebar/nav/{}", target.slug()));
-    if announce {
-        built.press_on_return().a11y_selected(selected)
+    let mut text_key = String::with_capacity(key.len() + 6);
+    text_key.push_str(&key);
+    text_key.push_str("/label");
+
+    let a11y_label = if count > 0 {
+        format!("{label} ({count})")
     } else {
-        built
+        label.clone()
+    };
+
+    let fill = if selected {
+        ext.primary_soft
+    } else {
+        k.c.layer_01
+    };
+    let border = if selected {
+        k.c.border_active
+    } else if k.is_increased_contrast() {
+        k.c.border_strong
+    } else {
+        k.c.border_muted
+    };
+    let ink = if selected {
+        k.c.text_accent
+    } else {
+        k.c.text_muted
+    };
+
+    let mut chip = row()
+        .key(key)
+        .role("button")
+        .label(a11y_label)
+        .a11y_selected(selected)
+        .focus_selected(selected)
+        .focusable(true)
+        .press_on_return()
+        .items_center()
+        .gap(4.0)
+        .px(if compact { 12.0 } else { 8.0 })
+        .py(if compact { 8.0 } else { 3.0 })
+        .radius(k.radius.sm)
+        .fill(fill)
+        .hover_fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .press_fill(k.c.pressed)
+        .border(1.0, border)
+        .on_press(on_press)
+        .child(
+            text(label)
+                .key(text_key)
+                .font(k.ty.small_medium)
+                .color(ink)
+                .nowrap(),
+        );
+
+    if compact {
+        chip = chip.min_h(MOBILE_TOUCH_TARGET_PT);
     }
+
+    chip
+}
+
+fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+    let settings_active = matches!(unlocked.nav, NavSection::Settings);
+
+    row()
+        .key("sidebar/footer")
+        .w_full()
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+        .px(10.0)
+        .py(8.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            row()
+                .key("sidebar/sync-status")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .items_center()
+                .child(
+                    el().key("sidebar/sync-dot")
+                        .size(6.0, 6.0)
+                        .min_w(6.0)
+                        .min_h(6.0)
+                        .radius(3.0)
+                        .fill(k.c.success.icon)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text("Synced · Private Base · E2EE")
+                        .key("sidebar/sync-text")
+                        .font(ext.item_subtitle)
+                        .color(k.c.text_faint)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        )
+        .child(
+            row()
+                .key("sidebar/footer-actions")
+                .items_center()
+                .gap(2.0)
+                .child(
+                    IconButton::new(&icons::raw::SETTINGS)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .label("Settings")
+                        .help("Settings")
+                        .pressed(settings_active)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| s.select_nav(NavSection::Settings))
+                        .build(k)
+                        .key("sidebar/settings-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::raw::LOCK)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .label("Lock Vault")
+                        .help("Lock Vault")
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
+                        .build(k)
+                        .key("sidebar/lock-btn"),
+                ),
+        )
+}
+
+fn build_compact_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
+    let settings_active = matches!(unlocked.nav, NavSection::Settings);
+
+    col()
+        .key("sidebar/footer")
+        .w_full()
+        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .child(
+            row()
+                .key("sidebar/sync-status")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    el().key("sidebar/sync-dot")
+                        .size(6.0, 6.0)
+                        .min_w(6.0)
+                        .min_h(6.0)
+                        .radius(3.0)
+                        .fill(k.c.success.icon)
+                        .a11y_hidden(),
+                )
+                .child(
+                    text("Synced · Private Base · E2EE")
+                        .key("sidebar/sync-text")
+                        .font(ext.item_subtitle)
+                        .color(k.c.text_faint)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        )
+        .child(
+            Button::new("Settings")
+                .label_with(|font, ink| {
+                    text("Settings")
+                        .font(font)
+                        .color(ink)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0)
+                })
+                .variant(if settings_active {
+                    ButtonVariant::Neutral
+                } else {
+                    ButtonVariant::Outline
+                })
+                .control_size(ControlSize::Regular)
+                .icon(&icons::raw::SETTINGS)
+                .pressed(settings_active)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.select_nav(NavSection::Settings);
+                    tx.announce("Opened Settings", LiveRegion::Polite);
+                })
+                .build(k)
+                .key("sidebar/settings-btn")
+                .w_full()
+                .max_w_full()
+                .min_h(MOBILE_TOUCH_TARGET_PT),
+        )
+        .child(
+            Button::new("Lock Vault")
+                .label_with(|font, ink| {
+                    text("Lock Vault")
+                        .font(font)
+                        .color(ink)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.0)
+                })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Regular)
+                .icon(&icons::raw::LOCK)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.lock(tx))
+                .build(k)
+                .key("sidebar/lock-btn")
+                .w_full()
+                .max_w_full()
+                .min_h(MOBILE_TOUCH_TARGET_PT),
+        )
 }

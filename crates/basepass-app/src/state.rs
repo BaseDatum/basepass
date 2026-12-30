@@ -28,7 +28,7 @@ use basepass_crypto::secret::{ExposeSecret, REDACTED, SecretString, secret_strin
 use basepass_platform::recovery::RecoveryKitArtifact;
 use basepass_platform::unlock::KeystoreBackendStatus;
 use basepass_store::{ActivityAction, ActivityEvent, TagRecord};
-use basepass_theme::{Kit, KitEnv, KitTheme, motion};
+use basepass_theme::{Kit, KitEnv, KitTheme, metrics, motion};
 use basepass_watchtower::WatchtowerSummary;
 use rune::{Latest, LiveRegion, PowerEvent, TextEdit, Tx, Waker};
 use rune_kit_core::{PaneState, PopupBackdrop, TableState};
@@ -47,6 +47,63 @@ pub const SCENE_UNIX_MS: u64 = 1_798_588_800_000;
 
 /// Default deterministic TOTP evaluation timestamp used in headless scenes.
 pub const SCENE_UNIX_SECS: u64 = SCENE_UNIX_MS / 1_000;
+
+/// User theme preference exposed in `Settings -> Appearance` (Owner Ruling #5).
+///
+/// Defaults to [`ThemePreference::System`], following the operating system's dark/light
+/// appearance while always preserving OS Increased Contrast settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl ThemePreference {
+    /// Ordered preference variants matching the `Settings -> Appearance` segmented control.
+    pub const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+
+    /// Zero-based segmented control index (`0` = System, `1` = Dark, `2` = Light).
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::System => 0,
+            Self::Dark => 1,
+            Self::Light => 2,
+        }
+    }
+
+    /// Resolve a segmented control index back to a [`ThemePreference`].
+    #[must_use]
+    pub const fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Dark,
+            2 => Self::Light,
+            _ => Self::System,
+        }
+    }
+
+    /// Human-readable label for accessibility and UI display.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+/// Active sub-section inside the unified Settings & About view (`views/settings.rs`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingsSection {
+    #[default]
+    Appearance,
+    Security,
+    ImportExport,
+    About,
+}
 
 /// Explicit polarity and contrast override used by named headless scenes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +126,24 @@ pub fn app_kit_theme() -> KitTheme {
     KitTheme::new(build_app_kit)
 }
 
+/// Builds a [`KitTheme`] honoring [`ThemePreference`] while preserving OS Increased Contrast.
+#[must_use]
+pub fn app_kit_theme_for_preference(pref: ThemePreference) -> KitTheme {
+    match pref {
+        ThemePreference::System => app_kit_theme(),
+        ThemePreference::Dark => KitTheme::new(|env| {
+            let mut forced = *env;
+            forced.dark = true;
+            build_app_kit(&forced)
+        }),
+        ThemePreference::Light => KitTheme::new(|env| {
+            let mut forced = *env;
+            forced.dark = false;
+            build_app_kit(&forced)
+        }),
+    }
+}
+
 /// Builds a [`KitTheme`] pinned to an explicit polarity / Increased Contrast override (for `--scene`).
 #[must_use]
 pub fn app_kit_theme_override(ov: ThemeOverride) -> KitTheme {
@@ -81,7 +156,7 @@ pub fn app_kit_theme_override(ov: ThemeOverride) -> KitTheme {
 }
 
 /// Active sidebar navigation target in the unlocked 3-pane workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NavSection {
     All,
     Favorites,
@@ -89,6 +164,7 @@ pub enum NavSection {
     ItemType(ItemType),
     Folder(FolderId),
     Tag(Uuid),
+    SharedVault(String),
     AgentSeats,
     AuditTrail,
     Sends,
@@ -97,12 +173,14 @@ pub enum NavSection {
     SharedVaults,
     ImportExport,
     Passkeys,
+    Generator,
+    Settings,
 }
 
 impl NavSection {
     /// Stable kebab-case slug matching Section 8.4 `"sidebar/nav/{slug}"` widget keys.
     #[must_use]
-    pub const fn slug(self) -> &'static str {
+    pub fn slug(&self) -> &'static str {
         match self {
             Self::All => "all",
             Self::Favorites => "favorites",
@@ -116,6 +194,7 @@ impl NavSection {
             Self::ItemType(ItemType::Passkey) => "item-passkeys",
             Self::Folder(_) => "folder",
             Self::Tag(_) => "tag",
+            Self::SharedVault(_) => "shared-vault",
             Self::AgentSeats => "seats",
             Self::AuditTrail => "audit",
             Self::Sends => "sends",
@@ -124,12 +203,14 @@ impl NavSection {
             Self::SharedVaults => "shared-vaults",
             Self::ImportExport => "import-export",
             Self::Passkeys => "passkeys",
+            Self::Generator => "generator",
+            Self::Settings => "settings",
         }
     }
 
     /// Human-readable heading for the active section.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Self::All => "All Items",
             Self::Favorites => "Favorites",
@@ -143,6 +224,7 @@ impl NavSection {
             Self::ItemType(ItemType::Passkey) => "Passkeys",
             Self::Folder(_) => "Folder",
             Self::Tag(_) => "Tag",
+            Self::SharedVault(_) => "Shared Vault",
             Self::AgentSeats => "Agent Seats",
             Self::AuditTrail => "Audit Trail",
             Self::Sends => "Sends",
@@ -151,6 +233,8 @@ impl NavSection {
             Self::SharedVaults => "Shared Vaults",
             Self::ImportExport => "Import & Export",
             Self::Passkeys => "Passkeys",
+            Self::Generator => "Generator",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -793,29 +877,40 @@ impl ZeroizingVaultState {
     /// Recompute `filtered_indices` from active `nav` and `search_edit.text` and bump `list_rev`.
     pub fn recompute_filtered(&mut self) {
         let needle = self.search_edit.text.trim().to_ascii_lowercase();
-        let active_tag_name: Option<String> = match self.nav {
+        let active_tag_name: Option<String> = match &self.nav {
             NavSection::Tag(tag_id) => self
                 .tags
                 .iter()
-                .find(|t| t.id == tag_id)
+                .find(|t| t.id == *tag_id)
                 .map(|t| t.name.clone()),
+            _ => None,
+        };
+        let active_shared_vault_id: Option<VaultId> = match &self.nav {
+            NavSection::SharedVault(vid) => VaultId::parse_str(vid).ok(),
             _ => None,
         };
 
         self.filtered_indices.clear();
         for (idx, entry) in self.items.iter().enumerate() {
             let meta = &entry.metadata;
-            let matches_nav = match self.nav {
+            let matches_nav = match &self.nav {
                 NavSection::All => !meta.is_deleted(),
                 NavSection::Favorites => !meta.is_deleted() && meta.favorite,
                 NavSection::Trash => meta.is_deleted(),
-                NavSection::ItemType(kind) => !meta.is_deleted() && meta.item_type == kind,
-                NavSection::Folder(fid) => !meta.is_deleted() && meta.folder_id == Some(fid),
+                NavSection::ItemType(kind) => !meta.is_deleted() && meta.item_type == *kind,
+                NavSection::Folder(fid) => !meta.is_deleted() && meta.folder_id == Some(*fid),
                 NavSection::Tag(_) => {
                     !meta.is_deleted()
                         && active_tag_name
                             .as_deref()
                             .is_some_and(|tn| meta.tags.iter().any(|t| t == tn))
+                }
+                NavSection::SharedVault(vid) => {
+                    !meta.is_deleted()
+                        && active_shared_vault_id.map_or_else(
+                            || meta.vault_id.to_string() == *vid,
+                            |parsed| meta.vault_id == parsed,
+                        )
                 }
                 NavSection::AgentSeats
                 | NavSection::AuditTrail
@@ -824,7 +919,9 @@ impl ZeroizingVaultState {
                 | NavSection::Watchtower
                 | NavSection::SharedVaults
                 | NavSection::ImportExport
-                | NavSection::Passkeys => false,
+                | NavSection::Passkeys
+                | NavSection::Generator
+                | NavSection::Settings => false,
             };
             if !matches_nav {
                 continue;
@@ -1000,7 +1097,9 @@ impl VaultSession {
 /// Single owned Rune application state for BasePass.
 pub struct AppState {
     pub theme: KitTheme,
+    pub theme_preference: ThemePreference,
     pub theme_override: Option<ThemeOverride>,
+    pub settings_section: SettingsSection,
     pub client_config: PrivateBaseClientConfig,
     pub vault_name: String,
     pub sidebar_pane: PaneState,
@@ -1028,7 +1127,9 @@ impl fmt::Debug for AppState {
         f.debug_struct("AppState")
             .field("vault_name", &self.vault_name)
             .field("client_config", &self.client_config)
+            .field("theme_preference", &self.theme_preference)
             .field("theme_override", &self.theme_override)
+            .field("settings_section", &self.settings_section)
             .field("session", &self.session)
             .field("desktop", &self.desktop)
             .field("responsive", &self.responsive)
@@ -1045,10 +1146,13 @@ impl AppState {
         let name = vault_name.into();
         Self {
             theme: app_kit_theme(),
+            theme_preference: ThemePreference::System,
             theme_override: None,
+            settings_section: SettingsSection::Appearance,
             client_config: PrivateBaseClientConfig::default(),
             vault_name: name,
-            sidebar_pane: PaneState::new(220.0).range(180.0, 320.0),
+            sidebar_pane: PaneState::new(metrics::SIDEBAR_W)
+                .range(metrics::SIDEBAR_MIN_W, metrics::SIDEBAR_MAX_W),
             detail_pane: PaneState::new(460.0).range(320.0, 720.0),
             session: VaultSession::Locked(LockedState::default()),
             worker: None,
@@ -1070,10 +1174,13 @@ impl AppState {
         let vault_name = state.vault_name.clone();
         Self {
             theme: app_kit_theme(),
+            theme_preference: ThemePreference::System,
             theme_override: None,
+            settings_section: SettingsSection::Appearance,
             client_config: PrivateBaseClientConfig::default(),
             vault_name,
-            sidebar_pane: PaneState::new(220.0).range(180.0, 320.0),
+            sidebar_pane: PaneState::new(metrics::SIDEBAR_W)
+                .range(metrics::SIDEBAR_MIN_W, metrics::SIDEBAR_MAX_W),
             detail_pane: PaneState::new(460.0).range(320.0, 720.0),
             session: VaultSession::Unlocked(Box::new(state)),
             worker: None,
@@ -1108,12 +1215,49 @@ impl AppState {
         self.search_latest.set_waker(waker);
     }
 
+    /// Current Appearance preference (`ThemePreference::System` default per Owner Ruling #5).
+    #[must_use]
+    pub const fn theme_preference(&self) -> ThemePreference {
+        self.theme_preference
+    }
+
+    /// Update Appearance preference (`System` follows OS polarity; `Dark`/`Light` forces polarity
+    /// while preserving OS Increased Contrast).
+    pub fn set_theme_preference(&mut self, pref: ThemePreference, _tx: &mut Tx) {
+        self.theme_preference = pref;
+        self.theme_override = None;
+        self.theme = app_kit_theme_for_preference(pref);
+    }
+
+    /// Active Settings sub-section.
+    #[must_use]
+    pub const fn settings_section(&self) -> SettingsSection {
+        self.settings_section
+    }
+
+    /// Switch Settings sub-section (navigating to `NavSection::Settings` if unlocked).
+    pub fn set_settings_section(&mut self, section: SettingsSection) {
+        self.settings_section = section;
+        if let Some(unlocked) = self.unlocked()
+            && !matches!(unlocked.nav, NavSection::Settings)
+        {
+            self.select_nav(NavSection::Settings);
+        }
+    }
+
     /// Force an explicit theme polarity and Increased Contrast mode (used by `--scene` fixtures).
     pub fn set_theme_override(&mut self, ov: Option<ThemeOverride>) {
         self.theme_override = ov;
         self.theme = match ov {
-            Some(forced) => app_kit_theme_override(forced),
-            None => app_kit_theme(),
+            Some(forced) => {
+                self.theme_preference = if forced.dark {
+                    ThemePreference::Dark
+                } else {
+                    ThemePreference::Light
+                };
+                app_kit_theme_override(forced)
+            }
+            None => app_kit_theme_for_preference(self.theme_preference),
         };
     }
 
@@ -1372,40 +1516,41 @@ impl AppState {
 
     /// Switch active sidebar navigation section in the unlocked workspace.
     pub fn select_nav(&mut self, nav: NavSection) {
-        self.responsive.on_nav_selected(nav);
+        self.responsive.on_nav_selected(&nav);
+        let need_shared_refresh = matches!(&nav, NavSection::SharedVault(_))
+            && self
+                .unlocked()
+                .is_some_and(|u| u.w4_views.shared_vaults.vaults.is_empty());
+        let worker_cmd = match &nav {
+            NavSection::Sends => Some(WorkerCommand::Views(
+                crate::views_state::ViewsCommand::RefreshSends,
+            )),
+            NavSection::Requests => Some(WorkerCommand::Views(
+                crate::views_state::ViewsCommand::RefreshRequests,
+            )),
+            NavSection::Watchtower => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RunOfflineWatchtower,
+            )),
+            NavSection::SharedVaults => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+            )),
+            NavSection::SharedVault(_) if need_shared_refresh => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
+            )),
+            NavSection::Passkeys => Some(WorkerCommand::W4Views(
+                crate::w4_views_state::W4ViewsCommand::RefreshPasskeys,
+            )),
+            _ => None,
+        };
         if let Some(unlocked) = self.unlocked_mut() {
+            if matches!(&nav, NavSection::Generator) && unlocked.views.generator.preview.is_none() {
+                unlocked.views.generator.regenerate();
+            }
             unlocked.nav = nav;
             unlocked.recompute_filtered();
         }
-        if let Some(worker) = &self.worker {
-            match nav {
-                NavSection::Sends => {
-                    let _ = worker.send(WorkerCommand::Views(
-                        crate::views_state::ViewsCommand::RefreshSends,
-                    ));
-                }
-                NavSection::Requests => {
-                    let _ = worker.send(WorkerCommand::Views(
-                        crate::views_state::ViewsCommand::RefreshRequests,
-                    ));
-                }
-                NavSection::Watchtower => {
-                    let _ = worker.send(WorkerCommand::W4Views(
-                        crate::w4_views_state::W4ViewsCommand::RunOfflineWatchtower,
-                    ));
-                }
-                NavSection::SharedVaults => {
-                    let _ = worker.send(WorkerCommand::W4Views(
-                        crate::w4_views_state::W4ViewsCommand::RefreshSharedVaults,
-                    ));
-                }
-                NavSection::Passkeys => {
-                    let _ = worker.send(WorkerCommand::W4Views(
-                        crate::w4_views_state::W4ViewsCommand::RefreshPasskeys,
-                    ));
-                }
-                _ => {}
-            }
+        if let (Some(cmd), Some(worker)) = (worker_cmd, &self.worker) {
+            let _ = worker.send(cmd);
         }
     }
 
@@ -1449,6 +1594,83 @@ impl AppState {
             SECRET_CLIPBOARD_CLEAR_SECS,
             tx,
         );
+    }
+
+    /// Desktop "Open & fill" action (Owner Ruling #3):
+    /// 1. Validates and opens the selected login's primary `https://` URL via `tx.open_url(&url)`.
+    /// 2. Copies the login password to the auto-clearing concealed clipboard via
+    ///    `crate::desktop::security::copy_secret_with_countdown`.
+    /// 3. Emits a polite toast summarizing both actions (or an honest error if no valid `https://`
+    ///    URL is present).
+    pub fn open_and_fill_selected(&mut self, tx: &mut Tx) {
+        let now = self.clock;
+        let extracted = self
+            .unlocked()
+            .and_then(|u| u.selected_item.as_ref())
+            .map(|item| match &item.payload.content {
+                ItemContent::Login(login) => {
+                    let valid_https_url = login.uris.iter().find_map(|entry| {
+                        let parsed = url::Url::parse(entry.uri.trim()).ok()?;
+                        (parsed.scheme().eq_ignore_ascii_case("https") && parsed.has_host())
+                            .then(|| parsed.to_string())
+                    });
+                    Ok((valid_https_url, login.password.clone()))
+                }
+                _ => Err("Open & fill is only available for Login items."),
+            });
+
+        let Some(extracted) = extracted else {
+            return;
+        };
+
+        match extracted {
+            Err(msg) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(msg, now, tx);
+                }
+            }
+            Ok((None, _)) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast("No valid https:// website URL on this login.", now, tx);
+                }
+            }
+            Ok((Some(url), password_opt)) => {
+                let host = url::Url::parse(&url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(ToOwned::to_owned))
+                    .unwrap_or_else(|| "website".to_owned());
+                if let Err(err) = tx.open_url_redacted(&url) {
+                    if let Some(unlocked) = self.unlocked_mut() {
+                        unlocked.set_toast(format!("Could not open {host}: {err}"), now, tx);
+                    }
+                    return;
+                }
+                if let Some(password) = password_opt {
+                    crate::desktop::security::copy_secret_with_countdown(
+                        self,
+                        &format!("{host} password"),
+                        password.expose_secret(),
+                        SECRET_CLIPBOARD_CLEAR_SECS,
+                        tx,
+                    );
+                    if let Some(unlocked) = self.unlocked_mut() {
+                        unlocked.set_toast(
+                            format!(
+                                "Opened {host} & copied password (clears in {SECRET_CLIPBOARD_CLEAR_SECS}s)"
+                            ),
+                            now,
+                            tx,
+                        );
+                    }
+                } else if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(
+                        format!("Opened {host} (no password stored on item)"),
+                        now,
+                        tx,
+                    );
+                }
+            }
+        }
     }
 
     /// Toggle favorite flag on the currently selected item.
@@ -2006,7 +2228,7 @@ fn format_relative_timestamp(event_ms: u64, now_ms: u64) -> String {
 /// Named scene setup entry matching `AppSpec::scenes`.
 pub type SceneEntry = (&'static str, fn(&mut AppState));
 
-/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` + 4 `W6-PHONE-UI` = 30).
+/// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` + 4 `W6-PHONE-UI` + 4 `W8-UI` = 34).
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
     ("lock-light", scene_lock_light),
@@ -2089,6 +2311,16 @@ pub const SCENES: &[SceneEntry] = &[
         "responsive-phone-passkeys",
         crate::responsive_state::scene_responsive_phone_passkeys,
     ),
+    ("workspace-generator", scene_workspace_generator),
+    ("workspace-settings", scene_workspace_settings),
+    (
+        "responsive-phone-generator",
+        crate::responsive_state::scene_responsive_phone_generator,
+    ),
+    (
+        "responsive-phone-settings",
+        crate::responsive_state::scene_responsive_phone_settings,
+    ),
 ];
 
 /// Scene `lock-dark`: Faience eclipse lock screen in Dark Ink mode.
@@ -2165,6 +2397,41 @@ pub fn scene_workspace_audit(state: &mut AppState) {
     }));
     let mut unlocked = demo_vault_state("Personal Vault");
     unlocked.nav = NavSection::AuditTrail;
+    unlocked.recompute_filtered();
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Scene `workspace-generator`: Standalone desktop Password/Passphrase/PIN Generator view.
+pub fn scene_workspace_generator(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut unlocked = demo_vault_state("Personal Vault");
+    let cfg = basepass_core::generator::PasswordConfig::default();
+    let entropy_bits = cfg.estimated_entropy_bits();
+    let sample = SecretString::from("Faience-9482!Obsidian#77");
+    let score = basepass_core::strength::estimate_password_strength(&sample, &[]).score;
+    unlocked.views.generator.config = basepass_core::generator::GeneratorConfig::Password(cfg);
+    unlocked.views.generator.preview = Some(basepass_core::generator::GeneratedSecret {
+        value: sample,
+        entropy_bits,
+    });
+    unlocked.views.generator.preview_strength = Some(score);
+    unlocked.nav = NavSection::Generator;
+    unlocked.recompute_filtered();
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Scene `workspace-settings`: Unified Settings & About view (`SettingsSection::Appearance`).
+pub fn scene_workspace_settings(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    state.settings_section = SettingsSection::Appearance;
+    let mut unlocked = demo_vault_state("Personal Vault");
+    unlocked.nav = NavSection::Settings;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
 }
@@ -2448,6 +2715,28 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         breached_count: 0,
         health_score: 100,
     });
+
+    // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).
+    st.w4_views.shared_vaults.vaults = vec![
+        basepass_store::SharedVaultSummary {
+            vault_id: VaultId::new_v7(SCENE_UNIX_MS + 41, [0x61; 10]),
+            share_id: "sh_demo_family_0001".to_owned(),
+            name: "Family".to_owned(),
+            my_role: basepass_store::VaultRole::Owner,
+            member_count: 4,
+            key_version: 2,
+            tenant_id_hex: None,
+        },
+        basepass_store::SharedVaultSummary {
+            vault_id: VaultId::new_v7(SCENE_UNIX_MS + 42, [0x62; 10]),
+            share_id: "sh_demo_ops_0002".to_owned(),
+            name: "BaseDatum ops".to_owned(),
+            my_role: basepass_store::VaultRole::Admin,
+            member_count: 6,
+            key_version: 4,
+            tenant_id_hex: Some("tenant_bd_019f4a8c".to_owned()),
+        },
+    ];
 
     st.rebuild_audit_rows();
     st.recompute_filtered();

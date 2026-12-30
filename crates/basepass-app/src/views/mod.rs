@@ -6,6 +6,7 @@
 
 pub mod attachments;
 pub mod audit;
+pub mod components;
 pub mod detail;
 pub mod generator;
 pub mod import_export;
@@ -15,6 +16,7 @@ pub mod requests;
 pub mod responsive;
 pub mod seats;
 pub mod sends;
+pub mod settings;
 pub mod shared_vaults;
 pub mod sidebar;
 pub mod totp_well;
@@ -40,7 +42,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
 
         let body = match &state.session {
             VaultSession::Locked(locked) => {
-                lock_screen::view(state, locked, cx, &kit, &ext, &mut layer)
+                lock_screen::view(state, locked, cx.titlebar_inset(), &kit, &ext, &mut layer)
             }
             VaultSession::Unlocked(unlocked) => {
                 workspace::view(state, unlocked, cx, &kit, &ext, &mut layer)

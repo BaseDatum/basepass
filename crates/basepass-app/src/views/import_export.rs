@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Import & Export wizard views (`"import-export/root"`, `"import-export/bitwarden-section"`,
-//! `"import-export/other-formats"`, `"import-export/preview-card"`,
-//! `"import-export/inspector-root"`, `"import-export/backup-v1-callout"`).
+//! Import & Export wizard views (`"import-export/root"`, `"import-export/titlebar-drag"`,
+//! `"import-export/bitwarden-section"`, `"import-export/other-formats"`,
+//! `"import-export/preview-card"`, `"import-export/inspector-root"`,
+//! `"import-export/backup-v1-callout"`).
 //!
 //! Features Bitwarden as first-class across all formats (JSON, Encrypted JSON PBKDF2/Argon2id,
 //! CSV, ZIP with attachments, and explicit account-restricted re-export guidance), alongside
 //! KeePass KDBX, 1Password 1PUX, Proton Pass, Dashlane, Browser CSVs, Generic CSV, and FIDO CXF.
 //! Enforces strict Preview-Before-Write and surfaces the mandatory `.privatebase-backup` v1
-//! attachment-exclusion callout.
+//! attachment-exclusion callout. Supports both standalone desktop rendering (`main_view`) and
+//! Settings-embedded rendering (`embedded_view`) without duplicate titlebar drag strips.
 
 use std::io::Read as _;
 
@@ -20,16 +22,17 @@ use basepass_import::{
     BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE, BrowserFlavor, ExportFormat, ImportFormat, ImportPreview,
     ImportReport,
 };
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, FileDialogOptions, FileHandle, LiveRegion, ScrollSpec, Tx, col, row, text};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
+use rune::{Color, El, FileDialogOptions, FileHandle, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Divider, Field, Switch,
-    TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Divider, Field, Switch, TextInput,
 };
 use zeroize::Zeroizing;
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, ZeroizingVaultState, item_type_short_label};
+use crate::views::components::field_card::field_card;
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{compact_button, compact_inspector_button, compact_switch_row};
 use crate::views_state::format_byte_size;
 use crate::w4_views_state::{
@@ -49,14 +52,37 @@ pub fn main_view(
     layer: &mut Vec<El>,
 ) -> El {
     let _ = layer;
+    desktop_view_inner(unlocked, k, ext, true)
+}
+
+/// Render the desktop Import & Export wizard embedded inside `Settings -> Import & Export`
+/// without a duplicate `38 pt` titlebar drag strip (Wave 8 §5.6).
+#[must_use]
+pub fn embedded_view(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    layer: &mut Vec<El>,
+) -> El {
+    let _ = layer;
+    desktop_view_inner(unlocked, k, ext, false)
+}
+
+fn desktop_view_inner(
+    unlocked: &ZeroizingVaultState,
+    k: &Kit,
+    ext: &BasePassExt,
+    include_titlebar: bool,
+) -> El {
     let ie = &unlocked.w4_views.import_export;
 
     let header = row()
         .key("import-export/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(if include_titlebar { 4.0 } else { 14.0 })
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -68,7 +94,7 @@ pub fn main_view(
                 .child(
                     text("Import & Export")
                         .key("import-export/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
@@ -98,9 +124,9 @@ pub fn main_view(
     let mut body = col()
         .key("import-export/body")
         .w_full()
-        .padding(16.0)
+        .padding(20.0)
         .gap(14.0)
-        .child(wizard_step_strip(ie.step, k));
+        .child(wizard_step_strip(ie.step, k, ext));
 
     if let Some(err) = &ie.error_message {
         let is_account_restricted = err.contains("account-restricted");
@@ -148,13 +174,18 @@ pub fn main_view(
         }
     };
 
-    col()
+    let mut root = col()
         .key("import-export/root")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
-        .child(header)
+        .fill(k.c.layer_01);
+
+    if include_titlebar {
+        root = root.child(drag_strip("import-export/titlebar-drag", 0.0));
+    }
+
+    root.child(header)
         .child(Divider::horizontal().build(k).key("import-export/divider"))
         .child(
             col()
@@ -191,7 +222,7 @@ pub fn compact_main_view(
         .child(
             text("Import & Export")
                 .key("import-export/title")
-                .font(k.ty.ui_medium)
+                .font(ext.display_h2)
                 .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
@@ -241,7 +272,7 @@ pub fn compact_main_view(
         .w_full()
         .padding(14.0)
         .gap(12.0)
-        .child(wizard_step_strip(ie.step, k));
+        .child(wizard_step_strip(ie.step, k, ext));
 
     if let Some(err) = &ie.error_message {
         let is_account_restricted = err.contains("account-restricted");
@@ -298,7 +329,7 @@ pub fn compact_main_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("import-export/divider"))
         .child(
@@ -343,14 +374,8 @@ fn compact_bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &Bas
         ));
     }
 
-    col()
-        .key("import-export/bitwarden-section")
-        .w_full()
-        .padding(12.0)
+    field_card("import-export/bitwarden-section")
         .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_active)
         .child(
             row()
                 .key("head")
@@ -370,22 +395,21 @@ fn compact_bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &Bas
                         .child(
                             text("Bitwarden Import (First-Class)")
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
                                 .min_w(0.0),
                         ),
                 )
-                .child(
-                    Badge::new("Recommended")
-                        .variant(BadgeVariant::Accent)
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .truncate()
-                        .build(k)
-                        .key("featured-badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "featured-badge",
+                    "Recommended",
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Accent,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text("Full fidelity for logins, TOTP seeds, passkeys, cards, identities, SSH keys, custom fields, folders, organization collections, and attachments — decrypted strictly in RAM.")
@@ -404,6 +428,7 @@ fn compact_bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &Bas
                 .build(k)
                 .key("import-export/bitwarden-restricted-note"),
         )
+        .build(k, ext)
 }
 
 fn compact_other_formats_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt) -> El {
@@ -444,10 +469,10 @@ fn compact_other_formats_section(selected: ImportFormat, k: &Kit, ext: &BasePass
         .w_full()
         .gap(8.0)
         .child(
-            text("Other Password Managers & Browsers")
+            text("OTHER PASSWORD MANAGERS & BROWSERS")
                 .key("heading")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong)
+                .font(ext.section_label)
+                .color(k.c.text_faint)
                 .wrap()
                 .w_full(),
         );
@@ -481,17 +506,17 @@ fn compact_format_option_row(
         .focusable(true)
         .press_on_return()
         .w_full()
-        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .min_h(metrics::TOUCH_TARGET_MIN)
         .px(12.0)
         .py(10.0)
         .gap(8.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.md)
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_02
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -499,7 +524,7 @@ fn compact_format_option_row(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.import_export.selected_import_format = fmt;
@@ -517,7 +542,7 @@ fn compact_format_option_row(
                 .child(
                     text(label)
                         .key("label")
-                        .font(k.ty.ui_compact)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .w_full(),
@@ -525,7 +550,7 @@ fn compact_format_option_row(
                 .child(
                     text(desc)
                         .key("desc")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .wrap()
                         .w_full(),
@@ -546,14 +571,8 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ba
         _ => "No file selected yet".to_owned(),
     };
 
-    let mut card = col()
-        .key("import-export/configure-card")
-        .w_full()
-        .padding(14.0)
+    let mut card = field_card("import-export/configure-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             col()
                 .key("head")
@@ -562,7 +581,7 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ba
                 .child(
                     text(format!("Configure {}", import_format_label(fmt)))
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .wrap()
                         .w_full(),
@@ -591,8 +610,9 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ba
                 .w_full()
                 .padding(10.0)
                 .gap(8.0)
-                .radius(k.radius.md)
-                .fill(k.c.layer_02)
+                .radius(8.0)
+                .fill(ext.surface_well)
+                .border(1.0, card_border(k))
                 .child(
                     row()
                         .key("file-info")
@@ -688,6 +708,7 @@ fn compact_configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &Ba
         .key("import-export/preview-btn")
         .w_full(),
     )
+    .build(k, ext)
 }
 
 fn compact_preview_step_card(
@@ -699,133 +720,11 @@ fn compact_preview_step_card(
     let ie = &unlocked.w4_views.import_export;
     let source_name = ie.source_file_name.as_deref().unwrap_or("Selected Export");
 
-    let mut summary_badges = row()
-        .key("import-export/preview-metrics")
-        .w_full()
-        .gap(6.0)
-        .flex_wrap()
-        .items_center()
-        .child(
-            Badge::new(format!("{} Items", preview.total_items))
-                .variant(BadgeVariant::Accent)
-                .icon(&icons::raw::CHECK)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("total-items")
-                .max_w_full(),
-        )
-        .child(
-            Badge::new(format!("{} Folders", preview.folder_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::FOLDER)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("folders")
-                .max_w_full(),
-        )
-        .child(
-            Badge::new(format!("{} Collections", preview.collection_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::USERS)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("collections")
-                .max_w_full(),
-        )
-        .child(
-            Badge::new(format!("{} Attachments", preview.attachment_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::PAPERCLIP)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("attachments")
-                .max_w_full(),
-        )
-        .child(
-            Badge::new(format!("{} Passkeys", preview.passkey_count))
-                .variant(BadgeVariant::Success)
-                .icon(&icons::raw::KEY_ROUND)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("passkeys")
-                .max_w_full(),
-        );
+    let summary_badges = preview_metrics_row(preview, k, ext);
+    let type_table = preview_types_panel(preview, k, ext);
 
-    if !preview.skipped.is_empty() {
-        summary_badges = summary_badges.child(
-            Badge::new(format!("{} Skipped", preview.skipped.len()))
-                .variant(BadgeVariant::Warning)
-                .icon(&icons::raw::TRIANGLE_ALERT)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("skipped")
-                .max_w_full(),
-        );
-    }
-
-    let mut type_table = col()
-        .key("import-export/preview-types")
-        .w_full()
-        .padding(10.0)
-        .gap(6.0)
-        .radius(k.radius.md)
-        .fill(k.c.layer_02)
-        .child(
-            text("Items by Type (Dry-Run Preview — Nothing Written Yet)")
-                .key("heading")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-        );
-
-    for kind in ItemType::ALL.iter().copied() {
-        let count = preview.counts_by_type.get(&kind).copied().unwrap_or(0);
-        if count == 0 {
-            continue;
-        }
-        type_table = type_table.child(
-            row()
-                .key(format!("import-export/type/{kind:?}"))
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .justify_between()
-                .child(
-                    text(item_type_short_label(kind))
-                        .key("label")
-                        .font(k.ty.ui_compact)
-                        .color(k.c.text_base)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    Badge::new(count.to_string())
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("count")
-                        .max_w_full(),
-                ),
-        );
-    }
-
-    let mut card = col()
-        .key("import-export/preview-card")
-        .w_full()
-        .padding(14.0)
+    let mut card = field_card("import-export/preview-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             col()
                 .key("head")
@@ -834,7 +733,7 @@ fn compact_preview_step_card(
                 .child(
                     text(format!("Preview: {}", import_format_label(preview.format)))
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .wrap()
                         .w_full(),
@@ -847,15 +746,14 @@ fn compact_preview_step_card(
                         .truncate()
                         .w_full(),
                 )
-                .child(
-                    Badge::new("Preview Ready")
-                        .variant(BadgeVariant::Success)
-                        .icon(&icons::raw::CIRCLE_CHECK)
-                        .truncate()
-                        .build(k)
-                        .key("ready-badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "ready-badge",
+                    "Preview Ready",
+                    Some(&icons::raw::CIRCLE_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                )),
         )
         .child(summary_badges)
         .child(type_table);
@@ -879,33 +777,7 @@ fn compact_preview_step_card(
     }
 
     if !preview.skipped.is_empty() {
-        let mut skipped_col = col()
-            .key("import-export/preview-skipped")
-            .w_full()
-            .padding(10.0)
-            .gap(4.0)
-            .radius(k.radius.md)
-            .fill(k.c.layer_02)
-            .child(
-                text(format!("Skipped Entries ({})", preview.skipped.len()))
-                    .key("heading")
-                    .font(k.ty.small_medium)
-                    .color(k.c.warning.fg)
-                    .wrap()
-                    .w_full(),
-            );
-        for (idx, skip) in preview.skipped.iter().take(5).enumerate() {
-            let label = skip.title.as_deref().unwrap_or("Untitled entry");
-            skipped_col = skipped_col.child(
-                text(format!("#{} {label}: {}", skip.index, skip.reason))
-                    .key(format!("skip-{idx}"))
-                    .font(k.ty.text_xsmall)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
-        }
-        card = card.child(skipped_col);
+        card = card.child(preview_skipped_panel(preview, k, ext));
     }
 
     card.child(compact_switch_row(
@@ -971,17 +843,12 @@ fn compact_preview_step_card(
                 .w_full(),
             ),
     )
+    .build(k, ext)
 }
 
 fn compact_complete_step_card(report: &ImportReport, k: &Kit, ext: &BasePassExt) -> El {
-    let mut card = col()
-        .key("import-export/complete-card")
-        .w_full()
-        .padding(14.0)
+    let mut card = field_card("import-export/complete-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             Callout::success()
                 .title(format!(
@@ -1032,6 +899,7 @@ fn compact_complete_step_card(report: &ImportReport, k: &Kit, ext: &BasePassExt)
         .key("import-export/import-another-btn")
         .w_full(),
     )
+    .build(k, ext)
 }
 
 /// Render the right-hand Export Vault panel (`KDBX4`, `CXF`, `.privatebase-backup`) with
@@ -1050,23 +918,23 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
     for fmt in export_formats {
         let active = ie.selected_export_format == fmt;
         let fmt_label = export_format_label(fmt);
-        let (subtitle, badge_text, badge_variant, badge_icon) = match fmt {
+        let (subtitle, pill_text, pill_tone, pill_icon) = match fmt {
             ExportFormat::KeePassKdbx4 => (
                 "Encrypted KDBX 4.1 archive preserving passwords, TOTP, passkeys, and attachments.",
                 "Encrypted",
-                BadgeVariant::Success,
+                PillTone::Success,
                 &icons::raw::LOCK,
             ),
             ExportFormat::FidoCxf => (
                 "FIDO Credential Exchange Format JSON (unencrypted portability for passkeys & logins).",
                 "Unencrypted",
-                BadgeVariant::Warning,
+                PillTone::Warning,
                 &icons::raw::TRIANGLE_ALERT,
             ),
             ExportFormat::PrivateBaseBackup => (
                 "Post-quantum signed & encrypted .privatebase-backup recoverable via 24-word Recovery Kit.",
                 "PQ Signed",
-                BadgeVariant::Accent,
+                PillTone::Accent,
                 &icons::raw::SHIELD_CHECK,
             ),
         };
@@ -1077,27 +945,27 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     export_format_slug(fmt)
                 ))
                 .role("button")
-                .label(format!("{fmt_label} ({badge_text})"))
+                .label(format!("{fmt_label} ({pill_text})"))
                 .a11y_selected(active)
                 .w_full()
-                .min_h(MOBILE_TOUCH_TARGET_PT)
+                .min_h(metrics::TOUCH_TARGET_MIN)
                 .px(12.0)
                 .py(10.0)
                 .gap(8.0)
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .radius(k.radius.lg)
+                .radius(10.0)
                 .focusable(true)
                 .press_on_return()
                 .fill(if active {
                     ext.primary_soft
                 } else {
-                    k.c.layer_01
+                    k.c.bg_base
                 })
                 .hover_fill(if active { ext.primary_soft } else { k.c.hover })
                 .press_fill(k.c.pressed)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                .border(1.0, row_border(active, k))
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(u) = s.unlocked_mut() {
                         u.w4_views.import_export.selected_export_format = fmt;
@@ -1117,7 +985,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .child(
                             text(fmt_label)
                                 .key("label")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .wrap()
                                 .w_full(),
@@ -1125,21 +993,20 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         .child(
                             text(subtitle)
                                 .key("desc")
-                                .font(k.ty.text_xsmall)
+                                .font(ext.item_subtitle)
                                 .color(k.c.text_muted)
                                 .wrap()
                                 .w_full(),
                         ),
                 )
-                .child(
-                    Badge::new(badge_text)
-                        .variant(badge_variant)
-                        .icon(badge_icon)
-                        .truncate()
-                        .build(k)
-                        .key("badge")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "badge",
+                    pill_text,
+                    Some(pill_icon),
+                    pill_tone,
+                    k,
+                    ext,
+                )),
         );
     }
 
@@ -1252,12 +1119,12 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
 }
 
-fn wizard_step_strip(active: ImportWizardStep, k: &Kit) -> El {
+fn wizard_step_strip(active: ImportWizardStep, k: &Kit, ext: &BasePassExt) -> El {
     let steps = [
         (ImportWizardStep::ChooseFormat, "1. Format", "choose"),
         (ImportWizardStep::Configure, "2. Configure", "configure"),
@@ -1274,22 +1141,21 @@ fn wizard_step_strip(active: ImportWizardStep, k: &Kit) -> El {
 
     for (step, label, slug) in steps {
         let rank = step_rank(step);
-        let (variant, icon) = if rank < active_rank {
-            (BadgeVariant::Success, &icons::raw::CIRCLE_CHECK)
+        let (tone, icon) = if rank < active_rank {
+            (PillTone::Success, &icons::raw::CIRCLE_CHECK)
         } else if rank == active_rank {
-            (BadgeVariant::Accent, &icons::raw::CHECK)
+            (PillTone::Accent, &icons::raw::CHECK)
         } else {
-            (BadgeVariant::Subtle, &icons::raw::CLOCK)
+            (PillTone::Muted, &icons::raw::CLOCK)
         };
-        strip = strip.child(
-            Badge::new(label)
-                .variant(variant)
-                .icon(icon)
-                .truncate()
-                .build(k)
-                .key(format!("import-export/step/{slug}"))
-                .max_w_full(),
-        );
+        strip = strip.child(status_pill(
+            format!("import-export/step/{slug}"),
+            label,
+            Some(icon),
+            tone,
+            k,
+            ext,
+        ));
     }
     strip
 }
@@ -1328,14 +1194,8 @@ fn bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt
         grid_col = grid_col.child(format_option_row(fmt, desc, selected == fmt, k, ext));
     }
 
-    col()
-        .key("import-export/bitwarden-section")
-        .w_full()
-        .padding(14.0)
+    field_card("import-export/bitwarden-section")
         .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_active)
         .child(
             row()
                 .key("head")
@@ -1354,20 +1214,21 @@ fn bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt
                         .child(
                             text("Bitwarden Import (First-Class)")
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .grow(1.0)
                                 .min_w(0.0),
                         ),
                 )
-                .child(
-                    Badge::new("Recommended")
-                        .variant(BadgeVariant::Accent)
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .build(k)
-                        .key("featured-badge"),
-                ),
+                .child(status_pill(
+                    "featured-badge",
+                    "Recommended",
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Accent,
+                    k,
+                    ext,
+                )),
         )
         .child(
             text("Full fidelity for logins, TOTP seeds, passkeys, cards, identities, SSH keys, custom fields, folders, organization collections, and attachments — decrypted strictly in RAM.")
@@ -1386,6 +1247,7 @@ fn bitwarden_featured_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt
                 .build(k)
                 .key("import-export/bitwarden-restricted-note"),
         )
+        .build(k, ext)
 }
 
 fn other_formats_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt) -> El {
@@ -1426,10 +1288,10 @@ fn other_formats_section(selected: ImportFormat, k: &Kit, ext: &BasePassExt) -> 
         .w_full()
         .gap(8.0)
         .child(
-            text("Other Password Managers & Browsers")
+            text("OTHER PASSWORD MANAGERS & BROWSERS")
                 .key("heading")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong),
+                .font(ext.section_label)
+                .color(k.c.text_faint),
         );
 
     for (fmt, desc) in other_formats {
@@ -1446,21 +1308,38 @@ fn format_option_row(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
+    let label = import_format_label(fmt);
+    let mut trailing = row().key("trailing").gap(8.0).items_center();
+    if selected {
+        trailing = trailing.child(status_pill(
+            "selected-pill",
+            "Selected",
+            Some(&icons::raw::CHECK),
+            PillTone::Accent,
+            k,
+            ext,
+        ));
+    }
+    trailing = trailing.child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron"));
+
     row()
         .key(format!("import-export/format/{}", import_format_slug(fmt)))
+        .role("button")
+        .label(label)
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .px(12.0)
         .py(10.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.md)
-        .focusable(true)
-        .press_on_return()
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_02
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -1468,7 +1347,7 @@ fn format_option_row(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.import_export.selected_import_format = fmt;
@@ -1483,9 +1362,9 @@ fn format_option_row(
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text(import_format_label(fmt))
+                    text(label)
                         .key("label")
-                        .font(k.ty.ui_compact)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .w_full(),
@@ -1493,31 +1372,13 @@ fn format_option_row(
                 .child(
                     text(desc)
                         .key("desc")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .truncate()
                         .w_full(),
                 ),
         )
-        .child(
-            Button::new("Select")
-                .variant(if selected {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Outline
-                })
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(move |s: &mut AppState| {
-                    if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.import_export.selected_import_format = fmt;
-                        u.w4_views.import_export.step = ImportWizardStep::Configure;
-                        u.w4_views.import_export.error_message = None;
-                    }
-                })
-                .build(k)
-                .key("select-btn"),
-        )
+        .child(trailing)
 }
 
 fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
@@ -1532,14 +1393,8 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassEx
         _ => "No file selected yet".to_owned(),
     };
 
-    let mut card = col()
-        .key("import-export/configure-card")
-        .w_full()
-        .padding(16.0)
+    let mut card = field_card("import-export/configure-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             row()
                 .key("head")
@@ -1550,7 +1405,7 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassEx
                 .child(
                     text(format!("Configure {}", import_format_label(fmt)))
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
@@ -1579,8 +1434,9 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassEx
                 .gap(10.0)
                 .items_center()
                 .justify_between()
-                .radius(k.radius.md)
-                .fill(k.c.layer_02)
+                .radius(8.0)
+                .fill(ext.surface_well)
+                .border(1.0, card_border(k))
                 .child(
                     row()
                         .key("file-info")
@@ -1636,124 +1492,125 @@ fn configure_step_card(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassEx
         );
     }
 
-    card = card
-        .child(
-            Switch::new(ie.folders_as_tags)
-                .label("Import source folders as BasePass tags instead of folders")
-                .on_toggle(|s: &mut AppState| {
-                    if let Some(u) = s.unlocked_mut() {
-                        u.w4_views.import_export.folders_as_tags =
-                            !u.w4_views.import_export.folders_as_tags;
-                    }
+    card.child(
+        Switch::new(ie.folders_as_tags)
+            .label("Import source folders as BasePass tags instead of folders")
+            .on_toggle(|s: &mut AppState| {
+                if let Some(u) = s.unlocked_mut() {
+                    u.w4_views.import_export.folders_as_tags =
+                        !u.w4_views.import_export.folders_as_tags;
+                }
+            })
+            .build(k)
+            .key("import-export/folders-as-tags-switch"),
+    )
+    .child(
+        row()
+            .key("actions")
+            .w_full()
+            .gap(8.0)
+            .justify_end()
+            .items_center()
+            .child(
+                Button::new(if ie.busy {
+                    "Parsing..."
+                } else {
+                    "Preview Import"
                 })
+                .variant(ButtonVariant::Contrast)
+                .icon(&icons::raw::SEARCH)
+                .disabled(ie.busy || ie.source_bytes.is_none())
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_preview(s, tx))
                 .build(k)
-                .key("import-export/folders-as-tags-switch"),
-        )
-        .child(
-            row()
-                .key("actions")
-                .w_full()
-                .gap(8.0)
-                .justify_end()
-                .items_center()
-                .child(
-                    Button::new(if ie.busy {
-                        "Parsing..."
-                    } else {
-                        "Preview Import"
-                    })
-                    .variant(ButtonVariant::Contrast)
-                    .icon(&icons::raw::SEARCH)
-                    .disabled(ie.busy || ie.source_bytes.is_none())
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| submit_import_preview(s, tx))
-                    .build(k)
-                    .key("import-export/preview-btn"),
-                ),
-        );
-
-    card
+                .key("import-export/preview-btn"),
+            ),
+    )
+    .build(k, ext)
 }
 
-fn preview_step_card(
-    unlocked: &ZeroizingVaultState,
-    preview: &ImportPreview,
-    k: &Kit,
-    ext: &BasePassExt,
-) -> El {
-    let ie = &unlocked.w4_views.import_export;
-    let source_name = ie.source_file_name.as_deref().unwrap_or("Selected Export");
-
+fn preview_metrics_row(preview: &ImportPreview, k: &Kit, ext: &BasePassExt) -> El {
     let mut summary_badges = row()
         .key("import-export/preview-metrics")
         .w_full()
         .gap(6.0)
         .flex_wrap()
         .items_center()
-        .child(
-            Badge::new(format!("{} Items", preview.total_items))
-                .variant(BadgeVariant::Accent)
-                .icon(&icons::raw::CHECK)
-                .mono()
-                .build(k)
-                .key("total-items"),
-        )
-        .child(
-            Badge::new(format!("{} Folders", preview.folder_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::FOLDER)
-                .mono()
-                .build(k)
-                .key("folders"),
-        )
-        .child(
-            Badge::new(format!("{} Collections", preview.collection_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::USERS)
-                .mono()
-                .build(k)
-                .key("collections"),
-        )
-        .child(
-            Badge::new(format!("{} Attachments", preview.attachment_count))
-                .variant(BadgeVariant::Subtle)
-                .icon(&icons::raw::PAPERCLIP)
-                .mono()
-                .build(k)
-                .key("attachments"),
-        )
-        .child(
-            Badge::new(format!("{} Passkeys", preview.passkey_count))
-                .variant(BadgeVariant::Success)
-                .icon(&icons::raw::KEY_ROUND)
-                .mono()
-                .build(k)
-                .key("passkeys"),
-        );
+        .child(status_pill(
+            "total-items",
+            format!("{} Items", preview.total_items),
+            Some(&icons::raw::CHECK),
+            PillTone::Accent,
+            k,
+            ext,
+        ))
+        .child(status_pill(
+            "folders",
+            format!("{} Folders", preview.folder_count),
+            Some(&icons::raw::FOLDER),
+            PillTone::Muted,
+            k,
+            ext,
+        ))
+        .child(status_pill(
+            "collections",
+            format!("{} Collections", preview.collection_count),
+            Some(&icons::raw::USERS),
+            PillTone::Muted,
+            k,
+            ext,
+        ))
+        .child(status_pill(
+            "attachments",
+            format!("{} Attachments", preview.attachment_count),
+            Some(&icons::raw::PAPERCLIP),
+            PillTone::Muted,
+            k,
+            ext,
+        ))
+        .child(status_pill(
+            "passkeys",
+            format!("{} Passkeys", preview.passkey_count),
+            Some(&icons::raw::KEY_ROUND),
+            if preview.passkey_count > 0 {
+                PillTone::Success
+            } else {
+                PillTone::Muted
+            },
+            k,
+            ext,
+        ));
 
     if !preview.skipped.is_empty() {
-        summary_badges = summary_badges.child(
-            Badge::new(format!("{} Skipped", preview.skipped.len()))
-                .variant(BadgeVariant::Warning)
-                .icon(&icons::raw::TRIANGLE_ALERT)
-                .mono()
-                .build(k)
-                .key("skipped"),
-        );
+        summary_badges = summary_badges.child(status_pill(
+            "skipped",
+            format!("{} Skipped", preview.skipped.len()),
+            Some(&icons::raw::TRIANGLE_ALERT),
+            PillTone::Warning,
+            k,
+            ext,
+        ));
     }
 
+    summary_badges
+}
+
+fn preview_types_panel(preview: &ImportPreview, k: &Kit, ext: &BasePassExt) -> El {
     let mut type_table = col()
         .key("import-export/preview-types")
         .w_full()
-        .padding(12.0)
+        .padding(10.0)
         .gap(6.0)
-        .radius(k.radius.md)
-        .fill(k.c.layer_02)
+        .radius(8.0)
+        .fill(ext.surface_well)
+        .border(1.0, card_border(k))
         .child(
             text("Items by Type (Dry-Run Preview — Nothing Written Yet)")
                 .key("heading")
                 .font(k.ty.small_medium)
-                .color(k.c.text_muted),
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
         );
 
     for kind in ItemType::ALL.iter().copied() {
@@ -1772,26 +1629,67 @@ fn preview_step_card(
                     text(item_type_short_label(kind))
                         .key("label")
                         .font(k.ty.ui_compact)
-                        .color(k.c.text_base),
+                        .color(k.c.text_base)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
-                .child(
-                    Badge::new(count.to_string())
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .build(k)
-                        .key("count"),
-                ),
+                .child(status_pill(
+                    "count",
+                    count.to_string(),
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
     }
 
-    let mut card = col()
-        .key("import-export/preview-card")
+    type_table
+}
+
+fn preview_skipped_panel(preview: &ImportPreview, k: &Kit, ext: &BasePassExt) -> El {
+    let mut skipped_col = col()
+        .key("import-export/preview-skipped")
         .w_full()
-        .padding(16.0)
+        .padding(10.0)
+        .gap(4.0)
+        .radius(8.0)
+        .fill(ext.surface_well)
+        .border(1.0, card_border(k))
+        .child(
+            text(format!("Skipped Entries ({})", preview.skipped.len()))
+                .key("heading")
+                .font(k.ty.small_medium)
+                .color(k.c.warning.fg)
+                .wrap()
+                .w_full(),
+        );
+    for (idx, skip) in preview.skipped.iter().take(5).enumerate() {
+        let label = skip.title.as_deref().unwrap_or("Untitled entry");
+        skipped_col = skipped_col.child(
+            text(format!("#{} {label}: {}", skip.index, skip.reason))
+                .key(format!("skip-{idx}"))
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+    skipped_col
+}
+
+fn preview_step_card(
+    unlocked: &ZeroizingVaultState,
+    preview: &ImportPreview,
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let ie = &unlocked.w4_views.import_export;
+    let source_name = ie.source_file_name.as_deref().unwrap_or("Selected Export");
+
+    let mut card = field_card("import-export/preview-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             row()
                 .key("head")
@@ -1808,7 +1706,7 @@ fn preview_step_card(
                         .child(
                             text(format!("Preview: {}", import_format_label(preview.format)))
                                 .key("title")
-                                .font(k.ty.ui_medium)
+                                .font(ext.item_title)
                                 .color(k.c.text_strong),
                         )
                         .child(
@@ -1820,16 +1718,17 @@ fn preview_step_card(
                                 .w_full(),
                         ),
                 )
-                .child(
-                    Badge::new("Preview Ready")
-                        .variant(BadgeVariant::Success)
-                        .icon(&icons::raw::CIRCLE_CHECK)
-                        .build(k)
-                        .key("ready-badge"),
-                ),
+                .child(status_pill(
+                    "ready-badge",
+                    "Preview Ready",
+                    Some(&icons::raw::CIRCLE_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                )),
         )
-        .child(summary_badges)
-        .child(type_table);
+        .child(preview_metrics_row(preview, k, ext))
+        .child(preview_types_panel(preview, k, ext));
 
     if !preview.warnings.is_empty() {
         let mut warn_col = col()
@@ -1850,31 +1749,7 @@ fn preview_step_card(
     }
 
     if !preview.skipped.is_empty() {
-        let mut skipped_col = col()
-            .key("import-export/preview-skipped")
-            .w_full()
-            .padding(10.0)
-            .gap(4.0)
-            .radius(k.radius.md)
-            .fill(k.c.layer_02)
-            .child(
-                text(format!("Skipped Entries ({})", preview.skipped.len()))
-                    .key("heading")
-                    .font(k.ty.small_medium)
-                    .color(k.c.warning.fg),
-            );
-        for (idx, skip) in preview.skipped.iter().take(5).enumerate() {
-            let label = skip.title.as_deref().unwrap_or("Untitled entry");
-            skipped_col = skipped_col.child(
-                text(format!("#{} {label}: {}", skip.index, skip.reason))
-                    .key(format!("skip-{idx}"))
-                    .font(k.ty.text_xsmall)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
-        }
-        card = card.child(skipped_col);
+        card = card.child(preview_skipped_panel(preview, k, ext));
     }
 
     card.child(
@@ -1923,17 +1798,12 @@ fn preview_step_card(
                 .key("import-export/commit-btn"),
             ),
     )
+    .build(k, ext)
 }
 
 fn complete_step_card(report: &ImportReport, k: &Kit, ext: &BasePassExt) -> El {
-    let mut card = col()
-        .key("import-export/complete-card")
-        .w_full()
-        .padding(16.0)
+    let mut card = field_card("import-export/complete-card")
         .gap(12.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
         .child(
             Callout::success()
                 .title(format!(
@@ -1979,6 +1849,27 @@ fn complete_step_card(report: &ImportReport, k: &Kit, ext: &BasePassExt) -> El {
             .build(k)
             .key("import-export/import-another-btn"),
     )
+    .build(k, ext)
+}
+
+fn card_border(k: &Kit) -> Color {
+    if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
+}
+
+fn row_border(selected: bool, k: &Kit) -> Color {
+    if selected {
+        if k.is_increased_contrast() {
+            k.c.text_accent
+        } else {
+            k.alpha(k.c.text_accent, 0.35)
+        }
+    } else {
+        card_border(k)
+    }
 }
 
 fn trigger_pick_import_file(state: &mut AppState, format: ImportFormat, tx: &mut Tx) {

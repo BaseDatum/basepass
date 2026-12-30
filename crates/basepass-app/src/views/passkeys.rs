@@ -1,27 +1,30 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Passkeys management views (`"passkeys/root"`, `"passkeys/filter-bar"`, `"passkeys/list"`,
-//! `"passkeys/inspector-root"`).
+//! Passkeys management views (`"passkeys/root"`, `"passkeys/titlebar-drag"`,
+//! `"passkeys/filter-bar"`, `"passkeys/list"`, `"passkeys/inspector-root"`).
 //!
-//! Displays standalone and login-attached WebAuthn / FIDO2 passkeys grouped by Relying Party,
-//! clearly distinguishing post-quantum `ML-DSA-65` / `ML-DSA-44` credentials from classical
-//! `ES256` / `EdDSA` fallbacks (icon + text badges per WCAG 1.4.1), monotone `sign_count`,
-//! WebAuthn Level 3 backup flags (`BE` / `BS`), PRF status, and a direct jump button to the
-//! owning vault item. Private key COSE bytes and PRF seeds are never exposed to the UI.
+//! Displays standalone and login-attached WebAuthn / FIDO2 passkeys grouped by Relying Party
+//! with `AvatarSize::Sm` domain monograms, clearly distinguishing post-quantum `ML-DSA-65` /
+//! `ML-DSA-44` credentials from classical `ES256` / `EdDSA` fallbacks (icon + text pills per
+//! WCAG 1.4.1), monotone `sign_count`, WebAuthn Level 3 backup flags (`BE` / `BS`), PRF status,
+//! and a direct jump button to the owning vault item. Private key COSE bytes and PRF seeds are
+//! never exposed to the UI.
 
 use std::collections::BTreeMap;
 
 use basepass_core::passkey::PasskeyAlgorithm;
-use basepass_theme::{BasePassExt, Kit, icons};
-use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
+use basepass_theme::{BasePassExt, Kit, icons, metrics};
+use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, ButtonVariant, Callout, Divider, IconButton, IconButtonVariant, Switch,
-    TextInput,
+    ButtonVariant, Callout, Divider, IconButton, IconButtonVariant, Switch, TextInput,
 };
 
-use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, NavSection, ZeroizingVaultState};
+use crate::views::components::avatar::{AvatarSize, monogram_avatar};
+use crate::views::components::field_card::{field_card, field_row};
+use crate::views::components::status_pill::{PillTone, status_pill};
+use crate::views::components::titlebar::drag_strip;
 use crate::views::responsive::{
     compact_button, compact_icon_button, compact_inspector_button, compact_switch_row,
 };
@@ -68,9 +71,10 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
     let header = row()
         .key("passkeys/header")
         .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
+        .px(20.0)
+        .pt(4.0)
+        .pb(14.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .child(
@@ -82,7 +86,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
                 .child(
                     text("Passkeys")
                         .key("passkeys/title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.display_h2)
                         .color(k.c.text_strong),
                 )
                 .child(
@@ -109,7 +113,7 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
     let filter_bar = col()
         .key("passkeys/filter-bar")
         .w_full()
-        .px(16.0)
+        .px(20.0)
         .py(10.0)
         .gap(8.0)
         .child(
@@ -161,64 +165,72 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(
-                    Badge::new(format!("{} Total", pk_state.entries.len()))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::FINGERPRINT_PATTERN)
-                        .mono()
-                        .build(k)
-                        .key("total"),
-                )
-                .child(
-                    Badge::new(format!("{pq_total} PQ ML-DSA"))
-                        .variant(if pq_total > 0 {
-                            BadgeVariant::Success
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .mono()
-                        .build(k)
-                        .key("pq-count"),
-                )
-                .child(
-                    Badge::new(format!("{classical_total} Classical"))
-                        .variant(BadgeVariant::Neutral)
-                        .icon(&icons::raw::KEY_ROUND)
-                        .mono()
-                        .build(k)
-                        .key("classical-count"),
-                ),
+                .child(status_pill(
+                    "total",
+                    format!("{} Total", pk_state.entries.len()),
+                    Some(&icons::raw::FINGERPRINT_PATTERN),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "pq-count",
+                    format!("{pq_total} PQ ML-DSA"),
+                    Some(&icons::raw::SHIELD_CHECK),
+                    if pq_total > 0 {
+                        PillTone::Success
+                    } else {
+                        PillTone::Muted
+                    },
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "classical-count",
+                    format!("{classical_total} Classical"),
+                    Some(&icons::raw::KEY_ROUND),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
 
-    let mut list_col = col().key("passkeys/list").w_full().padding(16.0).gap(12.0);
+    let mut list_col = col()
+        .key("passkeys/list")
+        .role("list")
+        .label("Synced passkeys")
+        .w_full()
+        .padding(20.0)
+        .gap(12.0);
 
     if filtered.is_empty() {
         list_col = list_col.child(
-            col()
-                .key("passkeys/empty")
-                .w_full()
-                .padding(24.0)
-                .items_center()
+            field_card("passkeys/empty")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                .child(icons::fingerprint_pattern(28.0, k.c.icon_faint).key("empty-icon"))
                 .child(
-                    text("No passkeys match this filter")
-                        .key("empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
+                    col()
+                        .key("passkeys/empty-inner")
+                        .w_full()
+                        .py(12.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::fingerprint_pattern(28.0, k.c.icon_faint).key("empty-icon"))
+                        .child(
+                            text("No passkeys match this filter")
+                                .key("empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted),
+                        )
+                        .child(
+                            text("Passkeys created via BasePass browser integration or imported from Bitwarden, Proton Pass, KeePass, or FIDO CXF appear here grouped by Relying Party.")
+                                .key("empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Passkeys created via BasePass browser integration or imported from Bitwarden, Proton Pass, KeePass, or FIDO CXF appear here grouped by Relying Party.")
-                        .key("empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         let mut by_rp: BTreeMap<&str, Vec<&PasskeyInventoryEntry>> = BTreeMap::new();
@@ -261,20 +273,21 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
                                 .child(
                                     text(group_heading)
                                         .key("rp-id")
-                                        .font(k.ty.small_medium)
-                                        .color(k.c.text_muted)
+                                        .font(ext.section_label)
+                                        .color(k.c.text_faint)
                                         .truncate()
                                         .grow(1.0)
                                         .min_w(0.0),
                                 ),
                         )
-                        .child(
-                            Badge::new(group_entries.len().to_string())
-                                .variant(BadgeVariant::Subtle)
-                                .mono()
-                                .build(k)
-                                .key("rp-count"),
-                        ),
+                        .child(status_pill(
+                            "rp-count",
+                            group_entries.len().to_string(),
+                            None,
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        )),
                 );
 
             for entry in group_entries {
@@ -292,7 +305,8 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
+        .child(drag_strip("passkeys/titlebar-drag", 0.0))
         .child(header)
         .child(Divider::horizontal().build(k).key("passkeys/divider-top"))
         .child(filter_bar)
@@ -315,8 +329,8 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> 
 /// Render the Compact (`< 640 pt`) phone Passkeys inventory main pane (Seam W6-S6).
 ///
 /// Uses full-width filter input, wrapped ML-DSA toggle row, `>= 44 pt` passkey cards with
-/// PQ / Classical icon+text badges, and pushes `MobilePane::Detail` on card tap or via
-/// `"responsive/open-inspector-btn"`.
+/// domain monograms and PQ / Classical icon+text pills, and pushes `MobilePane::Detail` on
+/// card tap or via `"responsive/open-inspector-btn"`.
 #[must_use]
 pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt) -> El {
     let pk_state = &unlocked.w4_views.passkeys;
@@ -363,7 +377,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
         .child(
             text("Passkeys")
                 .key("passkeys/title")
-                .font(k.ty.ui_medium)
+                .font(ext.display_h2)
                 .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
@@ -463,40 +477,34 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(
-                    Badge::new(format!("{} Total", pk_state.entries.len()))
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::FINGERPRINT_PATTERN)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("total")
-                        .max_w_full(),
-                )
-                .child(
-                    Badge::new(format!("{pq_total} PQ ML-DSA"))
-                        .variant(if pq_total > 0 {
-                            BadgeVariant::Success
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("pq-count")
-                        .max_w_full(),
-                )
-                .child(
-                    Badge::new(format!("{classical_total} Classical"))
-                        .variant(BadgeVariant::Neutral)
-                        .icon(&icons::raw::KEY_ROUND)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("classical-count")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "total",
+                    format!("{} Total", pk_state.entries.len()),
+                    Some(&icons::raw::FINGERPRINT_PATTERN),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "pq-count",
+                    format!("{pq_total} PQ ML-DSA"),
+                    Some(&icons::raw::SHIELD_CHECK),
+                    if pq_total > 0 {
+                        PillTone::Success
+                    } else {
+                        PillTone::Muted
+                    },
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "classical-count",
+                    format!("{classical_total} Classical"),
+                    Some(&icons::raw::KEY_ROUND),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
 
     let mut list_col = col()
@@ -509,34 +517,36 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
 
     if filtered.is_empty() {
         list_col = list_col.child(
-            col()
-                .key("passkeys/empty")
-                .role("status")
-                .live_region(LiveRegion::Polite)
-                .w_full()
-                .padding(20.0)
-                .items_center()
+            field_card("passkeys/empty")
                 .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_01)
-                .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                .child(icons::fingerprint_pattern(28.0, k.c.icon_faint).key("empty-icon"))
                 .child(
-                    text("No passkeys match this filter")
-                        .key("empty-title")
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
+                    col()
+                        .key("passkeys/empty-inner")
+                        .role("status")
+                        .live_region(LiveRegion::Polite)
+                        .w_full()
+                        .py(8.0)
+                        .items_center()
+                        .gap(8.0)
+                        .child(icons::fingerprint_pattern(28.0, k.c.icon_faint).key("empty-icon"))
+                        .child(
+                            text("No passkeys match this filter")
+                                .key("empty-title")
+                                .font(ext.item_title)
+                                .color(k.c.text_muted)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .child(
+                            text("Passkeys created via BasePass browser integration or imported from Bitwarden, Proton Pass, KeePass, or FIDO CXF appear here grouped by Relying Party.")
+                                .key("empty-desc")
+                                .font(k.ty.text_xsmall)
+                                .color(k.c.text_faint)
+                                .wrap()
+                                .w_full(),
+                        ),
                 )
-                .child(
-                    text("Passkeys created via BasePass browser integration or imported from Bitwarden, Proton Pass, KeePass, or FIDO CXF appear here grouped by Relying Party.")
-                        .key("empty-desc")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .w_full(),
-                ),
+                .build(k, ext),
         );
     } else {
         let mut by_rp: BTreeMap<&str, Vec<&PasskeyInventoryEntry>> = BTreeMap::new();
@@ -579,22 +589,21 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
                                 .child(
                                     text(group_heading)
                                         .key("rp-id")
-                                        .font(k.ty.small_medium)
-                                        .color(k.c.text_muted)
+                                        .font(ext.section_label)
+                                        .color(k.c.text_faint)
                                         .truncate()
                                         .grow(1.0)
                                         .min_w(0.0),
                                 ),
                         )
-                        .child(
-                            Badge::new(group_entries.len().to_string())
-                                .variant(BadgeVariant::Subtle)
-                                .mono()
-                                .truncate()
-                                .build(k)
-                                .key("rp-count")
-                                .max_w_full(),
-                        ),
+                        .child(status_pill(
+                            "rp-count",
+                            group_entries.len().to_string(),
+                            None,
+                            PillTone::Muted,
+                            k,
+                            ext,
+                        )),
                 );
 
             for entry in group_entries {
@@ -613,7 +622,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePass
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("passkeys/divider-top"))
         .child(filter_bar)
@@ -664,15 +673,15 @@ fn compact_passkey_row(
         .focusable(true)
         .press_on_return()
         .w_full()
-        .min_h(MOBILE_TOUCH_TARGET_PT)
+        .min_h(metrics::TOUCH_TARGET_MIN)
         .px(12.0)
         .py(10.0)
         .gap(6.0)
-        .radius(k.radius.lg)
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -680,7 +689,7 @@ fn compact_passkey_row(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
@@ -692,13 +701,19 @@ fn compact_passkey_row(
             row()
                 .key("title-row")
                 .w_full()
-                .gap(6.0)
+                .gap(8.0)
                 .items_center()
-                .child(icons::key_round(15.0, k.c.icon_accent).key("icon"))
+                .child(monogram_avatar(
+                    format!("passkeys/avatar/{cred_hex}"),
+                    &pk.rp_id,
+                    AvatarSize::Sm,
+                    k,
+                    ext,
+                ))
                 .child(
                     text(account)
                         .key("account")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
@@ -713,7 +728,7 @@ fn compact_passkey_row(
                 .gap(6.0)
                 .flex_wrap()
                 .items_center()
-                .child(algorithm_badge(pk.algorithm, k).key("alg-badge")),
+                .child(algorithm_pill("alg-badge", pk.algorithm, k, ext)),
         )
         .child(
             text(format!(
@@ -721,14 +736,14 @@ fn compact_passkey_row(
                 entry.item_title, pk.sign_count
             ))
             .key("meta")
-            .font(k.ty.text_xsmall)
+            .font(ext.item_subtitle)
             .color(k.c.text_muted)
             .wrap()
             .w_full(),
         )
 }
 
-/// Render the Passkeys right-hand credential metadata inspector with PQ badge, `sign_count`,
+/// Render the Passkeys right-hand credential metadata inspector with PQ pill, `sign_count`,
 /// WebAuthn Level 3 `BE`/`BS` flags, PRF status, and linked vault item jump button
 /// (Seam W4-S5 frozen signature).
 #[must_use]
@@ -793,12 +808,41 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
 
         body = body
             .child(
-                text(entry.item_title.as_str())
-                    .key("passkeys/inspector-title")
-                    .font(ext.display_h2)
-                    .color(k.c.text_strong)
-                    .wrap()
-                    .w_full(),
+                row()
+                    .key("passkeys/inspector-head")
+                    .w_full()
+                    .gap(12.0)
+                    .items_center()
+                    .child(monogram_avatar(
+                        "passkeys/inspector-avatar",
+                        &pk.rp_id,
+                        AvatarSize::Lg,
+                        k,
+                        ext,
+                    ))
+                    .child(
+                        col()
+                            .key("passkeys/inspector-head-copy")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text(entry.item_title.as_str())
+                                    .key("passkeys/inspector-title")
+                                    .font(ext.display_h2)
+                                    .color(k.c.text_strong)
+                                    .wrap()
+                                    .w_full(),
+                            )
+                            .child(
+                                text(pk.rp_id.as_str())
+                                    .key("passkeys/inspector-rp")
+                                    .font(ext.item_subtitle)
+                                    .color(k.c.text_muted)
+                                    .truncate()
+                                    .w_full(),
+                            ),
+                    ),
             )
             .child(
                 row()
@@ -807,54 +851,46 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                     .gap(6.0)
                     .flex_wrap()
                     .items_center()
-                    .child(algorithm_badge(pk.algorithm, k).key("alg-badge"))
-                    .child(
-                        Badge::new(format!("BE={be_flag} · BS={bs_flag}"))
-                            .variant(if pk.backup_flags.backed_up {
-                                BadgeVariant::Accent
-                            } else {
-                                BadgeVariant::Subtle
-                            })
-                            .icon(&icons::raw::SHIELD)
-                            .mono()
-                            .truncate()
-                            .build(k)
-                            .key("backup-flags-badge")
-                            .max_w_full(),
-                    )
-                    .child(
-                        Badge::new(if has_prf {
+                    .child(algorithm_pill("alg-badge", pk.algorithm, k, ext))
+                    .child(status_pill(
+                        "backup-flags-badge",
+                        format!("BE={be_flag} · BS={bs_flag}"),
+                        Some(&icons::raw::SHIELD),
+                        if pk.backup_flags.backed_up {
+                            PillTone::Accent
+                        } else {
+                            PillTone::Muted
+                        },
+                        k,
+                        ext,
+                    ))
+                    .child(status_pill(
+                        "prf-badge",
+                        if has_prf {
                             "PRF Enabled"
                         } else {
                             "PRF Inactive"
-                        })
-                        .variant(if has_prf {
-                            BadgeVariant::Success
-                        } else {
-                            BadgeVariant::Subtle
-                        })
-                        .icon(if has_prf {
+                        },
+                        Some(if has_prf {
                             &icons::raw::CIRCLE_CHECK
                         } else {
                             &icons::raw::MINUS
-                        })
-                        .truncate()
-                        .build(k)
-                        .key("prf-badge")
-                        .max_w_full(),
-                    ),
+                        }),
+                        if has_prf {
+                            PillTone::Success
+                        } else {
+                            PillTone::Muted
+                        },
+                        k,
+                        ext,
+                    )),
             )
             .child(alg_callout)
             .child(
-                col()
-                    .key("passkeys/inspector-meta")
-                    .w_full()
-                    .padding(14.0)
+                field_card("passkeys/inspector-meta")
+                    .title("CREDENTIAL METADATA")
                     .gap(8.0)
-                    .radius(k.radius.lg)
-                    .fill(k.c.layer_01)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                    .child(meta_kv_row(
+                    .child(meta_field_row(
                         "Relying Party",
                         &pk.rp_id,
                         false,
@@ -862,8 +898,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         ext,
                         "rp-id",
                     ))
-                    .child(meta_kv_row("Account", account, false, k, ext, "account"))
-                    .child(meta_kv_row(
+                    .child(meta_field_row("Account", account, false, k, ext, "account"))
+                    .child(meta_field_row(
                         "Algorithm",
                         &format!(
                             "{} (COSE {})",
@@ -875,16 +911,16 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         ext,
                         "alg",
                     ))
-                    .child(meta_kv_row(
-                        "Signature Counter",
+                    .child(meta_field_row(
+                        "Sign count",
                         &pk.sign_count.to_string(),
                         true,
                         k,
                         ext,
                         "sign-count",
                     ))
-                    .child(meta_kv_row(
-                        "Backup Eligibility (BE)",
+                    .child(meta_field_row(
+                        "Eligibility",
                         if pk.backup_flags.eligible {
                             "Eligible (Synced)"
                         } else {
@@ -895,8 +931,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         ext,
                         "be",
                     ))
-                    .child(meta_kv_row(
-                        "Backup State (BS)",
+                    .child(meta_field_row(
+                        "Backup",
                         if pk.backup_flags.backed_up {
                             "Backed Up in Vault"
                         } else {
@@ -907,14 +943,15 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
                         ext,
                         "bs",
                     ))
-                    .child(meta_kv_row(
+                    .child(meta_field_row(
                         "Credential ID",
                         &format!("{short_cred}..."),
                         true,
                         k,
                         ext,
                         "cred-id",
-                    )),
+                    ))
+                    .build(k, ext),
             )
             .child(
                 compact_button(
@@ -948,7 +985,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &BasePassExt
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .scroll(ScrollSpec::default())
         .child(body)
 }
@@ -970,22 +1007,30 @@ fn passkey_row(
     let be = u8::from(pk.backup_flags.eligible);
     let bs = u8::from(pk.backup_flags.backed_up);
     let prf_label = if pk.has_prf() { "PRF" } else { "No PRF" };
+    let accessible = format!(
+        "{account} on {}, {}",
+        pk.rp_id,
+        algorithm_short_name(pk.algorithm)
+    );
 
     row()
         .key(format!("passkeys/row/{cred_hex}"))
+        .role("button")
+        .label(accessible)
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
         .w_full()
         .px(14.0)
         .py(11.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.lg)
-        .focusable(true)
-        .press_on_return()
+        .radius(10.0)
         .fill(if selected {
             ext.primary_soft
         } else {
-            k.c.layer_01
+            k.c.bg_base
         })
         .hover_fill(if selected {
             ext.primary_soft
@@ -993,34 +1038,32 @@ fn passkey_row(
             k.c.hover
         })
         .press_fill(k.c.pressed)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+        .border(1.0, row_border(selected, k))
         .on_press(move |s: &mut AppState| {
             if let Some(u) = s.unlocked_mut() {
                 u.w4_views.passkeys.selected_credential_id_hex = Some(select_hex.clone());
             }
         })
+        .child(monogram_avatar(
+            format!("passkeys/avatar/{cred_hex}"),
+            &pk.rp_id,
+            AvatarSize::Sm,
+            k,
+            ext,
+        ))
         .child(
             col()
                 .key("info")
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(4.0)
+                .gap(3.0)
                 .child(
-                    row()
-                        .key("title-row")
-                        .w_full()
-                        .gap(6.0)
-                        .items_center()
-                        .child(icons::key_round(15.0, k.c.icon_accent).key("icon"))
-                        .child(
-                            text(account)
-                                .key("account")
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_strong)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        ),
+                    text(account)
+                        .key("account")
+                        .font(ext.item_title)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .w_full(),
                 )
                 .child(
                     text(format!(
@@ -1028,67 +1071,76 @@ fn passkey_row(
                         entry.item_title, pk.sign_count
                     ))
                     .key("meta")
-                    .font(k.ty.text_xsmall)
+                    .font(ext.item_subtitle)
                     .color(k.c.text_muted)
                     .truncate()
                     .w_full(),
                 ),
         )
-        .child(algorithm_badge(pk.algorithm, k).key("alg-badge"))
-}
-
-fn meta_kv_row(label: &str, value: &str, mono: bool, k: &Kit, ext: &BasePassExt, key: &str) -> El {
-    row()
-        .key(format!("passkeys/meta/{key}"))
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .items_center()
-        .justify_between()
         .child(
-            text(label)
-                .key("k")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_muted)
-                .truncate()
-                .min_w(0.0)
-                .shrink(),
-        )
-        .child(
-            text(value)
-                .key("v")
-                .font(if mono {
-                    ext.secret_mono
-                } else {
-                    k.ty.ui_compact
-                })
-                .color(k.c.text_strong)
-                .truncate()
-                .min_w(0.0)
-                .shrink(),
+            row()
+                .key("trailing")
+                .gap(8.0)
+                .items_center()
+                .child(algorithm_pill("alg-badge", pk.algorithm, k, ext))
+                .child(icons::chevron_right(14.0, k.c.icon_faint).key("chevron")),
         )
 }
 
-fn algorithm_badge(alg: PasskeyAlgorithm, k: &Kit) -> El {
-    let (label, variant, icon): (String, BadgeVariant, &'static Icon) = if alg.is_post_quantum() {
+fn meta_field_row(
+    label: &str,
+    value: &str,
+    mono: bool,
+    k: &Kit,
+    ext: &BasePassExt,
+    key: &str,
+) -> El {
+    field_row(
+        format!("passkeys/meta/{key}"),
+        label,
+        text(value)
+            .key("v")
+            .font(if mono {
+                ext.secret_mono
+            } else {
+                k.ty.ui_compact
+            })
+            .color(k.c.text_strong)
+            .truncate()
+            .w_full(),
+    )
+    .build(k)
+}
+
+fn row_border(selected: bool, k: &Kit) -> Color {
+    if selected {
+        if k.is_increased_contrast() {
+            k.c.text_accent
+        } else {
+            k.alpha(k.c.text_accent, 0.35)
+        }
+    } else if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    }
+}
+
+fn algorithm_pill(key: &str, alg: PasskeyAlgorithm, k: &Kit, ext: &BasePassExt) -> El {
+    let (label, tone, icon): (String, PillTone, &'static Icon) = if alg.is_post_quantum() {
         (
             format!("PQ · {}", algorithm_short_name(alg)),
-            BadgeVariant::Success,
+            PillTone::Success,
             &icons::raw::SHIELD_CHECK,
         )
     } else {
         (
             format!("Classical · {}", algorithm_short_name(alg)),
-            BadgeVariant::Subtle,
+            PillTone::Muted,
             &icons::raw::KEY_ROUND,
         )
     };
-    Badge::new(label)
-        .variant(variant)
-        .icon(icon)
-        .truncate()
-        .build(k)
-        .max_w_full()
+    status_pill(key, label, Some(icon), tone, k, ext)
 }
 
 fn algorithm_short_name(alg: PasskeyAlgorithm) -> String {

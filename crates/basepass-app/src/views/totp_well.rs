@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Hero TOTP well (`"detail/totp"`) with `rune_kit_core::ProgressCircle`, zero-rebuild
-//! `Live<f32>` countdown updates, `<5s` urgency icon + text + danger tint (WCAG 1.4.1),
-//! concealed auto-clearing clipboard copy (`Tx::copy_secret`), and optional vector `fast_qr`
-//! `otpauth://` QR export modal.
+//! Hero TOTP well (`"detail/totp"`) built on recessed `components::FieldCard::well()`,
+//! `rune_kit_core::ProgressCircle` (`32 pt`), zero-rebuild `Live<f32>` countdown updates,
+//! `<= 5s` urgency icon + text + danger tint (WCAG 1.4.1), concealed auto-clearing clipboard copy
+//! (`Tx::copy_secret`), and vector `fast_qr` `otpauth://` QR export modal.
 
 use basepass_core::qr::{ErrorCorrection, QrMatrix};
 use basepass_core::totp::TotpSecret;
@@ -12,11 +12,12 @@ use basepass_crypto::secret::ExposeSecret;
 use basepass_theme::{BasePassExt, Kit, icons};
 use rune::{El, Shape, Tx, canvas, col, el, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton,
-    IconButtonVariant, ProgressCircle,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton, IconButtonVariant,
+    ProgressCircle,
 };
 
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::{FieldCard, PillTone, status_pill};
 
 /// Remaining seconds threshold at or below which the TOTP well switches to urgent danger styling.
 pub const TOTP_URGENT_SECS: u32 = 5;
@@ -76,8 +77,8 @@ pub fn format_totp_code(code: &str) -> String {
     }
 }
 
-/// Render the Hero TOTP well (`"detail/totp"`) and optionally mount the `otpauth://` QR export
-/// modal into `layer` (Seam W3-S3 frozen signature).
+/// Render the recessed Hero TOTP well (`"detail/totp"`) and optionally mount the `otpauth://` QR
+/// export modal into `layer` (Seam W3-S3 frozen signature).
 #[must_use]
 pub fn view(
     unlocked: &ZeroizingVaultState,
@@ -102,7 +103,12 @@ pub fn view(
     } else {
         k.c.text_accent
     };
-    let track_color = k.alpha(accent_color, 0.2);
+    let code_color = if urgent {
+        ext.totp_urgent
+    } else {
+        k.c.text_strong
+    };
+    let track_color = k.alpha(accent_color, 0.22);
 
     // Pair every status indicator with icon + text unconditionally (WCAG 1.4.1).
     let countdown_label = if urgent {
@@ -115,15 +121,22 @@ pub fn view(
     } else {
         &icons::raw::CLOCK
     };
-    let countdown_variant = if urgent {
-        BadgeVariant::Danger
+    let countdown_tone = if urgent {
+        PillTone::Danger
     } else {
-        BadgeVariant::Subtle
+        PillTone::Muted
+    };
+
+    let caption = match (totp.issuer(), totp.account()) {
+        (Some(iss), Some(acc)) => format!("{iss} · {acc}"),
+        (Some(iss), None) => format!("{iss} · {} · {period}s", totp.algorithm().as_str()),
+        (None, Some(acc)) => format!("{acc} · {} · {period}s", totp.algorithm().as_str()),
+        (None, None) => format!("{} · {period}s step", totp.algorithm().as_str()),
     };
 
     let ring = ProgressCircle::new(progress_frac)
-        .size(38.0)
-        .thickness(3.5)
+        .size(32.0)
+        .thickness(3.0)
         .color(accent_color)
         .track_color(track_color)
         .label("TOTP time remaining")
@@ -135,15 +148,15 @@ pub fn view(
     let live_bar = el()
         .key("totp/live-bar-track")
         .w_full()
-        .h(3.0)
-        .radius(1.5)
-        .fill(k.c.layer_02)
-        .clip_rounded(1.5)
+        .h(2.0)
+        .radius(1.0)
+        .fill(k.c.border_muted)
+        .clip_rounded(1.0)
         .child(
             el().key("totp/live-bar-fill")
                 .w_full()
                 .h_full()
-                .radius(1.5)
+                .radius(1.0)
                 .fill(accent_color)
                 .origin(0.0, 0.5)
                 .live_w_frac(&unlocked.views.totp.progress)
@@ -151,94 +164,63 @@ pub fn view(
         );
 
     let copy_code = raw_code;
-    let subtitle = format!("{} · {}s step", totp.algorithm().as_str(), period);
 
     if unlocked.views.totp.show_qr_modal {
         mount_totp_qr_modal(totp, k, ext, layer);
     }
 
-    col()
-        .key("detail/totp")
+    let header_row = row()
+        .key("totp/header")
         .w_full()
-        .px(14.0)
-        .py(12.0)
         .gap(8.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_03)
-        .border_gradient(
-            1.0,
-            if urgent {
-                k.c.danger.border
-            } else {
-                ext.rim_specular
-            },
-            if urgent {
-                k.c.danger.border
-            } else {
-                k.c.border_base
-            },
+        .items_center()
+        .child(
+            text("ONE-TIME PASSWORD")
+                .key("totp/label")
+                .font(ext.section_label)
+                .color(k.c.text_faint)
+                .nowrap(),
+        )
+        .child(
+            text(caption)
+                .key("totp/alg")
+                .font(ext.item_subtitle)
+                .color(k.c.text_faint)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+
+    let code_row = row()
+        .key("totp/code-row")
+        .w_full()
+        .gap(12.0)
+        .justify_between()
+        .items_center()
+        .child(
+            text(formatted)
+                .key("totp/code")
+                .font(ext.totp_hero)
+                .color(code_color)
+                .selectable(true)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
         )
         .child(
             row()
-                .key("totp/header")
-                .w_full()
+                .key("totp/right")
                 .gap(8.0)
-                .justify_between()
                 .items_center()
-                .child(
-                    row()
-                        .key("totp/header-left")
-                        .gap(6.0)
-                        .items_center()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text("One-Time Password (TOTP)")
-                                .key("totp/label")
-                                .font(k.ty.small_medium)
-                                .color(k.c.text_muted)
-                                .truncate(),
-                        )
-                        .child(
-                            text(subtitle)
-                                .key("totp/alg")
-                                .font(k.ty.text_xsmall)
-                                .color(k.c.text_faint)
-                                .truncate(),
-                        ),
-                )
-                .child(
-                    Badge::new(countdown_label)
-                        .variant(countdown_variant)
-                        .icon(countdown_icon)
-                        .mono()
-                        .build(k)
-                        .key("totp/countdown"),
-                ),
-        )
-        .child(
-            row()
-                .key("totp/code-row")
-                .w_full()
-                .gap(12.0)
-                .justify_between()
-                .items_center()
-                .child(
-                    row()
-                        .key("totp/code-group")
-                        .gap(12.0)
-                        .items_center()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(ring)
-                        .child(
-                            text(formatted)
-                                .key("totp/code")
-                                .font(ext.totp_hero)
-                                .color(accent_color)
-                                .truncate(),
-                        ),
-                )
+                .child(ring)
+                .child(status_pill(
+                    "totp/countdown",
+                    countdown_label,
+                    Some(countdown_icon),
+                    countdown_tone,
+                    k,
+                    ext,
+                ))
                 .child(
                     row()
                         .key("totp/actions")
@@ -247,7 +229,9 @@ pub fn view(
                         .child(
                             IconButton::new(&icons::raw::QR_CODE)
                                 .variant(IconButtonVariant::GhostMuted)
+                                .control_size(ControlSize::Small)
                                 .label("Show TOTP QR code")
+                                .help("Show TOTP QR code")
                                 .press_on_return(true)
                                 .on_press(|s: &mut AppState| {
                                     if let Some(u) = s.unlocked_mut() {
@@ -260,7 +244,9 @@ pub fn view(
                         .child(
                             IconButton::new(&icons::raw::COPY)
                                 .variant(IconButtonVariant::GhostMuted)
+                                .control_size(ControlSize::Small)
                                 .label("Copy TOTP code")
+                                .help("Copy TOTP code")
                                 .press_on_return(true)
                                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                                     s.copy_secret_value("TOTP code", &copy_code, tx);
@@ -269,11 +255,26 @@ pub fn view(
                                 .key("totp/copy-btn"),
                         ),
                 ),
-        )
+        );
+
+    let well = FieldCard::new("detail/totp")
+        .well()
+        .gap(8.0)
+        .child(header_row)
+        .child(code_row)
         .child(live_bar)
+        .build(k, ext)
+        .px(14.0)
+        .py(12.0);
+
+    if urgent {
+        well.border(1.0, k.c.danger.border)
+    } else {
+        well
+    }
 }
 
-fn mount_totp_qr_modal(totp: &TotpSecret, k: &Kit, _ext: &BasePassExt, layer: &mut Vec<El>) {
+fn mount_totp_qr_modal(totp: &TotpSecret, k: &Kit, ext: &BasePassExt, layer: &mut Vec<El>) {
     let qr_body = match QrMatrix::encode_totp(totp, ErrorCorrection::Medium) {
         Ok(matrix) => qr_canvas(&matrix, 220.0, "TOTP otpauth QR code", k),
         Err(err) => Callout::danger()
@@ -299,12 +300,18 @@ fn mount_totp_qr_modal(totp: &TotpSecret, k: &Kit, _ext: &BasePassExt, layer: &m
         .items_center()
         .gap(12.0)
         .child(
-            text(account_meta)
-                .key("totp/qr-account")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong),
+            FieldCard::new("totp/qr-card")
+                .gap(10.0)
+                .child(
+                    text(account_meta)
+                        .key("totp/qr-account")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong)
+                        .self_center(),
+                )
+                .child(qr_body)
+                .build(k, ext),
         )
-        .child(qr_body)
         .child(
             Callout::warning()
                 .title("Sensitive Seed Material")

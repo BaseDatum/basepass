@@ -9,19 +9,21 @@
 //! so desktop `views::workspace::view` renders the existing 3-pane `SplitView` byte-for-byte
 //! identically.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
+use basepass_core::ItemType;
 use basepass_core::ids::ItemId;
 use basepass_core::item::{CustomFieldValue, ItemContent, VaultItem};
 use basepass_core::strength::StrengthScore;
 use basepass_core::totp::TotpSecret;
 use basepass_crypto::secret::ExposeSecret;
-use basepass_theme::{BasePassExt, Kit, icons};
+use basepass_theme::{BasePassExt, Kit, brand, icons, metrics};
 use rune::{Color, Cx, El, Icon, LiveRegion, ScrollSpec, SwipeEdge, Tx, col, el, rich, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Divider, Drawer, Field, Sheet,
-    SheetDesktopPresentation, SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, Switch,
-    TextArea, TextInput, swipe_context_menu,
+    Button, ButtonVariant, ControlSize, Divider, Drawer, Field, Sheet, SheetDesktopPresentation,
+    SwipeAction, SwipeActionTone, SwipeActions, SwipeRow, Switch, TextArea, TextInput,
+    swipe_context_menu,
 };
 
 pub use crate::responsive_state::{
@@ -32,10 +34,22 @@ pub use crate::responsive_state::{
 use crate::state::{
     AppState, NavSection, VaultListEntry, ZeroizingVaultState, item_type_short_label,
 };
+use crate::views::components::{
+    AvatarSize, FieldCard, FieldRow, PillTone, drag_strip, monogram_avatar, status_pill,
+    tag_chips_row,
+};
 use crate::views::detail::{CONCEALED_MASK, build_password_spans};
-use crate::views::sidebar::icon_for_item_type;
 use crate::views::totp_well::{TOTP_URGENT_SECS, format_totp_code};
 use crate::worker::WorkerCommand;
+
+/// Quiet horizontal kind-filter chips rendered on phone vault lists (Wave 8 §5.8).
+const PHONE_KIND_CHIPS: &[(Option<ItemType>, &str, &str)] = &[
+    (None, "all", "All"),
+    (Some(ItemType::Login), "logins", "Logins"),
+    (Some(ItemType::Passkey), "passkeys", "Passkeys"),
+    (Some(ItemType::Card), "cards", "Cards"),
+    (Some(ItemType::SecureNote), "notes", "Notes"),
+];
 
 /// Touch-friendly row height in logical points for the compact mobile virtualized item list
 /// (strictly above [`MOBILE_TOUCH_TARGET_PT`] = 44 pt).
@@ -119,7 +133,7 @@ fn wrap_mobile_swipe_row_inner(
     )
     .role("listitem")
     .label(row_label)
-    .surface_fill(k.c.bg_base)
+    .surface_fill(k.c.layer_01)
     .reduced_motion(reduced_motion)
     .leading_full_swipe(true)
     .trailing_full_swipe(false)
@@ -179,8 +193,9 @@ fn compact_phone_shell(
     layer: &mut Vec<El>,
 ) -> El {
     let safe = sanitize_safe_area(cx.safe_area());
+    let titlebar_inset = sanitize_inset(cx.titlebar_inset());
     let reduced = cx.is_reduced_motion();
-    let is_list_nav = is_item_list_nav(unlocked.nav);
+    let is_list_nav = is_item_list_nav(&unlocked.nav);
 
     let drawer = build_nav_drawer(state, sidebar_el, reduced);
 
@@ -191,11 +206,28 @@ fn compact_phone_shell(
         .min_h(0.0)
         .fill(k.c.bg_base);
 
+    // Clear hardware top safe area (Dynamic Island / status bar) so `responsive/phone-topbar`
+    // starts at `y >= safe[0]`. When running as a narrow macOS desktop window (`safe[0] == 0`
+    // with `titlebar_inset > 0`), mount a dedicated `38 pt` drag strip above the topbar so
+    // macOS traffic lights never collide with `responsive/nav-drawer-btn` or `back-btn`.
+    if safe[0] > 0.0 {
+        shell = shell.child(
+            el().key("responsive/phone-safe-top")
+                .w_full()
+                .h(safe[0])
+                .fill(k.c.layer_01)
+                .a11y_hidden(),
+        );
+    } else if titlebar_inset > 0.0 {
+        shell = shell
+            .child(drag_strip("responsive/phone-titlebar-drag", titlebar_inset).fill(k.c.layer_01));
+    }
+
     match state.responsive.mobile_pane {
         MobilePane::List => {
             let search_visible =
                 state.responsive.mobile_search_open || !unlocked.search_edit.text.is_empty();
-            shell = shell.child(phone_list_topbar(unlocked, search_visible, safe, k));
+            shell = shell.child(phone_list_topbar(search_visible, safe, k, ext));
             if search_visible {
                 shell = shell.child(phone_search_bar(unlocked, safe, k));
             }
@@ -277,15 +309,7 @@ fn compact_phone_shell(
     shell_with_swipe
 }
 
-fn phone_list_topbar(
-    unlocked: &ZeroizingVaultState,
-    search_visible: bool,
-    safe: [f32; 4],
-    k: &Kit,
-) -> El {
-    let title = section_title(unlocked);
-    let show_count = is_item_list_nav(unlocked.nav);
-
+fn phone_list_topbar(search_visible: bool, safe: [f32; 4], k: &Kit, ext: &BasePassExt) -> El {
     let drawer_btn = touch_icon_button(
         "responsive/nav-drawer-btn",
         &icons::raw::FOLDER,
@@ -343,49 +367,34 @@ fn phone_list_topbar(
         |s: &mut AppState, tx: &mut Tx| s.lock(tx),
     );
 
-    let mut title_row = row()
-        .key("responsive/phone-title-group")
+    // Only the empty growing center spacer carries `.window_drag()` (Contract §2.3).
+    let drag_spacer = el()
+        .key("responsive/phone-spacer")
         .grow(1.0)
         .min_w(0.0)
         .self_stretch()
-        .gap(6.0)
-        .items_center()
         .window_drag()
-        .child(
-            text(title)
-                .key("responsive/phone-title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_strong)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-
-    if show_count {
-        title_row = title_row.child(
-            Badge::new(unlocked.filtered_indices.len().to_string())
-                .variant(BadgeVariant::Subtle)
-                .mono()
-                .truncate()
-                .build(k)
-                .key("responsive/phone-count-badge"),
-        );
-    }
+        .a11y_hidden();
 
     row()
         .key("responsive/phone-topbar")
         .role("banner")
         .w_full()
-        .pt(safe[0] + 4.0)
-        .pb(4.0)
+        .pt(6.0)
+        .pb(6.0)
         .pl(safe[3] + 6.0)
         .pr(safe[1] + 6.0)
-        .gap(4.0)
+        .gap(6.0)
         .items_center()
         .fill(k.c.layer_01)
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
         .child(drawer_btn)
-        .child(title_row)
+        .child(
+            brand::lockup(k, ext, 18.0, true, "responsive/phone-brand")
+                .min_w(0.0)
+                .shrink(),
+        )
+        .child(drag_spacer)
         .child(search_btn)
         .child(lock_btn)
 }
@@ -435,8 +444,8 @@ fn phone_detail_topbar(title: &str, show_actions: bool, safe: [f32; 4], k: &Kit)
         .key("responsive/detail-header")
         .role("banner")
         .w_full()
-        .pt(safe[0] + 4.0)
-        .pb(4.0)
+        .pt(6.0)
+        .pb(6.0)
         .pl(safe[3] + 6.0)
         .pr(safe[1] + 6.0)
         .gap(6.0)
@@ -479,7 +488,8 @@ fn phone_bottom_tab_bar(
     k: &Kit,
     ext: &BasePassExt,
 ) -> El {
-    let active_tab = MobileTab::for_nav(unlocked.nav);
+    let active_tab = MobileTab::for_nav(&unlocked.nav);
+    let ic = k.is_increased_contrast();
     let mut bar = row()
         .key("responsive/bottom-tabs")
         .role("tablist")
@@ -492,7 +502,14 @@ fn phone_bottom_tab_bar(
         .gap(4.0)
         .items_center()
         .fill(k.c.layer_01)
-        .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted);
+        .border_sides(
+            [1.0, 0.0, 0.0, 0.0],
+            if ic {
+                k.c.border_base
+            } else {
+                k.c.border_muted
+            },
+        );
 
     for tab in MobileTab::ALL {
         let selected = active_tab == tab;
@@ -513,7 +530,7 @@ fn phone_bottom_tab_bar(
             k.c.layer_01
         };
 
-        let tab_el = col()
+        let mut tab_el = col()
             .key(format!("responsive/tab/{}", tab.slug()))
             .role("tab")
             .label(tab.label())
@@ -548,17 +565,117 @@ fn phone_bottom_tab_bar(
             .child(
                 text(tab.label())
                     .key("label")
-                    .font(k.ty.small_medium)
+                    .font(if selected {
+                        k.ty.small_medium
+                    } else {
+                        k.ty.small
+                    })
                     .color(text_color)
                     .truncate()
                     .max_w_full()
                     .min_w(0.0),
             );
 
+        if selected && ic {
+            tab_el = tab_el.border(1.0, k.c.text_accent);
+        }
+
         bar = bar.child(tab_el);
     }
 
     bar
+}
+
+fn phone_kind_chips_bar(
+    active_kind: Option<ItemType>,
+    safe: [f32; 4],
+    k: &Kit,
+    ext: &BasePassExt,
+) -> El {
+    let ic = k.is_increased_contrast();
+    let mut strip = row()
+        .key("responsive/kind-chips")
+        .role("tablist")
+        .label("Filter vault items by kind")
+        .w_full()
+        .min_w(0.0)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .pl(safe[3] + 16.0)
+        .pr(safe[1] + 16.0)
+        .pb(4.0)
+        .gap(6.0)
+        .items_center();
+
+    for &(kind, slug, label) in PHONE_KIND_CHIPS {
+        let selected = active_kind == kind;
+        let pill_fill = if selected {
+            ext.primary_soft
+        } else {
+            k.c.layer_01
+        };
+        let pill_border = if selected {
+            if ic {
+                k.c.text_accent
+            } else {
+                k.alpha(k.c.text_accent, 0.35)
+            }
+        } else if ic {
+            k.c.border_base
+        } else {
+            k.c.border_muted
+        };
+        let text_color = if selected {
+            k.c.text_accent
+        } else {
+            k.c.text_muted
+        };
+
+        let chip = el()
+            .key(format!("responsive/chip/{slug}"))
+            .role("tab")
+            .label(label)
+            .a11y_selected(selected)
+            .focusable(true)
+            .press_on_return()
+            .min_w(MOBILE_TOUCH_TARGET_PT)
+            .min_h(MOBILE_TOUCH_TARGET_PT)
+            .center()
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                s.responsive.mobile_kind_filter = kind;
+                tx.announce(format!("Filtered vault to {label}"), LiveRegion::Polite);
+            })
+            .child(
+                el().key("pill")
+                    .px(12.0)
+                    .py(6.0)
+                    .radius(999.0)
+                    .fill(pill_fill)
+                    .hover_fill(if selected {
+                        ext.primary_soft
+                    } else {
+                        k.c.hover
+                    })
+                    .press_fill(k.c.pressed)
+                    .border(1.0, pill_border)
+                    .center()
+                    .child(
+                        text(label)
+                            .key("label")
+                            .font(if selected {
+                                k.ty.small_medium
+                            } else {
+                                k.ty.small
+                            })
+                            .color(text_color)
+                            .nowrap(),
+                    ),
+            );
+
+        strip = strip.child(chip);
+    }
+
+    strip
 }
 
 fn mobile_item_list_view(
@@ -569,33 +686,41 @@ fn mobile_item_list_view(
     k: &Rc<Kit>,
     ext: &BasePassExt,
 ) -> El {
-    let count = unlocked.filtered_indices.len();
-    if count == 0 {
-        return col()
-            .key("responsive/phone-list-empty")
-            .role("status")
-            .live_region(LiveRegion::Polite)
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .pl(safe[3] + 24.0)
-            .pr(safe[1] + 24.0)
-            .center()
-            .gap(8.0)
-            .child(icons::inbox(28.0, k.c.icon_faint).key("responsive/empty-icon"))
-            .child(
-                text("No vault items match this view")
-                    .key("responsive/empty-title")
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
+    let show_chips = show_kind_chips(&unlocked.nav);
+    let active_kind = if show_chips {
+        state.responsive.mobile_kind_filter
+    } else {
+        None
+    };
+
+    let heading_el = col()
+        .key("responsive/phone-list-header")
+        .w_full()
+        .pl(safe[3] + 16.0)
+        .pr(safe[1] + 16.0)
+        .pt(8.0)
+        .pb(if show_chips { 2.0 } else { 8.0 })
+        .child(
+            text(section_title(unlocked))
+                .key("responsive/phone-large-title")
+                .font(ext.phone_title)
+                .color(k.c.text_strong)
+                .truncate()
+                .w_full(),
+        );
+
+    let mut wrapper = col()
+        .key("responsive/phone-list-container")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(heading_el);
+
+    if show_chips {
+        wrapper = wrapper.child(phone_kind_chips_bar(active_kind, safe, k, ext));
     }
 
-    let row_kit = Rc::clone(k);
-    let primary_soft = ext.primary_soft;
-    let row_height = k.text_size(52.0).max(MOBILE_ITEM_ROW_HEIGHT);
+    let row_height = k.text_size(metrics::ROW_H).max(MOBILE_ITEM_ROW_HEIGHT);
     let open_swipe = state
         .responsive
         .swipe_state
@@ -605,55 +730,157 @@ fn mobile_item_list_view(
         unlocked.list_rev,
         unlocked.selected_id,
         k.c.bg_base.r.to_bits(),
+        k.is_increased_contrast(),
+        k.text_scale().to_bits(),
         row_height.to_bits(),
         open_swipe,
+        active_kind,
     );
 
-    // Every intermediate flex column between the bounded shell root and `.scroll(..)` sets
-    // `.min_h(0.0)` so the virtual viewport never collapses to 0 pt.
+    let body = if let Some(kind) = active_kind {
+        let matching_indices: Rc<[usize]> = unlocked
+            .filtered_indices
+            .iter()
+            .copied()
+            .filter(|&entry_idx| {
+                unlocked
+                    .items
+                    .get(entry_idx)
+                    .is_some_and(|entry| entry.metadata.item_type == kind)
+            })
+            .collect();
+
+        if matching_indices.is_empty() {
+            mobile_empty_list_state(safe, k)
+        } else {
+            let count = matching_indices.len();
+            let key_indices = Rc::clone(&matching_indices);
+            let build_indices = Rc::clone(&matching_indices);
+            let row_kit = Rc::clone(k);
+            let row_ext = *ext;
+
+            col()
+                .key("responsive/phone-list-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .pl(safe[3])
+                .pr(safe[1])
+                .scroll(ScrollSpec::default())
+                .child(
+                    col()
+                        .key("responsive/phone-list-rows")
+                        .w_full()
+                        .virtual_rows(
+                            count,
+                            row_height,
+                            move |s: &AppState, i| -> Cow<'_, str> {
+                                s.unlocked()
+                                    .and_then(|u| {
+                                        key_indices.get(i).and_then(|&idx| u.items.get(idx))
+                                    })
+                                    .map_or(Cow::Borrowed("list/item/empty"), |e| {
+                                        Cow::Borrowed(e.row_key.as_str())
+                                    })
+                            },
+                            move |s: &AppState, i| {
+                                let entry_idx = build_indices.get(i).copied();
+                                build_mobile_virtual_row_entry(
+                                    s,
+                                    entry_idx,
+                                    &row_kit,
+                                    &row_ext,
+                                    reduced_motion,
+                                    row_height,
+                                )
+                            },
+                        )
+                        .virtual_rows_version(version_key),
+                )
+        }
+    } else {
+        let count = unlocked.filtered_indices.len();
+        if count == 0 {
+            mobile_empty_list_state(safe, k)
+        } else {
+            let row_kit = Rc::clone(k);
+            let row_ext = *ext;
+
+            // Every intermediate flex column between the bounded shell root and `.scroll(..)` sets
+            // `.min_h(0.0)` so the virtual viewport never collapses to 0 pt.
+            col()
+                .key("responsive/phone-list-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .pl(safe[3])
+                .pr(safe[1])
+                .scroll(ScrollSpec::default())
+                .child(
+                    col()
+                        .key("responsive/phone-list-rows")
+                        .w_full()
+                        .virtual_rows(
+                            count,
+                            row_height,
+                            |s: &AppState, i| s.virtual_row_key(i),
+                            move |s: &AppState, i| {
+                                let entry_idx = s
+                                    .unlocked()
+                                    .and_then(|u| u.filtered_indices.get(i).copied());
+                                build_mobile_virtual_row_entry(
+                                    s,
+                                    entry_idx,
+                                    &row_kit,
+                                    &row_ext,
+                                    reduced_motion,
+                                    row_height,
+                                )
+                            },
+                        )
+                        .virtual_rows_version(version_key),
+                )
+        }
+    };
+
+    wrapper.child(body)
+}
+
+fn mobile_empty_list_state(safe: [f32; 4], k: &Kit) -> El {
     col()
-        .key("responsive/phone-list-scroll")
+        .key("responsive/phone-list-empty")
+        .role("status")
+        .live_region(LiveRegion::Polite)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pl(safe[3])
-        .pr(safe[1])
-        .scroll(ScrollSpec::default())
+        .pl(safe[3] + 24.0)
+        .pr(safe[1] + 24.0)
+        .center()
+        .gap(8.0)
+        .child(icons::inbox(28.0, k.c.icon_faint).key("responsive/empty-icon"))
         .child(
-            col()
-                .key("responsive/phone-list-rows")
-                .w_full()
-                .virtual_rows(
-                    count,
-                    row_height,
-                    |s: &AppState, i| s.virtual_row_key(i),
-                    move |s: &AppState, i| {
-                        build_mobile_virtual_row(
-                            s,
-                            i,
-                            &row_kit,
-                            primary_soft,
-                            reduced_motion,
-                            row_height,
-                        )
-                    },
-                )
-                .virtual_rows_version(version_key),
+            text("No vault items match this view")
+                .key("responsive/empty-title")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
         )
 }
 
-fn build_mobile_virtual_row(
+fn build_mobile_virtual_row_entry(
     state: &AppState,
-    filtered_index: usize,
+    entry_index: Option<usize>,
     k: &Kit,
-    primary_soft: Color,
+    ext: &BasePassExt,
     reduced_motion: bool,
     row_height: f32,
 ) -> El {
     let Some(unlocked) = state.unlocked() else {
         return el().h(row_height);
     };
-    let Some(&entry_idx) = unlocked.filtered_indices.get(filtered_index) else {
+    let Some(entry_idx) = entry_index else {
         return el().h(row_height);
     };
     let Some(entry) = unlocked.items.get(entry_idx) else {
@@ -663,7 +890,7 @@ fn build_mobile_virtual_row(
     let item_id = entry.metadata.id;
     let is_favorite = entry.metadata.favorite;
     let is_selected = unlocked.selected_id == Some(item_id);
-    let inner = build_compact_item_row_content(entry, is_selected, row_height, k, primary_soft);
+    let inner = build_compact_item_row_content(entry, is_selected, row_height, k, ext);
 
     wrap_mobile_swipe_row_inner(state, item_id, is_favorite, inner, reduced_motion, k)
 }
@@ -673,23 +900,27 @@ fn build_compact_item_row_content(
     is_selected: bool,
     row_height: f32,
     k: &Kit,
-    primary_soft: Color,
+    ext: &BasePassExt,
 ) -> El {
     let item_id = entry.metadata.id;
     let announce_title = entry.metadata.title.clone();
-    let glyph = icon_for_item_type(entry.metadata.item_type);
     let subtitle = entry
         .metadata
         .subtitle
         .as_deref()
         .or(entry.metadata.primary_domain.as_deref())
         .unwrap_or(entry.type_label);
+    let divider_color = if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    };
 
     let mut row_el = row()
         .key("row-press")
         .w_full()
         .h(row_height)
-        .px(14.0)
+        .px(16.0)
         .gap(12.0)
         .items_center()
         .role("button")
@@ -698,34 +929,29 @@ fn build_compact_item_row_content(
         .focusable(true)
         .press_on_return()
         .fill(if is_selected {
-            primary_soft
+            ext.primary_soft
         } else {
-            k.c.bg_base
+            k.c.layer_01
         })
-        .hover_fill(if is_selected { primary_soft } else { k.c.hover })
+        .hover_fill(if is_selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
         .press_fill(k.c.pressed)
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
+        .border_sides([0.0, 0.0, 1.0, 0.0], divider_color)
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             s.select_item(item_id, tx);
             s.responsive.open_detail();
             tx.announce(format!("Opened {announce_title}"), LiveRegion::Polite);
         })
-        .child(
-            el().key("icon-well")
-                .size(36.0, 36.0)
-                .radius(k.radius.md)
-                .fill(k.c.layer_02)
-                .center()
-                .child(icons::render(
-                    glyph,
-                    18.0,
-                    if is_selected {
-                        k.c.icon_accent
-                    } else {
-                        k.c.icon_muted
-                    },
-                )),
-        )
+        .child(monogram_avatar(
+            format!("list/avatar/{item_id}"),
+            &entry.metadata.title,
+            AvatarSize::Sm,
+            k,
+            ext,
+        ))
         .child(
             col()
                 .key("copy")
@@ -735,7 +961,7 @@ fn build_compact_item_row_content(
                 .child(
                     text(entry.metadata.title.as_str())
                         .key("title")
-                        .font(k.ty.ui_medium)
+                        .font(ext.item_title)
                         .color(k.c.text_strong)
                         .truncate()
                         .w_full(),
@@ -743,7 +969,7 @@ fn build_compact_item_row_content(
                 .child(
                     text(subtitle)
                         .key("subtitle")
-                        .font(k.ty.text_xsmall)
+                        .font(ext.item_subtitle)
                         .color(k.c.text_muted)
                         .truncate()
                         .w_full(),
@@ -778,6 +1004,7 @@ fn compact_detail_view(
             .center()
             .padding(24.0)
             .gap(10.0)
+            .fill(k.c.layer_01)
             .child(icons::shield(32.0, k.c.icon_faint).key("detail/empty-icon"))
             .child(
                 text("Select an item to inspect")
@@ -800,6 +1027,7 @@ fn compact_detail_view(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .fill(k.c.layer_01)
         .pl(safe[3])
         .pr(safe[1])
         .pb(safe[2])
@@ -821,27 +1049,18 @@ fn compact_inspector_body(
         .gap(12.0);
 
     if include_hero {
-        let glyph = icon_for_item_type(item.metadata.item_type);
-        let icon_color = if item.metadata.favorite {
-            k.c.icon_accent
-        } else {
-            k.c.icon_muted
-        };
-
         let hero = row()
             .key("responsive/detail-hero")
             .w_full()
             .gap(12.0)
             .items_center()
-            .child(
-                el().key("responsive/detail-type-well")
-                    .size(44.0, 44.0)
-                    .radius(k.radius.lg)
-                    .fill(k.c.layer_01)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                    .center()
-                    .child(icons::render(glyph, 20.0, icon_color)),
-            )
+            .child(monogram_avatar(
+                "detail/avatar",
+                &item.metadata.title,
+                AvatarSize::Lg,
+                k,
+                ext,
+            ))
             .child(
                 col()
                     .key("responsive/detail-hero-copy")
@@ -863,14 +1082,14 @@ fn compact_inspector_body(
                             .gap(6.0)
                             .flex_wrap()
                             .items_center()
-                            .child(
-                                Badge::new(item_type_short_label(item.metadata.item_type))
-                                    .variant(BadgeVariant::Subtle)
-                                    .truncate()
-                                    .build(k)
-                                    .key("detail/type-badge")
-                                    .max_w_full(),
-                            )
+                            .child(status_pill(
+                                "detail/type-badge",
+                                item_type_short_label(item.metadata.item_type),
+                                None,
+                                PillTone::Muted,
+                                k,
+                                ext,
+                            ))
                             .child(
                                 text(format!("rev {}", item.metadata.rev))
                                     .key("detail/rev-label")
@@ -1135,44 +1354,35 @@ fn compact_inspector_body(
         }
     }
 
-    let notes_field = Field::new()
-        .label("Secure Notes")
-        .control(
-            TextArea::new(&unlocked.detail_draft.notes_edit)
-                .rows(5)
-                .width(None)
-                .label("Secure Notes")
-                .placeholder("Encrypted notes (Return inserts a newline)...")
-                .return_inserts_newline(true)
-                .on_edit_opt(|s: &mut AppState| {
-                    s.unlocked_mut().map(|u| &mut u.detail_draft.notes_edit)
-                })
-                .build(k)
-                .key("detail/notes"),
+    // Read-only wrapped selectable text in inspector mode; editable `TextArea` appears only in
+    // `compact_editor_body` when `Edit` is tapped (Wave 8 Review Violation R8).
+    let notes_raw = item
+        .payload
+        .notes
+        .as_ref()
+        .map_or("", |n| n.expose_secret())
+        .trim();
+    let (notes_display, notes_color) = if notes_raw.is_empty() {
+        ("No notes added", k.c.text_faint)
+    } else {
+        (notes_raw, k.c.text_base)
+    };
+    let notes_card = FieldCard::new("detail/notes-field")
+        .title("Secure Notes")
+        .child(
+            text(notes_display)
+                .key("detail/notes")
+                .font(k.ty.ui)
+                .color(notes_color)
+                .selectable(!notes_raw.is_empty())
+                .wrap()
+                .w_full(),
         )
-        .build(k)
-        .key("detail/notes-field");
-    stack = stack.child(notes_field);
+        .build(k, ext);
+    stack = stack.child(notes_card);
 
     if !item.metadata.tags.is_empty() {
-        let mut tag_row = row()
-            .key("detail/tags")
-            .w_full()
-            .gap(6.0)
-            .flex_wrap()
-            .items_center();
-        for (idx, tag) in item.metadata.tags.iter().enumerate() {
-            tag_row = tag_row.child(
-                Badge::new(tag.clone())
-                    .variant(BadgeVariant::Neutral)
-                    .icon(&icons::raw::TAG)
-                    .truncate()
-                    .build(k)
-                    .key(format!("detail/tag/{idx}/{tag}"))
-                    .max_w_full(),
-            );
-        }
-        stack = stack.child(tag_row);
+        stack = stack.child(tag_chips_row("detail/tags", &item.metadata.tags, k));
     }
 
     stack
@@ -1322,50 +1532,33 @@ fn compact_plain_well(
     let copy_label = label.to_owned();
     let copy_val = value.to_owned();
 
-    col()
-        .key(format!("detail/field/{field_name}"))
-        .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(4.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+    let value_el = text(value)
+        .key("value")
+        .font(k.ty.ui)
+        .color(k.c.text_base)
+        .selectable(true)
+        .truncate()
+        .w_full();
+
+    let copy_btn = touch_icon_button(
+        "copy-btn",
+        &icons::raw::COPY,
+        format!("Copy {label}"),
+        k.c.icon_muted,
+        k,
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.copy_secret_value(&copy_label, &copy_val, tx);
+        },
+    );
+
+    FieldCard::new(format!("detail/field/{field_name}"))
         .child(
-            text(label)
-                .key("label")
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted)
-                .truncate()
-                .w_full(),
+            FieldRow::new("row", label, value_el)
+                .stacked(true)
+                .trailing(copy_btn)
+                .build(k),
         )
-        .child(
-            row()
-                .key("value-row")
-                .w_full()
-                .gap(6.0)
-                .items_center()
-                .child(
-                    text(value)
-                        .key("value")
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .selectable(true)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(touch_icon_button(
-                    "copy-btn",
-                    &icons::raw::COPY,
-                    format!("Copy {label}"),
-                    k.c.icon_muted,
-                    k,
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.copy_secret_value(&copy_label, &copy_val, tx);
-                    },
-                )),
-        )
+        .build(k, ext)
 }
 
 fn compact_secret_well(
@@ -1393,31 +1586,30 @@ fn compact_secret_well(
             text(label)
                 .key("label")
                 .font(k.ty.small_medium)
-                .color(k.c.text_muted)
+                .color(k.c.text_faint)
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0),
         );
 
     if let Some(score) = strength {
-        let (variant, badge_icon) = match score {
+        let (tone, badge_icon) = match score {
             StrengthScore::VeryStrong | StrengthScore::Strong => {
-                (BadgeVariant::Success, &icons::raw::SHIELD_CHECK)
+                (PillTone::Success, &icons::raw::SHIELD_CHECK)
             }
-            StrengthScore::Fair => (BadgeVariant::Warning, &icons::raw::INFO),
+            StrengthScore::Fair => (PillTone::Warning, &icons::raw::INFO),
             StrengthScore::Weak | StrengthScore::VeryWeak => {
-                (BadgeVariant::Danger, &icons::raw::TRIANGLE_ALERT)
+                (PillTone::Danger, &icons::raw::TRIANGLE_ALERT)
             }
         };
-        header_row = header_row.child(
-            Badge::new(score.label())
-                .variant(variant)
-                .icon(badge_icon)
-                .truncate()
-                .build(k)
-                .key("strength-badge")
-                .max_w_full(),
-        );
+        header_row = header_row.child(status_pill(
+            "strength-badge",
+            score.label(),
+            Some(badge_icon),
+            tone,
+            k,
+            ext,
+        ));
     }
 
     let value_el = if revealed {
@@ -1440,15 +1632,9 @@ fn compact_secret_well(
             .min_w(0.0)
     };
 
-    col()
-        .key(format!("detail/field/{field_name}"))
-        .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(4.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_03)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+    FieldCard::new(format!("detail/field/{field_name}"))
+        .well()
+        .gap(6.0)
         .child(header_row)
         .child(
             row()
@@ -1498,6 +1684,7 @@ fn compact_secret_well(
                     },
                 )),
         )
+        .build(k, ext)
 }
 
 fn compact_totp_well(
@@ -1528,33 +1715,15 @@ fn compact_totp_well(
     } else {
         &icons::raw::CLOCK
     };
-    let countdown_variant = if urgent {
-        BadgeVariant::Danger
+    let countdown_tone = if urgent {
+        PillTone::Danger
     } else {
-        BadgeVariant::Subtle
+        PillTone::Muted
     };
 
-    col()
-        .key("detail/totp")
-        .w_full()
-        .px(12.0)
-        .py(10.0)
+    let card = FieldCard::new("detail/totp")
+        .well()
         .gap(6.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_03)
-        .border_gradient(
-            1.0,
-            if urgent {
-                k.c.danger.border
-            } else {
-                ext.rim_specular
-            },
-            if urgent {
-                k.c.danger.border
-            } else {
-                k.c.border_base
-            },
-        )
         .child(
             row()
                 .key("totp/header")
@@ -1567,21 +1736,19 @@ fn compact_totp_well(
                     text("One-Time Password")
                         .key("totp/label")
                         .font(k.ty.small_medium)
-                        .color(k.c.text_muted)
+                        .color(k.c.text_faint)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    Badge::new(countdown_label)
-                        .variant(countdown_variant)
-                        .icon(countdown_icon)
-                        .mono()
-                        .truncate()
-                        .build(k)
-                        .key("totp/countdown")
-                        .max_w_full(),
-                ),
+                .child(status_pill(
+                    "totp/countdown",
+                    countdown_label,
+                    Some(countdown_icon),
+                    countdown_tone,
+                    k,
+                    ext,
+                )),
         )
         .child(
             row()
@@ -1610,6 +1777,13 @@ fn compact_totp_well(
                     },
                 )),
         )
+        .build(k, ext);
+
+    if urgent {
+        card.border(1.0, k.c.danger.border)
+    } else {
+        card
+    }
 }
 
 fn mount_item_actions_sheet(
@@ -1746,6 +1920,7 @@ fn medium_tablet_shell(
     layer: &mut Vec<El>,
 ) -> El {
     let safe = sanitize_safe_area(cx.safe_area());
+    let titlebar_inset = sanitize_inset(cx.titlebar_inset());
     let win_w = cx.window_width();
     let usable_w = (win_w - safe[1] - safe[3]).max(0.0);
     let list_w = (usable_w - TABLET_DETAIL_MIN_WIDTH).clamp(210.0, 320.0);
@@ -1783,13 +1958,21 @@ fn medium_tablet_shell(
     )
     .key("responsive/lock-btn");
 
-    let mut topbar = row()
+    // Clear macOS traffic lights when the desktop window is narrowed into the 640..1024 pt tablet
+    // tier (`safe[0] == 0.0 && titlebar_inset > 0.0`).
+    let leading_pad = if safe[0] == 0.0 && titlebar_inset > 0.0 {
+        safe[3].max(titlebar_inset + 8.0)
+    } else {
+        safe[3] + 12.0
+    };
+
+    let topbar = row()
         .key("responsive/tablet-topbar")
         .role("banner")
         .w_full()
-        .pt(safe[0] + 6.0)
+        .pt(6.0)
         .pb(6.0)
-        .pl(safe[3] + 12.0)
+        .pl(leading_pad)
         .pr(safe[1] + 12.0)
         .gap(10.0)
         .items_center()
@@ -1802,79 +1985,92 @@ fn medium_tablet_shell(
                 .grow(1.0)
                 .min_w(0.0)
                 .self_stretch()
-                .window_drag(),
-        );
+                .window_drag()
+                .a11y_hidden(),
+        )
+        .child(lock_btn);
 
-    if usable_w >= 720.0
-        && let Some(summary) = &unlocked.watchtower_summary
-    {
-        let variant = if summary.health_score >= 85 {
-            BadgeVariant::Success
-        } else if summary.health_score >= 60 {
-            BadgeVariant::Warning
-        } else {
-            BadgeVariant::Danger
-        };
-        topbar = topbar.child(
-            Badge::new(format!("Health {}", summary.health_score))
-                .variant(variant)
-                .icon(&icons::raw::SHIELD_CHECK)
-                .truncate()
-                .build(k)
-                .key("responsive/tablet-health-badge"),
-        );
-    }
-
-    topbar = topbar.child(lock_btn);
-
-    let effective_detail_el = if is_item_list_nav(unlocked.nav) {
+    let effective_detail_el = if is_item_list_nav(&unlocked.nav) {
         tablet_detail_view(unlocked, k, ext, layer)
     } else {
         detail_el
     };
 
-    let split_row = row()
-        .key("responsive/tablet-split")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .pl(safe[3])
-        .pr(safe[1])
-        .pb(safe[2])
-        .child(
-            col()
-                .key("responsive/tablet-main")
-                .role("main")
-                .w(list_w)
-                .h_full()
-                .min_h(0.0)
-                .child(main_pane),
-        )
-        .child(
-            Divider::vertical()
-                .build(k)
-                .key("responsive/tablet-divider"),
-        )
-        .child(
-            col()
-                .key("responsive/tablet-detail")
-                .role("region")
-                .label("Item Inspector")
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .min_h(0.0)
-                .child(effective_detail_el),
-        );
+    let single_pane_tablet = matches!(unlocked.nav, NavSection::Generator)
+        || (matches!(unlocked.nav, NavSection::Settings)
+            && state.settings_section() != crate::state::SettingsSection::ImportExport);
 
-    let shell = col()
+    let split_row = if single_pane_tablet {
+        row()
+            .key("responsive/tablet-split")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .pl(safe[3])
+            .pr(safe[1])
+            .pb(safe[2])
+            .child(
+                col()
+                    .key("responsive/tablet-main")
+                    .role("main")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .child(main_pane),
+            )
+    } else {
+        row()
+            .key("responsive/tablet-split")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .pl(safe[3])
+            .pr(safe[1])
+            .pb(safe[2])
+            .child(
+                col()
+                    .key("responsive/tablet-main")
+                    .role("main")
+                    .w(list_w)
+                    .h_full()
+                    .min_h(0.0)
+                    .child(main_pane),
+            )
+            .child(
+                Divider::vertical()
+                    .build(k)
+                    .key("responsive/tablet-divider"),
+            )
+            .child(
+                col()
+                    .key("responsive/tablet-detail")
+                    .role("region")
+                    .label("Item Inspector")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .min_h(0.0)
+                    .child(effective_detail_el),
+            )
+    };
+
+    let mut shell = col()
         .key("responsive/tablet-shell")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
-        .child(topbar)
-        .child(split_row);
+        .fill(k.c.bg_base);
+    if safe[0] > 0.0 {
+        shell = shell.child(
+            el().key("responsive/tablet-safe-top")
+                .w_full()
+                .h(safe[0])
+                .fill(k.c.layer_01)
+                .a11y_hidden(),
+        );
+    }
+    shell = shell.child(topbar).child(split_row);
 
     let shell_with_swipe = drawer.attach_edge_swipe(shell, cx);
     drawer.build(k, cx, layer);
@@ -1901,7 +2097,7 @@ fn tablet_detail_view(
             .center()
             .padding(28.0)
             .gap(10.0)
-            .fill(k.c.bg_base)
+            .fill(k.c.layer_01)
             .child(icons::shield(32.0, k.c.icon_faint).key("detail/empty-icon"))
             .child(
                 text("Select an item to inspect")
@@ -1913,7 +2109,6 @@ fn tablet_detail_view(
             );
     };
 
-    let glyph = icon_for_item_type(item.metadata.item_type);
     let fav_icon_color = if item.metadata.favorite {
         k.c.icon_accent
     } else {
@@ -2019,15 +2214,13 @@ fn tablet_detail_view(
                 .min_w(0.0)
                 .gap(12.0)
                 .items_center()
-                .child(
-                    el().key("detail/type-icon-well")
-                        .size(40.0, 40.0)
-                        .radius(k.radius.lg)
-                        .fill(k.c.layer_01)
-                        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-                        .center()
-                        .child(icons::render(glyph, 20.0, fav_icon_color)),
-                )
+                .child(monogram_avatar(
+                    "detail/avatar",
+                    &item.metadata.title,
+                    AvatarSize::Lg,
+                    k,
+                    ext,
+                ))
                 .child(
                     col()
                         .key("detail/title-copy")
@@ -2051,14 +2244,14 @@ fn tablet_detail_view(
                                 .gap(6.0)
                                 .flex_wrap()
                                 .items_center()
-                                .child(
-                                    Badge::new(item_type_short_label(item.metadata.item_type))
-                                        .variant(BadgeVariant::Subtle)
-                                        .truncate()
-                                        .build(k)
-                                        .key("detail/type-badge")
-                                        .max_w_full(),
-                                )
+                                .child(status_pill(
+                                    "detail/type-badge",
+                                    item_type_short_label(item.metadata.item_type),
+                                    None,
+                                    PillTone::Muted,
+                                    k,
+                                    ext,
+                                ))
                                 .child(
                                     text(format!("rev {}", item.metadata.rev))
                                         .key("detail/rev-label")
@@ -2089,7 +2282,7 @@ fn tablet_detail_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_01)
         .child(header)
         .child(Divider::horizontal().build(k).key("detail/divider"))
         .child(
@@ -2267,7 +2460,7 @@ fn touch_icon_button(
         .child(icons::render(glyph, 18.0, icon_color).key("icon"))
 }
 
-fn is_item_list_nav(nav: NavSection) -> bool {
+fn is_item_list_nav(nav: &NavSection) -> bool {
     matches!(
         nav,
         NavSection::All
@@ -2276,36 +2469,84 @@ fn is_item_list_nav(nav: NavSection) -> bool {
             | NavSection::ItemType(_)
             | NavSection::Folder(_)
             | NavSection::Tag(_)
+            | NavSection::SharedVault(_)
+    )
+}
+
+fn show_kind_chips(nav: &NavSection) -> bool {
+    matches!(
+        nav,
+        NavSection::All | NavSection::Favorites | NavSection::SharedVault(_)
     )
 }
 
 fn icon_for_mobile_tab(tab: MobileTab) -> &'static Icon {
     match tab {
         MobileTab::Vault => &icons::raw::SHIELD,
-        MobileTab::Watchtower => &icons::raw::SHIELD_CHECK,
-        MobileTab::Sharing => &icons::raw::USERS,
-        MobileTab::Security => &icons::raw::BOT,
+        MobileTab::Generator => &icons::raw::SPARKLES,
+        MobileTab::Sends => &icons::raw::SEND,
+        MobileTab::Settings => &icons::raw::SETTINGS,
+    }
+}
+
+fn item_type_section_title(kind: ItemType) -> &'static str {
+    match kind {
+        ItemType::Login => "Logins",
+        ItemType::SecureNote => "Secure Notes",
+        ItemType::Card => "Payment Cards",
+        ItemType::Identity => "Identities",
+        ItemType::SshKey => "SSH Keys",
+        ItemType::ApiCredential => "API Credentials",
+        ItemType::Passkey => "Passkeys",
     }
 }
 
 fn section_title(unlocked: &ZeroizingVaultState) -> &str {
-    match unlocked.nav {
+    match &unlocked.nav {
+        NavSection::All => "Personal",
+        NavSection::Favorites => "Favorites",
+        NavSection::Trash => "Trash",
+        NavSection::ItemType(kind) => item_type_section_title(*kind),
         NavSection::Folder(fid) => unlocked
             .folders
             .iter()
-            .find(|f| f.id == fid)
+            .find(|f| f.id == *fid)
             .map_or("Folder", |f| f.name.as_str()),
         NavSection::Tag(tid) => unlocked
             .tags
             .iter()
-            .find(|t| t.id == tid)
+            .find(|t| t.id == *tid)
             .map_or("Tag", |t| t.name.as_str()),
-        other => other.label(),
+        NavSection::SharedVault(id) => unlocked
+            .w4_views
+            .shared_vaults
+            .vaults
+            .iter()
+            .find(|v| v.share_id == id.as_str() || v.vault_id.to_string() == id.as_str())
+            .map_or("Shared Vault", |v| v.name.as_str()),
+        NavSection::Generator => "Generator",
+        NavSection::Settings => "Settings",
+        NavSection::AgentSeats => "Agent Seats",
+        NavSection::AuditTrail => "Audit Trail",
+        NavSection::Sends => "Sends",
+        NavSection::Requests => "Requests",
+        NavSection::Watchtower => "Watchtower",
+        NavSection::SharedVaults => "Shared Vaults",
+        NavSection::ImportExport => "Import & Export",
+        NavSection::Passkeys => "Passkeys",
+    }
+}
+
+fn sanitize_inset(inset: f32) -> f32 {
+    if inset.is_finite() {
+        inset.max(0.0)
+    } else {
+        0.0
     }
 }
 
 fn sanitize_safe_area(insets: [f32; 4]) -> [f32; 4] {
-    insets.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })
+    insets.map(sanitize_inset)
 }
 
 fn copy_item_primary_secret(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Sealed `BlobRef` attachment list and zero-disk in-memory preview modal
-//! (`"attachments/section"`, `"attachments/preview-modal"`).
+//! Sealed `BlobRef` attachment list (`components::FieldCard` with hairline row dividers) and
+//! zero-disk in-memory preview modal (`"attachments/section"`, `"attachments/preview-modal"`).
 //!
 //! - Uses `Tx::pick_file` (`FileDialogOptions::add_to_recent(false)`) and performs file reads
 //!   strictly on a background thread (`docs/memory.md`: zero UI-thread file I/O).
@@ -17,20 +17,21 @@ use basepass_crypto::secret::{ExposeSecret, secret_bytes};
 use basepass_theme::{BasePassExt, Kit, icons};
 use rune::{El, FileDialogOptions, FileHandle, Tx, col, el, row, text};
 use rune_kit_core::{
-    Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton,
-    IconButtonVariant,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, IconButton, IconButtonVariant,
 };
 use zeroize::Zeroizing;
 
 use crate::state::{AppState, ZeroizingVaultState};
+use crate::views::components::{FieldCard, PillTone, status_pill};
 use crate::views_state::{
     MAX_ATTACHMENT_UPLOAD_BYTES, MAX_INLINE_PREVIEW_BYTES, ViewsCommand, ViewsEvent,
     dispatch_views_command, format_byte_size,
 };
 use crate::worker::{WorkerCommand, WorkerEvent};
 
-/// Render the sealed `BlobRef` attachments section for the selected item and mount the
-/// zero-disk preview modal into `layer` when active (Seam W3-S3 frozen signature).
+/// Render the sealed `BlobRef` attachments section for the selected item inside a recessed
+/// `FieldCard` and mount the zero-disk preview modal into `layer` when active (Seam W3-S3 frozen
+/// signature).
 #[must_use]
 pub fn section_view(
     unlocked: &ZeroizingVaultState,
@@ -41,6 +42,11 @@ pub fn section_view(
 ) -> El {
     let selected_item_id = unlocked.selected_id;
     let att_state = &unlocked.views.attachments;
+    let divider_color = if k.is_increased_contrast() {
+        k.c.border_base
+    } else {
+        k.c.border_muted
+    };
 
     let mut header = row()
         .key("attachments/header")
@@ -51,25 +57,30 @@ pub fn section_view(
         .child(
             row()
                 .key("attachments/title-group")
-                .gap(6.0)
+                .gap(8.0)
                 .items_center()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(icons::paperclip(15.0, k.c.icon_accent).key("attachments/icon"))
                 .child(
-                    text("Encrypted Attachments")
-                        .key("attachments/heading")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted)
-                        .truncate(),
+                    icons::paperclip(13.0, k.c.icon_muted)
+                        .key("attachments/icon")
+                        .a11y_hidden(),
                 )
                 .child(
-                    Badge::new(attachments.len().to_string())
-                        .variant(BadgeVariant::Subtle)
-                        .mono()
-                        .build(k)
-                        .key("attachments/count-badge"),
-                ),
+                    text("ENCRYPTED ATTACHMENTS")
+                        .key("attachments/heading")
+                        .font(ext.section_label)
+                        .color(k.c.text_faint)
+                        .truncate(),
+                )
+                .child(status_pill(
+                    "attachments/count-badge",
+                    attachments.len().to_string(),
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                )),
         );
 
     if let Some(item_id) = selected_item_id {
@@ -83,20 +94,12 @@ pub fn section_view(
                     trigger_pick_attachment(item_id, tx);
                 })
                 .build(k)
-                .key("attachments/add-btn"),
+                .key("attachments/add-btn")
+                .radius(6.0),
         );
     }
 
-    let mut card = col()
-        .key("attachments/section")
-        .w_full()
-        .px(14.0)
-        .py(12.0)
-        .gap(10.0)
-        .radius(k.radius.lg)
-        .fill(k.c.layer_01)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_base)
-        .child(header);
+    let mut card = FieldCard::new("attachments/section").gap(8.0).child(header);
 
     if let Some(err) = &att_state.error_message {
         card = card.child(
@@ -116,7 +119,11 @@ pub fn section_view(
                 .w_full()
                 .gap(6.0)
                 .items_center()
-                .child(icons::clock(14.0, k.c.icon_muted).key("attachments/loading-icon"))
+                .child(
+                    icons::clock(14.0, k.c.icon_muted)
+                        .key("attachments/loading-icon")
+                        .a11y_hidden(),
+                )
                 .child(
                     text("Decrypting sealed BlobRef in memory...")
                         .key("attachments/loading-text")
@@ -130,13 +137,20 @@ pub fn section_view(
         card = card.child(
             text("No encrypted files attached. Files are sealed with per-attachment XChaCha20-Poly1305 AEAD keys.")
                 .key("attachments/empty")
-                .font(k.ty.text_xsmall)
+                .font(ext.item_subtitle)
                 .color(k.c.text_faint)
                 .wrap()
                 .w_full(),
         );
     } else {
-        for meta in attachments {
+        for (idx, meta) in attachments.iter().enumerate() {
+            card = card.child(
+                el().key(format!("attachments/div-{idx}"))
+                    .w_full()
+                    .h(1.0)
+                    .fill(divider_color)
+                    .a11y_hidden(),
+            );
             card = card.child(attachment_row(selected_item_id, meta, k, ext));
         }
     }
@@ -146,7 +160,7 @@ pub fn section_view(
         mount_preview_modal(unlocked, meta, k, ext, layer);
     }
 
-    card
+    card.build(k, ext)
 }
 
 fn attachment_row(
@@ -156,15 +170,20 @@ fn attachment_row(
     ext: &BasePassExt,
 ) -> El {
     let att_id = meta.id;
+    let row_key = format!("attachments/row/{att_id}");
     let mime_label = meta
         .mime_type
         .as_deref()
         .unwrap_or("application/octet-stream");
     let size_label = format_byte_size(meta.size_bytes);
+    let meta_caption = format!("{mime_label} · {size_label}");
     let preview_mime = meta.mime_type.clone();
     let over_preview_cap = meta.size_bytes as usize > MAX_INLINE_PREVIEW_BYTES;
 
-    let mut actions = row().key("actions").gap(4.0).items_center();
+    let mut actions = row()
+        .key(format!("{row_key}/actions"))
+        .gap(4.0)
+        .items_center();
     if let Some(owner_id) = item_id {
         actions = actions
             .child(
@@ -173,6 +192,11 @@ fn attachment_row(
                     .control_size(ControlSize::Small)
                     .icon(&icons::raw::EYE)
                     .disabled(over_preview_cap)
+                    .help(if over_preview_cap {
+                        "Attachment exceeds 2 MiB inline preview limit"
+                    } else {
+                        "Decrypt and preview in volatile RAM"
+                    })
                     .press_on_return(true)
                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
                         if let Some(u) = s.unlocked_mut() {
@@ -190,12 +214,15 @@ fn attachment_row(
                         );
                     })
                     .build(k)
-                    .key("preview-btn"),
+                    .key(format!("{row_key}/preview-btn"))
+                    .radius(6.0),
             )
             .child(
                 IconButton::new(&icons::raw::TRASH)
                     .variant(IconButtonVariant::GhostDanger)
+                    .control_size(ControlSize::Small)
                     .label(format!("Delete {}", meta.file_name))
+                    .help(format!("Delete {}", meta.file_name))
                     .press_on_return(true)
                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
                         dispatch_views_command(
@@ -208,68 +235,57 @@ fn attachment_row(
                         );
                     })
                     .build(k)
-                    .key("delete-btn"),
+                    .key(format!("{row_key}/delete-btn")),
             );
     }
 
     row()
-        .key(format!("attachments/row/{att_id}"))
+        .key(row_key.clone())
         .w_full()
-        .px(10.0)
-        .py(8.0)
+        .py(2.0)
         .gap(10.0)
         .items_center()
         .justify_between()
-        .radius(k.radius.md)
-        .fill(k.c.layer_02)
-        .border_gradient(1.0, ext.rim_specular, k.c.border_muted)
         .child(
             row()
-                .key("info")
+                .key(format!("{row_key}/info"))
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(8.0)
+                .gap(10.0)
                 .items_center()
                 .child(
-                    el().key("file-icon-well")
-                        .size(30.0, 30.0)
+                    el().key(format!("{row_key}/icon"))
+                        .size(28.0, 28.0)
+                        .min_w(28.0)
+                        .min_h(28.0)
                         .radius(k.radius.sm)
-                        .fill(k.c.layer_03)
+                        .fill(k.c.layer_02)
+                        .border(1.0, k.c.border_muted)
                         .center()
-                        .child(icons::file(15.0, k.c.icon_accent)),
+                        .a11y_hidden()
+                        .child(icons::file(14.0, k.c.icon_muted)),
                 )
                 .child(
                     col()
-                        .key("copy")
+                        .key(format!("{row_key}/copy"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .gap(3.0)
+                        .gap(2.0)
                         .child(
                             text(meta.file_name.as_str())
-                                .key("name")
-                                .font(k.ty.ui_medium)
+                                .key(format!("{row_key}/name"))
+                                .font(ext.item_title)
                                 .color(k.c.text_strong)
                                 .truncate()
                                 .w_full(),
                         )
                         .child(
-                            row()
-                                .key("badges")
-                                .gap(6.0)
-                                .items_center()
-                                .child(
-                                    Badge::new(mime_label)
-                                        .variant(BadgeVariant::Subtle)
-                                        .build(k)
-                                        .key("mime-badge"),
-                                )
-                                .child(
-                                    Badge::new(size_label)
-                                        .variant(BadgeVariant::Neutral)
-                                        .mono()
-                                        .build(k)
-                                        .key("size-badge"),
-                                ),
+                            text(meta_caption)
+                                .key(format!("{row_key}/meta"))
+                                .font(ext.item_subtitle)
+                                .color(k.c.text_faint)
+                                .truncate()
+                                .w_full(),
                         ),
                 ),
         )
@@ -299,13 +315,8 @@ fn mount_preview_modal(
                 && let Ok(utf8) = std::str::from_utf8(raw)
             {
                 let snippet: String = utf8.chars().take(4_096).collect();
-                col()
-                    .key("attachments/preview-text-well")
-                    .w_full()
-                    .padding(12.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.layer_03)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
+                FieldCard::new("attachments/preview-text-well")
+                    .well()
                     .child(
                         text(snippet)
                             .key("attachments/preview-text")
@@ -315,16 +326,12 @@ fn mount_preview_modal(
                             .wrap()
                             .w_full(),
                     )
+                    .build(k, ext)
             } else {
                 let hex_preview = format_hex_head(raw, 64);
-                col()
-                    .key("attachments/preview-bin-well")
-                    .w_full()
-                    .padding(12.0)
+                FieldCard::new("attachments/preview-bin-well")
+                    .well()
                     .gap(6.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.layer_03)
-                    .border_gradient(1.0, ext.rim_specular, k.c.border_base)
                     .child(
                         text("Binary attachment decrypted in RAM (first 64 bytes hex):")
                             .key("attachments/preview-bin-caption")
@@ -339,6 +346,7 @@ fn mount_preview_modal(
                             .wrap()
                             .w_full(),
                     )
+                    .build(k, ext)
             };
             (count, body)
         }
@@ -359,29 +367,33 @@ fn mount_preview_modal(
             row()
                 .key("attachments/preview-meta")
                 .w_full()
+                .flex_wrap()
                 .gap(6.0)
                 .items_center()
-                .child(
-                    Badge::new(mime)
-                        .variant(BadgeVariant::Subtle)
-                        .icon(&icons::raw::FILE_TEXT)
-                        .build(k)
-                        .key("attachments/preview-mime"),
-                )
-                .child(
-                    Badge::new(format_byte_size(byte_count))
-                        .variant(BadgeVariant::Neutral)
-                        .mono()
-                        .build(k)
-                        .key("attachments/preview-size"),
-                )
-                .child(
-                    Badge::new("Zero-Disk RAM Preview")
-                        .variant(BadgeVariant::Success)
-                        .icon(&icons::raw::SHIELD_CHECK)
-                        .build(k)
-                        .key("attachments/preview-ram-badge"),
-                ),
+                .child(status_pill(
+                    "attachments/preview-mime",
+                    mime,
+                    Some(&icons::raw::FILE_TEXT),
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "attachments/preview-size",
+                    format_byte_size(byte_count),
+                    None,
+                    PillTone::Muted,
+                    k,
+                    ext,
+                ))
+                .child(status_pill(
+                    "attachments/preview-ram-badge",
+                    "Zero-Disk RAM Preview",
+                    Some(&icons::raw::SHIELD_CHECK),
+                    PillTone::Success,
+                    k,
+                    ext,
+                )),
         )
         .child(preview_body);
 
@@ -401,7 +413,8 @@ fn mount_preview_modal(
                     }
                 })
                 .build(k)
-                .key("attachments/preview-close-btn"),
+                .key("attachments/preview-close-btn")
+                .radius(8.0),
         );
 
     Dialog::new("attachments/preview-modal", file_name)
@@ -505,16 +518,13 @@ fn spawn_handle_upload(
 }
 
 fn is_text_like_mime(mime: &str) -> bool {
-    let lower = mime.to_ascii_lowercase();
-    lower.starts_with("text/")
-        || matches!(
-            lower.as_str(),
-            "application/json"
-                | "application/xml"
-                | "application/x-pem-file"
-                | "application/pkcs8"
-                | "application/yaml"
-        )
+    let bytes = mime.as_bytes();
+    (bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"text/"))
+        || mime.eq_ignore_ascii_case("application/json")
+        || mime.eq_ignore_ascii_case("application/xml")
+        || mime.eq_ignore_ascii_case("application/x-pem-file")
+        || mime.eq_ignore_ascii_case("application/pkcs8")
+        || mime.eq_ignore_ascii_case("application/yaml")
 }
 
 fn format_hex_head(bytes: &[u8], max_bytes: usize) -> String {
