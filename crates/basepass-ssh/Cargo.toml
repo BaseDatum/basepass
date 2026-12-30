@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "basepass-ssh"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Local desktop OpenSSH agent and Git SSHSIG commit signing for BasePass"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+basepass-core.workspace = true
+basepass-crypto.workspace = true
+basepass-platform.workspace = true
+basepass-store.workspace = true
+futures = "0.3.34"
+hex = "0.4.3"
+rsa = { version = "0.9.10", default-features = false, features = ["std", "sha2"] }
+serde.workspace = true
+sha2 = "0.10.9"
+ssh-agent-lib = "0.6.0"
+ssh-key = { version = "0.6.7", features = [
+    "std",
+    "encryption",
+    "ed25519",
+    "ecdsa",
+    "p256",
+    "p384",
+    "p521",
+    "rsa",
+    "rand_core",
+] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7.20", features = ["codec"] }
+zeroize.workspace = true
+
+[target.'cfg(any(all(unix, not(target_os = "ios"), not(target_os = "android")), windows))'.dependencies]
+interprocess = { version = "2.4.11", features = ["tokio"] }
+
+[target.'cfg(all(unix, not(target_os = "ios"), not(target_os = "android")))'.dependencies]
+nix = { version = "0.32.0", features = ["user"] }
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1.2.1"
+
+[dev-dependencies]
+privatebase.workspace = true
+ssh-key = { version = "0.6.7", features = ["getrandom"] }
+tempfile = "3.27.0"
+uuid.workspace = true
