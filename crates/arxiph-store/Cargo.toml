@@ -29,6 +29,9 @@ sync = [
 # Full desktop/CLI vault features (Sends, Data Requests, Shared Vaults, Travel Mode, Emergency Access).
 # Disabled by mobile AutoFill extensions (`arxiph-ffi`) to reduce binary size and dirty memory footprint.
 full = ["sync", "dep:link-core", "dep:evidence-verify", "privatebase/full"]
+# TEST BUILDS ONLY (enabled from dev-dependencies): lets a vault opened with an explicit
+# `LockConfig::off()` stay usable without any unlock method. Never enable in shipped builds.
+insecure-unprotected-vaults = []
 
 [dependencies]
 arxiph-core = { workspace = true, default-features = false, features = ["pq-passkeys"] }
@@ -63,6 +66,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+arxiph-store = { path = ".", features = ["insecure-unprotected-vaults"] }
 bytes = "1.12.2"
 iroh = "1.7.0"
 postcard = { version = "1.2.0", features = ["use-std"] }

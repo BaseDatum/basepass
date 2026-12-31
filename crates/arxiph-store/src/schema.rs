@@ -402,6 +402,15 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(StoreError::from_privatebase)?;
     }
 
+    // 5b. Register the feature tables (Travel Mode policies, Emergency Access grants) at every
+    // open so remote rows are applied immediately instead of parking until the feature view
+    // is first opened; registration also replays rows parked by earlier builds.
+    #[cfg(feature = "full")]
+    {
+        crate::travel::ensure_schema(pb)?;
+        crate::emergency::ensure_schema(pb)?;
+    }
+
     // 6. Release transient DDL/schema-init SQLite page buffers immediately on mobile profiles.
     if profile == VaultProfile::Mobile {
         db.with_connection(|conn| {
@@ -414,6 +423,14 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
     Ok(())
 }
 
+/// Feature tables registered by [`initialize_schema`] in `full` builds, in addition to
+/// [`SYNCED_TABLES`].
+#[cfg(feature = "full")]
+pub const FEATURE_SYNCED_TABLES: &[&str] = &["travel_mode_policies", "emergency_access_grants"];
+/// Feature tables registered by [`initialize_schema`] (none outside `full` builds).
+#[cfg(not(feature = "full"))]
+pub const FEATURE_SYNCED_TABLES: &[&str] = &[];
+
 /// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
 /// [`initialize_schema`] (all 14 tables exist and every blob column already carries the exact
 /// `Mobile` `OnDemand`/`Sealed` policy written at the end of initialization). Avoids 61 redundant
@@ -422,24 +439,40 @@ fn mobile_schema_already_initialized(
     db: &privatebase::sync_engine::SyncedDatabase,
     profile: VaultProfile,
 ) -> bool {
+    // Feature tables must be registered for sync (not merely present) so remote rows apply.
+    let expected: Vec<&str> = SYNCED_TABLES
+        .iter()
+        .chain(FEATURE_SYNCED_TABLES)
+        .copied()
+        .collect();
     let tables_ok = db
         .with_connection(|conn| {
-            let count: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sqlite_master \
-                     WHERE type = 'table' AND name IN ( \
-                       'vault_meta','folders','vault_items','item_custom_fields',\
-                       'item_uris','item_passkeys','item_attachments','tags','item_tags',\
-                       'send_payloads','sends','data_requests','data_request_submissions',\
-                       'activity_events'\
-                     )",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
-            Ok(count == i64::try_from(SYNCED_TABLES.len()).unwrap_or(i64::MAX))
+            let mut present = 0_usize;
+            for &table in &expected {
+                let exists: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                        [table],
+                        |row| row.get(0),
+                    )
+                    .map_err(|err| {
+                        privatebase::SyncEngineError::InvalidArgument(err.to_string())
+                    })?;
+                if exists == 1 {
+                    present += 1;
+                }
+            }
+            Ok(present == expected.len())
         })
         .unwrap_or(false);
+    let synced_ok = db.list_synced_tables().is_ok_and(|registered| {
+        FEATURE_SYNCED_TABLES
+            .iter()
+            .all(|table| registered.iter().any(|info| info.table_name == *table))
+    });
+    if !synced_ok {
+        return false;
+    }
     if !tables_ok || !vault_meta_has_security_level_column(db) {
         return false;
     }

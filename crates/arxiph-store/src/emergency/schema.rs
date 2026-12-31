@@ -13,7 +13,7 @@ use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{PrivateBase, SyncTableOptions};
 use sqlite_change_capture::ValidatedTableSchema;
 
-use crate::{ArxiphVault, StoreError};
+use crate::StoreError;
 
 /// Synced CRDT table storing Emergency Access guardian grants and waiting-period state.
 pub const EMERGENCY_ACCESS_TABLE: &str = "emergency_access_grants";
@@ -86,10 +86,10 @@ pub fn emergency_access_merge_rules() -> Result<TableMergeRules, StoreError> {
 
 /// Idempotently create `emergency_access_grants`, register CRDT merge rules, and declare
 /// `sealed_envelope_secret` as a Private Base secret column.
-pub fn ensure_schema(vault: &ArxiphVault) -> Result<(), StoreError> {
-    vault.ensure_unlocked()?;
-    let pb = vault.privatebase();
-
+///
+/// Called from [`crate::schema::initialize_schema`] on every unlock, so remote grants are
+/// applied (and parked rows replayed) even before the Emergency Access view is opened.
+pub fn ensure_schema(pb: &PrivateBase) -> Result<(), StoreError> {
     pb.execute(EMERGENCY_ACCESS_DDL, ())
         .map_err(StoreError::from_privatebase)?;
     pb.execute(EMERGENCY_ACCESS_INDEX_DDL, ())

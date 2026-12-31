@@ -133,6 +133,11 @@ async fn lock_evicts_keys_invalidates_secret_handles_and_wipes_search_index() {
     )
     .await
     .expect("open vault");
+    // A vault refuses all data access until it has a master password.
+    vault
+        .privatebase()
+        .configure_master_password(MASTER_PASSWORD)
+        .expect("configure master password");
 
     let t0 = 1_767_052_800_000_u64;
     let item_id = ItemId::new_v7(t0, [0x21; 10]);
@@ -172,11 +177,7 @@ async fn lock_evicts_keys_invalidates_secret_handles_and_wipes_search_index() {
 
     let mut events = vault.subscribe_changes().expect("subscribe changes");
 
-    // Enroll master password and lock the vault.
-    vault
-        .privatebase()
-        .configure_master_password(MASTER_PASSWORD)
-        .expect("configure master password");
+    // Lock the password-protected vault.
     let lock_ev = vault.lock().expect("lock vault");
     assert_eq!(lock_ev.state, LockState::Locked);
     assert!(vault.is_locked());
@@ -268,6 +269,11 @@ async fn receive_and_park_spools_ciphertexts_while_locked_and_applies_on_unlock(
             .expect("join B"),
     );
     let vault_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Desktop).expect("wrap vault B");
+    // A joined vault refuses all data access until it has a master password.
+    vault_b
+        .privatebase()
+        .configure_master_password(MASTER_PASSWORD)
+        .expect("configure password on B");
 
     // Seed an initial item on A and wait for B to receive vault_meta + seed item.
     let t0 = 1_767_052_800_000_u64;
@@ -298,10 +304,6 @@ async fn receive_and_park_spools_ciphertexts_while_locked_and_applies_on_unlock(
     .await;
 
     // Configure ReceiveAndPark on B with a fast poll interval, then lock B.
-    vault_b
-        .privatebase()
-        .configure_master_password(MASTER_PASSWORD)
-        .expect("configure password on B");
     let mut park_cfg = vault_b.privatebase().park_config();
     park_cfg.fetch_poll_interval = Duration::from_millis(250);
     vault_b

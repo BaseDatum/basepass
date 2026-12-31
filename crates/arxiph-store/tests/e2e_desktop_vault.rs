@@ -339,6 +339,11 @@ async fn e2e_lock_evicts_keys_e7201_and_receive_and_park_spools_ciphertext() {
             .expect("join B"),
     );
     let vault_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Desktop).expect("wrap vault B");
+    // A joined vault refuses all data access until it has a master password.
+    vault_b
+        .privatebase()
+        .configure_master_password(MASTER_PASSWORD)
+        .expect("configure password on B");
 
     // Seed an item on A and sync to B.
     let seed = sample_login(
@@ -389,11 +394,7 @@ async fn e2e_lock_evicts_keys_e7201_and_receive_and_park_spools_ciphertext() {
         .expect("password_secret present");
     assert!(handle.is_valid());
 
-    // Configure master password + ReceiveAndPark on B and lock.
-    vault_b
-        .privatebase()
-        .configure_master_password(MASTER_PASSWORD)
-        .expect("configure password on B");
+    // Configure ReceiveAndPark on B and lock.
     let mut park_cfg = vault_b.privatebase().park_config();
     park_cfg.fetch_poll_interval = Duration::from_millis(250);
     vault_b
@@ -523,6 +524,11 @@ async fn e2e_two_device_crdt_sync_and_losing_password_history_retention() {
     );
     let vault_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Desktop).expect("wrap vault B");
     assert_eq!(vault_a.vault_id(), vault_b.vault_id());
+    // A joined vault refuses all data access until it has a master password.
+    vault_b
+        .privatebase()
+        .configure_master_password(MASTER_PASSWORD)
+        .expect("configure password on B");
 
     let seed = sample_login(&vault_a, 0x22, "GitHub", "initial-pw-v1", TEST_NOW_MS);
     let item_id = seed.metadata.id;

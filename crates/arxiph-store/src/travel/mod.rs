@@ -26,7 +26,7 @@ use arxiph_core::ids::VaultId;
 use crate::{ArxiphVault, StoreError, VaultStore as _};
 
 pub use policy::{
-    TRAVEL_MODE_DDL, TRAVEL_MODE_TABLE, VaultTravelPolicy, travel_mode_merge_rules,
+    TRAVEL_MODE_DDL, ensure_schema, TRAVEL_MODE_TABLE, VaultTravelPolicy, travel_mode_merge_rules,
     validate_travel_mode_table,
 };
 pub use purge::{
@@ -81,7 +81,8 @@ impl<'a> TravelModeManager<'a> {
 
     /// Idempotently initialize and register the CRDT-compliant `travel_mode_policies` table.
     pub fn ensure_schema(&self) -> Result<(), StoreError> {
-        policy::ensure_schema(self.personal_vault)
+        self.personal_vault.ensure_unlocked()?;
+        policy::ensure_schema(self.personal_vault.privatebase())
     }
 
     /// Set whether `vault_id` is marked `safe_for_travel` in `travel_mode_policies`.

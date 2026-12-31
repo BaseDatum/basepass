@@ -426,7 +426,7 @@ pub(crate) async fn enable_travel_mode_with_options(
     allow_purge_all: bool,
 ) -> Result<TravelPurgeReport, StoreError> {
     personal_vault.ensure_unlocked()?;
-    ensure_schema(personal_vault)?;
+    ensure_schema(personal_vault.privatebase())?;
 
     let policies: HashMap<VaultId, VaultTravelPolicy> = list_policies(personal_vault)?
         .into_iter()

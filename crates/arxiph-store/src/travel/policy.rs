@@ -65,9 +65,10 @@ pub fn travel_mode_merge_rules() -> Result<TableMergeRules, StoreError> {
 }
 
 /// Idempotently create and register `travel_mode_policies` for Private Base CRDT sync.
-pub fn ensure_schema(vault: &ArxiphVault) -> Result<(), StoreError> {
-    vault.ensure_unlocked()?;
-    let pb = vault.privatebase();
+///
+/// Called from [`crate::schema::initialize_schema`] on every unlock, so devices that never
+/// opened Travel Mode still apply (and replay any parked) remote policy rows.
+pub fn ensure_schema(pb: &PrivateBase) -> Result<(), StoreError> {
     pb.execute(TRAVEL_MODE_DDL, ())
         .map_err(StoreError::from_privatebase)?;
 

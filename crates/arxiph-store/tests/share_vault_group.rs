@@ -68,6 +68,15 @@ async fn vault_group_locks_and_unlocks_personal_and_shared_atomically() {
         .await
         .expect("open shared vault"),
     );
+    // Vaults refuse all data access until they have a master password.
+    personal
+        .privatebase()
+        .configure_master_password(SHARED_MASTER_PW)
+        .expect("configure personal password");
+    shared
+        .privatebase()
+        .configure_master_password(SHARED_MASTER_PW)
+        .expect("configure shared password");
 
     let p_item = seed_item(&personal, 0x01, "Personal Bank", "personal-secret-1", t0);
     let s_item = seed_item(&shared, 0x02, "Team Prod", "shared-secret-2", t0);
@@ -95,15 +104,6 @@ async fn vault_group_locks_and_unlocks_personal_and_shared_atomically() {
     );
     assert_eq!(personal.search_index_len(), 1);
     assert_eq!(shared.search_index_len(), 1);
-
-    personal
-        .privatebase()
-        .configure_master_password(SHARED_MASTER_PW)
-        .expect("configure personal password");
-    shared
-        .privatebase()
-        .configure_master_password(SHARED_MASTER_PW)
-        .expect("configure shared password");
 
     let mut group =
         VaultGroup::new(Arc::clone(&personal), LockConfig::never()).expect("create VaultGroup");

@@ -24,6 +24,10 @@ pub enum StoreError {
     /// Vault database is locked (`E7200`).
     #[error("vault is locked")]
     Locked,
+    /// The vault has no unlock method (master password, biometric, or key gate) yet, so it is
+    /// never handed out unlocked; a master password must be created first.
+    #[error("vault has no unlock method configured; create a master password first")]
+    UnlockMethodNotConfigured,
     /// A previously issued `SecretHandle` was invalidated by vault lock (`E7201`).
     #[error("secret handle invalidated by lock")]
     SecretHandleInvalidated,
@@ -113,7 +117,8 @@ impl StoreError {
             Self::Link { code, .. }
             | Self::SendPlanRequired { code, .. }
             | Self::PrivateBase { code, .. } => Some(*code),
-            Self::NotFound { .. }
+            Self::UnlockMethodNotConfigured
+            | Self::NotFound { .. }
             | Self::IncompatibleParticipants { .. }
             | Self::Validation(_)
             | Self::Schema(_)

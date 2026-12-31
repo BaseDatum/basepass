@@ -183,6 +183,42 @@ pub fn invite_sas_words(
     [word(37), word(26), word(15), word(4)]
 }
 
+/// BLAKE3 derive-key context for [`recovery_request_confirm_words`].
+const RECOVERY_REQUEST_CONFIRM_CONTEXT: &str = "arxiph.v1.device-approval.confirm-words";
+
+/// Four BIP-39 English words derived from a device-approval request code
+/// (`privatebase-recover://v1/...`): its fresh 16-byte session nonce, the digest of the
+/// requester's signed enrolment request, and the requester's peer address.
+///
+/// The requesting device shows these words next to its QR and the approving device derives the
+/// same words from the code it scanned, so the owner confirms both screens refer to the same
+/// handshake before approving (a substituted QR yields different words).
+pub fn recovery_request_confirm_words(request_code: &str) -> Result<[String; 4], StoreError> {
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let code = privatebase::sync_engine::account_recovery::approve::decode_request_code(
+        request_code,
+        now_unix_secs,
+    )
+    .map_err(StoreError::from_privatebase)?;
+    let mut input = Vec::with_capacity(48 + code.requester_peer_addr.len());
+    input.extend_from_slice(&code.nonce);
+    input.extend_from_slice(&code.request_digest);
+    input.extend_from_slice(code.requester_peer_addr.as_bytes());
+    let d = blake3::derive_key(RECOVERY_REQUEST_CONFIRM_CONTEXT, &input);
+    let bits = (u64::from(d[0]) << 40)
+        | (u64::from(d[1]) << 32)
+        | (u64::from(d[2]) << 24)
+        | (u64::from(d[3]) << 16)
+        | (u64::from(d[4]) << 8)
+        | u64::from(d[5]);
+    let list = bip39::Language::English.word_list();
+    let word = |shift: u32| list[((bits >> shift) & 0x7FF) as usize].to_owned();
+    Ok([word(37), word(26), word(15), word(4)])
+}
+
 // ---------------------------------------------------------------------------
 // Rendezvous block
 // ---------------------------------------------------------------------------

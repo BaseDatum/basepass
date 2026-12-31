@@ -401,6 +401,11 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     );
     let work_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Desktop).expect("wrap work B");
     assert_eq!(work_a.vault_id(), work_b.vault_id());
+    // A joined vault refuses all data access until it has a master password.
+    work_b
+        .privatebase()
+        .configure_master_password("travel-work-b-pass!")
+        .expect("configure password on work B");
 
     // Device A writes a secret item into the shared Work vault and syncs it to Device B.
     let t0 = 1_767_052_800_000_u64;

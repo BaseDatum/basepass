@@ -22,6 +22,12 @@ pub const DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY: &str =
 /// Canonical Private Base region for Arxiph production.
 pub const DEFAULT_PRIVATEBASE_REGION: &str = "eu-central";
 
+/// Canonical Private Base production relay (wire v6, TLS on port 7443).
+///
+/// Production relays reject legacy hellos and plaintext `tcp://` links; without an explicit
+/// relay the client has no relay path at all (LAN only).
+pub const DEFAULT_PRIVATEBASE_RELAY_URL: &str = "tls://relay-0.fra1.relay.privatebase.io:7443";
+
 /// Canonical Private Base deployment environment for Arxiph.
 pub const DEFAULT_PRIVATEBASE_ENVIRONMENT: &str = "production";
 

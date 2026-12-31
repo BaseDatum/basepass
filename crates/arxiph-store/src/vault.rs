@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use arxiph_core::ItemType;
 use arxiph_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
@@ -23,9 +24,9 @@ use arxiph_crypto::{
     WrappedItemKey, XCHACHA20_NONCE_LEN, derive_vault_item_key,
 };
 use privatebase::{
-    BiometricPromptOptions, BiometricProvider, DatabaseId, KeyGate, LockConfig, LockController,
-    LockScope, LockStateEvent, LockStateSubscription, LockedSyncMode, Options, PrivateBase,
-    QueryRowExt, SecretValue, Watch, WatchGuard,
+    BiometricPromptOptions, BiometricProvider, DatabaseId, KdfProfile, KeyGate, LockConfig,
+    LockController, LockScope, LockStateEvent, LockStateSubscription, LockedSyncMode, Options,
+    PrivateBase, QueryRowExt, SecretValue, Watch, WatchGuard,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -54,8 +55,8 @@ const CRYPTO_BLOB_VERSION_V1: u8 = 0x01;
 pub use arxiph_core::project::{
     DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN, DEFAULT_PRIVATEBASE_APP_ID,
     DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_ENVIRONMENT,
-    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, ENV_LINK_HOST,
-    ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY,
+    DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, DEFAULT_PRIVATEBASE_RELAY_URL,
+    ENV_LINK_HOST, ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY,
     ENV_PRIVATEBASE_REGION, ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR,
 };
 
@@ -145,9 +146,12 @@ impl PrivateBaseProjectConfig {
         {
             cfg.link_host = v;
         }
-        if let Some(v) = read(ENV_PRIVATEBASE_RELAY_URL) {
-            cfg.relay_endpoint = Some(v);
-        }
+        // Production defaults to the canonical Private Base relay (`off`/`none` disables relays).
+        cfg.relay_endpoint = match read(ENV_PRIVATEBASE_RELAY_URL) {
+            Some(v) if v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("none") => None,
+            Some(v) => Some(v),
+            None => Some(DEFAULT_PRIVATEBASE_RELAY_URL.to_owned()),
+        };
         if let Some(v) = read(ENV_PRIVATEBASE_VD_ADDR) {
             cfg.virtual_device = Some(v);
         }
@@ -242,6 +246,33 @@ impl VaultProfile {
     }
 }
 
+/// Arxiph's default app-lock policy: whole-database lock with a 15-minute idle timeout, locking
+/// on app background, screen lock, and system sleep, parking inbound sync while locked.
+///
+/// User auto-lock settings (`ApplyLockConfig`) refine the idle timeout and OS triggers; the gate
+/// itself always stays enabled.
+#[must_use]
+pub fn default_lock_config() -> LockConfig {
+    LockConfig::notes_app()
+        .scope(LockScope::WholeDatabase)
+        .idle_timeout(Some(Duration::from_secs(15 * 60)))
+        .lock_on_background(true)
+        .lock_on_screen_lock(true)
+        .lock_on_system_sleep(true)
+        .locked_sync_mode(LockedSyncMode::receive_and_park_default())
+}
+
+/// Whether `options` explicitly opt out of the unlock-method invariant in a test build.
+///
+/// Only test builds (`insecure-unprotected-vaults`, enabled from dev-dependencies) may keep a
+/// vault with no unlock method usable, and only with an explicit [`LockConfig::off`] or
+/// [`VaultOpenOptions::insecure_allow_unprotected`]. Production builds ignore both and always
+/// gate such vaults behind master-password creation.
+const fn allows_unprotected(lock_config: &LockConfig, insecure_allow_unprotected: bool) -> bool {
+    cfg!(feature = "insecure-unprotected-vaults")
+        && (!lock_config.enabled || insecure_allow_unprotected)
+}
+
 /// Configuration for opening a [`ArxiphVault`].
 #[derive(Debug, Clone)]
 pub struct VaultOpenOptions {
@@ -255,9 +286,11 @@ pub struct VaultOpenOptions {
     /// When `true`, strictly enforce PQ TLS (`tls://`/`https://`/`wss://`) for configured relay
     /// and Virtual Device sync endpoints even on loopback, refusing plaintext `tcp://` links.
     pub require_pq_transport: bool,
-    /// App-lock policy (defaults to [`LockScope::WholeDatabase`] +
-    /// [`LockedSyncMode::receive_and_park_default`]).
+    /// App-lock policy (defaults to [`default_lock_config`]).
     pub lock_config: LockConfig,
+    /// TEST BUILDS ONLY: keep a vault without any unlock method usable. Ignored unless the
+    /// `insecure-unprotected-vaults` feature (enabled from dev-dependencies) is on.
+    pub insecure_allow_unprotected: bool,
     /// Underlying Private Base database options (keystore, networking, invites, peers).
     pub privatebase_options: Options,
 }
@@ -269,9 +302,8 @@ impl Default for VaultOpenOptions {
             vault_name: "Personal".to_owned(),
             security_level: SecurityLevel::default(),
             require_pq_transport: false,
-            lock_config: LockConfig::never()
-                .scope(LockScope::WholeDatabase)
-                .locked_sync_mode(LockedSyncMode::receive_and_park_default()),
+            lock_config: default_lock_config(),
+            insecure_allow_unprotected: false,
             privatebase_options: Options::default(),
         }
     }
@@ -316,6 +348,14 @@ impl VaultOpenOptions {
         self
     }
 
+    /// TEST BUILDS ONLY: keep a vault without any unlock method usable.
+    #[cfg(feature = "insecure-unprotected-vaults")]
+    #[must_use]
+    pub const fn allow_unprotected_for_tests(mut self) -> Self {
+        self.insecure_allow_unprotected = true;
+        self
+    }
+
     /// Override the underlying [`privatebase::Options`].
     #[must_use]
     pub fn with_privatebase_options(mut self, privatebase_options: Options) -> Self {
@@ -336,7 +376,15 @@ pub struct ArxiphVault {
     vault_name: String,
     initial_security_level: SecurityLevel,
     vault_id: RwLock<VaultId>,
-    desired_lock_config: LockConfig,
+    desired_lock_config: RwLock<LockConfig>,
+    /// Test-only explicit opt-out of the unlock-method invariant (see [`allows_unprotected`]).
+    allow_unprotected: bool,
+    /// `true` while the database is open with no unlock method: the handle reports locked and
+    /// refuses every data operation until a master password is configured.
+    setup_required: AtomicBool,
+    /// `true` when the handle opened sealed and sync started before the first unlock (the blob
+    /// fetch scheduler cannot start while sealed and needs a sync restart after unlock).
+    sync_started_sealed: AtomicBool,
     search_index: Arc<RwLock<InMemorySearchIndex>>,
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
@@ -362,6 +410,11 @@ impl ArxiphVault {
     /// merge rules, secret columns, history depths, and sealed blob policies, and primes
     /// the in-memory search index. When the database opens sealed (a local lock gate exists
     /// on disk), returns cleanly in the locked state until unlocked.
+    ///
+    /// A vault with no unlock method (fresh, joined, or a legacy vault keyed only by the OS
+    /// keystore) is never handed out unlocked: it reports [`VaultStore::is_locked`] and every
+    /// data operation fails with [`StoreError::UnlockMethodNotConfigured`] until
+    /// [`Self::configure_master_password`] succeeds.
     pub async fn open(
         path: impl AsRef<Path>,
         options: VaultOpenOptions,
@@ -383,6 +436,7 @@ impl ArxiphVault {
             options.vault_name,
             options.security_level,
             options.lock_config,
+            options.insecure_allow_unprotected,
             !is_join,
         )
     }
@@ -395,10 +449,7 @@ impl ArxiphVault {
         profile: VaultProfile,
     ) -> Result<Self, StoreError> {
         let vault_name = pb.database_name().to_owned();
-        let default_lock = LockConfig::never()
-            .scope(LockScope::WholeDatabase)
-            .locked_sync_mode(LockedSyncMode::receive_and_park_default());
-        Self::build_from_privatebase(pb, profile, vault_name, default_lock, false)
+        Self::build_from_privatebase(pb, profile, vault_name, default_lock_config(), false, false)
     }
 
     pub(crate) fn build_from_privatebase(
@@ -406,6 +457,7 @@ impl ArxiphVault {
         profile: VaultProfile,
         vault_name: String,
         desired_lock_config: LockConfig,
+        insecure_allow_unprotected: bool,
         eager_init_meta: bool,
     ) -> Result<Self, StoreError> {
         Self::build_from_privatebase_with_level(
@@ -414,6 +466,7 @@ impl ArxiphVault {
             vault_name,
             SecurityLevel::default(),
             desired_lock_config,
+            insecure_allow_unprotected,
             eager_init_meta,
         )
     }
@@ -424,6 +477,7 @@ impl ArxiphVault {
         vault_name: String,
         initial_security_level: SecurityLevel,
         desired_lock_config: LockConfig,
+        insecure_allow_unprotected: bool,
         eager_init_meta: bool,
     ) -> Result<Self, StoreError> {
         let fallback_id = vault_id_from_database_id(pb.database_id());
@@ -437,13 +491,30 @@ impl ArxiphVault {
         ));
         let lock_sub = pb.subscribe_lock_state(listener);
 
+        let allow_unprotected = allows_unprotected(&desired_lock_config, insecure_allow_unprotected);
+        // Outside the explicit test opt-out a disabled policy would leave the vault unlockable
+        // forever once a password exists: always fall back to the default app lock.
+        let desired_lock_config = if desired_lock_config.enabled || allow_unprotected {
+            desired_lock_config
+        } else {
+            default_lock_config()
+        };
+        let opened_sealed = pb.is_locked();
+        #[cfg(feature = "sync")]
+        let sync_started_sealed = opened_sealed && pb.is_sync_running();
+        #[cfg(not(feature = "sync"))]
+        let sync_started_sealed = false;
+
         let mut vault = Self {
             pb,
             profile,
             vault_name,
             initial_security_level,
             vault_id: RwLock::new(fallback_id),
-            desired_lock_config,
+            desired_lock_config: RwLock::new(desired_lock_config),
+            allow_unprotected,
+            setup_required: AtomicBool::new(false),
+            sync_started_sealed: AtomicBool::new(sync_started_sealed),
             search_index,
             changes_tx,
             revision,
@@ -452,9 +523,12 @@ impl ArxiphVault {
             _items_watch: None,
         };
 
-        if !vault.pb.is_locked() {
+        if !opened_sealed {
             vault.initialize_unlocked(eager_init_meta)?;
-            vault.apply_lock_config_if_ready()?;
+            vault.refresh_unlock_method_state();
+            if !vault.requires_unlock_method_setup() {
+                vault.apply_lock_config_if_ready()?;
+            }
         }
 
         // Desktop vaults maintain a reactive SQLite watch to keep the live UI search index fresh;
@@ -515,15 +589,119 @@ impl ArxiphVault {
     /// Lock the vault, evicting all Private Base encryption keys from RAM, invalidating
     /// live `SecretHandle`s (`E7201`), preserving configured `ReceiveAndPark` spooling,
     /// and immediately zeroizing the in-memory search index.
+    ///
+    /// Fails with [`StoreError::UnlockMethodNotConfigured`] when the vault has no unlock method
+    /// (it already refuses all data access and cannot be sealed until a password exists).
     pub fn lock(&self) -> Result<LockStateEvent, StoreError> {
-        if !self.pb.lock_config().enabled && self.desired_lock_config.enabled {
+        self.clear_search_index();
+        if self.requires_unlock_method_setup() {
+            return Err(StoreError::UnlockMethodNotConfigured);
+        }
+        let desired = self.desired_lock_config();
+        if !self.pb.lock_config().enabled && desired.enabled {
             self.pb
-                .set_lock_config(self.desired_lock_config.clone())
+                .set_lock_config(desired)
                 .map_err(StoreError::from_privatebase)?;
         }
         let event = self.pb.lock().map_err(StoreError::from_privatebase)?;
         self.clear_search_index();
         Ok(event)
+    }
+
+    /// Return `true` while this vault has no unlock method and therefore refuses all data
+    /// access until [`Self::configure_master_password`] succeeds.
+    ///
+    /// While the flag is set it is re-validated on every call, so a gate configured directly on
+    /// the underlying [`PrivateBase`] handle (`UnlockController`, recovery reset) lifts it.
+    #[must_use]
+    pub fn requires_unlock_method_setup(&self) -> bool {
+        if !self.setup_required.load(Ordering::Acquire) {
+            return false;
+        }
+        self.refresh_unlock_method_state();
+        self.setup_required.load(Ordering::Acquire)
+    }
+
+    /// Return `true` when a master password, biometric slot, or key gate is enrolled.
+    #[must_use]
+    pub fn has_unlock_method(&self) -> bool {
+        self.pb.unlock_status().is_ok_and(|status| {
+            status.has_master_password || status.has_biometric || status.enrolled_gate_count > 0
+        })
+    }
+
+    /// Re-evaluate the unlock-method invariant after a gate was configured directly on the
+    /// underlying [`PrivateBase`] handle (e.g. via `arxiph-platform`'s `UnlockController`).
+    pub fn refresh_unlock_method_state(&self) {
+        let required =
+            !self.allow_unprotected && !self.pb.is_locked() && !self.has_unlock_method();
+        self.setup_required.store(required, Ordering::Release);
+        if required {
+            self.clear_search_index();
+        }
+    }
+
+    /// Create the master password for a vault that has none yet (or replace nothing: fails when
+    /// a password already exists). Private Base removes the raw OS-keystore database key slot
+    /// once the password-wrapped envelope is durable, then the configured app-lock policy is
+    /// applied.
+    pub fn configure_master_password(
+        &self,
+        password: &SecretString,
+        profile: KdfProfile,
+    ) -> Result<(), StoreError> {
+        if password.expose_secret().is_empty() {
+            return Err(StoreError::Validation(
+                "master password must not be empty".to_owned(),
+            ));
+        }
+        if self.pb.is_locked() {
+            return Err(StoreError::Locked);
+        }
+        self.pb
+            .configure_master_password_with(password.expose_secret(), profile)
+            .map_err(StoreError::from_privatebase)?;
+        self.on_unlocked()
+    }
+
+    /// Return the app-lock policy applied whenever an unlock method exists.
+    #[must_use]
+    pub fn desired_lock_config(&self) -> LockConfig {
+        self.desired_lock_config
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replace the app-lock policy (user auto-lock settings). Applied immediately when an
+    /// unlock method exists, otherwise as soon as the master password is created. The gate
+    /// itself can never be disabled outside the explicit test opt-out.
+    pub fn set_desired_lock_config(&self, mut config: LockConfig) -> Result<(), StoreError> {
+        if !config.enabled && !self.allow_unprotected {
+            config.enabled = true;
+        }
+        *self
+            .desired_lock_config
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = config;
+        if self.requires_unlock_method_setup() {
+            return Ok(());
+        }
+        self.apply_lock_config_if_ready()
+    }
+
+    /// Restart background sync once after the first unlock of a handle that opened sealed, so
+    /// sync services that cannot start while sealed (the blob fetch scheduler) come up.
+    #[cfg(feature = "sync")]
+    pub async fn restart_sync_after_first_unlock(&self) -> Result<(), StoreError> {
+        if self.pb.is_locked() || !self.sync_started_sealed.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if !self.pb.is_sync_running() {
+            return Ok(());
+        }
+        self.pb.stop_sync().await;
+        self.start_sync().await
     }
 
     /// Unlock a locked vault using the configured master password.
@@ -600,15 +778,37 @@ impl ArxiphVault {
 
     /// Gracefully stop internal watches, zeroize in-RAM search state, and close the
     /// underlying [`PrivateBase`] handle.
-    pub async fn close(mut self) {
+    ///
+    /// Returns `true` when the database handle was closed; `false` when another owner still
+    /// shares the [`PrivateBase`] handle (only background sync is stopped then).
+    pub async fn close(self) -> bool {
+        self.close_with_grace(Duration::ZERO).await
+    }
+
+    /// Like [`Self::close`], but waits up to `grace` for transient clones of the underlying
+    /// [`PrivateBase`] handle (in-flight watch callbacks, blob bridge tasks) to drop so the
+    /// SQLite file is really closed (required before iOS suspends the process).
+    pub async fn close_with_grace(mut self, grace: Duration) -> bool {
         self._items_watch.take();
         self._lock_sub.take();
         self.clear_search_index();
-        match Arc::try_unwrap(self.pb) {
-            Ok(pb) => pb.close().await,
-            Err(_shared) => {
-                #[cfg(feature = "sync")]
-                _shared.stop_sync().await;
+        let deadline = tokio::time::Instant::now() + grace;
+        let mut pb = self.pb;
+        loop {
+            match Arc::try_unwrap(pb) {
+                Ok(owned) => {
+                    owned.close().await;
+                    return true;
+                }
+                Err(shared) => {
+                    #[cfg(feature = "sync")]
+                    shared.stop_sync().await;
+                    if tokio::time::Instant::now() >= deadline {
+                        return false;
+                    }
+                    pb = shared;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
             }
         }
     }
@@ -618,6 +818,9 @@ impl ArxiphVault {
     pub(crate) fn ensure_unlocked(&self) -> Result<(), StoreError> {
         if self.pb.is_locked() {
             return Err(StoreError::Locked);
+        }
+        if self.requires_unlock_method_setup() {
+            return Err(StoreError::UnlockMethodNotConfigured);
         }
         Ok(())
     }
@@ -707,19 +910,20 @@ impl ArxiphVault {
     }
 
     fn apply_lock_config_if_ready(&self) -> Result<(), StoreError> {
-        if !self.desired_lock_config.enabled {
-            self.pb
-                .set_lock_config(self.desired_lock_config.clone())
-                .map_err(StoreError::from_privatebase)?;
+        let desired = self.desired_lock_config();
+        if !desired.enabled {
+            // Test-only unprotected opt-out: never override a gate configured directly on the
+            // Private Base handle.
+            if !self.has_unlock_method() {
+                self.pb
+                    .set_lock_config(desired)
+                    .map_err(StoreError::from_privatebase)?;
+            }
             return Ok(());
         }
-        let gates = self
-            .pb
-            .list_key_gates()
-            .map_err(StoreError::from_privatebase)?;
-        if !gates.is_empty() {
+        if self.has_unlock_method() {
             self.pb
-                .set_lock_config(self.desired_lock_config.clone())
+                .set_lock_config(desired)
                 .map_err(StoreError::from_privatebase)?;
         }
         Ok(())
@@ -730,6 +934,10 @@ impl ArxiphVault {
     /// directly (for example via `arxiph-platform`'s `UnlockController` or `RecoveryService`).
     pub fn on_unlocked(&self) -> Result<(), StoreError> {
         self.initialize_unlocked(false)?;
+        self.refresh_unlock_method_state();
+        if !self.requires_unlock_method_setup() {
+            self.apply_lock_config_if_ready()?;
+        }
         Ok(())
     }
 
@@ -886,7 +1094,7 @@ impl VaultStore for ArxiphVault {
     }
 
     fn is_locked(&self) -> bool {
-        self.pb.is_locked()
+        self.pb.is_locked() || self.requires_unlock_method_setup()
     }
 
     async fn list_items(&self, filter: &ItemFilter) -> Result<Vec<ItemMetadata>, StoreError> {
@@ -1273,6 +1481,18 @@ mod tests {
         assert_eq!(cfg.link_host, DEFAULT_LINK_HOST);
         assert_eq!(cfg.relay_endpoint, None);
         assert_eq!(cfg.virtual_device, None);
+
+        let from_env = PrivateBaseProjectConfig::from_env_with(|_| None);
+        assert_eq!(
+            from_env.relay_endpoint.as_deref(),
+            Some(DEFAULT_PRIVATEBASE_RELAY_URL)
+        );
+        assert!(DEFAULT_PRIVATEBASE_RELAY_URL.starts_with("tls://"));
+        assert!(DEFAULT_PRIVATEBASE_RELAY_URL.ends_with(":7443"));
+        let disabled = PrivateBaseProjectConfig::from_env_with(|key| {
+            (key == ENV_PRIVATEBASE_RELAY_URL).then(|| "off".to_owned())
+        });
+        assert_eq!(disabled.relay_endpoint, None);
     }
 
     #[test]

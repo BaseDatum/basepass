@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Unlock-method invariant and feature-table sync regressions:
+//! - a vault with no unlock method (legacy keystore-only or freshly joined) is never handed out
+//!   unlocked, and reopens locked once a master password exists;
+//! - Travel Mode policies written on one device apply on a device that never opened Travel Mode,
+//!   with nothing left parked.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use arxiph_crypto::secret::SecretString;
+use arxiph_store::travel::TravelModeManager;
+use arxiph_store::{
+    ArxiphVault, ItemFilter, StoreError, VaultOpenOptions, VaultProfile, VaultStore as _,
+};
+use privatebase::{KdfProfile, LockConfig, Options, PrivateBase, QueryRowExt as _, QuickstartKeystore};
+use tempfile::TempDir;
+
+const MASTER_PASSWORD: &str = "Secure-Sync-Master-Pass!2026";
+
+fn offline_pb_options(key_slot: &str) -> Options {
+    Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .key_slot(key_slot)
+        .network_enabled(false)
+        .lan_discovery(false)
+}
+
+fn p2p_pb_options(key_slot: &str) -> Options {
+    p2p_persistent_pb_options(key_slot).ephemeral(true)
+}
+
+/// Like [`p2p_pb_options`] but keeps the device credentials so the vault can be reopened.
+fn p2p_persistent_pb_options(key_slot: &str) -> Options {
+    Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .key_slot(key_slot)
+        .listen_addr("127.0.0.1:0".parse().expect("loopback addr"))
+        .lan_discovery(false)
+}
+
+/// Production defaults (`default_lock_config`), never the test-only `LockConfig::off()`.
+fn production_options(pb: Options) -> VaultOpenOptions {
+    VaultOpenOptions::new("Personal")
+        .with_profile(VaultProfile::Desktop)
+        .with_privatebase_options(pb)
+}
+
+async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline {
+        if pred() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(pred(), "timed out waiting for {label}");
+}
+
+async fn assert_never_unlocked(vault: &ArxiphVault) {
+    assert!(vault.requires_unlock_method_setup());
+    assert!(!vault.has_unlock_method());
+    assert!(vault.is_locked(), "a vault without unlock method must report locked");
+    assert!(matches!(
+        vault.list_items(&ItemFilter::default()).await,
+        Err(StoreError::UnlockMethodNotConfigured)
+    ));
+    assert!(matches!(
+        vault.lock(),
+        Err(StoreError::UnlockMethodNotConfigured)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_vault_without_unlock_method_is_never_unlocked() {
+    let tmp = TempDir::new().expect("tempdir");
+    let path = tmp.path().join("personal.db");
+    let slot = "secure-sync-legacy";
+
+    // First open creates a keystore-only vault (the shape every pre-fix joined device has).
+    let vault = ArxiphVault::open(&path, production_options(offline_pb_options(slot)))
+        .await
+        .expect("create vault");
+    assert_never_unlocked(&vault).await;
+    assert!(vault.close().await, "database closes");
+
+    // Reopening the legacy vault (raw key still in the keystore) must not unlock it either.
+    let vault = ArxiphVault::open(&path, production_options(offline_pb_options(slot)))
+        .await
+        .expect("reopen legacy vault");
+    assert_never_unlocked(&vault).await;
+
+    // Creating the master password lifts the gate...
+    vault
+        .configure_master_password(
+            &SecretString::from(MASTER_PASSWORD),
+            KdfProfile::MobileLowMemory,
+        )
+        .expect("configure master password");
+    assert!(!vault.requires_unlock_method_setup());
+    assert!(!vault.is_locked());
+    assert!(vault.list_items(&ItemFilter::default()).await.is_ok());
+    assert!(vault.desired_lock_config().enabled);
+    assert!(vault.privatebase().lock_config().enabled, "app lock applied");
+    assert!(vault.close().await);
+
+    // ...and every cold start opens locked until the password is entered.
+    let vault = ArxiphVault::open(&path, production_options(offline_pb_options(slot)))
+        .await
+        .expect("reopen protected vault");
+    assert!(vault.is_locked(), "cold start must open locked");
+    assert!(!vault.requires_unlock_method_setup());
+    assert!(matches!(
+        vault.list_items(&ItemFilter::default()).await,
+        Err(StoreError::Locked)
+    ));
+    vault
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("unlock with password");
+    assert!(!vault.is_locked());
+    vault.lock().expect("manual lock");
+    assert!(vault.is_locked());
+    vault.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joined_vault_requires_master_password_and_reopens_locked() {
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+
+    // Device A: an existing account (test-only unprotected opt-out to mint the invite).
+    let vault_a = ArxiphVault::open(
+        dir_a.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Desktop)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_pb_options("secure-sync-join-a")),
+    )
+    .await
+    .expect("open device A");
+    let invite = vault_a.create_device_invite().expect("invite from A");
+
+    // Device B joins with production defaults: the joined vault has no unlock method.
+    let path_b = dir_b.path().join("personal.db");
+    let vault_b = ArxiphVault::join_with_invite(
+        &path_b,
+        arxiph_crypto::secret::ExposeSecret::expose_secret(&invite),
+        production_options(p2p_persistent_pb_options("secure-sync-join-b")),
+    )
+    .await
+    .expect("device B joins");
+    assert_never_unlocked(&vault_b).await;
+    assert!(vault_b.close_with_grace(Duration::from_secs(5)).await);
+
+    // Reopen after join: still never unlocked.
+    let vault_b = ArxiphVault::open(
+        &path_b,
+        production_options(p2p_persistent_pb_options("secure-sync-join-b")),
+    )
+    .await
+    .expect("reopen joined vault");
+    assert_never_unlocked(&vault_b).await;
+    vault_b
+        .configure_master_password(
+            &SecretString::from(MASTER_PASSWORD),
+            KdfProfile::MobileLowMemory,
+        )
+        .expect("configure master password on joined device");
+    assert!(!vault_b.is_locked());
+    assert!(vault_b.close_with_grace(Duration::from_secs(5)).await);
+
+    // Reopen after the password exists: locked, master password required.
+    let vault_b = ArxiphVault::open(
+        &path_b,
+        production_options(p2p_persistent_pb_options("secure-sync-join-b")),
+    )
+    .await
+    .expect("reopen protected joined vault");
+    assert!(vault_b.is_locked());
+    assert!(!vault_b.requires_unlock_method_setup());
+    assert!(matches!(
+        vault_b.list_items(&ItemFilter::default()).await,
+        Err(StoreError::Locked)
+    ));
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("unlock joined vault with its new password");
+    vault_b.close().await;
+    vault_a.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn travel_policy_applies_on_device_that_never_opened_travel_mode() {
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+
+    let vault_a = ArxiphVault::open(
+        dir_a.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Desktop)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_pb_options("secure-sync-travel-a")),
+    )
+    .await
+    .expect("open device A");
+
+    let invite = vault_a.privatebase().invite().expect("invite from A");
+    let pb_b = Arc::new(
+        PrivateBase::join_with(
+            dir_b.path().join("personal.db"),
+            invite,
+            p2p_pb_options("secure-sync-travel-b"),
+        )
+        .await
+        .expect("join device B"),
+    );
+    // Device B never constructs a TravelModeManager: only the vault open registers the table.
+    let vault_b = ArxiphVault::from_privatebase(Arc::clone(&pb_b), VaultProfile::Desktop)
+        .expect("wrap device B");
+
+    let mgr_a = TravelModeManager::new(&vault_a, dir_a.path().join("travel-state.json"));
+    mgr_a.ensure_schema().expect("travel schema on A");
+    let work_id = arxiph_core::ids::VaultId::new_v7(1_767_052_800_000, [0x42; 10]);
+    mgr_a
+        .set_vault_safe_for_travel(work_id, "Work", None, false, 1_767_052_800_000)
+        .expect("A writes a travel policy");
+
+    let id_str = work_id.to_string();
+    wait_until(
+        "travel policy applied on B",
+        Duration::from_secs(30),
+        || {
+            pb_b.query(
+                "SELECT safe_for_travel FROM travel_mode_policies WHERE vault_id = ?1",
+                (&id_str,),
+            )
+            .is_ok_and(|r| r.rows.first().and_then(|row| row.as_i64(0)) == Some(0))
+        },
+    )
+    .await;
+
+    let summary = vault_b.sync_summary().expect("sync summary on B");
+    assert_eq!(summary.parked_updates, 0, "nothing may stay parked on B");
+    assert_eq!(pb_b.park_status().parked_count, 0);
+
+    drop(vault_b);
+    drop(pb_b);
+    vault_a.close().await;
+}

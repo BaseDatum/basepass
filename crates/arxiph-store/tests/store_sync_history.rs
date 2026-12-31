@@ -152,6 +152,11 @@ async fn two_device_concurrent_edits_merge_and_preserve_losing_password_history(
         .expect("join device B"),
     );
     let vault_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Desktop).expect("wrap vault B");
+    // A joined vault refuses all data access until it has a master password.
+    vault_b
+        .privatebase()
+        .configure_master_password("store-sync-history-b-pass!")
+        .expect("configure password on B");
 
     // Both devices derive the identical VaultId before the first sync batch completes.
     assert_eq!(vault_a.vault_id(), vault_b.vault_id());

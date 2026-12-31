@@ -286,6 +286,7 @@ async fn join_with_invite_inner(
         options.profile,
         options.vault_name,
         options.lock_config,
+        options.insecure_allow_unprotected,
         false,
     )
 }

@@ -37,7 +37,7 @@ pub use grant::{
 pub use schema::{
     EMERGENCY_ACCESS_DDL, EMERGENCY_ACCESS_INDEX_DDL, EMERGENCY_ACCESS_TABLE,
     EMERGENCY_GRANT_STATUS_RANK_ORDER, EMERGENCY_SEALED_ENVELOPE_COLUMN,
-    emergency_access_merge_rules, validate_emergency_access_table,
+    emergency_access_merge_rules, ensure_schema, validate_emergency_access_table,
 };
 
 /// Manager for post-quantum Emergency Access & guardian recovery (`T40`).
@@ -63,7 +63,8 @@ impl<'a> EmergencyAccessManager<'a> {
     /// Idempotently create and register `emergency_access_grants` (9-rule CRDT compliant,
     /// `ColumnMergeRule::Ranked` on `status`, `sealed_envelope_secret` declared as secret column).
     pub fn ensure_schema(&self) -> Result<(), StoreError> {
-        schema::ensure_schema(self.vault)
+        self.vault.ensure_unlocked()?;
+        schema::ensure_schema(self.vault.privatebase())
     }
 
     /// Invite a guardian (`status = Invited`), validating wait period bounds (`1h..=30d`).
