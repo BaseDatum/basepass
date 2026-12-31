@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx browser <install|uninstall>` CLI subcommands for WebExtension native messaging host
+//! `arx browser <install|uninstall>` CLI subcommands for WebExtension native messaging host
 //! manifest registration and removal.
 
 use std::fmt::Write as _;
@@ -28,7 +28,7 @@ pub struct BrowserArgs {
     pub command: BrowserCommand,
 }
 
-/// Subcommands under `cx browser`.
+/// Subcommands under `arx browser`.
 #[derive(Debug, clap::Subcommand)]
 pub enum BrowserCommand {
     /// Register WebExtension native messaging host manifests for installed browsers.
@@ -55,7 +55,7 @@ pub enum BrowserCommand {
     },
 }
 
-/// Execute a `cx browser` subcommand.
+/// Execute a `arx browser` subcommand.
 pub fn run_browser_command(args: BrowserArgs) -> Result<CommandOutput, CliError> {
     match args.command {
         BrowserCommand::Install {
@@ -189,7 +189,7 @@ fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBu
         return Ok(cwd.join(path));
     }
 
-    // 1. Prefer a sibling `arxiph-native-host` next to the running `cx` CLI binary.
+    // 1. Prefer a sibling `arxiph-native-host` next to the running `arx` CLI binary.
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -210,7 +210,7 @@ fn resolve_native_host_binary(override_binary: Option<PathBuf>) -> Result<PathBu
     }
 
     Err(CliError::not_found(format!(
-        "could not locate '{NATIVE_HOST_BINARY_NAME}' next to the cx CLI or on PATH; pass --binary <PATH>"
+        "could not locate '{NATIVE_HOST_BINARY_NAME}' next to the arx CLI or on PATH; pass --binary <PATH>"
     )))
 }
 
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn clap_parses_browser_install_and_uninstall_options() {
-        let default_cli = TestCli::try_parse_from(["cx", "install"]).unwrap();
+        let default_cli = TestCli::try_parse_from(["arx", "install"]).unwrap();
         match default_cli.browser.command {
             BrowserCommand::Install {
                 binary,
@@ -300,7 +300,7 @@ mod tests {
         }
 
         let explicit_cli = TestCli::try_parse_from([
-            "cx",
+            "arx",
             "install",
             "--binary",
             "/usr/local/bin/arxiph-native-host",
@@ -335,7 +335,7 @@ mod tests {
         }
 
         let uninstall_cli =
-            TestCli::try_parse_from(["cx", "uninstall", "--browser", "firefox"]).unwrap();
+            TestCli::try_parse_from(["arx", "uninstall", "--browser", "firefox"]).unwrap();
         match uninstall_cli.browser.command {
             BrowserCommand::Uninstall { browsers } => {
                 assert_eq!(browsers, vec!["firefox".to_owned()]);

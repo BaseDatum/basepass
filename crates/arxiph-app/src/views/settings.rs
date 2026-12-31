@@ -1389,7 +1389,7 @@ fn build_shortcuts_and_integrations_card(
         let mut paired_clients_col = col().key("settings/ipc-clients").w_full().gap(6.0);
         if unlocked.paired_ipc_clients.is_empty() {
             paired_clients_col = paired_clients_col.child(
-            text("No paired local CLI, browser, or MCP clients yet. Pair with `arxiph-mcp --pair-ipc` or `cx seats pair-mcp`.")
+            text("No paired local CLI, browser, or MCP clients yet. Pair with `arxiph-mcp --pair-ipc` or `arx seats pair-mcp`.")
                 .key("settings/ipc-clients-empty")
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_faint)
@@ -1953,7 +1953,7 @@ fn build_local_mcp_card(
         .gap(6.0)
         .items_start()
         .child(
-            text("Prefer stdio? Run `arxiph-mcp --pair-ipc` (or `cx seats pair-mcp`) to pair a local stdio MCP process with this window.")
+            text("Prefer stdio? Run `arxiph-mcp --pair-ipc` (or `arx seats pair-mcp`) to pair a local stdio MCP process with this window.")
                 .key("settings/mcp-desc")
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)

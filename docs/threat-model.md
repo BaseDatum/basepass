@@ -179,7 +179,7 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 - **Approval Lifecycle & Process Hardening (`SEC-01`, `SEC-02`, `SEC-04` Fixed in Wave 5):**
   - `crates/arxiph-app/src/desktop/ipc_server.rs:802-945`: `ItemGet` and `TotpCode` resolve non-deleted item metadata before prompting (zero pre-approval secret decryption), reject trashed items immediately, and re-verify `require_unlocked_vault` + `!is_deleted()` after approval.
   - `ipc_server.rs:699`: `IpcRequest::Lock` immediately invokes `approvals.cancel_all()` so pending prompts cannot succeed across a lock transition.
-  - `harden_current_process()` (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, `PT_DENY_ATTACH` on release macOS, `SetErrorMode` on Windows) runs at startup in `arxiph-app`, `arxiph-cli` (`cx` + `arxiph`), `arxiph-mcp`, `arxiph-native-host`, and `arxiph-win-plugin`.
+  - `harden_current_process()` (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, `PT_DENY_ATTACH` on release macOS, `SetErrorMode` on Windows) runs at startup in `arxiph-app`, `arxiph-cli` (`arx` + `arxiph`), `arxiph-mcp`, `arxiph-native-host`, and `arxiph-win-plugin`.
 
 ---
 

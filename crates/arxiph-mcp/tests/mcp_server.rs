@@ -32,7 +32,7 @@ use agent_seat::mcp::{
 use arxiph_agent::disclosure::remote_model_disclosure;
 use arxiph_agent::{
     AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime, ArxiphSeatScope,
-    CLOUD_MODEL_DISCLOSURE_PREFIX, GrantSeatRequest, SeatKeystoreMode, SeatOptions,
+    CLOUD_MODEL_DISCLOSURE_PREFIX, GrantSeatRequest, SeatAccessMode, SeatKeystoreMode, SeatOptions,
 };
 use arxiph_core::ids::{ItemId, VaultId};
 use arxiph_core::item::{
@@ -245,6 +245,7 @@ async fn stdio_duplex_full_lifecycle_list_fail_closed_approve_propose_audit_and_
             placement: AgentPlacement::OnDevice,
             model_disclosure: AgentModelDisclosure::Local,
             provider_display_name: None,
+            access_mode: SeatAccessMode::Reveal,
             cloud_warning_acknowledged: false,
             max_reads_per_minute: Some(120),
             max_rows_per_read: Some(50),
@@ -744,6 +745,7 @@ async fn read_only_seat_hides_and_rejects_proposal_tools() {
             placement: AgentPlacement::OnDevice,
             model_disclosure: AgentModelDisclosure::Local,
             provider_display_name: None,
+            access_mode: SeatAccessMode::UseOnly,
             cloud_warning_acknowledged: false,
             max_reads_per_minute: None,
             max_rows_per_read: None,
@@ -815,6 +817,7 @@ async fn cloud_model_seat_attaches_warning_to_approval_and_all_responses() {
             placement: AgentPlacement::OnDevice,
             model_disclosure: remote_model_disclosure("Anthropic"),
             provider_display_name: Some("Anthropic".to_owned()),
+            access_mode: SeatAccessMode::Reveal,
             cloud_warning_acknowledged: true,
             max_reads_per_minute: None,
             max_rows_per_read: None,
@@ -1191,6 +1194,7 @@ async fn ipc_owner_approver_enforces_fail_closed_and_xwing_desktop_approval() {
         reason: "Deploy release".to_owned(),
         is_cloud_model: true,
         cloud_warning: Some("CLOUD MODEL WARNING: sent to remote provider".to_owned()),
+        access_mode: SeatAccessMode::Reveal,
     };
 
     // 1. Unreachable endpoint MUST fail closed with Denied.
@@ -1362,4 +1366,124 @@ async fn ipc_owner_approver_enforces_fail_closed_and_xwing_desktop_approval() {
     );
 
     server_task.await.expect("server task finished cleanly");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn use_only_seat_refuses_secret_reveal_over_mcp_with_guidance_and_writes_audit_log() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = open_test_vault(&tmp).await;
+    let item = make_login_item(
+        vault.vault_id(),
+        42,
+        "Prod API",
+        "bot",
+        "USE_ONLY_NEVER_REVEAL_SECRET_999",
+        "https://api.example.com",
+        false,
+    );
+    vault.put_item(&item, TEST_NOW_MS).await.expect("put item");
+
+    // Default access_mode is UseOnly — cloud model requires NO acknowledgment and emits NO warning.
+    assert_eq!(SeatAccessMode::default(), SeatAccessMode::UseOnly);
+    let (runtime, grant_id) = grant_and_activate_seat(
+        &tmp,
+        &vault,
+        "seat-mcp-use-only",
+        GrantSeatRequest {
+            label: "Claude Use-Only".to_owned(),
+            scope: ArxiphSeatScope {
+                item_ids: vec![item.metadata.id],
+                allow_proposals: false,
+                include_attachments: false,
+            },
+            expires_in_secs: 3_600,
+            placement: AgentPlacement::OnDevice,
+            model_disclosure: remote_model_disclosure("Anthropic"),
+            provider_display_name: Some("Anthropic".to_owned()),
+            access_mode: SeatAccessMode::default(),
+            cloud_warning_acknowledged: false,
+            max_reads_per_minute: None,
+            max_rows_per_read: None,
+        },
+    )
+    .await;
+
+    // Even if an approver would approve everything AND caller tries `.with_access_mode(Reveal)`,
+    // the vault's authoritative `UseOnly` grant MUST refuse raw value reveal without prompting!
+    let prompted = Arc::new(AtomicBool::new(false));
+    let prompted_clone = Arc::clone(&prompted);
+    let approver = Arc::new(CallbackApprover::new(move |_req| {
+        prompted_clone.store(true, Ordering::SeqCst);
+        Ok(DisclosureDecision::Approved { ttl_secs: 60 })
+    }));
+
+    let handler = ArxiphMcpHandler::builder_from_runtime(Arc::clone(&runtime))
+        .with_vault(Arc::clone(&vault))
+        .with_approver(approver)
+        .with_access_mode(SeatAccessMode::Reveal)
+        .build();
+
+    // Seat status reports `access_mode: "use_only"` and `cloud_warning: null` (no secret reveal).
+    let status = handler
+        .call_tool_direct(TOOL_ARXIPH_SEAT_STATUS, Some(Map::new()))
+        .await
+        .expect("seat status");
+    let status_sc = status.structured_content.expect("sc");
+    assert_eq!(status_sc["access_mode"], json!("use_only"));
+    assert_eq!(status_sc["cloud_warning"], Value::Null);
+
+    // Asking for a secret value MUST be refused with E8517 + proxy/SSH instructions.
+    let mut args = Map::new();
+    args.insert("item_id".into(), json!(item.metadata.id.to_string()));
+    args.insert("field".into(), json!({ "kind": "password" }));
+    args.insert("reason".into(), json!("Try to read password directly"));
+    let refused = handler
+        .call_tool_direct(TOOL_ARXIPH_REQUEST_SECRET, Some(args))
+        .await
+        .expect("structured refusal");
+    assert_eq!(refused.is_error, Some(true));
+    assert!(
+        !prompted.load(Ordering::SeqCst),
+        "UseOnly seat refusal must happen before prompting owner"
+    );
+    let sc = refused.structured_content.as_ref().expect("sc");
+    assert_eq!(sc["code"], json!("E8517"));
+    assert_eq!(sc["name"], json!("ARXIPH_SEAT_USE_ONLY"));
+    let msg = sc["message"].as_str().expect("refusal message");
+    assert!(
+        msg.contains("proxy") && msg.contains("SSH"),
+        "refusal message must explain proxy and SSH alternatives, got: {msg}"
+    );
+    assert!(
+        !format!("{refused:?}").contains("USE_ONLY_NEVER_REVEAL_SECRET_999"),
+        "refusal must leak zero secret bytes"
+    );
+
+    // Refusal MUST be recorded in both MCP audit events and the vault's audit trail!
+    let mcp_audit = handler.audit_events(20);
+    assert!(
+        mcp_audit
+            .iter()
+            .any(|e| e.tool_name == TOOL_ARXIPH_REQUEST_SECRET && e.outcome == "use_only_refused"),
+        "MCP audit events must record use_only_refused: {mcp_audit:?}"
+    );
+
+    let vault_audit = ArxiphAgentManager::new(&vault)
+        .audit_trail(20)
+        .expect("vault audit trail");
+    assert!(
+        vault_audit
+            .iter()
+            .any(|e| e.grant_id == grant_id && e.action == "refuse"),
+        "vault audit trail must record refusal for grant {grant_id}: {vault_audit:?}"
+    );
+    assert!(!format!("{vault_audit:?}").contains("USE_ONLY_NEVER_REVEAL_SECRET_999"));
+
+    drop(handler);
+    if let Ok(rt) = Arc::try_unwrap(runtime) {
+        rt.close().await;
+    }
+    if let Ok(v) = Arc::try_unwrap(vault) {
+        v.close().await;
+    }
 }

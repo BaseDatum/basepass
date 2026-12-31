@@ -784,7 +784,7 @@ mod macos_file_keychain {
         })?;
 
         // Build an open-access ACL scoped strictly to this throwaway file keychain so sibling
-        // test/CLI processes (e.g. `cx`) can share the throwaway file keychain without GUI ACL prompts.
+        // test/CLI processes (e.g. `arx`) can share the throwaway file keychain without GUI ACL prompts.
         // SAFETY: Static NUL-terminated C string passed to CoreFoundation `CFStringCreateWithCString`
         // returns a retained `CFStringRef` released on drop via `OwnedCfRef`.
         let label_raw = unsafe {

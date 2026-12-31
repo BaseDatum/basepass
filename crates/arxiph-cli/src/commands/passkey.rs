@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx passkey <list|delete>` command for inspecting and removing stored WebAuthn passkeys (`§4.8`).
+//! `arx passkey <list|delete>` command for inspecting and removing stored WebAuthn passkeys (`§4.8`).
 //!
 //! Displays strictly non-secret passkey metadata (`item_id`, `rp_id`, `user_name`,
 //! `credential_id_hex`, `sign_count`, `algorithm`) — private COSE keys and PRF seeds are never
@@ -21,14 +21,14 @@ use crate::session::{
     style_dim, style_heading,
 };
 
-/// Top-level arguments for `cx passkey <list|delete>`.
+/// Top-level arguments for `arx passkey <list|delete>`.
 #[derive(Debug, Args)]
 pub struct PasskeyArgs {
     #[command(subcommand)]
     pub command: PasskeyCommand,
 }
 
-/// Supported `cx passkey` subcommands (`§4.8`).
+/// Supported `arx passkey` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum PasskeyCommand {
     /// List stored WebAuthn passkeys (standalone passkey items and passkeys attached to logins).
@@ -62,7 +62,7 @@ pub enum PasskeyCommand {
     },
 }
 
-/// Execute `cx passkey <subcommand>`.
+/// Execute `arx passkey <subcommand>`.
 pub async fn run_passkey(args: PasskeyArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -72,7 +72,7 @@ pub async fn run_passkey(args: PasskeyArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx passkey` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx passkey` against an already-open [`ArxiphVault`].
 pub async fn execute_passkey(
     vault: &ArxiphVault,
     command: PasskeyCommand,
@@ -304,9 +304,9 @@ mod tests {
     #[test]
     fn clap_parses_all_passkey_subcommands() {
         for argv in [
-            vec!["cx", "list", "--rp-id", "github.com", "--json"],
+            vec!["arx", "list", "--rp-id", "github.com", "--json"],
             vec![
-                "cx",
+                "arx",
                 "delete",
                 "GitHub",
                 "--credential-id",

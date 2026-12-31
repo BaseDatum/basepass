@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Concealed clipboard copy and hash-verified auto-clear for `cx` CLI (Seam W3-S2).
+//! Concealed clipboard copy and hash-verified auto-clear for `arx` CLI (Seam W3-S2).
 //!
 //! ## Security invariants
 //! - Copies secrets with platform history/monitoring exclusion hints:
@@ -10,7 +10,7 @@
 //!     (`ExcludeClipboardContentFromMonitorProcessing`).
 //!   - **Linux:** `arboard` (`wayland-data-control` feature) with
 //!     `arboard::SetExtLinux::exclude_from_history` (`x-kde-passwordManagerHint=secret`).
-//! - Auto-clear spawns a detached `cx __clipboard-clear` child process and delivers only
+//! - Auto-clear spawns a detached `arx __clipboard-clear` child process and delivers only
 //!   `salt_hex digest_hex delay_secs` over **stdin** — never placing secrets, salts, or
 //!   digests on argv (`ps`-visible).
 //! - Ownership verification computes a salted BLAKE3 digest under [`CLIPBOARD_HASH_DOMAIN`]
@@ -161,7 +161,7 @@ pub fn clear_if_digest_matches(
     }
 }
 
-/// Encode the stdin payload sent to the detached `cx __clipboard-clear` worker.
+/// Encode the stdin payload sent to the detached `arx __clipboard-clear` worker.
 ///
 /// Format: `<64-hex-salt> <64-hex-digest> <delay-secs>\n` (strictly zero plaintext secret).
 #[must_use]
@@ -173,7 +173,7 @@ pub fn format_clear_payload(salt: &[u8; 32], digest: &[u8; 32], delay_secs: u64)
     )
 }
 
-/// Parse the stdin payload consumed by the detached `cx __clipboard-clear` worker.
+/// Parse the stdin payload consumed by the detached `arx __clipboard-clear` worker.
 pub fn parse_clear_payload(input: &str) -> Result<([u8; 32], [u8; 32], u64), ClipboardError> {
     let mut parts = input.split_whitespace();
     let salt_hex = parts
@@ -205,7 +205,7 @@ pub fn parse_clear_payload(input: &str) -> Result<([u8; 32], [u8; 32], u64), Cli
     Ok((salt, digest, delay_secs))
 }
 
-/// Execute the detached `cx __clipboard-clear` worker: read `(salt, digest, delay_secs)` from
+/// Execute the detached `arx __clipboard-clear` worker: read `(salt, digest, delay_secs)` from
 /// stdin, sleep `delay_secs`, and clear the OS clipboard iff its salted BLAKE3 digest still matches.
 pub fn run_detached_clear_worker_from_stdin() -> Result<bool, ClipboardError> {
     if io::stdin().is_terminal() {

@@ -133,7 +133,7 @@ cp "${APP_BIN}" "${MACOS_DIR}/arxiph-app"
 chmod 755 "${MACOS_DIR}/arxiph-app"
 
 # Bundle optional companion CLI/MCP/Native Host binaries if already built for the same profile.
-for helper in cx arxiph-mcp arxiph-native-host; do
+for helper in arx arxiph-mcp arxiph-native-host; do
   if [ -x "${TARGET_DIR}/${PROFILE}/${helper}" ]; then
     cp "${TARGET_DIR}/${PROFILE}/${helper}" "${MACOS_DIR}/${helper}"
     chmod 755 "${MACOS_DIR}/${helper}"

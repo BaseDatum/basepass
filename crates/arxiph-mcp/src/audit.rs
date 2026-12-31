@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use arxiph_agent::SeatAccessMode;
 use arxiph_store::{ActivityAction, ActivityEvent, ArxiphVault, VaultStore as _};
 use serde_json::json;
 use uuid::Uuid;
@@ -107,6 +108,8 @@ pub async fn record_vault_activity(
     vault: &ArxiphVault,
     action: ActivityAction,
     event: &McpAuditEvent,
+    audit_action: &str,
+    access_mode: SeatAccessMode,
 ) {
     if vault.is_locked() {
         return;
@@ -128,9 +131,13 @@ pub async fn record_vault_activity(
     let detail_json = json!({
         "grant_id": event.grant_id,
         "label": event.seat_label,
+        "audit_action": audit_action,
+        "channel": "mcp",
+        "access_mode": access_mode.as_str(),
         "tool": event.tool_name,
         "field_kind": event.field_kind,
         "outcome": event.outcome,
+        "reason": event.reason,
         "summary": summary,
     })
     .to_string();

@@ -12,12 +12,14 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_seat::{AgentSeat, SeatOptions, SeatProposalRecord};
+use arxiph_core::ids::ItemId;
 use arxiph_crypto::secret::REDACTED;
-use arxiph_store::ArxiphVault;
+use arxiph_store::{ActivityAction, ActivityEvent, ArxiphVault, VaultStore as _};
 use device_keys::agent_types::{
     AGENT_DEFAULT_MAX_READS_PER_MIN, AGENT_DEFAULT_MAX_ROWS_PER_READ, AGENT_GRANT_MAX_LABEL_BYTES,
     AGENT_GRANT_MAX_TTL_SECS, AgentLimits, AgentModelDisclosure, AgentPlacement,
 };
+use privatebase::QueryRowExt as _;
 use privatebase::agents::{
     AgentAuditFilter, AgentGrant, AgentGrantRequest, AgentRevokeOptions, AgentScope, MergeReport,
     OnStale, OpSelection, ProposalDetail, ProposalFilter, ProposalSummary,
@@ -25,13 +27,24 @@ use privatebase::agents::{
 use privatebase::sync_engine::agent::decision::DecisionAttribution;
 use privatebase::sync_engine::share::setup::{configure_share_setup, share_setup_config};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
 
 use crate::audit::{
     AgentAuditEntry, from_activity_row, from_privatebase_entry, merge_and_sort_audit_entries,
 };
-use crate::disclosure::{cloud_model_warning, is_cloud_model};
+use crate::disclosure::{SeatAccessMode, cloud_model_warning_for_mode, is_cloud_model};
 use crate::scope::{ArxiphSeatScope, validate_agent_scope};
 use crate::{AgentError, ArxiphProjectConfig};
+
+/// Local non-synced SQLite table storing per-seat [`SeatAccessMode`] policies (`use_only` or
+/// `reveal`). Prefixed with `_arxiph_` so it is strictly excluded from synced tables and
+/// forbidden from every agent seat scope.
+const SEAT_ACCESS_MODES_TABLE_DDL: &str = "CREATE TABLE IF NOT EXISTS _arxiph_seat_access_modes (
+    grant_id TEXT PRIMARY KEY NOT NULL,
+    access_mode TEXT NOT NULL DEFAULT 'use_only',
+    updated_at_ms INTEGER NOT NULL DEFAULT 0
+)";
 
 /// Request parameters for granting a scoped, expiring, revocable agent seat.
 #[derive(Debug, Clone)]
@@ -48,8 +61,10 @@ pub struct GrantSeatRequest {
     pub model_disclosure: AgentModelDisclosure,
     /// Optional human-readable cloud model provider or operator name for disclosure text.
     pub provider_display_name: Option<String>,
-    /// Must be `true` whenever [`cloud_model_warning`] returns `Some(_)`.
+    /// Must be `true` whenever [`cloud_model_warning_for_mode`] returns `Some(_)`.
     pub cloud_warning_acknowledged: bool,
+    /// Per-seat secret access mode (`UseOnly` by default; `Reveal` allows reading raw values).
+    pub access_mode: SeatAccessMode,
     /// Optional downward override of reads per minute (`1..=120`).
     pub max_reads_per_minute: Option<u32>,
     /// Optional downward override of rows per read (`1..=500`).
@@ -71,6 +86,9 @@ pub struct SeatGrantSummary {
     pub allow_proposals: bool,
     /// `true` when the seat runs remotely/hosted or uses a remote/unknown model.
     pub is_cloud_model: bool,
+    /// Secret access policy for this seat (`use_only` by default, or `reveal`).
+    #[serde(default)]
+    pub access_mode: SeatAccessMode,
     /// Secret-free summary of the granted scope.
     pub scope_description: String,
 }
@@ -149,7 +167,8 @@ impl<'a> ArxiphAgentManager<'a> {
     ) -> Result<GrantedSeatInvite, AgentError> {
         validate_grant_request(&req)?;
 
-        let warning = cloud_model_warning(
+        let warning = cloud_model_warning_for_mode(
+            req.access_mode,
             &req.placement,
             &req.model_disclosure,
             req.provider_display_name.as_deref(),
@@ -194,13 +213,17 @@ impl<'a> ArxiphAgentManager<'a> {
             .await
             .map_err(AgentError::from_privatebase)?;
 
+        let grant_id_hex = hex::encode(offer.grant_id);
+        self.save_seat_access_mode(&grant_id_hex, req.access_mode)?;
+
         let summary = SeatGrantSummary {
-            grant_id: hex::encode(offer.grant_id),
+            grant_id: grant_id_hex,
             label: trimmed_label,
             status: "active".to_owned(),
             expires_at_unix_secs: expires_at,
             allow_proposals: req.scope.allow_proposals,
             is_cloud_model: cloud_flag,
+            access_mode: req.access_mode,
             scope_description,
         };
 
@@ -233,7 +256,113 @@ impl<'a> ArxiphAgentManager<'a> {
             .agents()
             .list()
             .map_err(AgentError::from_privatebase)?;
-        Ok(grants.into_iter().map(grant_to_summary).collect())
+        let access_modes = self.load_seat_access_modes()?;
+        Ok(grants
+            .into_iter()
+            .map(|g| {
+                let id_hex = hex::encode(g.grant_id);
+                let mode = access_modes
+                    .get(&id_hex)
+                    .copied()
+                    .unwrap_or(SeatAccessMode::UseOnly);
+                grant_to_summary(g, mode)
+            })
+            .collect())
+    }
+
+    /// Look up the persisted [`SeatAccessMode`] for `grant_id`, returning `None` when no grant
+    /// with that identifier exists in this vault.
+    pub fn seat_access_mode_opt(&self, grant_id: &str) -> Result<Option<SeatAccessMode>, AgentError> {
+        let normalized = grant_id.trim().to_ascii_lowercase();
+        let seats = self.list_seats()?;
+        Ok(seats
+            .into_iter()
+            .find(|s| s.grant_id.eq_ignore_ascii_case(&normalized))
+            .map(|s| s.access_mode))
+    }
+
+    /// Look up the persisted [`SeatAccessMode`] for `grant_id`, defaulting fail-closed to
+    /// [`SeatAccessMode::UseOnly`] when not found.
+    pub fn seat_access_mode(&self, grant_id: &str) -> Result<SeatAccessMode, AgentError> {
+        Ok(self
+            .seat_access_mode_opt(grant_id)?
+            .unwrap_or(SeatAccessMode::UseOnly))
+    }
+
+    /// Find an agent seat grant by `grant_id` or case-insensitive `label` (preferring active seats).
+    pub fn find_seat(&self, id_or_label: &str) -> Result<Option<SeatGrantSummary>, AgentError> {
+        let needle = id_or_label.trim();
+        if needle.is_empty() {
+            return Ok(None);
+        }
+        let seats = self.list_seats()?;
+        if let Some(active) = seats.iter().find(|s| {
+            s.status == "active"
+                && (s.grant_id.eq_ignore_ascii_case(needle) || s.label.eq_ignore_ascii_case(needle))
+        }) {
+            return Ok(Some(active.clone()));
+        }
+        Ok(seats.into_iter().find(|s| {
+            s.grant_id.eq_ignore_ascii_case(needle) || s.label.eq_ignore_ascii_case(needle)
+        }))
+    }
+
+    /// Record a metadata-only secret reveal or refusal event in the vault's `activity_events`
+    /// audit log (never records plaintext secret values).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_secret_access_audit(
+        &self,
+        grant_id: &str,
+        seat_label: &str,
+        access_mode: SeatAccessMode,
+        item_id: Option<ItemId>,
+        field_kind: Option<&str>,
+        channel: &str,
+        revealed: bool,
+        reason: Option<&str>,
+    ) -> Result<(), AgentError> {
+        if self.vault.is_locked() {
+            return Ok(());
+        }
+        let audit_action = if revealed { "reveal" } else { "refuse" };
+        let outcome = if revealed {
+            "revealed"
+        } else if access_mode.is_use_only() {
+            "refused_use_only"
+        } else {
+            "denied"
+        };
+        let summary = match (item_id, field_kind) {
+            (Some(id), Some(field)) => {
+                format!("{channel} {audit_action} item:{id} field:{field} ({outcome})")
+            }
+            (Some(id), None) => format!("{channel} {audit_action} item:{id} ({outcome})"),
+            (None, Some(field)) => format!("{channel} {audit_action} field:{field} ({outcome})"),
+            (None, None) => format!("{channel} {audit_action} ({outcome})"),
+        };
+        let detail_json = json!({
+            "grant_id": grant_id,
+            "label": seat_label,
+            "audit_action": audit_action,
+            "channel": channel,
+            "access_mode": access_mode.as_str(),
+            "field_kind": field_kind,
+            "outcome": outcome,
+            "reason": reason,
+            "summary": summary,
+        })
+        .to_string();
+
+        let event = ActivityEvent {
+            id: Uuid::now_v7(),
+            item_id,
+            action: ActivityAction::AgentSeatRead,
+            actor_device_id: String::new(),
+            detail_json,
+            occurred_at_ms: now_unix_ms(),
+        };
+        self.vault.record_activity(&event).await?;
+        Ok(())
     }
 
     /// Extend an active seat grant's expiry to `new_expires_at_unix_secs`.
@@ -250,7 +379,13 @@ impl<'a> ArxiphAgentManager<'a> {
             .extend(id, new_expires_at_unix_secs)
             .await
             .map_err(AgentError::from_privatebase)?;
-        Ok(grant_to_summary(grant))
+        let id_hex = hex::encode(grant.grant_id);
+        let mode = self
+            .load_seat_access_modes()?
+            .get(&id_hex)
+            .copied()
+            .unwrap_or(SeatAccessMode::UseOnly);
+        Ok(grant_to_summary(grant, mode))
     }
 
     /// Revoke `grant_id` and rotate every scope share's epoch key (forward-only).
@@ -411,6 +546,51 @@ impl<'a> ArxiphAgentManager<'a> {
         Ok(merge_and_sort_audit_entries(combined, limit))
     }
 
+    fn save_seat_access_mode(
+        &self,
+        grant_id_hex: &str,
+        access_mode: SeatAccessMode,
+    ) -> Result<(), AgentError> {
+        let pb = self.vault.privatebase();
+        pb.execute(SEAT_ACCESS_MODES_TABLE_DDL, ())
+            .map_err(AgentError::from_privatebase)?;
+        let updated_ms = i64::try_from(now_unix_ms()).unwrap_or(i64::MAX);
+        pb.execute(
+            "INSERT OR REPLACE INTO _arxiph_seat_access_modes \
+             (grant_id, access_mode, updated_at_ms) VALUES (?1, ?2, ?3)",
+            (grant_id_hex, access_mode.as_str(), updated_ms),
+        )
+        .map_err(AgentError::from_privatebase)?;
+        Ok(())
+    }
+
+    fn load_seat_access_modes(&self) -> Result<HashMap<String, SeatAccessMode>, AgentError> {
+        let pb = self.vault.privatebase();
+        match pb.query(
+            "SELECT grant_id, access_mode FROM _arxiph_seat_access_modes",
+            (),
+        ) {
+            Ok(result) => {
+                let mut map = HashMap::with_capacity(result.rows.len());
+                for row in &result.rows {
+                    if let (Some(grant_id), Some(raw_mode)) = (row.as_str(0), row.as_str(1)) {
+                        let mode =
+                            SeatAccessMode::parse_str(raw_mode).unwrap_or(SeatAccessMode::UseOnly);
+                        map.insert(grant_id.to_ascii_lowercase(), mode);
+                    }
+                }
+                Ok(map)
+            }
+            Err(err) => {
+                if privatebase::error_code(&err) == 7200 {
+                    return Err(AgentError::from_privatebase(err));
+                }
+                // Table does not exist yet on vaults with zero newly issued seats.
+                Ok(HashMap::new())
+            }
+        }
+    }
+
     /// Ensure the underlying `SyncedDatabase`'s `ShareSetupConfig` carries Arxiph's real
     /// Private Base `app_id` (or caller/env override) rather than the all-zero default.
     fn ensure_vault_app_id(&self) -> Result<(), AgentError> {
@@ -529,7 +709,7 @@ fn build_agent_limits(req: &GrantSeatRequest) -> Result<AgentLimits, AgentError>
     Ok(limits)
 }
 
-fn grant_to_summary(grant: AgentGrant) -> SeatGrantSummary {
+fn grant_to_summary(grant: AgentGrant, access_mode: SeatAccessMode) -> SeatGrantSummary {
     let allow_proposals = grant.capabilities.can_propose();
     let mode = if allow_proposals {
         "read + propose"
@@ -545,6 +725,7 @@ fn grant_to_summary(grant: AgentGrant) -> SeatGrantSummary {
         expires_at_unix_secs: grant.expires_at_unix_secs,
         allow_proposals,
         is_cloud_model: is_cloud_model(&grant.placement, &grant.model_disclosure),
+        access_mode,
         scope_description: format!("{scope_count} {noun} ({mode})"),
     }
 }
@@ -580,6 +761,14 @@ fn now_unix_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,6 +787,7 @@ mod tests {
             model_disclosure: AgentModelDisclosure::Local,
             provider_display_name: None,
             cloud_warning_acknowledged: false,
+            access_mode: SeatAccessMode::default(),
             max_reads_per_minute: Some(60),
             max_rows_per_read: Some(50),
         }
@@ -613,6 +803,7 @@ mod tests {
                 expires_at_unix_secs: 2_000_000_000,
                 allow_proposals: false,
                 is_cloud_model: false,
+                access_mode: SeatAccessMode::UseOnly,
                 scope_description: "1 item (read-only)".to_owned(),
             },
             invite_url: "privatebase://agent/v1/SUPER_SECRET_BEARER_TOKEN_XYZ".to_owned(),

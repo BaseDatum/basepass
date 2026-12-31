@@ -219,6 +219,9 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "workspace-contrast",
         "workspace-10k",
         "workspace-seats",
+        "seats-grant-use-only",
+        "seats-grant-reveal-local",
+        "seats-grant-reveal-cloud",
         "workspace-audit",
         // Wave 3 views (6)
         "views-totp",
@@ -274,6 +277,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "responsive-phone-settings",
         // Guided onboarding & empty-workspace views (9)
         "onboarding-welcome",
+        "onboarding-welcome-unreadable",
         "onboarding-choose",
         "onboarding-join",
         "onboarding-join-scanning",
@@ -289,7 +293,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 67, "must preserve all 67 named scenes");
+    assert_eq!(actual_names.len(), 71, "must preserve all 71 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
@@ -1226,7 +1230,7 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
 
             let mut conn = IpcConnection::connect(&ep).await.expect("connect");
             let mut client_sas = String::new();
-            let creds = pair_client_over_connection(&mut conn, "cx CLI (W5 E2E)", |code| {
+            let creds = pair_client_over_connection(&mut conn, "arx CLI (W5 E2E)", |code| {
                 client_sas = code.formatted();
             })
             .await

@@ -95,7 +95,7 @@ pub fn from_activity_row(
     label_lookup: &HashMap<[u8; 16], String>,
 ) -> Option<AgentAuditEntry> {
     let raw_action = row.as_str(2)?;
-    let action = match raw_action {
+    let default_action = match raw_action {
         "agent_seat_read" => "read",
         "agent_seat_proposal" => "propose",
         _ => return None,
@@ -109,6 +109,12 @@ pub fn from_activity_row(
         .unwrap_or(0);
 
     let parsed: Option<serde_json::Value> = serde_json::from_str(detail_json).ok();
+    let action = parsed
+        .as_ref()
+        .and_then(|v| v.get("audit_action"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(default_action);
     let grant_id = parsed
         .as_ref()
         .and_then(|v| v.get("grant_id"))

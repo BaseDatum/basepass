@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx://` secret reference grammar and `cx read` command implementation (Wave 4 Seam W4-S2).
+//! `cx://` secret reference grammar and `arx read` command implementation (Wave 4 Seam W4-S2).
 //!
 //! ## URI Grammar
 //! - 3-segment: `cx://<vault>/<item>/<field>`
@@ -24,6 +24,7 @@ use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
 use clap::Args;
 use privatebase::QueryRowExt as _;
 
+use crate::agent::enforce_cli_seat_secret_access;
 use crate::commands::resolve_item_id;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
@@ -46,7 +47,7 @@ pub struct SecretReference {
     pub totp_attribute: bool,
 }
 
-/// Arguments for `cx read`.
+/// Arguments for `arx read`.
 #[derive(Debug, Args)]
 pub struct ReadArgs {
     /// Secret reference URI (`cx://<vault>/<item>/<field>` or `cx://<vault>/<item>/<section>/<field>`).
@@ -63,6 +64,9 @@ pub struct ReadArgs {
     /// Unix file permission mode in octal for `--out-file` (default: 0600).
     #[arg(long = "file-mode")]
     pub file_mode: Option<String>,
+    /// Optional AI agent seat ID or label (overrides `ARXIPH_SEAT` for access-mode enforcement).
+    #[arg(long)]
+    pub seat: Option<String>,
 }
 
 /// Parse a `cx://<vault>/<item>/<field>` (or 4-segment `section/field`) reference URI.
@@ -261,7 +265,7 @@ pub async fn resolve_secret_reference(
     resolve_field_on_item(&item, reference, now_unix_secs)
 }
 
-/// Execute `cx read`.
+/// Execute `arx read`.
 pub async fn run_read(args: ReadArgs) -> Result<CommandOutput, CliError> {
     // Validate reference & file mode before opening/unlocking vault.
     let _ = parse_secret_reference(&args.reference)?;
@@ -276,7 +280,7 @@ pub async fn run_read(args: ReadArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx read` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx read` against an already-open [`ArxiphVault`].
 pub async fn execute_read(
     vault: &ArxiphVault,
     args: &ReadArgs,
@@ -287,6 +291,20 @@ pub async fn execute_read(
         Some(raw) => Some(parse_octal_file_mode(raw)?),
         None => None,
     };
+
+    let audit_item_id = if !vault.is_locked() && vault_matches_selector(vault, &reference.vault) {
+        resolve_item_id(vault, &reference.item).await.ok()
+    } else {
+        None
+    };
+    enforce_cli_seat_secret_access(
+        vault,
+        args.seat.as_deref(),
+        audit_item_id,
+        &reference.field,
+        "arx read",
+    )
+    .await?;
 
     let secret = resolve_secret_reference(vault, &reference, now_unix_secs).await?;
 

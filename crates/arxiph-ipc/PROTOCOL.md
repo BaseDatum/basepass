@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 OR MIT
 # Arxiph Local IPC Protocol (`v1`)
 
 This document specifies the authenticated local IPC protocol between the Arxiph desktop
-application (server) and local clients (`cx` CLI, `arxiph-native-host` WebExtension
+application (server) and local clients (`arx` CLI, `arxiph-native-host` WebExtension
 bridge, OpenSSH agent bridge, and OS passkey plugins such as `arxiph-win-plugin`).
 
 The wire protocol is implemented sans-I/O in `crates/arxiph-ipc` (`#![forbid(unsafe_code)]`,

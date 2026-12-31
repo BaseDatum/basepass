@@ -10,7 +10,7 @@
 #     uses `org.freedesktop.portal.Desktop`.
 #   - Native messaging with sandboxed or host browsers in Flatpak environments should
 #     use the xdg-desktop-portal WebExtensions portal (`org.freedesktop.portal.WebExtensions`)
-#     rather than punching holes into browser config directories, or run `cx browser install`
+#     rather than punching holes into browser config directories, or run `arx browser install`
 #     with the native host package on the host system.
 
 id: com.arxiph.linux
@@ -42,7 +42,7 @@ modules:
     build-commands:
       - cargo build --release --locked -p arxiph-app -p arxiph-cli -p arxiph-native-host
       - install -Dm755 target/release/arxiph-app /app/bin/arxiph-app
-      - install -Dm755 target/release/cx /app/bin/cx
+      - install -Dm755 target/release/arx /app/bin/arx
       - install -Dm755 target/release/arxiph /app/bin/arxiph
       - install -Dm755 target/release/arxiph-native-host /app/bin/arxiph-native-host
       - install -Dm644 platforms/linux/desktop/com.arxiph.linux.desktop /app/share/applications/com.arxiph.linux.desktop

@@ -5,7 +5,7 @@
 //! hooks (`zsh`, `bash`, `fish`, `powershell`).
 //!
 //! Security invariants:
-//! - `cx env check` checks resolution and grant status **without ever returning or printing raw
+//! - `arx env check` checks resolution and grant status **without ever returning or printing raw
 //!   secret values**.
 //! - Shell hooks export proxy, CA, endpoint, and `cx://` reference variables when entering a
 //!   directory with a `.arxiph` file, unset them cleanly when leaving, and leave shells with no
@@ -22,10 +22,10 @@ use crate::policy::{PolicyEngine, SecretResolver};
 
 /// Name of the direnv-style project manifest file checked by the shell hook.
 pub const ARXIPH_PROJECT_FILE: &str = ".arxiph";
-/// Environment variable tracking keys exported by the previous `cx hook eval` run.
+/// Environment variable tracking keys exported by the previous `arx hook eval` run.
 pub const HOOK_TRACKING_VAR: &str = "ARXIPH_HOOK_VARS";
 
-/// Supported shells for `cx hook <shell>`.
+/// Supported shells for `arx hook <shell>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HookShell {
@@ -176,14 +176,14 @@ pub fn find_arxiph_file(start_dir: &Path, stop_at: Option<&Path>) -> Option<Path
     }
 }
 
-/// Render the shell init snippet printed by `cx hook <shell>`.
+/// Render the shell init snippet printed by `arx hook <shell>`.
 #[must_use]
 pub fn render_shell_hook(shell: HookShell) -> String {
     match shell {
         HookShell::Zsh => r#"_arxiph_hook() {
-  local _cx_out
-  _cx_out="$(command cx hook eval --shell zsh 2>/dev/null)" || return 0
-  [ -n "$_cx_out" ] && eval "$_cx_out"
+  local _arx_out
+  _arx_out="$(command arx hook eval --shell zsh 2>/dev/null)" || return 0
+  [ -n "$_arx_out" ] && eval "$_arx_out"
 }
 typeset -ag chpwd_functions
 if (( ${chpwd_functions[(I)_arxiph_hook]} == 0 )); then
@@ -193,9 +193,9 @@ _arxiph_hook
 "#
         .to_owned(),
         HookShell::Bash => r#"_arxiph_hook() {
-  local _cx_out
-  _cx_out="$(command cx hook eval --shell bash 2>/dev/null)" || return 0
-  [ -n "$_cx_out" ] && eval "$_cx_out"
+  local _arx_out
+  _arx_out="$(command arx hook eval --shell bash 2>/dev/null)" || return 0
+  [ -n "$_arx_out" ] && eval "$_arx_out"
 }
 case ";${PROMPT_COMMAND:-};" in
   *";_arxiph_hook;"*) ;;
@@ -205,16 +205,16 @@ _arxiph_hook
 "#
         .to_owned(),
         HookShell::Fish => r#"function _arxiph_hook --on-variable PWD
-  set -l _cx_out (command cx hook eval --shell fish 2>/dev/null | string collect)
-  if test -n "$_cx_out"
-    eval $_cx_out
+  set -l _arx_out (command arx hook eval --shell fish 2>/dev/null | string collect)
+  if test -n "$_arx_out"
+    eval $_arx_out
   end
 end
 _arxiph_hook
 "#
         .to_owned(),
         HookShell::PowerShell => r#"function Invoke-ArxiphHook {
-  $out = & cx hook eval --shell powershell 2>$null | Out-String
+  $out = & arx hook eval --shell powershell 2>$null | Out-String
   if (-not [string]::IsNullOrWhiteSpace($out)) {
     Invoke-Expression $out
   }
@@ -353,7 +353,7 @@ fn ps_single_quote(val: &str) -> String {
     format!("'{}'", val.replace('\'', "''"))
 }
 
-/// Kind of reference discovered by `cx env check`.
+/// Kind of reference discovered by `arx env check`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvRefKind {
@@ -361,7 +361,7 @@ pub enum EnvRefKind {
     LocalEndpoint,
 }
 
-/// Status row returned by `cx env check` (NEVER contains raw secret values).
+/// Status row returned by `arx env check` (NEVER contains raw secret values).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvCheckRow {
     pub env_key: String,

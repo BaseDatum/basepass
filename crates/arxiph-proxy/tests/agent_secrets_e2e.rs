@@ -1076,7 +1076,7 @@ OPENAI_API_KEY = cx://Work/OpenAI/api-key
         HookShell::PowerShell,
     ] {
         let init = render_shell_hook(shell);
-        assert!(init.contains("cx hook eval"));
+        assert!(init.contains("arx hook eval"));
 
         // Clean dir with no .arxiph -> completely untouched!
         let untouched = eval_hook_for_dir(&outside_dir, Some(tmp.path()), &[], shell).unwrap();
@@ -1241,4 +1241,131 @@ async fn interactive_approval_bridge_and_expiry_enforce_grants_end_to_end() {
             .iter()
             .any(|e| e.action == ProxyAuditAction::BlockedExpired)
     );
+}
+
+#[tokio::test]
+async fn use_only_seat_proxy_injection_succeeds_across_header_replace_ref_and_query_param() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ks = InMemoryKeystore::new();
+    let ca = Arc::new(LocalCa::load_or_create(&ks, "vault-use-only", tmp.path()).expect("ca"));
+    let approver = Arc::new(StaticApprovalHandler::new(ApprovalDecision::ApproveOnce));
+    let audit = Arc::new(ProxyAuditLog::default());
+    let policy = Arc::new(PolicyEngine::new(approver, Arc::clone(&audit)));
+    let resolver = Arc::new(MemorySecretResolver::new());
+
+    let bearer_secret = "sk_use_only_bearer_5511";
+    let query_secret = "qk_use_only_param_7722";
+    resolver.insert("cx://Work/Service/token", bearer_secret);
+    resolver.insert("cx://Work/QueryApi/key", query_secret);
+
+    policy.add_rule(SecretRule {
+        id: "rule-ref".to_owned(),
+        name: "Service Token".to_owned(),
+        secret_ref: "cx://Work/Service/token".to_owned(),
+        hosts: vec![HostPattern("svc.internal.test".to_owned())],
+        path_prefix: None,
+        injection: InjectionMode::ReplaceRef,
+    });
+    policy.add_rule(SecretRule {
+        id: "rule-qp".to_owned(),
+        name: "Query API Key".to_owned(),
+        secret_ref: "cx://Work/QueryApi/key".to_owned(),
+        hosts: vec![HostPattern("query.internal.test".to_owned())],
+        path_prefix: None,
+        injection: InjectionMode::QueryParam {
+            name: "api_key".to_owned(),
+        },
+    });
+    policy.add_grant(SeatGrant {
+        seat_id: "seat-use-only-001".to_owned(),
+        seat_label: "Use-Only Agent".to_owned(),
+        proxy_token: secret_string("use-only-tok-99".to_owned()),
+        rule_ids: vec!["rule-ref".to_owned(), "rule-qp".to_owned()],
+        approval_mode: ApprovalMode::Always,
+        expires_at_unix_secs: None,
+    });
+
+    let svc_tls = make_upstream_https_server_config("svc.internal.test");
+    let qp_tls = make_upstream_https_server_config("query.internal.test");
+
+    let seen_svc = Arc::new(Mutex::new(String::new()));
+    let seen_svc_c = Arc::clone(&seen_svc);
+    let svc_addr = spawn_https_echo_server(
+        Arc::clone(&svc_tls.server_config),
+        Arc::new(move |req| {
+            *seen_svc_c.lock().unwrap() = req.to_owned();
+            format!("svc_ok echoed={bearer_secret}")
+        }),
+    )
+    .await;
+
+    let seen_qp = Arc::new(Mutex::new(String::new()));
+    let seen_qp_c = Arc::clone(&seen_qp);
+    let qp_addr = spawn_https_echo_server(
+        Arc::clone(&qp_tls.server_config),
+        Arc::new(move |req| {
+            *seen_qp_c.lock().unwrap() = req.to_owned();
+            format!("qp_ok echoed={query_secret}")
+        }),
+    )
+    .await;
+
+    let upstream_client_tls = client_tls_trusting(&[svc_tls.ca_der.clone(), qp_tls.ca_der.clone()]);
+    let mut overrides = HashMap::new();
+    overrides.insert("svc.internal.test".to_owned(), svc_addr);
+    overrides.insert("query.internal.test".to_owned(), qp_addr);
+
+    let proxy = OutboundProxyHandle::start(
+        OutboundProxyConfig {
+            bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            upstream_tls_config: Some(upstream_client_tls),
+            upstream_addr_overrides: overrides,
+            ..OutboundProxyConfig::loopback_ephemeral()
+        },
+        Arc::clone(&ca),
+        policy,
+        resolver,
+    )
+    .await
+    .expect("start proxy");
+
+    // 1. ReplaceRef injection works for UseOnly seat and scrubs echoed secret.
+    let (resp_svc, _) = send_https_via_proxy(
+        proxy.bound_addr(),
+        Some("use-only-tok-99"),
+        "svc.internal.test",
+        ca.test_client_config().unwrap(),
+        "GET /items HTTP/1.1\r\nHost: svc.internal.test\r\nX-Api-Key: cx://Work/Service/token\r\n\r\n",
+    )
+    .await;
+    assert!(resp_svc.starts_with("HTTP/1.1 200"), "got: {resp_svc}");
+    assert!(
+        seen_svc
+            .lock()
+            .unwrap()
+            .contains(&format!("X-Api-Key: {bearer_secret}"))
+    );
+    assert!(!resp_svc.contains(bearer_secret));
+    assert!(resp_svc.contains("cx://Work/Service/token"));
+
+    // 2. QueryParam injection works for UseOnly seat and scrubs echoed secret.
+    let (resp_qp, _) = send_https_via_proxy(
+        proxy.bound_addr(),
+        Some("use-only-tok-99"),
+        "query.internal.test",
+        ca.test_client_config().unwrap(),
+        "GET /search?q=test HTTP/1.1\r\nHost: query.internal.test\r\n\r\n",
+    )
+    .await;
+    assert!(resp_qp.starts_with("HTTP/1.1 200"), "got: {resp_qp}");
+    assert!(
+        seen_qp
+            .lock()
+            .unwrap()
+            .contains(&format!("api_key={query_secret}"))
+    );
+    assert!(!resp_qp.contains(query_secret));
+    assert!(resp_qp.contains("cx://Work/QueryApi/key"));
+
+    proxy.stop();
 }

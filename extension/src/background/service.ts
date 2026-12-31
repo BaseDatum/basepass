@@ -843,7 +843,7 @@ export class BackgroundService {
         error:
           err instanceof Error
             ? err.message
-            : "Arxiph desktop or native host is not reachable. Run `cx browser install` and open Arxiph.",
+            : "Arxiph desktop or native host is not reachable. Run `arx browser install` and open Arxiph.",
       };
     }
   }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! End-to-end integration tests for `arxiph-cli` (`cx` / `arxiph`, Seam W3-S2).
+//! End-to-end integration tests for `arxiph-cli` (`arx` / `arxiph`, Seam W3-S2).
 //!
 //! Verifies:
 //! 1. Clap CLI definition integrity (`Cli::command().debug_assert()`) and all frozen subcommands
@@ -83,12 +83,12 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
     Cli::command().debug_assert();
 
     let cases: &[&[&str]] = &[
-        &["cx", "unlock", "--no-ipc", "--raw"],
-        &["cx", "lock", "--no-ipc"],
-        &["cx", "status", "--json"],
-        &["cx", "list", "--type", "login", "--favorites", "--json"],
+        &["arx", "unlock", "--no-ipc", "--raw"],
+        &["arx", "lock", "--no-ipc"],
+        &["arx", "status", "--json"],
+        &["arx", "list", "--type", "login", "--favorites", "--json"],
         &[
-            "cx",
+            "arx",
             "get",
             "GitHub",
             "--reveal",
@@ -96,9 +96,9 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "--clear-after",
             "15",
         ],
-        &["cx", "get", "GitHub", "--totp"],
+        &["arx", "get", "GitHub", "--totp"],
         &[
-            "cx",
+            "arx",
             "add",
             "--title",
             "GitHub",
@@ -109,7 +109,7 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "dev",
         ],
         &[
-            "cx",
+            "arx",
             "edit",
             "GitHub",
             "--title",
@@ -117,24 +117,24 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "--favorite",
             "true",
         ],
-        &["cx", "sends", "list", "--json"],
-        &["cx", "sends", "cleanup"],
-        &["cx", "requests", "list", "--json"],
-        &["cx", "requests", "poll"],
-        &["cx", "seats", "list"],
+        &["arx", "sends", "list", "--json"],
+        &["arx", "sends", "cleanup"],
+        &["arx", "requests", "list", "--json"],
+        &["arx", "requests", "poll"],
+        &["arx", "seats", "list"],
         &["arxiph", "agent", "list"],
-        &["cx", "seats", "proposals", "--json"],
-        &["cx", "browser", "install", "--browser", "firefox"],
-        &["cx", "browser", "uninstall", "--browser", "chrome"],
-        &["cx", "completions", "zsh"],
-        &["cx", "__clipboard-clear"],
+        &["arx", "seats", "proposals", "--json"],
+        &["arx", "browser", "install", "--browser", "firefox"],
+        &["arx", "browser", "uninstall", "--browser", "chrome"],
+        &["arx", "completions", "zsh"],
+        &["arx", "__clipboard-clear"],
     ];
 
     for argv in cases {
         Cli::try_parse_from(*argv).unwrap_or_else(|err| panic!("failed to parse {argv:?}: {err}"));
     }
 
-    let hidden = Cli::try_parse_from(["cx", "__clipboard-clear"]).expect("parse hidden clear");
+    let hidden = Cli::try_parse_from(["arx", "__clipboard-clear"]).expect("parse hidden clear");
     assert!(matches!(hidden.command, Some(Command::ClipboardClear)));
 }
 
@@ -155,8 +155,8 @@ fn completions_generate_non_empty_scripts_for_all_five_shells() {
             "empty completion script for {shell:?}"
         );
         assert!(
-            script.contains("cx"),
-            "completion script for {shell:?} should reference binary name 'cx'"
+            script.contains("arx"),
+            "completion script for {shell:?} should reference binary name 'arx'"
         );
     }
 }
@@ -318,7 +318,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
     assert!(!listed.stdout.contains("initial-pw-111!"));
     assert!(!listed.stdout.contains("recovery-codes-note"));
 
-    // 3. `cx get` without `--reveal` masks secrets (`••••••••`).
+    // 3. `arx get` without `--reveal` masks secrets (`••••••••`).
     let masked = execute_get(
         &vault,
         &GetArgs {
@@ -330,6 +330,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -339,7 +340,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
     assert!(!masked.stdout.contains("initial-pw-111!"));
     assert!(!masked.stdout.contains("recovery-codes-note"));
 
-    // 4. `cx get --reveal` exposes secrets explicitly.
+    // 4. `arx get --reveal` exposes secrets explicitly.
     let revealed = execute_get(
         &vault,
         &GetArgs {
@@ -351,6 +352,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -359,7 +361,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
     assert!(revealed.stdout.contains("initial-pw-111!"));
     assert!(revealed.stdout.contains("recovery-codes-note"));
 
-    // 5. `cx get --field password` returns the raw field value directly.
+    // 5. `arx get --field password` returns the raw field value directly.
     let field_pw = execute_get(
         &vault,
         &GetArgs {
@@ -371,6 +373,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -378,7 +381,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
     .expect("bp get --field password");
     assert_eq!(field_pw.stdout, "initial-pw-111!");
 
-    // 6. `cx edit` rotates password and preserves previous password in history.
+    // 6. `arx edit` rotates password and preserves previous password in history.
     let edited = execute_edit(
         &vault,
         EditArgs {
@@ -419,7 +422,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
         other => panic!("expected Login, got {other:?}"),
     }
 
-    // 7. `cx get --totp` computes live RFC 6238 TOTP code.
+    // 7. `arx get --totp` computes live RFC 6238 TOTP code.
     let totp_id = ItemId::new_v7(TEST_NOW_MS + 10_000, [7; 10]);
     let totp = TotpSecret::from_otpauth_uri(
         "otpauth://totp/Arxiph:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30",
@@ -457,6 +460,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         59,
     )

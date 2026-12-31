@@ -25,7 +25,7 @@ use agent_seat::mcp::{
     DEFAULT_HTTP_BIND_ADDR, DEFAULT_HTTP_ENDPOINT_PATH, SeatBearerToken, SeatHttpConfig,
     ensure_loopback_bind, validate_token_syntax,
 };
-use arxiph_agent::{ArxiphAgentRuntime, SeatKeystoreMode, SeatOptions};
+use arxiph_agent::{ArxiphAgentRuntime, SeatAccessMode, SeatKeystoreMode, SeatOptions};
 use arxiph_ipc::ClientCredentials;
 use arxiph_platform::ipc::{
     IpcConnection, MCP_PAIRING_FILENAME, PairedCredentialFile, default_client_credentials_path,
@@ -52,6 +52,27 @@ pub const DEFAULT_MCP_IPC_CLIENT_LABEL: &str = "Arxiph MCP Server (arxiph-mcp)";
 
 /// Honest notice explaining current upstream Private Base `agent-seat` cross-process limitation.
 const CROSS_PROCESS_SEAT_NOTE: &str = "arxiph-mcp: note — cross-process AgentSeat persistence (`AgentSeat::open`) is not available yet upstream in Private Base `agent-seat`. Claiming and serving in a single process works; re-opening a previously claimed seat in a new process will be enabled once upstream lands.";
+
+/// Supported per-seat secret access mode CLI values for `arxiph-mcp`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
+pub enum AccessModeArg {
+    /// Default: refuse raw secret values and guide the agent to Arxiph's local proxy or SSH agent.
+    #[default]
+    #[value(name = "use-only", alias = "use_only")]
+    UseOnly,
+    /// Allow requesting single-field disclosure (still gated by vault grant policy and owner approval).
+    #[value(name = "reveal")]
+    Reveal,
+}
+
+impl From<AccessModeArg> for SeatAccessMode {
+    fn from(arg: AccessModeArg) -> Self {
+        match arg {
+            AccessModeArg::UseOnly => Self::UseOnly,
+            AccessModeArg::Reveal => Self::Reveal,
+        }
+    }
+}
 
 /// Supported MCP transport modes for `arxiph-mcp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -111,6 +132,11 @@ pub struct McpCli {
     /// Optional human-readable label for this seat in approval prompts and audit logs.
     #[arg(long)]
     pub seat_label: Option<String>,
+
+    /// Secret access mode for this seat (`use-only` default; `reveal` requires a Reveal seat grant
+    /// and explicit owner approval).
+    #[arg(long, value_enum, default_value_t = AccessModeArg::UseOnly)]
+    pub access_mode: AccessModeArg,
 
     /// Optional path to X-Wing desktop IPC pairing credentials JSON (`mcp-pairing.json`).
     /// Defaults to the canonical OS path (`default_client_credentials_path("mcp-pairing.json")`).
@@ -378,7 +404,8 @@ fn build_cli_handler(
     cli: &McpCli,
     runtime: Arc<ArxiphAgentRuntime>,
 ) -> Result<ArxiphMcpHandler, McpError> {
-    let mut builder = ArxiphMcpHandler::builder_from_runtime(runtime);
+    let mut builder = ArxiphMcpHandler::builder_from_runtime(runtime)
+        .with_access_mode(SeatAccessMode::from(cli.access_mode));
     if let Some(ref label) = cli.seat_label {
         builder = builder.with_seat_label(label.clone());
     }
@@ -394,7 +421,7 @@ fn build_cli_handler(
                 eprintln!(
                     "{ARXIPH_MCP_SERVER_NAME}: desktop IPC is not paired (expected {}); \
                      secret disclosure is fail-closed. Run `arxiph-mcp --pair-ipc` or \
-                     `cx seats pair-mcp` while Arxiph desktop is running.",
+                     `arx seats pair-mcp` while Arxiph desktop is running.",
                     canonical.display()
                 );
                 None

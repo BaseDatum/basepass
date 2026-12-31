@@ -32,7 +32,7 @@ pub enum UnlockMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    /// Unlock using a master passphrase supplied by the client (e.g., `cx` CLI).
+    /// Unlock using a master passphrase supplied by the client (e.g., `arx` CLI).
     Passphrase {
         /// Master passphrase (redacted in `Debug`, zeroized on drop).
         #[serde(with = "crypto_secret_serde::secret_string")]
@@ -119,6 +119,41 @@ pub struct ItemPayload {
     pub ssh_public_key: Option<String>,
 }
 
+/// Per-seat secret access mode transmitted over IPC (`use_only` by default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatAccessMode {
+    /// Default: the agent can use credentials through Arxiph's local proxy or SSH agent without
+    /// receiving raw secret values.
+    #[default]
+    UseOnly,
+    /// The agent may request plaintext secret values (subject to scope and owner approval).
+    Reveal,
+}
+
+impl SeatAccessMode {
+    /// Return the canonical `snake_case` wire identifier (`"use_only"` or `"reveal"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UseOnly => "use_only",
+            Self::Reveal => "reveal",
+        }
+    }
+
+    /// Return `true` when this seat is restricted to proxy/SSH use without revealing values.
+    #[must_use]
+    pub const fn is_use_only(self) -> bool {
+        matches!(self, Self::UseOnly)
+    }
+
+    /// Return `true` when this seat is permitted to request plaintext secret values.
+    #[must_use]
+    pub const fn allows_reveal(self) -> bool {
+        matches!(self, Self::Reveal)
+    }
+}
+
 /// Single secret field an AI agent seat requests to disclose via explicit owner approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -183,10 +218,19 @@ pub enum IpcRequest {
         /// Request decrypted secret fields (may trigger a desktop approval prompt).
         #[serde(default)]
         include_secrets: bool,
+        /// Optional active AI agent seat grant ID or label (enforces `UseOnly` vs `Reveal`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat_id: Option<String>,
     },
 
     /// Compute the current TOTP code for an item.
-    TotpCode { vault_id: Uuid, item_id: Uuid },
+    TotpCode {
+        vault_id: Uuid,
+        item_id: Uuid,
+        /// Optional active AI agent seat grant ID or label (enforces `UseOnly` vs `Reveal`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat_id: Option<String>,
+    },
 
     /// Create a WebAuthn passkey (`MakeCredential`).
     PasskeyCreate {
@@ -265,6 +309,8 @@ pub enum IpcRequest {
         is_cloud_model: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cloud_warning: Option<String>,
+        #[serde(default)]
+        access_mode: SeatAccessMode,
     },
 }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Binary entrypoint for `cx` and `arxiph` CLI executables.
+//! Binary entrypoint for `arx` and `arxiph` CLI executables.
 
 #![forbid(unsafe_code)]
 

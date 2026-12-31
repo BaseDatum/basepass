@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Vault organization, attachment, and password-history CLI subcommands (`§4.8`, `G13`):
-//! - `cx folders <list|create|rename|delete>`
-//! - `cx tags <list|create|delete>`
-//! - `cx attachments <list|upload|download|delete|pin>`
-//! - `cx history <list|restore>`
+//! - `arx folders <list|create|rename|delete>`
+//! - `arx tags <list|create|delete>`
+//! - `arx attachments <list|upload|download|delete|pin>`
+//! - `arx history <list|restore>`
 
 use std::fmt::Write as _;
 use std::fs;
@@ -26,17 +26,17 @@ use crate::session::{
 };
 
 // ---------------------------------------------------------------------------
-// Folders (`cx folders`)
+// Folders (`arx folders`)
 // ---------------------------------------------------------------------------
 
-/// Top-level arguments for `cx folders <list|create|rename|delete>`.
+/// Top-level arguments for `arx folders <list|create|rename|delete>`.
 #[derive(Debug, Args)]
 pub struct FoldersArgs {
     #[command(subcommand)]
     pub command: FoldersCommand,
 }
 
-/// Supported `cx folders` subcommands.
+/// Supported `arx folders` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum FoldersCommand {
     /// List active vault folders.
@@ -73,7 +73,7 @@ pub enum FoldersCommand {
     },
 }
 
-/// Execute `cx folders <subcommand>`.
+/// Execute `arx folders <subcommand>`.
 pub async fn run_folders(args: FoldersArgs) -> Result<CommandOutput, CliError> {
     let vault_override = match &args.command {
         FoldersCommand::List { vault, .. }
@@ -88,7 +88,7 @@ pub async fn run_folders(args: FoldersArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx folders`.
+/// Testable core implementation of `arx folders`.
 pub async fn execute_folders(
     vault: &ArxiphVault,
     command: FoldersCommand,
@@ -194,17 +194,17 @@ pub async fn execute_folders(
 }
 
 // ---------------------------------------------------------------------------
-// Tags (`cx tags`)
+// Tags (`arx tags`)
 // ---------------------------------------------------------------------------
 
-/// Top-level arguments for `cx tags <list|create|delete>`.
+/// Top-level arguments for `arx tags <list|create|delete>`.
 #[derive(Debug, Args)]
 pub struct TagsArgs {
     #[command(subcommand)]
     pub command: TagsCommand,
 }
 
-/// Supported `cx tags` subcommands.
+/// Supported `arx tags` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum TagsCommand {
     /// List all defined tags in the vault.
@@ -234,7 +234,7 @@ pub enum TagsCommand {
     },
 }
 
-/// Execute `cx tags <subcommand>`.
+/// Execute `arx tags <subcommand>`.
 pub async fn run_tags(args: TagsArgs) -> Result<CommandOutput, CliError> {
     let vault_override = match &args.command {
         TagsCommand::List { vault, .. }
@@ -248,7 +248,7 @@ pub async fn run_tags(args: TagsArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx tags`.
+/// Testable core implementation of `arx tags`.
 pub async fn execute_tags(
     vault: &ArxiphVault,
     command: TagsCommand,
@@ -326,17 +326,17 @@ pub async fn execute_tags(
 }
 
 // ---------------------------------------------------------------------------
-// Attachments (`cx attachments`)
+// Attachments (`arx attachments`)
 // ---------------------------------------------------------------------------
 
-/// Top-level arguments for `cx attachments <list|upload|download|delete|pin>`.
+/// Top-level arguments for `arx attachments <list|upload|download|delete|pin>`.
 #[derive(Debug, Args)]
 pub struct AttachmentsArgs {
     #[command(subcommand)]
     pub command: AttachmentsCommand,
 }
 
-/// Supported `cx attachments` subcommands (`§4.8`, `§4.2`).
+/// Supported `arx attachments` subcommands (`§4.8`, `§4.2`).
 #[derive(Debug, Subcommand)]
 pub enum AttachmentsCommand {
     /// List encrypted file attachments on an item (with local blob availability & pin state).
@@ -401,7 +401,7 @@ pub enum AttachmentsCommand {
     },
 }
 
-/// Execute `cx attachments <subcommand>`.
+/// Execute `arx attachments <subcommand>`.
 pub async fn run_attachments(args: AttachmentsArgs) -> Result<CommandOutput, CliError> {
     let vault_override = match &args.command {
         AttachmentsCommand::List { vault, .. }
@@ -417,7 +417,7 @@ pub async fn run_attachments(args: AttachmentsArgs) -> Result<CommandOutput, Cli
     outcome
 }
 
-/// Testable core implementation of `cx attachments`.
+/// Testable core implementation of `arx attachments`.
 pub async fn execute_attachments(
     vault: &ArxiphVault,
     command: AttachmentsCommand,
@@ -624,17 +624,17 @@ async fn resolve_attachment_meta(
 }
 
 // ---------------------------------------------------------------------------
-// Password History (`cx history`)
+// Password History (`arx history`)
 // ---------------------------------------------------------------------------
 
-/// Top-level arguments for `cx history <list|restore>`.
+/// Top-level arguments for `arx history <list|restore>`.
 #[derive(Debug, Args)]
 pub struct HistoryArgs {
     #[command(subcommand)]
     pub command: HistoryCommand,
 }
 
-/// Supported `cx history` subcommands (`§4.8`).
+/// Supported `arx history` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum HistoryCommand {
     /// List historical password versions captured in `privatebase_col_history` for an item
@@ -657,7 +657,7 @@ pub enum HistoryCommand {
     Restore {
         /// Item UUID or title.
         item: String,
-        /// 1-based version number from `cx history list` or explicit 32-hex `entry_id`.
+        /// 1-based version number from `arx history list` or explicit 32-hex `entry_id`.
         version: String,
         #[arg(long)]
         vault: Option<PathBuf>,
@@ -666,7 +666,7 @@ pub enum HistoryCommand {
     },
 }
 
-/// Execute `cx history <subcommand>`.
+/// Execute `arx history <subcommand>`.
 pub async fn run_history(args: HistoryArgs) -> Result<CommandOutput, CliError> {
     let vault_override = match &args.command {
         HistoryCommand::List { vault, .. } | HistoryCommand::Restore { vault, .. } => {
@@ -680,7 +680,7 @@ pub async fn run_history(args: HistoryArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx history`.
+/// Testable core implementation of `arx history`.
 pub async fn execute_history(
     vault: &ArxiphVault,
     command: HistoryCommand,
@@ -826,39 +826,39 @@ mod tests {
     #[test]
     fn clap_parses_all_org_subcommands() {
         for argv in [
-            vec!["cx", "list"],
-            vec!["cx", "create", "Work"],
-            vec!["cx", "rename", "Work", "Work 2"],
-            vec!["cx", "delete", "Work 2"],
+            vec!["arx", "list"],
+            vec!["arx", "create", "Work"],
+            vec!["arx", "rename", "Work", "Work 2"],
+            vec!["arx", "delete", "Work 2"],
         ] {
             FoldersCli::try_parse_from(argv).expect("parse folders");
         }
         for argv in [
-            vec!["cx", "list"],
-            vec!["cx", "create", "prod"],
-            vec!["cx", "delete", "prod"],
+            vec!["arx", "list"],
+            vec!["arx", "create", "prod"],
+            vec!["arx", "delete", "prod"],
         ] {
             TagsCli::try_parse_from(argv).expect("parse tags");
         }
         for argv in [
-            vec!["cx", "list", "GitHub"],
-            vec!["cx", "upload", "GitHub", "/tmp/key.pem"],
+            vec!["arx", "list", "GitHub"],
+            vec!["arx", "upload", "GitHub", "/tmp/key.pem"],
             vec![
-                "cx",
+                "arx",
                 "download",
                 "GitHub",
                 "key.pem",
                 "--out",
                 "/tmp/out.pem",
             ],
-            vec!["cx", "delete", "GitHub", "key.pem"],
-            vec!["cx", "pin", "GitHub", "key.pem", "--unpin"],
+            vec!["arx", "delete", "GitHub", "key.pem"],
+            vec!["arx", "pin", "GitHub", "key.pem", "--unpin"],
         ] {
             AttachmentsCli::try_parse_from(argv).expect("parse attachments");
         }
         for argv in [
-            vec!["cx", "list", "GitHub", "--reveal"],
-            vec!["cx", "restore", "GitHub", "1"],
+            vec!["arx", "list", "GitHub", "--reveal"],
+            vec!["arx", "restore", "GitHub", "1"],
         ] {
             HistoryCli::try_parse_from(argv).expect("parse history");
         }

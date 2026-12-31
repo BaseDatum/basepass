@@ -25,7 +25,7 @@ happen locally on user devices using X-Wing key exchange and ML-DSA-65 +
 Ed25519 composite signatures.
 
 This package installs the Arxiph desktop GUI (arxiph-app), CLI
-(cx and arxiph), WebExtension native messaging host
+(arx and arxiph), WebExtension native messaging host
 (arxiph-native-host) with system browser manifests, freedesktop desktop
 integration, AppStream metadata, and FIDO2 CTAP2 udev rules.
 
@@ -43,7 +43,7 @@ install -d -m 0755 \
   "%{buildroot}%{_datadir}/metainfo" \
   "%{buildroot}%{_udevrulesdir}"
 
-for bin in arxiph-app cx arxiph arxiph-native-host; do
+for bin in arxiph-app arx arxiph arxiph-native-host; do
   install -m 0755 "%{_arxiph_payload}/bin/${bin}" "%{buildroot}%{_bindir}/${bin}"
 done
 
@@ -107,7 +107,7 @@ fi
 %license LICENSE-APACHE
 %license LICENSE-MIT
 %{_bindir}/arxiph-app
-%{_bindir}/cx
+%{_bindir}/arx
 %{_bindir}/arxiph
 %{_bindir}/arxiph-native-host
 %{_datadir}/applications/com.arxiph.linux.desktop

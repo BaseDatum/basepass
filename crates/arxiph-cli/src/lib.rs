@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Rune-free command-line interface (`cx` / `arxiph`) for Arxiph (Wave 3 Seam W3-S2).
+//! Rune-free command-line interface (`arx` / `arxiph`) for Arxiph (Wave 3 Seam W3-S2).
 //!
 //! Provides terminal and automation workflows for unlocking vaults (over post-quantum X-Wing
 //! desktop IPC or ephemeral `CX_SESSION` environment tokens with zero session files on disk),
 //! listing/reading/adding/editing vault items with default secret masking, evaluating live TOTP
 //! codes, copying secrets via concealed auto-clear clipboard, managing Sends and Requests,
-//! administering AI agent seats (`cx seats` / `arxiph agent`), registering browser native
+//! administering AI agent seats (`arx seats` / `arxiph agent`), registering browser native
 //! messaging host manifests, and generating shell completions.
 
 #![forbid(unsafe_code)]
@@ -35,10 +35,10 @@ pub use commands::secret_ref::{
 };
 pub use exit::{CliError, CliExitCode, CommandOutput};
 
-/// Top-level `cx` / `arxiph` CLI parser.
+/// Top-level `arx` / `arxiph` CLI parser.
 #[derive(Debug, Parser)]
 #[command(
-    name = "cx",
+    name = "arx",
     version,
     about = "End-to-end encrypted password manager CLI built on Private Base"
 )]
@@ -47,7 +47,7 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
-/// All top-level `cx` subcommands (Seam W3-S2).
+/// All top-level `arx` subcommands (Seam W3-S2).
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Unlock a Arxiph vault (desktop X-Wing IPC biometric/passphrase or ephemeral CX_SESSION).
@@ -99,11 +99,11 @@ pub enum Command {
     Inject(commands::inject::InjectArgs),
     /// Run a child command with `cx://` secrets injected via environment variables and masked output.
     ///
-    /// Security caveat: A shell-capable AI agent given raw secret values through `cx run` can read
+    /// Security caveat: A shell-capable AI agent given raw secret values through `arx run` can read
     /// or exfiltrate them. Prefer `cx://` references via the Arxiph local outbound proxy, fixed
-    /// local protocol endpoints, `cx hook`, or `cx agent launch` so agents never see raw values.
+    /// local protocol endpoints, `arx hook`, or `arx agent launch` so agents never see raw values.
     Run(commands::run_cmd::RunArgs),
-    /// Inspect `.env` files for `cx://` references and local protocol endpoints (`cx env check`).
+    /// Inspect `.env` files for `cx://` references and local protocol endpoints (`arx env check`).
     Env(commands::env_hook::EnvArgs),
     /// Print or evaluate direnv-style `.arxiph` shell hooks (`zsh`, `bash`, `fish`, `powershell`).
     Hook(commands::env_hook::HookArgs),
@@ -152,7 +152,7 @@ pub async fn run_from_env() -> CliExitCode {
 }
 
 /// Parse arguments from `std::env::args_os()`, execute the selected command, print output, and
-/// return the process [`ExitCode`] (preserving exact child exit codes for `cx run`).
+/// return the process [`ExitCode`] (preserving exact child exit codes for `arx run`).
 pub async fn run_from_env_exit_code() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -174,7 +174,7 @@ pub async fn run_from_env_exit_code() -> ExitCode {
 }
 
 /// Dispatch a parsed [`Cli`] command, printing stdout/stderr and returning its [`ExitCode`]
-/// (preserving exact child exit codes for `cx run` and exact newline semantics for `cx read` / `cx inject`).
+/// (preserving exact child exit codes for `arx run` and exact newline semantics for `arx read` / `arx inject`).
 pub async fn run_cli_exit_code(cli: Cli) -> ExitCode {
     if let Some(Command::Run(args)) = cli.command {
         return match commands::run_cmd::run_command_process(&args).await {
@@ -251,7 +251,7 @@ fn emit_cli_error(err: &CliError) {
     {
         eprintln!("{warning}");
     }
-    eprintln!("cx: {}", err.message);
+    eprintln!("arx: {}", err.message);
 }
 
 /// Dispatch a parsed [`Cli`] command and return its structured [`CommandOutput`] or [`CliError`].

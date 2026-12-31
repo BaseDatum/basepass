@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! End-to-end Wave 4 integration tests for `arxiph-cli` (`cx` / `arxiph`, Seam W4-S2 + S3).
+//! End-to-end Wave 4 integration tests for `arxiph-cli` (`arx` / `arxiph`, Seam W4-S2 + S3).
 //!
 //! Verifies:
 //! 1. Clap CLI definition (`Cli::command().debug_assert()`), all Wave 4 subcommands (`read`,
@@ -10,23 +10,23 @@
 //! 2. `cx://` secret reference parsing (3-segment, 4-segment section, `?attribute=otp`,
 //!    percent-decoding, wildcard vault `*`, and strict validation rejecting empty segments,
 //!    path traversal `..`, unknown schemes, and unknown query params).
-//! 3. `cx read` resolution across Login (including live RFC 6238 TOTP via `totp`/`otp` and
+//! 3. `arx read` resolution across Login (including live RFC 6238 TOTP via `totp`/`otp` and
 //!    `?attribute=otp`), Card, Identity, SSH Key, API Credential, custom fields, section fields,
 //!    `--out-file` atomic `0600` (and custom `--file-mode`) writes, and vault mismatch / locked errors.
-//! 4. `cx inject` template rendering with whitespace tolerance, deduplicated resolution,
+//! 4. `arx inject` template rendering with whitespace tolerance, deduplicated resolution,
 //!    preservation of non-`cx://` braces, atomic `0600` `--out-file`, and fail-closed zero-partial-write
 //!    behavior on unresolved placeholders.
-//! 5. `cx run` env-only secret injection (process env + `--env-file` + `${cx://...}` interpolation),
+//! 5. `arx run` env-only secret injection (process env + `--env-file` + `${cx://...}` interpolation),
 //!    zero secrets on child argv, streaming stdout/stderr secret masking (`<concealed by Arxiph>`
 //!    for `len >= 4` across chunk boundaries), `--no-masking` override, and child exit-code propagation.
-//! 6. `cx health` offline Watchtower audit (zero network calls; weak, reused, aged, insecure HTTP,
+//! 6. `arx health` offline Watchtower audit (zero network calls; weak, reused, aged, insecure HTTP,
 //!    expiring card, missing 2FA; zero plaintext passwords leaked) AND opt-in `--hibp` against a
 //!    local loopback mock HIBP server verifying `Add-Padding: true` and `:0` dummy filtering.
-//! 7. `cx import` preview-before-write (`--dry-run` no-mutation, non-interactive without `--yes`
+//! 7. `arx import` preview-before-write (`--dry-run` no-mutation, non-interactive without `--yes`
 //!    fail-closed with preview, `--yes` commit, `--folders-as-tags`), Bitwarden JSON / CSV /
 //!    account-restricted error (`BITWARDEN_ACCOUNT_RESTRICTED_MESSAGE`), Chrome CSV, Dashlane JSON,
 //!    generic CSV, KDBX, CXF, and `auto` detection.
-//! 8. `cx export` for encrypted KDBX4 (with attachments + round-trip), unencrypted CXF (refused
+//! 8. `arx export` for encrypted KDBX4 (with attachments + round-trip), unencrypted CXF (refused
 //!    without `--yes`, round-trips with `--yes`), and `.privatebase-backup` (mandatory v1
 //!    attachment-exclusion warning on stderr + Recovery Kit restore round-trip), all `0600` on Unix.
 //! 9. S3 `PairedCredentialFile` adoption + Ruling #3 ephemeral `CX_SESSION` zero-disk-persistence.
@@ -109,9 +109,9 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
     Cli::command().debug_assert();
 
     let cases: &[&[&str]] = &[
-        &["cx", "read", "cx://personal/GitHub/password"],
+        &["arx", "read", "cx://personal/GitHub/password"],
         &[
-            "cx",
+            "arx",
             "read",
             "cx://personal/GitHub/totp?attribute=otp",
             "--no-newline",
@@ -121,7 +121,7 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "0600",
         ],
         &[
-            "cx",
+            "arx",
             "inject",
             "--in-file",
             "config.tpl",
@@ -130,9 +130,9 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "--file-mode",
             "0600",
         ],
-        &["cx", "run", "--env-file", ".env", "--", "env"],
+        &["arx", "run", "--env-file", ".env", "--", "env"],
         &[
-            "cx",
+            "arx",
             "run",
             "--env-file",
             ".env",
@@ -144,11 +144,11 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "-c",
             "echo ok",
         ],
-        &["cx", "health", "--hibp", "--aged-days", "180", "--json"],
-        &["cx", "import", "vault.json", "--dry-run", "--json"],
-        &["cx", "import", "vault.json", "--format", "auto", "--yes"],
+        &["arx", "health", "--hibp", "--aged-days", "180", "--json"],
+        &["arx", "import", "vault.json", "--dry-run", "--json"],
+        &["arx", "import", "vault.json", "--format", "auto", "--yes"],
         &[
-            "cx",
+            "arx",
             "import",
             "bw.json",
             "--format",
@@ -157,7 +157,7 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "--yes",
         ],
         &[
-            "cx",
+            "arx",
             "import",
             "bw.enc.json",
             "--format",
@@ -165,10 +165,10 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "--password-stdin",
             "--yes",
         ],
-        &["cx", "import", "bw.csv", "--format", "bitwarden-csv"],
-        &["cx", "import", "bw.zip", "--format", "bitwarden-zip"],
+        &["arx", "import", "bw.csv", "--format", "bitwarden-csv"],
+        &["arx", "import", "bw.zip", "--format", "bitwarden-zip"],
         &[
-            "cx",
+            "arx",
             "import",
             "kp.kdbx",
             "--format",
@@ -176,25 +176,25 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "--keyfile",
             "kp.key",
         ],
-        &["cx", "import", "1p.1pux", "--format", "1pux"],
-        &["cx", "import", "proton.zip", "--format", "proton-zip"],
-        &["cx", "import", "dl.json", "--format", "dashlane-json"],
-        &["cx", "import", "dl.csv", "--format", "dashlane-csv"],
-        &["cx", "import", "chrome.csv", "--format", "chrome-csv"],
-        &["cx", "import", "safari.csv", "--format", "safari-csv"],
-        &["cx", "import", "firefox.csv", "--format", "firefox-csv"],
-        &["cx", "import", "edge.csv", "--format", "edge-csv"],
-        &["cx", "import", "generic.csv", "--format", "csv"],
-        &["cx", "import", "exchange.cxf", "--format", "cxf"],
+        &["arx", "import", "1p.1pux", "--format", "1pux"],
+        &["arx", "import", "proton.zip", "--format", "proton-zip"],
+        &["arx", "import", "dl.json", "--format", "dashlane-json"],
+        &["arx", "import", "dl.csv", "--format", "dashlane-csv"],
+        &["arx", "import", "chrome.csv", "--format", "chrome-csv"],
+        &["arx", "import", "safari.csv", "--format", "safari-csv"],
+        &["arx", "import", "firefox.csv", "--format", "firefox-csv"],
+        &["arx", "import", "edge.csv", "--format", "edge-csv"],
+        &["arx", "import", "generic.csv", "--format", "csv"],
+        &["arx", "import", "exchange.cxf", "--format", "cxf"],
         &[
-            "cx",
+            "arx",
             "import",
             "vault.privatebase-backup",
             "--format",
             "privatebase-backup",
         ],
         &[
-            "cx",
+            "arx",
             "export",
             "--format",
             "kdbx",
@@ -203,10 +203,10 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
             "--password-stdin",
         ],
         &[
-            "cx", "export", "--format", "cxf", "--out", "out.cxf", "--yes",
+            "arx", "export", "--format", "cxf", "--out", "out.cxf", "--yes",
         ],
         &[
-            "cx",
+            "arx",
             "export",
             "--format",
             "privatebase-backup",
@@ -219,7 +219,7 @@ fn cli_definition_passes_debug_assert_and_parses_all_subcommands_and_formats() {
         Cli::try_parse_from(*argv).unwrap_or_else(|err| panic!("failed to parse {argv:?}: {err}"));
     }
 
-    let parsed_read = Cli::try_parse_from(["cx", "read", "cx://personal/GitHub/password"])
+    let parsed_read = Cli::try_parse_from(["arx", "read", "cx://personal/GitHub/password"])
         .expect("parse bp read");
     assert!(matches!(parsed_read.command, Some(Command::Read(_))));
 
@@ -469,7 +469,7 @@ async fn secret_ref_read_resolves_all_item_types_totp_sections_and_atomic_out_fi
         .expect_err("wrong vault must fail");
     assert_eq!(err.exit_code, CliExitCode::NotFound);
 
-    // `cx read --out-file` writes atomically with 0600 permissions on Unix and zero stderr secrets.
+    // `arx read --out-file` writes atomically with 0600 permissions on Unix and zero stderr secrets.
     let out_path = dir.path().join("secret.txt");
     let read_out = execute_read(
         &vault,
@@ -479,6 +479,7 @@ async fn secret_ref_read_resolves_all_item_types_totp_sections_and_atomic_out_fi
             no_newline: true,
             out_file: Some(out_path.clone()),
             file_mode: None,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -543,6 +544,7 @@ DB_URL=postgres://{{ cx://personal/Database/key_id }}:{{  cx://personal/Database
             out_file: Some(out_file.clone()),
             vault: None,
             file_mode: None,
+            seat: None,
         },
         Some(template),
         TEST_NOW_SECS,
@@ -575,6 +577,7 @@ DB_URL=postgres://{{ cx://personal/Database/key_id }}:{{  cx://personal/Database
             out_file: Some(bad_out.clone()),
             vault: None,
             file_mode: None,
+            seat: None,
         },
         Some(bad_tpl),
         TEST_NOW_SECS,
@@ -675,6 +678,7 @@ async fn cx_run_injects_env_only_masks_stdout_and_stderr_and_propagates_exit_cod
             env_files: vec![env_file.clone()],
             vault: None,
             no_masking: false,
+            seat: None,
             command: masked_cmd.clone(),
         },
         &[],
@@ -698,6 +702,7 @@ async fn cx_run_injects_env_only_masks_stdout_and_stderr_and_propagates_exit_cod
             env_files: vec![env_file],
             vault: None,
             no_masking: true,
+            seat: None,
             command: masked_cmd,
         },
         &[],
@@ -716,6 +721,7 @@ async fn cx_run_injects_env_only_masks_stdout_and_stderr_and_propagates_exit_cod
             env_files: Vec::new(),
             vault: None,
             no_masking: false,
+            seat: None,
             command: exit_cmd,
         },
         &[],
@@ -1083,7 +1089,7 @@ async fn cx_import_preview_before_write_bitwarden_account_restricted_and_export_
         .await
         .expect("put attachment");
 
-    // 5. `cx export --format kdbx` -> 0600 on Unix -> re-import into fresh vault.
+    // 5. `arx export --format kdbx` -> 0600 on Unix -> re-import into fresh vault.
     let kdbx_path = dir.path().join("export.kdbx");
     let kdbx_pw = secret_string("KdbxExport!Pass99".to_owned());
     let kdbx_out = execute_export(
@@ -1134,7 +1140,7 @@ async fn cx_import_preview_before_write_bitwarden_account_restricted_and_export_
     assert_eq!(kdbx_report.imported_attachments, 1);
     vault2.close().await;
 
-    // 6. `cx export --format cxf`: refused without `--yes`, succeeds with `--yes` and round-trips.
+    // 6. `arx export --format cxf`: refused without `--yes`, succeeds with `--yes` and round-trips.
     let cxf_path = dir.path().join("export.cxf");
     let cxf_refused = execute_export(
         &vault,
@@ -1199,7 +1205,7 @@ async fn cx_import_preview_before_write_bitwarden_account_restricted_and_export_
     assert_eq!(cxf_report.imported_items, 1);
     vault3.close().await;
 
-    // 7. `cx export --format privatebase-backup`: emits mandatory v1 attachment-exclusion warning
+    // 7. `arx export --format privatebase-backup`: emits mandatory v1 attachment-exclusion warning
     //    on stderr and recovers cleanly via `execute_import_privatebase_backup`.
     let backup_path = dir.path().join("vault.privatebase-backup");
     let kit = vault
@@ -1275,7 +1281,7 @@ fn s3_paired_credential_file_and_ephemeral_bp_session_invariants() {
 
     let creds = ClientCredentials {
         client_id: generate_client_id().expect("client id"),
-        label: "Arxiph CLI (cx)".to_owned(),
+        label: "Arxiph CLI (arx)".to_owned(),
         pairing_key: PairingKey::generate().expect("pairing key"),
         server_ek_fingerprint: [0x5Au8; 32],
     };
@@ -1337,7 +1343,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
     let master_pw = "Subprocess-Vault-Pass!2026";
 
     // Create an isolated throwaway keychain on macOS (never touching login or iCloud Keychain)
-    // so the seeded vault and child `cx` subprocesses share `.unlock-bind` and `CX_SESSION` keys.
+    // so the seeded vault and child `arx` subprocesses share `.unlock-bind` and `CX_SESSION` keys.
     #[cfg(target_os = "macos")]
     struct ThrowawayKeychainGuard {
         path: std::path::PathBuf,
@@ -1444,10 +1450,10 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         vault.close().await;
     }
 
-    let cx_bin = env!("CARGO_BIN_EXE_cx");
+    let arx_bin = env!("CARGO_BIN_EXE_arx");
 
     // 1. Locked vault with Stdio::null() and no env credentials fails fast with auth exit code 4.
-    let locked_out = ProcessCommand::new(cx_bin)
+    let locked_out = ProcessCommand::new(arx_bin)
         .args(["unlock", "--no-ipc", "--vault"])
         .arg(&db_path)
         .env("ARXIPH_KEYSTORE", &kc_env_val)
@@ -1456,7 +1462,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .env_remove("ARXIPH_MASTER_PASSWORD")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn cx unlock without credentials");
+        .expect("spawn arx unlock without credentials");
     assert_eq!(
         locked_out.status.code(),
         Some(CliExitCode::VaultLockedOrAuth.as_u8() as i32),
@@ -1465,7 +1471,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
     );
 
     // 2. Unlock via ARXIPH_MASTER_PASSWORD + Stdio::null() emits a valid sealed CX_SESSION token.
-    let unlock_out = ProcessCommand::new(cx_bin)
+    let unlock_out = ProcessCommand::new(arx_bin)
         .args(["unlock", "--no-ipc", "--raw", "--vault"])
         .arg(&db_path)
         .env("ARXIPH_KEYSTORE", &kc_env_val)
@@ -1474,7 +1480,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .env("ARXIPH_MASTER_PASSWORD", master_pw)
         .stdin(Stdio::null())
         .output()
-        .expect("spawn cx unlock --raw");
+        .expect("spawn arx unlock --raw");
     assert!(
         unlock_out.status.success(),
         "unlock failed: {}",
@@ -1486,14 +1492,14 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .to_owned();
     assert!(session_token.starts_with(CX_SESSION_PREFIX));
 
-    // 3. `cx import` without `--yes` and Stdio::null() fails fast with preview warning (no hang).
+    // 3. `arx import` without `--yes` and Stdio::null() fails fast with preview warning (no hang).
     let bw_path = dir.path().join("sub-bw.json");
     std::fs::write(
         &bw_path,
         r#"{"encrypted":false,"folders":[],"items":[{"id":"i1","type":1,"name":"From Subprocess","login":{"username":"u","password":"p"}}]}"#,
     )
     .expect("write bw json");
-    let import_no_yes = ProcessCommand::new(cx_bin)
+    let import_no_yes = ProcessCommand::new(arx_bin)
         .args(["import"])
         .arg(&bw_path)
         .args(["--format", "bitwarden-json", "--vault"])
@@ -1504,16 +1510,16 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .env_remove("ARXIPH_MASTER_PASSWORD")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn cx import without --yes");
+        .expect("spawn arx import without --yes");
     assert_eq!(
         import_no_yes.status.code(),
         Some(CliExitCode::UsageOrValidation.as_u8() as i32)
     );
     assert!(String::from_utf8_lossy(&import_no_yes.stderr).contains("Import Preview"));
 
-    // 4. `cx export --format cxf` without `--yes` and Stdio::null() fails fast (no hang).
+    // 4. `arx export --format cxf` without `--yes` and Stdio::null() fails fast (no hang).
     let cxf_path = dir.path().join("sub.cxf");
-    let cxf_no_yes = ProcessCommand::new(cx_bin)
+    let cxf_no_yes = ProcessCommand::new(arx_bin)
         .args(["export", "--format", "cxf", "--out"])
         .arg(&cxf_path)
         .args(["--vault"])
@@ -1524,16 +1530,16 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .env_remove("ARXIPH_MASTER_PASSWORD")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn cx export cxf without --yes");
+        .expect("spawn arx export cxf without --yes");
     assert_eq!(
         cxf_no_yes.status.code(),
         Some(CliExitCode::UsageOrValidation.as_u8() as i32)
     );
     assert!(!cxf_path.exists());
 
-    // 5. `cx export --format kdbx --password-stdin` with Stdio::null() fails fast (empty stdin).
+    // 5. `arx export --format kdbx --password-stdin` with Stdio::null() fails fast (empty stdin).
     let kdbx_path = dir.path().join("sub.kdbx");
-    let kdbx_null = ProcessCommand::new(cx_bin)
+    let kdbx_null = ProcessCommand::new(arx_bin)
         .args(["export", "--format", "kdbx", "--password-stdin", "--out"])
         .arg(&kdbx_path)
         .args(["--vault"])
@@ -1544,15 +1550,15 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .env_remove("ARXIPH_MASTER_PASSWORD")
         .stdin(Stdio::null())
         .output()
-        .expect("spawn cx export kdbx null stdin");
+        .expect("spawn arx export kdbx null stdin");
     assert_eq!(
         kdbx_null.status.code(),
         Some(CliExitCode::UsageOrValidation.as_u8() as i32)
     );
     assert!(!kdbx_path.exists());
 
-    // 6. `cx export --format kdbx --password-stdin` with piped password succeeds cleanly.
-    let mut kdbx_child = ProcessCommand::new(cx_bin)
+    // 6. `arx export --format kdbx --password-stdin` with piped password succeeds cleanly.
+    let mut kdbx_child = ProcessCommand::new(arx_bin)
         .args(["export", "--format", "kdbx", "--password-stdin", "--out"])
         .arg(&kdbx_path)
         .args(["--vault"])
@@ -1565,7 +1571,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn cx export kdbx piped stdin");
+        .expect("spawn arx export kdbx piped stdin");
     {
         let mut child_stdin = kdbx_child.stdin.take().expect("take child stdin");
         child_stdin

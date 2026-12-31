@@ -1025,6 +1025,7 @@ mod tests {
             reason: "escalate".to_owned(),
             is_cloud_model: true,
             cloud_warning: None,
+            access_mode: arxiph_ipc::SeatAccessMode::UseOnly,
         };
         assert!(!is_browser_allowed_request(&agent_req));
         let agent_env = bridge

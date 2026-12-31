@@ -20,6 +20,10 @@
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use arxiph_agent::{
+    AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphSeatScope, GrantSeatRequest,
+    SeatAccessMode as AgentSeatAccessMode,
+};
 use arxiph_app::desktop::ctap_prompt::{self, CtapPromptBridge};
 use arxiph_app::desktop::ipc_server::{self, IpcApprovalBridge, IpcServerHandle};
 use arxiph_app::desktop::quick_access;
@@ -683,7 +687,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         });
 
         let mut conn = IpcConnection::connect(&ep).await.expect("connect");
-        let deny_res = pair_client_over_connection(&mut conn, "cx CLI (denied)", |_| {}).await;
+        let deny_res = pair_client_over_connection(&mut conn, "arx CLI (denied)", |_| {}).await;
         resolver.await.expect("resolver");
         assert!(matches!(
             deny_res,
@@ -707,7 +711,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
 
         let mut conn = IpcConnection::connect(&ep).await.expect("connect");
         let mut client_sas = String::new();
-        let creds = pair_client_over_connection(&mut conn, "cx CLI", |code| {
+        let creds = pair_client_over_connection(&mut conn, "arx CLI", |code| {
             client_sas = code.formatted();
         })
         .await
@@ -775,6 +779,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                 vault_id: vault_id.as_uuid(),
                 item_id: item_id.as_uuid(),
                 include_secrets: false,
+                seat_id: None,
             },
         )
         .await
@@ -803,6 +808,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
                     include_secrets: true,
+                    seat_id: None,
                 },
             )
             .await
@@ -832,6 +838,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
                     include_secrets: true,
+                    seat_id: None,
                 },
             )
             .await
@@ -862,6 +869,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                 &IpcRequest::TotpCode {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
+                    seat_id: None,
                 },
             )
             .await
@@ -912,6 +920,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                     reason: "Deploy staging".to_owned(),
                     is_cloud_model: true,
                     cloud_warning: Some("CLOUD MODEL WARNING: remote Anthropic LLM".to_owned()),
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
                 },
             )
             .await
@@ -963,6 +972,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                     reason: "Verify login user".to_owned(),
                     is_cloud_model: false,
                     cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
                 },
             )
             .await
@@ -982,6 +992,190 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
             }
             other => panic!("unexpected ApproveAgentDisclosure response: {other:?}"),
         }
+    }
+
+    // 9. Per-seat access mode enforcement over IPC:
+    //    - A UseOnly seat (default) is refused on ApproveAgentDisclosure (even if wire claims Reveal),
+    //      ItemGet { include_secrets: true, seat_id }, and TotpCode { seat_id } WITHOUT prompting
+    //      the owner, with proxy/SSH guidance and a recorded audit refusal.
+    //    - A Reveal seat succeeds when approved and records a reveal in the vault audit trail.
+    {
+        let mgr = ArxiphAgentManager::new(&vault);
+        let use_only_grant = mgr
+            .grant_seat(GrantSeatRequest {
+                label: "IPC Use-Only Bot".to_owned(),
+                scope: ArxiphSeatScope {
+                    item_ids: vec![item_id],
+                    allow_proposals: false,
+                    include_attachments: false,
+                },
+                expires_in_secs: 3_600,
+                placement: AgentPlacement::OnDevice,
+                model_disclosure: AgentModelDisclosure::Local,
+                provider_display_name: None,
+                access_mode: AgentSeatAccessMode::default(),
+                cloud_warning_acknowledged: false,
+                max_reads_per_minute: None,
+                max_rows_per_read: None,
+            })
+            .await
+            .expect("grant UseOnly seat");
+        assert_eq!(use_only_grant.grant.access_mode, AgentSeatAccessMode::UseOnly);
+
+        // Drain any stale inbox events before testing no-prompt refusal.
+        let mut stale = Vec::new();
+        inbox.drain_into(&mut stale);
+
+        // 9a. ApproveAgentDisclosure refused even if client claims Reveal on the wire!
+        let refused_disclosure = client
+            .request(
+                10,
+                &IpcRequest::ApproveAgentDisclosure {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    grant_id: use_only_grant.grant.grant_id.clone(),
+                    seat_label: "IPC Use-Only Bot".to_owned(),
+                    field: arxiph_ipc::AgentDisclosureField::Password,
+                    reason: "Attempt reveal on UseOnly seat".to_owned(),
+                    is_cloud_model: false,
+                    cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                },
+            )
+            .await
+            .expect("use-only disclosure resp");
+        match refused_disclosure.payload {
+            IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message,
+            } => {
+                assert!(
+                    message.contains("proxy") && message.contains("SSH"),
+                    "refusal must explain proxy/SSH usage: {message}"
+                );
+                assert!(!message.contains("IPC-Secret-Pass#9001"));
+            }
+            other => panic!("expected PermissionDenied for UseOnly seat, got {other:?}"),
+        }
+
+        // 9b. ItemGet { include_secrets: true, seat_id } refused for UseOnly seat without prompting.
+        let refused_item_get = client
+            .request(
+                11,
+                &IpcRequest::ItemGet {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    include_secrets: true,
+                    seat_id: Some(use_only_grant.grant.grant_id.clone()),
+                },
+            )
+            .await
+            .expect("use-only ItemGet resp");
+        match refused_item_get.payload {
+            IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message,
+            } => {
+                assert!(message.contains("proxy") && message.contains("SSH"));
+            }
+            other => panic!("expected PermissionDenied on ItemGet for UseOnly seat, got {other:?}"),
+        }
+
+        // 9c. TotpCode { seat_id } refused for UseOnly seat without prompting.
+        let refused_totp = client
+            .request(
+                12,
+                &IpcRequest::TotpCode {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    seat_id: Some(use_only_grant.grant.grant_id.clone()),
+                },
+            )
+            .await
+            .expect("use-only TotpCode resp");
+        assert!(matches!(
+            refused_totp.payload,
+            IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                ..
+            }
+        ));
+
+        // Verify NO owner approval prompt was ever sent for the UseOnly refusals.
+        let mut after_refusals = Vec::new();
+        inbox.drain_into(&mut after_refusals);
+        assert!(
+            !after_refusals.iter().any(|e| matches!(
+                e,
+                WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(_))
+            )),
+            "UseOnly IPC refusals must never prompt owner"
+        );
+
+        // 9d. Reveal seat succeeds when owner approves and writes a `reveal` audit entry.
+        let reveal_grant = mgr
+            .grant_seat(GrantSeatRequest {
+                label: "IPC Reveal Bot".to_owned(),
+                scope: ArxiphSeatScope {
+                    item_ids: vec![item_id],
+                    allow_proposals: false,
+                    include_attachments: false,
+                },
+                expires_in_secs: 3_600,
+                placement: AgentPlacement::OnDevice,
+                model_disclosure: AgentModelDisclosure::Local,
+                provider_display_name: None,
+                access_mode: AgentSeatAccessMode::Reveal,
+                cloud_warning_acknowledged: false,
+                max_reads_per_minute: None,
+                max_rows_per_read: None,
+            })
+            .await
+            .expect("grant Reveal seat");
+
+        let inbox_rev = inbox.clone();
+        let approvals_rev = Arc::clone(&approvals);
+        let resolver = tokio::spawn(async move {
+            let prompt = wait_for_prompt(&inbox_rev).await;
+            assert!(approvals_rev.resolve(prompt.request_id, true));
+        });
+        let reveal_resp = client
+            .request(
+                13,
+                &IpcRequest::ApproveAgentDisclosure {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    grant_id: reveal_grant.grant.grant_id.clone(),
+                    seat_label: "IPC Reveal Bot".to_owned(),
+                    field: arxiph_ipc::AgentDisclosureField::Password,
+                    reason: "Approved reveal test".to_owned(),
+                    is_cloud_model: false,
+                    cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                },
+            )
+            .await
+            .expect("reveal resp");
+        resolver.await.expect("resolver");
+        assert!(matches!(
+            reveal_resp.payload,
+            IpcResponse::AgentDisclosureApproved { .. }
+        ));
+
+        let audit = mgr.audit_trail(50).expect("audit trail");
+        assert!(
+            audit
+                .iter()
+                .any(|e| e.grant_id == use_only_grant.grant.grant_id && e.action == "refuse"),
+            "vault audit trail must contain UseOnly refusal: {audit:?}"
+        );
+        assert!(
+            audit
+                .iter()
+                .any(|e| e.grant_id == reveal_grant.grant.grant_id && e.action == "reveal"),
+            "vault audit trail must contain Reveal audit entry: {audit:?}"
+        );
+        assert!(!format!("{audit:?}").contains("IPC-Secret-Pass#9001"));
     }
 
     client.close();
@@ -1014,7 +1208,7 @@ fn ipc_approval_modal_displays_sas_and_clears_on_deny() {
     let rendered = painted_texts(&snap).join(" ");
     assert!(rendered.contains("482-917"), "SAS code must be visible");
     assert!(
-        rendered.contains("cx CLI (macOS)"),
+        rendered.contains("arx CLI (macOS)"),
         "client label must be visible"
     );
     assert_clean_frame(&rt, size, "ipc-approval-modal");

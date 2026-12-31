@@ -17,7 +17,7 @@ USB FIDO2 CTAP2 `udev` rules, and WebExtension native messaging host manifests f
 - **Native Messaging Host ID:** `com.arxiph.native_host` (`type: "stdio"`)
 - **Packaged Binaries:**
   - `arxiph-app` — Rune GPU desktop application (`crates/arxiph-app`)
-  - `cx` and `arxiph` — Command-line interface (`crates/arxiph-cli`)
+  - `arx` and `arxiph` — Command-line interface (`crates/arxiph-cli`)
   - `arxiph-native-host` — WebExtension native messaging bridge (`crates/arxiph-native-host`)
 - **Read-Only Brand Icons:** Copied from `assets/brand/out/linux/hicolor/{16x16..512x512,scalable,symbolic}/apps/`
   and installed under `com.arxiph.linux.{png,svg}` and `com.arxiph.linux-symbolic.svg`.
@@ -103,7 +103,7 @@ bash platforms/linux/flatpak/build-flatpak.sh \
 - **Browser Native Messaging:** Sandboxed Flatpak apps do not write directly into host `/etc` or
   browser profile directories. For Flatpak browsers and host browsers, native messaging uses the
   xdg-desktop-portal WebExtensions portal (`org.freedesktop.portal.WebExtensions`), or users can
-  install the host-side manifests via `install-native-messaging.sh --user` or `cx browser install`.
+  install the host-side manifests via `install-native-messaging.sh --user` or `arx browser install`.
 
 ## Native Messaging & FIDO2 Hardware Key Setup
 

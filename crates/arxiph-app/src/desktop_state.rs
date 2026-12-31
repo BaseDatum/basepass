@@ -1167,7 +1167,7 @@ pub fn scene_desktop_ipc_approval(state: &mut AppState) {
     state.desktop.ipc_listening = true;
     state.desktop.pending_ipc_approval = Some(IpcApprovalPrompt {
         request_id: Uuid::from_bytes([0xe2; 16]),
-        client_label: "cx CLI (macOS)".to_owned(),
+        client_label: "arx CLI (macOS)".to_owned(),
         action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
             .to_owned(),
         sas_code: Some("482-917".to_owned()),

@@ -9,7 +9,7 @@
 //! and the Grant Agent Seat dialog which prominently renders `arxiph_agent::cloud_model_warning`
 //! whenever the agent's model runs in the cloud or is unverified.
 
-use arxiph_agent::SeatGrantSummary;
+use arxiph_agent::{SeatAccessMode, SeatGrantSummary, USE_ONLY_CALM_NOTE};
 use arxiph_theme::{ArxiphExt, Kit, icons, metrics};
 use rune::{Color, El, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{
@@ -458,8 +458,11 @@ fn compact_seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &Arx
         .key(format!("seats/row/{}", seat.grant_id))
         .role("button")
         .label(format!(
-            "{} ({}, {model_text}): {}",
-            seat.label, seat.status, seat.scope_description
+            "{} ({}, {}, {model_text}): {}",
+            seat.label,
+            seat.status,
+            seat.access_mode.badge_label(),
+            seat.scope_description
         ))
         .a11y_selected(selected)
         .focusable(true)
@@ -515,6 +518,12 @@ fn compact_seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &Arx
                 .flex_wrap()
                 .items_center()
                 .child(seat_status_pill("status-badge", &seat.status, k, ext))
+                .child(seat_access_mode_pill(
+                    "access-mode-badge",
+                    seat.access_mode,
+                    k,
+                    ext,
+                ))
                 .child(status_pill(
                     "cloud-badge",
                     model_text,
@@ -635,6 +644,12 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                     .flex_wrap()
                     .items_center()
                     .child(seat_status_pill("status", &seat.status, k, ext))
+                    .child(seat_access_mode_pill(
+                        "access-mode",
+                        seat.access_mode,
+                        k,
+                        ext,
+                    ))
                     .child(status_pill(
                         "cap",
                         if seat.allow_proposals {
@@ -686,6 +701,24 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                                 .color(k.c.text_muted)
                                 .truncate()
                                 .w_full(),
+                        )
+                        .build(k),
+                    )
+                    .child(
+                        field_row(
+                            "access-mode-row",
+                            "Secret access",
+                            text(match seat.access_mode {
+                                SeatAccessMode::UseOnly => {
+                                    "Use without revealing (proxy / SSH agent only)"
+                                }
+                                SeatAccessMode::Reveal => "Allow reading values",
+                            })
+                            .key("seats/inspector-access-mode")
+                            .font(k.ty.ui)
+                            .color(k.c.text_base)
+                            .wrap()
+                            .w_full(),
                         )
                         .build(k),
                     )
@@ -752,8 +785,11 @@ fn seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &ArxiphExt) 
         .key(format!("seats/row/{}", seat.grant_id))
         .role("button")
         .label(format!(
-            "{} ({}, {model_text}): {}",
-            seat.label, seat.status, seat.scope_description
+            "{} ({}, {}, {model_text}): {}",
+            seat.label,
+            seat.status,
+            seat.access_mode.badge_label(),
+            seat.scope_description
         ))
         .a11y_selected(selected)
         .focusable(true)
@@ -819,6 +855,12 @@ fn seat_card(seat: &SeatGrantSummary, selected: bool, k: &Kit, ext: &ArxiphExt) 
                 .key("trailing")
                 .gap(6.0)
                 .items_center()
+                .child(seat_access_mode_pill(
+                    "access-mode-badge",
+                    seat.access_mode,
+                    k,
+                    ext,
+                ))
                 .child(status_pill(
                     "cloud-badge",
                     model_text,
@@ -869,6 +911,91 @@ fn seat_status_pill(key: &str, status: &str, k: &Kit, ext: &ArxiphExt) -> El {
     status_pill(key, status, Some(icon), tone, k, ext)
 }
 
+fn seat_access_mode_pill(key: &str, mode: SeatAccessMode, k: &Kit, ext: &ArxiphExt) -> El {
+    let (tone, icon) = match mode {
+        SeatAccessMode::UseOnly => (PillTone::Accent, &icons::raw::SHIELD_CHECK),
+        SeatAccessMode::Reveal => (PillTone::Warning, &icons::raw::EYE),
+    };
+    status_pill(key, mode.badge_label(), Some(icon), tone, k, ext)
+}
+
+fn access_mode_option_card(
+    key: &'static str,
+    mode: SeatAccessMode,
+    title: &'static str,
+    subtitle: &'static str,
+    selected: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let icon_color = if selected {
+        k.c.icon_accent
+    } else {
+        k.c.icon_muted
+    };
+    let icon_el = match mode {
+        SeatAccessMode::UseOnly => icons::shield_check(16.0, icon_color).key("icon"),
+        SeatAccessMode::Reveal => icons::eye(16.0, icon_color).key("icon"),
+    };
+
+    row()
+        .key(key)
+        .role("radio")
+        .label(format!("{title}. {subtitle}"))
+        .a11y_selected(selected)
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .px(12.0)
+        .py(7.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.bg_base
+        })
+        .hover_fill(if selected {
+            ext.primary_soft
+        } else {
+            k.c.hover
+        })
+        .press_fill(k.c.pressed)
+        .border(1.0, row_border(selected, k))
+        .on_press(move |s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.seat_modal.access_mode = mode;
+                u.seat_modal.cloud_warning_acknowledged = false;
+                u.seat_modal.error_message = None;
+            }
+        })
+        .child(icon_el)
+        .child(
+            col()
+                .key("copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(title)
+                        .key("title")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_strong)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(
+                    text(subtitle)
+                        .key("subtitle")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        )
+}
+
 fn build_grant_seat_modal(
     unlocked: &ZeroizingVaultState,
     k: &Kit,
@@ -878,7 +1005,7 @@ fn build_grant_seat_modal(
     let modal = &unlocked.seat_modal;
     let cloud_warning = modal.current_cloud_warning();
 
-    let mut form = col().key("seats/modal-form").w_full().gap(12.0);
+    let mut form = col().key("seats/modal-form").w_full().gap(10.0);
 
     if let Some(err) = &modal.error_message {
         form = form.child(
@@ -891,23 +1018,56 @@ fn build_grant_seat_modal(
         );
     }
 
-    form = form.child(
-        Field::new()
-            .label("Agent Label")
-            .control(
-                TextInput::new(&modal.label_edit)
-                    .label("Agent Label")
-                    .placeholder("e.g. Claude Code / CI Bot")
-                    .width(None)
-                    .on_edit_opt(|s: &mut AppState| {
-                        s.unlocked_mut().map(|u| &mut u.seat_modal.label_edit)
-                    })
-                    .build(k)
-                    .key("seats/label-input"),
-            )
-            .build(k)
-            .key("seats/label-field"),
-    );
+    form = form
+        .child(
+            Field::new()
+                .label("Agent Label")
+                .control(
+                    TextInput::new(&modal.label_edit)
+                        .label("Agent Label")
+                        .placeholder("e.g. Claude Code / CI Bot")
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut().map(|u| &mut u.seat_modal.label_edit)
+                        })
+                        .build(k)
+                        .key("seats/label-input"),
+                )
+                .build(k)
+                .key("seats/label-field"),
+        )
+        .child(
+            col()
+                .key("seats/access-mode-group")
+                .role("radiogroup")
+                .label("Secret Access Mode")
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Secret Access Mode")
+                        .key("seats/access-mode-label")
+                        .font(k.ty.small_medium)
+                        .color(k.c.text_muted),
+                )
+                .child(access_mode_option_card(
+                    "seats/access-mode/use-only",
+                    SeatAccessMode::UseOnly,
+                    "Use without revealing (recommended)",
+                    "Use credentials through Arxiph's local proxy or SSH agent; raw values stay hidden.",
+                    modal.access_mode == SeatAccessMode::UseOnly,
+                    k,
+                    ext,
+                ))
+                .child(access_mode_option_card(
+                    "seats/access-mode/reveal",
+                    SeatAccessMode::Reveal,
+                    "Allow reading values",
+                    "Agent may request raw secret values over MCP, CLI, or IPC (owner approval required).",
+                    modal.access_mode == SeatAccessMode::Reveal,
+                    k,
+                    ext,
+                )),
+        );
 
     // Model execution location selector
     let presets = [
@@ -972,8 +1132,18 @@ fn build_grant_seat_modal(
                 .key("seats/provider-field"),
         );
 
-    // Mandatory BP-48 Cloud Model Disclosure Warning (`"seats/cloud-warning"`)
-    if let Some(warning_text) = cloud_warning {
+    // In UseOnly mode, show a calm note explaining proxy/SSH execution without exposing values.
+    // In Reveal mode, show the mandatory BP-48 Cloud Model Disclosure Warning + checkbox when
+    // paired with Cloud model, Hosted cloud, or Unknown.
+    if modal.access_mode.is_use_only() {
+        form = form.child(
+            Callout::info()
+                .title("Secrets stay hidden from the model")
+                .description(USE_ONLY_CALM_NOTE)
+                .build(k)
+                .key("seats/use-only-note"),
+        );
+    } else if let Some(warning_text) = cloud_warning {
         form = form
             .child(
                 Callout::warning()
@@ -1103,8 +1273,8 @@ fn build_grant_seat_modal(
         .content_key("seats/grant-modal")
         .description("Issue a scoped, expiring, revocable seat over named vault items.")
         .open(true)
-        .width(540.0)
-        .height(560.0)
+        .width(580.0)
+        .height(668.0)
         .body_padded(true)
         .body_scrollable(true)
         .child(form)

@@ -59,8 +59,8 @@ pub use crypto::{
 pub use error::{IpcError, IpcErrorCode};
 pub use messages::{
     AgentDisclosureField, IpcItemType, IpcRequest, IpcResponse, ItemField, ItemPayload,
-    ItemQueryFilter, ItemSummary, RpcRequestEnvelope, RpcResponseEnvelope, UnlockMethod,
-    UserVerificationRequirement, WireFrame, WirePayload,
+    ItemQueryFilter, ItemSummary, RpcRequestEnvelope, RpcResponseEnvelope, SeatAccessMode,
+    UnlockMethod, UserVerificationRequirement, WireFrame, WirePayload,
 };
 pub use pairing::{
     ClientPairing, DEFAULT_PAIRING_TTL_SECS, MAX_CLIENT_LABEL_BYTES, PendingPairingPrompt,

@@ -28,9 +28,13 @@ pub use approval::{
     IpcOwnerApprover, McpAuditEvent, RequestedSecretField, SecretDisclosureApprover,
     SecretDisclosureRequest, load_ipc_credentials,
 };
-pub use arxiph_agent::{DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN};
+pub use arxiph_agent::{
+    DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN, SeatAccessMode,
+};
 pub use audit::{DEFAULT_AUDIT_LOG_CAPACITY, McpAuditLog, McpAuditSnapshot};
-pub use cli::{DEFAULT_IPC_PAIRING_FILENAME, DEFAULT_TOKEN_ENV_VAR, McpCli, TransportArg};
+pub use cli::{
+    AccessModeArg, DEFAULT_IPC_PAIRING_FILENAME, DEFAULT_TOKEN_ENV_VAR, McpCli, TransportArg,
+};
 pub use error::McpError;
 pub use handler::{ArxiphMcpHandler, ArxiphMcpHandlerBuilder, SeatDisclosureMetadata};
 pub use secrets::{

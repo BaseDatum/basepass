@@ -241,7 +241,7 @@ else
   cat >&2 <<'EOF'
 install-native-messaging.sh: notice: skipping Chromium/Chrome/Edge/Brave manifests because no extension ID was provided.
 To register Chromium-family browsers, set ARXIPH_CHROME_EXTENSION_ID or pass --chrome-ext-id <32-char-id>
-(copy the extension ID from chrome://extensions or the Chrome Web Store listing, or run `cx browser install`).
+(copy the extension ID from chrome://extensions or the Chrome Web Store listing, or run `arx browser install`).
 EOF
 fi
 
