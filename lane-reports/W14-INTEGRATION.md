@@ -232,3 +232,102 @@ Single source of truth created at `packaging/identity.toml` (Apple Team `8H548FV
 4. **Stretch / later-wave agent secret items:**
    - GCP service-account token minting in `cipharx-proxy` (stretch goal in spec) and additional non-HTTP protocol adapters (MySQL/MariaDB, MongoDB, SMTP/IMAP — explicitly deferred to a later wave).
    - Cross-device mobile push approval delivery for `AgentSecretApprovalPrompt` via Private Base sync (desktop `InteractiveApprovalBridge` + UI modal + audit sync are wired; mobile companion UI surface is deferred with mobile UI work).
+
+---
+
+## Phase 4 — Product, Codebase & Cryptographic Rename (`CiphArx` → `Arxiph`)
+
+Executed after Phase 3 was committed and pushed (`be05c1d..43a018f`), per the binding owner ruling (`2026-12-31 01:45 / 01:46`).
+
+### 4.1 Scope Completed
+- **Product Name & UI Wordmark:** Replaced all user-visible `CiphArx` / `Cipharx` / `CiphArX` references with **`Arxiph`** across window titles, menus, system tray, About, onboarding, Recovery Kit, Settings › Agents, approval/audit modals, web share/request portals, browser extension, docs, READMEs, and store metadata. Updated `crates/arxiph-theme/src/brand.rs` (`wordmark_with_style`) to render plain `"Arxiph"` pending any future wordmark accent ruling.
+- **Domains & URLs:** `cipharx.com` → **`arxiph.com`**, `link.cipharx.com` → **`link.arxiph.com`**, `extension@cipharx.com` → **`extension@arxiph.com`**, URL scheme `cipharx://` → **`arxiph://`**, associated domains (`applinks:link.arxiph.com`, `webcredentials:arxiph.com`), and `.well-known` files updated.
+- **Bundle / Package IDs (Apple Team `8H548FVL95` unchanged):** `com.cipharx.*` → **`com.arxiph.*`** (`com.arxiph.macos`, `com.arxiph.ios`, `com.arxiph.ios.autofill`, `com.arxiph.macos.safari-extension`, `com.arxiph.android`, `com.arxiph.linux`, `com.arxiph.windows`, `com.arxiph.native_host`), App Group `group.com.cipharx` → **`group.com.arxiph`**, Keychain Access Group `$(AppIdentifierPrefix)com.cipharx.shared` → **`$(AppIdentifierPrefix)com.arxiph.shared`** (`8H548FVL95.com.arxiph.shared`).
+- **Crates, Binaries, Directories & Env Vars:** Renamed all 83 directories/files (`crates/cipharx-*` → `crates/arxiph-*`, Apple/Android/Linux/Safari/token/asset filenames), updated 569 text files + regenerated `Cargo.lock`, `fuzz/Cargo.lock`, and npm lockfiles, and renamed all `CIPHARX_*` env vars → **`ARXIPH_*`** (`ARXIPH_KEYSTORE`, `ARXIPH_DATA_DIR`, `ARXIPH_SIGN_IDENTITY`, `ARXIPH_CONNECT_HOME`, etc.). Git worktree directory was NOT renamed.
+- **Tests & Fixtures:** Updated `monogram_initials("Arxiph") == "AR"` (`crates/arxiph-app/src/views/components/avatar.rs`) and verified every cryptographic KDF/AEAD/IPC/signature/passkey/packaging test passes against the new `Arxiph` domain-separation strings (zero skipped or weakened tests).
+
+### 4.2 Cryptographic, Domain-Separation, Keychain & Passkey Identifier Inventory (for Wave 15 Crypto Audit)
+Every cryptographic domain-separation string, KDF/HPKE/AEAD context, signature context, keychain service/slot name, and passkey/RP identifier changed (`old → new`):
+
+| Category | File | Old Identifier | New Identifier |
+|---|---|---|---|
+| Item Key KDF Context | `crates/arxiph-crypto/src/item.rs` | `"CiphArx 2026 vault item key v1"` | `"Arxiph 2026 vault item key v1"` |
+| Item Payload Key KDF Context | `crates/arxiph-crypto/src/item.rs` | `"CiphArx 2026 item payload key v1"` | `"Arxiph 2026 item payload key v1"` |
+| Attachment Key KDF Context | `crates/arxiph-crypto/src/item.rs` | `"CiphArx 2026 attachment key v1"` | `"Arxiph 2026 attachment key v1"` |
+| Attachment Payload Key KDF Context | `crates/arxiph-crypto/src/item.rs` | `"CiphArx 2026 attachment payload key v1"` | `"Arxiph 2026 attachment payload key v1"` |
+| HPKE X-Wing Recipient Wrap AAD | `crates/arxiph-crypto/src/recipient.rs` | `b"CiphArx 2026 recipient wrap v1"` | `b"Arxiph 2026 recipient wrap v1"` |
+| IPC Ephemeral RNG Context | `crates/arxiph-ipc/src/crypto.rs` | `"Cipharx 2026 IPC ephemeral rng v1"` | `"Arxiph 2026 IPC ephemeral rng v1"` |
+| IPC Server EK Fingerprint Context | `crates/arxiph-ipc/src/crypto.rs` | `"Cipharx 2026 IPC server ek fingerprint v1"` | `"Arxiph 2026 IPC server ek fingerprint v1"` |
+| IPC Client Hello MAC Domain | `crates/arxiph-ipc/src/crypto.rs` | `b"Cipharx 2026 IPC client_hello v1"` | `b"Arxiph 2026 IPC client_hello v1"` |
+| IPC Session Transcript Context | `crates/arxiph-ipc/src/session.rs` | `"Cipharx 2026 IPC session transcript v1"` | `"Arxiph 2026 IPC session transcript v1"` |
+| IPC C2S Key KDF Context | `crates/arxiph-ipc/src/session.rs` | `"Cipharx 2026 IPC c2s key v1"` | `"Arxiph 2026 IPC c2s key v1"` |
+| IPC S2C Key KDF Context | `crates/arxiph-ipc/src/session.rs` | `"Cipharx 2026 IPC s2c key v1"` | `"Arxiph 2026 IPC s2c key v1"` |
+| IPC C2S Nonce KDF Context | `crates/arxiph-ipc/src/session.rs` | `"Cipharx 2026 IPC c2s nonce v1"` | `"Arxiph 2026 IPC c2s nonce v1"` |
+| IPC S2C Nonce KDF Context | `crates/arxiph-ipc/src/session.rs` | `"Cipharx 2026 IPC s2c nonce v1"` | `"Arxiph 2026 IPC s2c nonce v1"` |
+| IPC Server Finish MAC Domain | `crates/arxiph-ipc/src/session.rs` | `b"Cipharx 2026 IPC server_finish v1"` | `b"Arxiph 2026 IPC server_finish v1"` |
+| IPC Client Finish MAC Domain | `crates/arxiph-ipc/src/session.rs` | `b"Cipharx 2026 IPC client_finish v1"` | `b"Arxiph 2026 IPC client_finish v1"` |
+| IPC Pairing Transcript Context | `crates/arxiph-ipc/src/pairing.rs` | `"Cipharx 2026 IPC pair transcript v1"` | `"Arxiph 2026 IPC pair transcript v1"` |
+| IPC Pairing Key KDF Context | `crates/arxiph-ipc/src/pairing.rs` | `"Cipharx 2026 IPC pairing key v1"` | `"Arxiph 2026 IPC pairing key v1"` |
+| IPC Pairing SAS KDF Context | `crates/arxiph-ipc/src/pairing.rs` | `"Cipharx 2026 IPC pairing sas v1"` | `"Arxiph 2026 IPC pairing sas v1"` |
+| IPC Pairing Server MAC Domain | `crates/arxiph-ipc/src/pairing.rs` | `b"Cipharx 2026 IPC pair server_mac v1"` | `b"Arxiph 2026 IPC pair server_mac v1"` |
+| IPC Pairing Client MAC Domain | `crates/arxiph-ipc/src/pairing.rs` | `b"Cipharx 2026 IPC pair client_mac v1"` | `b"Arxiph 2026 IPC pair client_mac v1"` |
+| Desktop IPC Store AEAD AAD | `crates/arxiph-platform/src/ipc/server_store.rs` | `b"Cipharx 2026 desktop-ipc-store v1"` | `b"Arxiph 2026 desktop-ipc-store v1"` |
+| Desktop IPC Store Keystore Service | `crates/arxiph-platform/src/ipc/server_store.rs` | `"com.basedatum.cipharx.ipc"` | `"com.arxiph.ipc"` |
+| Emergency Access Sig Context | `crates/arxiph-store/src/emergency/crypto.rs` | `"Cipharx 2026 emergency-access v1"` | `"Arxiph 2026 emergency-access v1"` |
+| Shared Vault Key-Rotation Domain | `crates/arxiph-store/src/shared/mod.rs` | `"Cipharx 2026 shared-vault key-rotation v1"` | `"Arxiph 2026 shared-vault key-rotation v1"` |
+| Agent Provider Label Hash Context | `crates/arxiph-agent/src/disclosure.rs` | `"Cipharx 2026 agent provider label v1"` | `"Arxiph 2026 agent provider label v1"` |
+| CLI Clipboard Hash Domain | `crates/arxiph-cli/src/clipboard.rs` | `"Cipharx 2026 cli clipboard-clear v1"` | `"Arxiph 2026 cli clipboard-clear v1"` |
+| Throwaway Keychain Slot Hash Domain | `crates/arxiph-platform/src/unlock/adapters.rs` | `"cipharx.v1.throwaway-keychain.slot-id"` | `"arxiph.v1.throwaway-keychain.slot-id"` |
+| Passkey Self-Test Keystore Slot | `crates/arxiph-platform/src/unlock/controller.rs` | `"cipharx.v1.passkey.self-test"` | `"arxiph.v1.passkey.self-test"` |
+| Local Proxy CA Vault Hash Domain | `crates/arxiph-proxy/src/ca.rs` | `"cipharx.v1.local-ca.vault"` | `"arxiph.v1.local-ca.vault"` |
+| Local Proxy CA Keystore Slot Prefix | `crates/arxiph-proxy/src/ca.rs` | `"com.cipharx.proxy.ca.v1.{vault_hash}"` | `"com.arxiph.proxy.ca.v1.{vault_hash}"` |
+| Local Proxy CA X.509 Subject CN / O | `crates/arxiph-proxy/src/ca.rs` | `"CiphArx Local Proxy CA (...)"` / `"CiphArx Local Only"` | `"Arxiph Local Proxy CA (...)"` / `"Arxiph Local Only"` |
+| Protocol Endpoints Vault Hash Domain | `crates/arxiph-proxy/src/endpoints.rs` | `"cipharx.v1.protocol-endpoints.vault"` | `"arxiph.v1.protocol-endpoints.vault"` |
+| Local MCP Bearer Keystore Service | `crates/arxiph-app/src/desktop/mcp_server.rs` | `"com.cipharx.mcp.bearer"` | `"com.arxiph.mcp.bearer"` |
+| Local MCP Bearer Slot Hash Domain | `crates/arxiph-app/src/desktop/mcp_server.rs` | `"cipharx.v1.mcp-bearer-token.slot"` | `"arxiph.v1.mcp-bearer-token.slot"` |
+| Desktop MCP Fixed Grant ID (16 B) | `crates/arxiph-app/src/desktop/mcp_server.rs` | `*b"cipharx-desk-mcp"` | `*b"arxiph-local-mcp"` |
+| Vault Primary Keychain Service | `packaging/identity.toml`, `crates/arxiph-app/src/worker.rs` | `"com.cipharx.vault"` | `"com.arxiph.vault"` |
+| Apple Platform Recovery Keystore Service | `platforms/apple/ArxiphShared/ArxiphApplePlatformKeyStore.swift` | `"com.cipharx.recovery.platform-key"` | `"com.arxiph.recovery.platform-key"` |
+| Apple Biometric Keychain Service | `platforms/apple/ArxiphShared/ArxiphAppleBiometricProvider.swift` | `"com.cipharx.biometric"` | `"com.arxiph.biometric"` |
+| Apple Shared Keychain Access Group | `crates/arxiph-platform/src/keychain/mod.rs`, Apple plists/entitlements | `"com.cipharx.shared"` (`8H548FVL95.com.cipharx.shared`) | `"com.arxiph.shared"` (`8H548FVL95.com.arxiph.shared`) |
+| FIDO2 Passkey Unlock RP ID & Label | `crates/arxiph-app/src/desktop/ctap_prompt.rs` | `"cipharx.com"` / `"CiphArx"` / `"CiphArx Vault"` | `"arxiph.com"` / `"Arxiph"` / `"Arxiph Vault"` |
+| WebAuthn Extension Bridge Channel | `extension/src/content/{index,passkey_hook}.ts` | `"com.basedatum.cipharx.webauthn.bridge.v1"` | `"com.basedatum.arxiph.webauthn.bridge.v1"` |
+| Signature Test Contexts | `crates/arxiph-crypto/src/signature.rs`, `crates/arxiph-wasm/tests/wasm_core_integration.rs` | `b"cipharx.v1.audit-log"`, `b"cipharx.audit.v1"` | `b"arxiph.v1.audit-log"`, `b"arxiph.audit.v1"` |
+
+### 4.3 Brand Artwork Flagged for Redraw (Not Redrawn Per Spec)
+All filenames containing `cipharx` under `assets/brand/out/` were renamed to `arxiph*` (`arxiph.desktop`, `arxiph.png`, `arxiph.svg`, `arxiph-symbolic.svg`, `arxiph.ico`) and SVG `<title>` metadata was updated. The following **outlined-path SVG and raster PNG artwork files** still visually render the letterforms `"CiphArx"` and are flagged here for brand-asset regeneration (NOT redrawn in Wave 14):
+- `assets/brand/src/wordmark-dark.svg`
+- `assets/brand/src/wordmark-light.svg`
+- `assets/brand/src/wordmark-mono.svg`
+- `assets/brand/src/lockup-horizontal-dark.svg`
+- `assets/brand/src/lockup-horizontal-light.svg`
+- `assets/brand/src/lockup-horizontal-mono.svg`
+- `assets/brand/src/lockup-stacked-dark.svg`
+- `assets/brand/src/lockup-stacked-light.svg`
+- `assets/brand/src/lockup-stacked-mono.svg`
+- `assets/brand/out/social/og-image.png`
+- `assets/brand/out/contact-sheet.png`
+
+*(Note: `mark-L-*.svg`, `mark-XS-*.svg`, `AppIcon.icns`, `AppIcon.appiconset/*`, `play-store-512.png`, `extension/icon-*.png`, `windows/Square*Logo.png`, and `arxiph.ico` depict only the eclipse P2 diamond-ring mark with zero text and require no redraw.)*
+
+### 4.4 Phase 4 Headless Snaps (`lane-reports/w14-snaps/arxiph-*.png`) — All 6/6 Visual QA PASS
+- `lane-reports/w14-snaps/arxiph-lock-desktop.png`
+- `lane-reports/w14-snaps/arxiph-lock-phone.png`
+- `lane-reports/w14-snaps/arxiph-onboarding-welcome-desktop.png`
+- `lane-reports/w14-snaps/arxiph-settings-agents-proxy-desktop.png`
+- `lane-reports/w14-snaps/arxiph-settings-agents-connect-desktop.png`
+- `lane-reports/w14-snaps/arxiph-agent-secret-approval-desktop.png`
+
+### 4.5 Phase 4 Verification Gate & Proof
+| Gate | Command | Result |
+|---|---|---|
+| Zero-Leftover Proof | `rg -i ciph` across repo (excluding `cipher`/`ciphertext`/`encipher`/`decipher`, `lane-reports/`, `.git/`, `target/`, `node_modules/`, `dist/`) | **0 matches** |
+| Formatting | `cargo fmt --all -- --check` | **PASS** |
+| Workspace Compile | `CARGO_BUILD_JOBS=4 cargo check --workspace --all-targets` | **PASS** (0 errors) |
+| Clippy | `cargo clippy -p arxiph-app -p arxiph-core -p arxiph-store -p arxiph-ffi -p arxiph-mcp -p arxiph-platform -p arxiph-native-host -p arxiph-proxy -p arxiph-cli --all-targets -- -D warnings` | **PASS** (0 warnings) |
+| Rust Workspace Tests | `ARXIPH_KEYSTORE=memory PRIVATEBASE_NOTIFY=off cargo test --workspace < /dev/null` | **677 passed, 0 failed, 1 pre-existing ignored** (105 suites) |
+| Extension | `cd extension && npm run typecheck && npm test && npm run build` | **25 passed, 0 failed** |
+| Web | `cd web && npm run typecheck && npm test && npm run build` | **11 passed, 0 failed** |
+| Linux Manifests | `bash platforms/linux/tests/validate-manifests.sh` | **11/11 PASS** |
+| macOS Bundler | `scripts/package-macos.sh --profile debug --skip-build` | **PASS** (`Arxiph.app`, `com.arxiph.macos`, `group.com.arxiph`, `8H548FVL95.com.arxiph.shared`, `codesign --verify --deep --strict`) |
+| **Phase 4 Combined** | Rust + Extension + Web | **713 passed, 0 failed, 1 pre-existing ignored** |

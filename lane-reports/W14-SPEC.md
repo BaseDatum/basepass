@@ -140,3 +140,14 @@ Extra for phase 3:
 - Redis/Postgres/mTLS tests use in-process fakes or local test servers started by the test; no Docker, no network beyond loopback.
 - The local CA is generated per vault and never added to any system trust store; there is a test that proves it.
 - Gate, snaps, commit, push.
+
+## Phase 4 — Rename CiphArx → Arxiph (owner ruling 2026-12-31 01:45, binding)
+Do this AFTER phase 3 is committed and pushed, as its own commit(s). The owner owns arxiph.com.
+- Product name everywhere user-visible: CiphArx → Arxiph (window titles, menus, tray, About, onboarding, Recovery Kit, emails/share pages text, docs, README, store metadata). Wordmark styling: see the owner's answer appended below; until then plain "Arxiph".
+- Domains: cipharx.com → arxiph.com; link.cipharx.com → link.arxiph.com (share/request links, deep links, associated domains, passkey RP/related-origin files, CSP).
+- Bundle / package ids: com.cipharx.<platform> → com.arxiph.<platform> (com.arxiph.ios, com.arxiph.macos, com.arxiph.android, Windows/Linux equivalents, app groups, keychain access groups, extension ids). Apple team stays 8H548FVL95.
+- Crate, package, binary and directory names: cipharx-* → arxiph-* (cipharx-app → arxiph-app etc.), env vars CIPHARX_* → ARXIPH_*, log/config/data dir names, MCP server name, native-messaging host ids, URL scheme cipharx:// → arxiph://.
+- Encryption identifiers too (owner 01:46): every domain-separation / context string, KDF `info` and salt labels, HKDF/HPKE/KEM context strings, AEAD associated-data labels, signature contexts, key and record type tags, vault/file format magic bytes and headers, keychain item service names, passkey/credential labels — `cipharx`/`CiphArx`/`CIPHARX` → `arxiph`/`Arxiph`/`ARXIPH`. Regenerate every known-answer test vector and fixture that depends on them; a test that still expects an old label is a failure, not something to skip. List every changed identifier (old → new) in W14-INTEGRATION.md for the wave 15 crypto inventory.
+- No migration of old vaults or old data dirs (nothing uses this yet). Do not rename the git worktree directories.
+- Logo/asset files: rename file names; artwork that spells the old name gets flagged in W14-INTEGRATION.md, not redrawn.
+- Proof: `rg -i ciph` over the repo (excluding lane-reports history and git) returns nothing; gate, snaps (show the new name), commit, push.
