@@ -74,6 +74,7 @@ async fn open_hermetic_mobile_vault() -> (TempDir, Arc<ArxiphVault>, Arc<FfiVaul
                 vault_name: "Personal".to_owned(),
                 lock_config,
                 privatebase_options: pb_opts,
+                ..VaultOpenOptions::default()
             },
         )
         .await
@@ -1611,6 +1612,7 @@ async fn mobile_small_cache_size_wal_spill_roundtrips_without_corruption() {
                         network_enabled: false,
                         ..Options::default()
                     },
+                    ..VaultOpenOptions::default()
                 },
             )
             .await
@@ -1692,6 +1694,7 @@ async fn mobile_small_cache_size_wal_spill_roundtrips_without_corruption() {
                     network_enabled: false,
                     ..Options::default()
                 },
+                ..VaultOpenOptions::default()
             },
         )
         .await

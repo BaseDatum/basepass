@@ -2182,6 +2182,7 @@ fn populate_generated_ssh_key(state: &mut AppState, algorithm: SshKeygenAlgorith
     let alg_slug = match algorithm {
         SshKeygenAlgorithm::Ed25519 => "ed25519",
         SshKeygenAlgorithm::EcdsaP256 => "ecdsa-p256",
+        SshKeygenAlgorithm::EcdsaP384 => "ecdsa-p384",
     };
     let now_ms = if unix_ms > 0 {
         unix_ms

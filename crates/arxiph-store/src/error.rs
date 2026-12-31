@@ -30,6 +30,13 @@ pub enum StoreError {
     /// Requested vault entity does not exist.
     #[error("record not found: {kind} {id}")]
     NotFound { kind: &'static str, id: String },
+    /// Requested vault security level cannot be applied because one or more enrolled devices,
+    /// agent seats, or shared-vault members cannot meet it and must be re-enrolled first.
+    #[error("cannot switch vault to {target_level}: incompatible participants: {}", participants.join("; "))]
+    IncompatibleParticipants {
+        target_level: arxiph_crypto::SecurityLevel,
+        participants: Vec<String>,
+    },
     /// Input failed domain validation before persistence.
     #[error("validation error: {0}")]
     Validation(String),
@@ -107,6 +114,7 @@ impl StoreError {
             | Self::SendPlanRequired { code, .. }
             | Self::PrivateBase { code, .. } => Some(*code),
             Self::NotFound { .. }
+            | Self::IncompatibleParticipants { .. }
             | Self::Validation(_)
             | Self::Schema(_)
             | Self::Crypto(_)

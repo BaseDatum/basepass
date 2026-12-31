@@ -37,6 +37,7 @@
 
 pub mod error;
 pub mod item;
+pub mod profile;
 pub mod recipient;
 pub mod secret;
 pub mod signature;
@@ -55,7 +56,9 @@ pub use item::{
     seal_item, unwrap_item_key, unwrap_item_key_with, wrap_item_key, wrap_item_key_aad,
     wrap_item_key_with,
 };
+pub use profile::SecurityLevel;
 pub use recipient::{
+    ML_KEM_1024_ENCAPPED_KEY_LEN, ML_KEM_1024_PUBLIC_KEY_LEN, ML_KEM_1024_SECRET_SEED_LEN,
     PINNED_XWING_DRAFT_VERSION, RecipientPublicKey, RecipientSecretKey, RecipientWrapAlgorithm,
     RecipientWrappedKey, XWING_ENCAPPED_KEY_LEN, XWING_PUBLIC_KEY_LEN, unwrap_from_recipient,
     unwrap_item_key_from_recipient, unwrap_vault_key_from_recipient, wrap_for_recipient,
@@ -69,10 +72,11 @@ pub use signature::{
     COMPOSITE_SIG_STANDARD, ED25519_SIGNATURE_LEN, ED25519_VERIFYING_KEY_LEN,
     HYBRID_KEY_ID_KDF_CONTEXT, HYBRID_SEED_BYTES, HybridSignature, HybridSignerHandle,
     HybridSigningKey, HybridVerifyingKey, MAX_TAGGED_CONTEXT_LEN, ML_DSA_65_SIGNATURE_LEN,
-    ML_DSA_65_VERIFYING_KEY_LEN, SignatureAlgorithm, TaggedSignature, TaggedVerifyingKey,
-    generate_signing_key, hybrid_key_id_v2, sign_composite, sign_tagged,
-    signing_key_from_seeds_deterministic, validate_hybrid_verifying_key, verify_composite,
-    verify_tagged,
+    ML_DSA_65_VERIFYING_KEY_LEN, ML_DSA_87_SEED_LEN, ML_DSA_87_SIGNATURE_LEN,
+    ML_DSA_87_VERIFYING_KEY_LEN, SignatureAlgorithm, TaggedSignature, TaggedVerifyingKey,
+    VaultSignature, VaultSigningKey, VaultVerifyingKey, generate_signing_key, hybrid_key_id_v2,
+    sign_composite, sign_tagged, sign_vault, signing_key_from_seeds_deterministic,
+    validate_hybrid_verifying_key, verify_composite, verify_tagged, verify_vault,
 };
 
 /// Compute a 32-byte domain-separated BLAKE3 digest over `data`.

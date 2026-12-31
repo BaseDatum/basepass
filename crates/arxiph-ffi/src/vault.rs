@@ -323,6 +323,7 @@ impl FfiVaultHandle {
             vault_name: resolved_name,
             lock_config,
             privatebase_options,
+            ..VaultOpenOptions::default()
         };
         let owned_path = trimmed_path.to_owned();
 

@@ -66,6 +66,7 @@ pub(crate) fn build_mobile_synced_open_options(
         vault_name,
         lock_config,
         privatebase_options,
+        ..VaultOpenOptions::default()
     }
 }
 

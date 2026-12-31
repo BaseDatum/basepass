@@ -61,6 +61,7 @@ async fn open_test_mobile_handle() -> (TempDir, Arc<ArxiphVault>, Arc<FfiVaultHa
                 vault_name: "Personal".to_owned(),
                 lock_config,
                 privatebase_options: pb_opts,
+                ..VaultOpenOptions::default()
             },
         )
         .await

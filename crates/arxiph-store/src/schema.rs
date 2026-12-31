@@ -89,6 +89,7 @@ pub const SCHEMA_DDL: &[&str] = &[
         vault_name TEXT NOT NULL DEFAULT '',
         vault_item_key BLOB NOT NULL DEFAULT X'',
         key_version INTEGER NOT NULL DEFAULT 1,
+        security_level TEXT NOT NULL DEFAULT 'cnsa_2_0',
         created_at_ms INTEGER NOT NULL DEFAULT 0,
         updated_at_ms INTEGER NOT NULL DEFAULT 0
     )",
@@ -283,6 +284,12 @@ pub fn merge_rules_for_table(table: &str) -> Result<TableMergeRules, StoreError>
     };
 
     match table {
+        "vault_meta" => {
+            let rank = RankTable::new(["standard", "cnsa_2_0"]).map_err(|err| {
+                StoreError::Schema(format!("vault_meta.security_level rank table: {err}"))
+            })?;
+            declare(&mut rules, "security_level", ColumnMergeRule::Ranked(rank))?;
+        }
         "vault_items" => {
             declare(&mut rules, "use_count", ColumnMergeRule::Counter)?;
             declare(&mut rules, "last_used_at_ms", ColumnMergeRule::Max)?;
@@ -363,6 +370,11 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
         pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
     }
 
+    // 1b. In-place upgrade for pre-existing vaults created before `vault_meta.security_level`.
+    // Existing vaults stay on `standard` until explicitly upgraded; newly created vaults default
+    // to `cnsa_2_0` via the table DDL and `ensure_vault_meta`.
+    ensure_vault_meta_security_level_column(&db)?;
+
     // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
     let sync_opts = SyncTableOptions::default();
     for &table in SYNCED_TABLES {
@@ -428,7 +440,7 @@ fn mobile_schema_already_initialized(
             Ok(count == i64::try_from(SYNCED_TABLES.len()).unwrap_or(i64::MAX))
         })
         .unwrap_or(false);
-    if !tables_ok {
+    if !tables_ok || !vault_meta_has_security_level_column(db) {
         return false;
     }
 
@@ -445,6 +457,43 @@ fn mobile_schema_already_initialized(
                 && s.inline_threshold == expected_blob.inline_threshold
         })
     })
+}
+
+fn vault_meta_has_security_level_column(db: &privatebase::sync_engine::SyncedDatabase) -> bool {
+    db.with_connection(|conn| {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(vault_meta)")
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        let cols = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        for col in cols {
+            if col.map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?
+                == "security_level"
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .unwrap_or(false)
+}
+
+fn ensure_vault_meta_security_level_column(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<(), StoreError> {
+    if vault_meta_has_security_level_column(db) {
+        return Ok(());
+    }
+    db.with_connection(|conn| {
+        conn.execute(
+            "ALTER TABLE vault_meta ADD COLUMN security_level TEXT NOT NULL DEFAULT 'standard'",
+            [],
+        )
+        .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        Ok(())
+    })
+    .map_err(|err| StoreError::Schema(format!("upgrade vault_meta.security_level: {err}")))
 }
 
 /// Run [`sqlite_change_capture::validate_table_for_sync`] against every one of the 14 synced

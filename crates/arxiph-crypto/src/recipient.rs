@@ -13,6 +13,11 @@
 
 use core::fmt;
 
+use hpke::aead::AesGcm256 as HpkeAesGcm256;
+use hpke::kdf::HkdfSha384;
+use hpke::kem::MlKem1024 as HpkeMlKem1024;
+use hpke::rand_core::{TryCryptoRng, TryRng, utils as rand_utils};
+use hpke::{Deserializable as _, OpModeR, OpModeS, Serializable as _};
 use sealed_envelope::error::EnvelopeError;
 use sealed_envelope::hpke_wrap::{
     generate_wrapping_key, unwrap_key, wrap_key, wrapping_key_from_seed_deterministic,
@@ -22,10 +27,11 @@ use sealed_envelope::types::{
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
 use crate::item::{ItemKey, VaultKey, wrap_item_key_aad};
+use crate::profile::SecurityLevel;
 use crate::secret::{ExposeSecret, REDACTED, SecretBytes, secret_bytes};
 
 pub use sealed_envelope::types::XWING_DRAFT_VERSION_V1 as PINNED_XWING_DRAFT_VERSION;
@@ -36,11 +42,62 @@ pub const XWING_PUBLIC_KEY_LEN: usize = 1216;
 /// Encoded X-Wing ciphertext (`encapped_key`) length in bytes (ML-KEM-768 1,088 B + X25519 32 B).
 pub const XWING_ENCAPPED_KEY_LEN: usize = 1120;
 
+/// Encoded pure FIPS 203 ML-KEM-1024 encapsulation (public) key length in bytes.
+pub const ML_KEM_1024_PUBLIC_KEY_LEN: usize = 1568;
+
+/// Encoded pure FIPS 203 ML-KEM-1024 ciphertext (`encapped_key`) length in bytes.
+pub const ML_KEM_1024_ENCAPPED_KEY_LEN: usize = 1568;
+
+/// Encoded HPKE ML-KEM-1024 private seed length in bytes (`Nsk = 64`, `draft-ietf-hpke-pq-04`).
+pub const ML_KEM_1024_SECRET_SEED_LEN: usize = 64;
+
 /// Domain separation prefix bound into HPKE AAD for Arxiph recipient key wrapping.
 const RECIPIENT_WRAP_AAD_DOMAIN: &[u8] = b"Arxiph 2026 recipient wrap v1";
 
+/// HPKE `info` domain separation tag for CNSA 2.0 ML-KEM-1024 key wrapping.
+const HPKE_CNSA2_WRAP_INFO: &[u8] = b"arxiph.v2.cnsa2.hpke-mlkem1024";
+
+/// BLAKE3 XOF context for expanding OS entropy into ephemeral HPKE ML-KEM-1024 randomness.
+const CNSA2_EPHEMERAL_RNG_CONTEXT: &str = "arxiph.v2.cnsa2.hpke-ephemeral-rng";
+
 /// 1-byte domain tag for wrapping a [`VaultKey`] to a recipient public key.
 const AAD_DOMAIN_WRAP_VAULT_KEY: u8 = 0x04;
+
+/// Infallible CSPRNG stream backed by BLAKE3 XOF over fresh OS entropy.
+struct EphemeralHpkeRng(blake3::OutputReader);
+
+impl EphemeralHpkeRng {
+    fn from_os_entropy() -> Result<Self, CryptoError> {
+        let mut seed = [0u8; 32];
+        if getrandom::fill(&mut seed).is_err() {
+            seed.zeroize();
+            return Err(CryptoError::Rng);
+        }
+        let mut hasher = blake3::Hasher::new_derive_key(CNSA2_EPHEMERAL_RNG_CONTEXT);
+        hasher.update(&seed);
+        seed.zeroize();
+        Ok(Self(hasher.finalize_xof()))
+    }
+}
+
+impl TryRng for EphemeralHpkeRng {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        rand_utils::next_word_via_fill(self)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        rand_utils::next_word_via_fill(self)
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.fill(dst);
+        Ok(())
+    }
+}
+
+impl TryCryptoRng for EphemeralHpkeRng {}
 
 /// Algorithm identifier byte carried by [`RecipientPublicKey`] and [`RecipientWrappedKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,6 +107,9 @@ pub enum RecipientWrapAlgorithm {
     /// X25519 shared secrets, `draft-connolly-cfrg-xwing-kem-09`), HKDF-SHA256, and
     /// ChaCha20Poly1305 via Private Base `sealed-envelope`.
     HpkeXWingChaCha20Poly1305 = 0x01,
+    /// RFC 9180 Base HPKE with pure FIPS 203 `ML-KEM-1024` (`draft-ietf-hpke-pq-04`),
+    /// `HKDF-SHA384`, and `AES-256-GCM` for CNSA 2.0 vaults (zero classical X25519/P-256).
+    HpkeMlKem1024Aes256Gcm = 0x02,
 }
 
 impl RecipientWrapAlgorithm {
@@ -63,18 +123,46 @@ impl RecipientWrapAlgorithm {
     pub const fn from_u8(id: u8) -> Result<Self, CryptoError> {
         match id {
             0x01 => Ok(Self::HpkeXWingChaCha20Poly1305),
+            0x02 => Ok(Self::HpkeMlKem1024Aes256Gcm),
             other => Err(CryptoError::UnsupportedAlgorithm(other)),
+        }
+    }
+
+    /// Security level satisfied by this recipient wrapping algorithm.
+    #[must_use]
+    pub const fn security_level(self) -> SecurityLevel {
+        match self {
+            Self::HpkeXWingChaCha20Poly1305 => SecurityLevel::Standard,
+            Self::HpkeMlKem1024Aes256Gcm => SecurityLevel::Cnsa2,
+        }
+    }
+
+    /// Expected encoded public encapsulation key length in bytes.
+    #[must_use]
+    pub const fn public_key_len(self) -> usize {
+        match self {
+            Self::HpkeXWingChaCha20Poly1305 => XWING_PUBLIC_KEY_LEN,
+            Self::HpkeMlKem1024Aes256Gcm => ML_KEM_1024_PUBLIC_KEY_LEN,
+        }
+    }
+
+    /// Expected encoded HPKE `encapped_key` length in bytes.
+    #[must_use]
+    pub const fn encapped_key_len(self) -> usize {
+        match self {
+            Self::HpkeXWingChaCha20Poly1305 => XWING_ENCAPPED_KEY_LEN,
+            Self::HpkeMlKem1024Aes256Gcm => ML_KEM_1024_ENCAPPED_KEY_LEN,
         }
     }
 }
 
-/// Public hybrid key-encapsulation key for wrapping secrets to a recipient
+/// Public post-quantum key-encapsulation key for wrapping secrets to a recipient
 /// (vault sharing, agent seats, device enrolment, recovery, browser-extension pairing).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RecipientPublicKey {
-    /// Algorithm identifier byte (`0x01` = [`RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305`]).
+    /// Algorithm identifier byte (`0x01` = X-Wing, `0x02` = CNSA 2.0 ML-KEM-1024).
     pub alg_id: u8,
-    /// Encoded public KEM encapsulation key bytes (`1,216` bytes for X-Wing).
+    /// Encoded public KEM encapsulation key bytes (`1,216` B for X-Wing, `1,568` B for ML-KEM-1024).
     pub public_key: Vec<u8>,
 }
 
@@ -82,6 +170,32 @@ impl RecipientPublicKey {
     /// Return the parsed [`RecipientWrapAlgorithm`] or [`CryptoError::UnsupportedAlgorithm`].
     pub const fn algorithm(&self) -> Result<RecipientWrapAlgorithm, CryptoError> {
         RecipientWrapAlgorithm::from_u8(self.alg_id)
+    }
+
+    /// Return the [`SecurityLevel`] satisfied by this public key.
+    pub const fn security_level(&self) -> Result<SecurityLevel, CryptoError> {
+        match self.algorithm() {
+            Ok(alg) => Ok(alg.security_level()),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Validate algorithm id, byte length, and mathematical key encoding for both `0x01` and `0x02`.
+    pub fn validate(&self) -> Result<(), CryptoError> {
+        match self.algorithm()? {
+            RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305 => {
+                let _ = self.to_sealed_envelope()?;
+                Ok(())
+            }
+            RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm => {
+                if self.public_key.len() != ML_KEM_1024_PUBLIC_KEY_LEN {
+                    return Err(CryptoError::InvalidEncoding);
+                }
+                <HpkeMlKem1024 as hpke::Kem>::PublicKey::from_bytes(&self.public_key)
+                    .map_err(|_| CryptoError::InvalidEncoding)?;
+                Ok(())
+            }
+        }
     }
 
     /// Construct from a Private Base [`WrappingPublicKey`].
@@ -100,9 +214,13 @@ impl RecipientPublicKey {
         })
     }
 
-    /// Convert to Private Base's [`WrappingPublicKey`], verifying algorithm id and length.
+    /// Convert an X-Wing (`0x01`) key to Private Base's [`WrappingPublicKey`], verifying algorithm
+    /// id and length. Returns [`CryptoError::UnsupportedAlgorithm`] for CNSA 2.0 (`0x02`) keys.
     pub fn to_sealed_envelope(&self) -> Result<WrappingPublicKey, CryptoError> {
-        let _alg = self.algorithm()?;
+        let alg = self.algorithm()?;
+        if alg != RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305 {
+            return Err(CryptoError::UnsupportedAlgorithm(self.alg_id));
+        }
         if self.public_key.len() != XWING_PUBLIC_KEY_LEN {
             return Err(CryptoError::InvalidEncoding);
         }
@@ -112,7 +230,7 @@ impl RecipientPublicKey {
         })
     }
 
-    /// Encode as `alg_id (1 B) || public_key (1,216 B)`.
+    /// Encode as `alg_id (1 B) || public_key`.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(1 + self.public_key.len());
@@ -121,51 +239,131 @@ impl RecipientPublicKey {
         out
     }
 
-    /// Decode from `alg_id (1 B) || public_key (1,216 B)`.
+    /// Decode from `alg_id (1 B) || public_key` and validate key encoding.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         let (&alg_id, rest) = bytes.split_first().ok_or(CryptoError::InvalidEncoding)?;
-        let _alg = RecipientWrapAlgorithm::from_u8(alg_id)?;
-        if rest.len() != XWING_PUBLIC_KEY_LEN {
+        let alg = RecipientWrapAlgorithm::from_u8(alg_id)?;
+        if rest.len() != alg.public_key_len() {
             return Err(CryptoError::InvalidEncoding);
         }
-        Ok(Self {
+        let pk = Self {
             alg_id,
             public_key: rest.to_vec(),
-        })
+        };
+        pk.validate()?;
+        Ok(pk)
     }
 }
 
-/// Secret hybrid key-decapsulation key for unwrapping [`RecipientWrappedKey`] envelopes.
+#[derive(Clone)]
+enum RecipientSecretInner {
+    XWing(WrappingSecretKey),
+    MlKem1024 {
+        dk_seed: Zeroizing<[u8; ML_KEM_1024_SECRET_SEED_LEN]>,
+        public_key: Vec<u8>,
+    },
+}
+
+impl Zeroize for RecipientSecretInner {
+    fn zeroize(&mut self) {
+        match self {
+            Self::XWing(inner) => inner.zeroize(),
+            Self::MlKem1024 {
+                dk_seed,
+                public_key,
+            } => {
+                dk_seed.zeroize();
+                public_key.zeroize();
+            }
+        }
+    }
+}
+
+/// Secret post-quantum key-decapsulation key for unwrapping [`RecipientWrappedKey`] envelopes.
 ///
-/// Wraps Private Base's [`WrappingSecretKey`] and automatically zeroizes secret bytes on drop.
-/// Both [`fmt::Debug`] and [`fmt::Display`] are redacted.
+/// Automatically zeroizes all secret key bytes on drop. Both [`fmt::Debug`] and [`fmt::Display`]
+/// are redacted.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct RecipientSecretKey {
     #[zeroize(skip)]
     alg_id: u8,
-    inner: WrappingSecretKey,
+    inner: RecipientSecretInner,
 }
 
 impl RecipientSecretKey {
-    /// Generate a fresh X-Wing (`X25519 + ML-KEM-768`) recipient wrapping key pair.
+    /// Generate a fresh X-Wing (`X25519 + ML-KEM-768`, `alg_id = 0x01`) recipient wrapping key pair.
     pub fn generate() -> Result<Self, CryptoError> {
-        let inner = generate_wrapping_key().map_err(map_envelope_error)?;
-        Ok(Self {
-            alg_id: RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305.as_u8(),
-            inner,
-        })
+        Self::generate_for_level(SecurityLevel::Standard)
     }
 
-    /// Deterministically derive an X-Wing recipient key pair from a 32-byte uniform seed.
+    /// Generate a fresh CNSA 2.0 pure `ML-KEM-1024` (`alg_id = 0x02`) recipient wrapping key pair.
+    pub fn generate_cnsa2() -> Result<Self, CryptoError> {
+        Self::generate_for_level(SecurityLevel::Cnsa2)
+    }
+
+    /// Generate a fresh recipient wrapping key pair matching `level`.
+    pub fn generate_for_level(level: SecurityLevel) -> Result<Self, CryptoError> {
+        match level {
+            SecurityLevel::Standard => {
+                let inner = generate_wrapping_key().map_err(map_envelope_error)?;
+                Ok(Self {
+                    alg_id: RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305.as_u8(),
+                    inner: RecipientSecretInner::XWing(inner),
+                })
+            }
+            SecurityLevel::Cnsa2 => {
+                let mut ikm = Zeroizing::new([0u8; ML_KEM_1024_SECRET_SEED_LEN]);
+                getrandom::fill(ikm.as_mut_slice()).map_err(|_| CryptoError::Rng)?;
+                Ok(Self::from_cnsa2_ikm(ikm.as_slice()))
+            }
+        }
+    }
+
+    /// Deterministically derive an X-Wing (`0x01`) recipient key pair from a 32-byte uniform seed.
     ///
     /// Intended for deterministic test vectors or KDF-derived device/pairing identities.
-    /// Production callers should prefer [`Self::generate`].
+    /// Production callers should prefer [`Self::generate_for_level`].
     #[must_use]
     pub fn from_seed_deterministic(seed: &[u8; 32]) -> Self {
-        let inner = wrapping_key_from_seed_deterministic(seed);
+        Self::from_seed_for_level(SecurityLevel::Standard, seed)
+    }
+
+    /// Deterministically derive a CNSA 2.0 pure `ML-KEM-1024` (`0x02`) recipient key pair from a
+    /// 32-byte uniform seed.
+    #[must_use]
+    pub fn from_seed_cnsa2(seed: &[u8; 32]) -> Self {
+        Self::from_seed_for_level(SecurityLevel::Cnsa2, seed)
+    }
+
+    /// Deterministically derive a recipient key pair for `level` from a 32-byte uniform seed.
+    #[must_use]
+    pub fn from_seed_for_level(level: SecurityLevel, seed: &[u8; 32]) -> Self {
+        match level {
+            SecurityLevel::Standard => {
+                let inner = wrapping_key_from_seed_deterministic(seed);
+                Self {
+                    alg_id: RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305.as_u8(),
+                    inner: RecipientSecretInner::XWing(inner),
+                }
+            }
+            SecurityLevel::Cnsa2 => Self::from_cnsa2_ikm(seed),
+        }
+    }
+
+    fn from_cnsa2_ikm(ikm: &[u8]) -> Self {
+        let (sk, pk) = <HpkeMlKem1024 as hpke::Kem>::derive_keypair(ikm);
+        let mut sk_arr = sk.to_bytes();
+        let mut dk_seed = [0u8; ML_KEM_1024_SECRET_SEED_LEN];
+        dk_seed.copy_from_slice(sk_arr.as_slice());
+        sk_arr.as_mut_slice().zeroize();
+
+        let public_key = pk.to_bytes().as_slice().to_vec();
         Self {
-            alg_id: RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305.as_u8(),
-            inner,
+            alg_id: RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm.as_u8(),
+            inner: RecipientSecretInner::MlKem1024 {
+                dk_seed: Zeroizing::new(dk_seed),
+                public_key,
+            },
         }
     }
 
@@ -178,7 +376,7 @@ impl RecipientSecretKey {
         }
         Ok(Self {
             alg_id: RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305.as_u8(),
-            inner,
+            inner: RecipientSecretInner::XWing(inner),
         })
     }
 
@@ -188,19 +386,34 @@ impl RecipientSecretKey {
         self.alg_id
     }
 
-    /// Return the corresponding [`RecipientPublicKey`].
-    #[must_use]
-    pub fn public_key(&self) -> RecipientPublicKey {
-        RecipientPublicKey {
-            alg_id: self.alg_id,
-            public_key: self.inner.public_key().x_wing_ek.clone(),
+    /// Return the [`SecurityLevel`] satisfied by this secret key.
+    pub const fn security_level(&self) -> Result<SecurityLevel, CryptoError> {
+        match RecipientWrapAlgorithm::from_u8(self.alg_id) {
+            Ok(alg) => Ok(alg.security_level()),
+            Err(err) => Err(err),
         }
     }
 
-    /// Borrow the underlying Private Base [`WrappingSecretKey`].
+    /// Return the corresponding [`RecipientPublicKey`].
     #[must_use]
-    pub fn as_sealed_envelope(&self) -> &WrappingSecretKey {
-        &self.inner
+    pub fn public_key(&self) -> RecipientPublicKey {
+        let public_key = match &self.inner {
+            RecipientSecretInner::XWing(inner) => inner.public_key().x_wing_ek.clone(),
+            RecipientSecretInner::MlKem1024 { public_key, .. } => public_key.clone(),
+        };
+        RecipientPublicKey {
+            alg_id: self.alg_id,
+            public_key,
+        }
+    }
+
+    /// Borrow the underlying Private Base [`WrappingSecretKey`] if this is an X-Wing (`0x01`) key.
+    #[must_use]
+    pub fn as_sealed_envelope(&self) -> Option<&WrappingSecretKey> {
+        match &self.inner {
+            RecipientSecretInner::XWing(inner) => Some(inner),
+            RecipientSecretInner::MlKem1024 { .. } => None,
+        }
     }
 }
 
@@ -256,7 +469,8 @@ fn map_envelope_error(err: EnvelopeError) -> CryptoError {
     }
 }
 
-/// Wrap arbitrary `secret` bytes to `recipient` using HPKE X-Wing (`X25519 + ML-KEM-768`)
+/// Wrap arbitrary `secret` bytes to `recipient` using the recipient's declared PQ algorithm
+/// (`0x01` = HPKE X-Wing `X25519 + ML-KEM-768`, `0x02` = CNSA 2.0 HPKE `ML-KEM-1024 + AES-256-GCM`)
 /// with domain-separated `aad` binding `recipient.alg_id`.
 pub fn wrap_for_recipient(
     recipient: &RecipientPublicKey,
@@ -264,18 +478,46 @@ pub fn wrap_for_recipient(
     aad: &[u8],
 ) -> Result<RecipientWrappedKey, CryptoError> {
     let alg = recipient.algorithm()?;
-    let pb_pk = recipient.to_sealed_envelope()?;
     let effective_aad = build_recipient_wrap_aad(alg.as_u8(), aad);
 
-    let wrapped = wrap_key(&pb_pk, secret, &effective_aad).map_err(map_envelope_error)?;
-    Ok(RecipientWrappedKey {
-        alg_id: alg.as_u8(),
-        encapped_key: wrapped.encapped_key,
-        ciphertext: wrapped.ciphertext,
-    })
+    match alg {
+        RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305 => {
+            let pb_pk = recipient.to_sealed_envelope()?;
+            let wrapped = wrap_key(&pb_pk, secret, &effective_aad).map_err(map_envelope_error)?;
+            Ok(RecipientWrappedKey {
+                alg_id: alg.as_u8(),
+                encapped_key: wrapped.encapped_key,
+                ciphertext: wrapped.ciphertext,
+            })
+        }
+        RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm => {
+            if recipient.public_key.len() != ML_KEM_1024_PUBLIC_KEY_LEN {
+                return Err(CryptoError::InvalidEncoding);
+            }
+            let pk_recip =
+                <HpkeMlKem1024 as hpke::Kem>::PublicKey::from_bytes(&recipient.public_key)
+                    .map_err(|_| CryptoError::InvalidEncoding)?;
+            let mut rng = EphemeralHpkeRng::from_os_entropy()?;
+            let (encapped, ciphertext) =
+                hpke::single_shot_seal_with_rng::<HpkeAesGcm256, HkdfSha384, HpkeMlKem1024>(
+                    &OpModeS::Base,
+                    &pk_recip,
+                    HPKE_CNSA2_WRAP_INFO,
+                    secret,
+                    &effective_aad,
+                    &mut rng,
+                )
+                .map_err(|_| CryptoError::RecipientWrap)?;
+            Ok(RecipientWrappedKey {
+                alg_id: alg.as_u8(),
+                encapped_key: encapped.to_bytes().as_slice().to_vec(),
+                ciphertext,
+            })
+        }
+    }
 }
 
-/// Unwrap a [`RecipientWrappedKey`] using `recipient`'s secret X-Wing key and caller `aad`.
+/// Unwrap a [`RecipientWrappedKey`] using `recipient`'s secret key and caller `aad`.
 ///
 /// Fails closed on unknown `alg_id`, mismatched `alg_id`, wrong recipient key, wrong `aad`,
 /// non-contributory X25519 points, or tampered ciphertext/encapped key.
@@ -288,19 +530,44 @@ pub fn unwrap_from_recipient(
     if alg.as_u8() != recipient.alg_id() {
         return Err(CryptoError::UnsupportedAlgorithm(wrapped.alg_id));
     }
-    if wrapped.encapped_key.len() != XWING_ENCAPPED_KEY_LEN {
+    if wrapped.encapped_key.len() != alg.encapped_key_len() {
         return Err(CryptoError::RecipientWrap);
     }
 
     let effective_aad = build_recipient_wrap_aad(alg.as_u8(), aad);
-    let pb_wrapped = WrappedKey {
-        version: EnvelopeVersion::V1,
-        encapped_key: wrapped.encapped_key.clone(),
-        ciphertext: wrapped.ciphertext.clone(),
-    };
-    let plaintext = unwrap_key(&recipient.inner, &pb_wrapped, &effective_aad)
-        .map_err(|_| CryptoError::RecipientWrap)?;
-    Ok(secret_bytes(plaintext))
+    match (&recipient.inner, alg) {
+        (RecipientSecretInner::XWing(inner), RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305) => {
+            let pb_wrapped = WrappedKey {
+                version: EnvelopeVersion::V1,
+                encapped_key: wrapped.encapped_key.clone(),
+                ciphertext: wrapped.ciphertext.clone(),
+            };
+            let plaintext = unwrap_key(inner, &pb_wrapped, &effective_aad)
+                .map_err(|_| CryptoError::RecipientWrap)?;
+            Ok(secret_bytes(plaintext))
+        }
+        (
+            RecipientSecretInner::MlKem1024 { dk_seed, .. },
+            RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm,
+        ) => {
+            let sk_recip = <HpkeMlKem1024 as hpke::Kem>::PrivateKey::from_bytes(dk_seed.as_slice())
+                .map_err(|_| CryptoError::InvalidEncoding)?;
+            let encapped =
+                <HpkeMlKem1024 as hpke::Kem>::EncappedKey::from_bytes(&wrapped.encapped_key)
+                    .map_err(|_| CryptoError::RecipientWrap)?;
+            let plaintext = hpke::single_shot_open::<HpkeAesGcm256, HkdfSha384, HpkeMlKem1024>(
+                &OpModeR::Base,
+                &sk_recip,
+                &encapped,
+                HPKE_CNSA2_WRAP_INFO,
+                &wrapped.ciphertext,
+                &effective_aad,
+            )
+            .map_err(|_| CryptoError::RecipientWrap)?;
+            Ok(secret_bytes(plaintext))
+        }
+        _ => Err(CryptoError::UnsupportedAlgorithm(wrapped.alg_id)),
+    }
 }
 
 /// Wrap a per-item [`ItemKey`] to `recipient` via HPKE X-Wing, binding

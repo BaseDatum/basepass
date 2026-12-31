@@ -19,8 +19,8 @@ use arxiph_core::passkey::{PasskeyError, PasskeyStorage, StoredPasskey};
 use arxiph_core::uri::MatchMode;
 use arxiph_crypto::secret::{ExposeSecret, SecretBytes, SecretString};
 use arxiph_crypto::{
-    ItemKey, SYMMETRIC_KEY_LEN, SealedPayload, VaultItemKey, VaultKey, WrappedItemKey,
-    XCHACHA20_NONCE_LEN, derive_vault_item_key,
+    ItemKey, SYMMETRIC_KEY_LEN, SealedPayload, SecurityLevel, VaultItemKey, VaultKey,
+    WrappedItemKey, XCHACHA20_NONCE_LEN, derive_vault_item_key,
 };
 use privatebase::{
     BiometricPromptOptions, BiometricProvider, DatabaseId, KeyGate, LockConfig, LockController,
@@ -241,6 +241,9 @@ pub struct VaultOpenOptions {
     pub profile: VaultProfile,
     /// Human-readable vault name stored in `vault_meta` on initial creation.
     pub vault_name: String,
+    /// Cryptographic security level written to `vault_meta` on initial creation
+    /// (defaults to [`SecurityLevel::Cnsa2`]).
+    pub security_level: SecurityLevel,
     /// App-lock policy (defaults to [`LockScope::WholeDatabase`] +
     /// [`LockedSyncMode::receive_and_park_default`]).
     pub lock_config: LockConfig,
@@ -253,6 +256,7 @@ impl Default for VaultOpenOptions {
         Self {
             profile: VaultProfile::platform_default(),
             vault_name: "Personal".to_owned(),
+            security_level: SecurityLevel::default(),
             lock_config: LockConfig::never()
                 .scope(LockScope::WholeDatabase)
                 .locked_sync_mode(LockedSyncMode::receive_and_park_default()),
@@ -275,6 +279,13 @@ impl VaultOpenOptions {
     #[must_use]
     pub const fn with_profile(mut self, profile: VaultProfile) -> Self {
         self.profile = profile;
+        self
+    }
+
+    /// Override the initial [`SecurityLevel`] used when creating a new vault.
+    #[must_use]
+    pub const fn with_security_level(mut self, security_level: SecurityLevel) -> Self {
+        self.security_level = security_level;
         self
     }
 
@@ -303,6 +314,7 @@ pub struct ArxiphVault {
     pb: Arc<PrivateBase>,
     profile: VaultProfile,
     vault_name: String,
+    initial_security_level: SecurityLevel,
     vault_id: RwLock<VaultId>,
     desired_lock_config: LockConfig,
     search_index: Arc<RwLock<InMemorySearchIndex>>,
@@ -340,10 +352,11 @@ impl ArxiphVault {
                 .await
                 .map_err(StoreError::from_privatebase)?,
         );
-        Self::build_from_privatebase(
+        Self::build_from_privatebase_with_level(
             pb,
             options.profile,
             options.vault_name,
+            options.security_level,
             options.lock_config,
             !is_join,
         )
@@ -370,6 +383,24 @@ impl ArxiphVault {
         desired_lock_config: LockConfig,
         eager_init_meta: bool,
     ) -> Result<Self, StoreError> {
+        Self::build_from_privatebase_with_level(
+            pb,
+            profile,
+            vault_name,
+            SecurityLevel::default(),
+            desired_lock_config,
+            eager_init_meta,
+        )
+    }
+
+    pub(crate) fn build_from_privatebase_with_level(
+        pb: Arc<PrivateBase>,
+        profile: VaultProfile,
+        vault_name: String,
+        initial_security_level: SecurityLevel,
+        desired_lock_config: LockConfig,
+        eager_init_meta: bool,
+    ) -> Result<Self, StoreError> {
         let fallback_id = vault_id_from_database_id(pb.database_id());
         let search_index = Arc::new(RwLock::new(InMemorySearchIndex::new()));
         let (changes_tx, _) = broadcast::channel(CHANGE_CHANNEL_CAPACITY);
@@ -385,6 +416,7 @@ impl ArxiphVault {
             pb,
             profile,
             vault_name,
+            initial_security_level,
             vault_id: RwLock::new(fallback_id),
             desired_lock_config,
             search_index,
@@ -434,6 +466,25 @@ impl ArxiphVault {
     #[must_use]
     pub const fn profile(&self) -> VaultProfile {
         self.profile
+    }
+
+    /// Read this vault's configured [`SecurityLevel`] from `vault_meta` (defaults to
+    /// [`SecurityLevel::Cnsa2`] for newly created vaults).
+    pub fn security_level(&self) -> Result<SecurityLevel, StoreError> {
+        self.ensure_unlocked()?;
+        let res = self
+            .pb
+            .query(
+                "SELECT security_level FROM vault_meta ORDER BY created_at_ms ASC, vault_id ASC LIMIT 1",
+                (),
+            )
+            .map_err(StoreError::from_privatebase)?;
+        let Some(row) = res.rows.first() else {
+            return Ok(self.initial_security_level);
+        };
+        let raw = row.as_str(0).unwrap_or(SecurityLevel::Cnsa2.as_str());
+        SecurityLevel::parse_str(raw)
+            .ok_or_else(|| StoreError::Schema(format!("invalid vault_meta.security_level '{raw}'")))
     }
 
     /// Lock the vault, evicting all Private Base encryption keys from RAM, invalidating
@@ -711,9 +762,16 @@ impl ArxiphVault {
 
         self.pb
             .execute(
-                "INSERT INTO vault_meta (vault_id, vault_name, key_version, created_at_ms, updated_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                (&id_str, &self.vault_name, 1_i64, now_i64, now_i64),
+                "INSERT INTO vault_meta (vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (
+                    &id_str,
+                    &self.vault_name,
+                    1_i64,
+                    self.initial_security_level.as_str(),
+                    now_i64,
+                    now_i64,
+                ),
             )
             .map_err(StoreError::from_privatebase)?;
         self.pb

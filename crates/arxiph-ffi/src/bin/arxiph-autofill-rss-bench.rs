@@ -465,6 +465,7 @@ async fn open_mobile_handle(db_path: &Path) -> Result<Arc<FfiVaultHandle>, Strin
         vault_name: "Personal".to_owned(),
         lock_config,
         privatebase_options: pb_opts,
+        ..VaultOpenOptions::default()
     };
 
     let vault = ArxiphVault::open(db_path, open_options)

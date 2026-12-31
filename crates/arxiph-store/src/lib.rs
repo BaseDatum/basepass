@@ -22,6 +22,7 @@ pub mod items;
 pub mod requests;
 pub mod schema;
 pub mod search;
+pub mod security_level;
 #[cfg(feature = "full")]
 pub mod sends;
 #[cfg(feature = "full")]
@@ -53,6 +54,12 @@ pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
 pub use privatebase;
 pub use search::{SearchHit, SearchQuery};
+pub use security_level::{
+    EnrolledParticipant, IncompatibleParticipant, LEVEL_HANDOFF_SIG_CONTEXT, ParticipantKind,
+    SIGNED_VAULT_EXPORT_FORMAT_V1, SecurityLevelChangeReport, SignedVaultExport,
+    VAULT_EXPORT_SIG_CONTEXT, VaultKeyHandoffEnvelope, effective_shared_vault_security_level,
+    open_level_handoff_envelope, seal_level_handoff_envelope, verify_signed_export,
+};
 #[cfg(feature = "full")]
 pub use shared::{
     EvictionRotationReport, EvidenceExportReport, MAX_SHARED_VAULT_MEMBERS, PERSONAL_VAULT_DB_NAME,

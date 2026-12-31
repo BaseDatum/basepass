@@ -34,6 +34,7 @@ pub enum ActivityAction {
     EmergencyAccessRequested,
     EmergencyAccessResolved,
     EmergencyAccessCompleted,
+    SecurityLevelChanged,
 }
 
 impl ActivityAction {
@@ -55,6 +56,7 @@ impl ActivityAction {
             Self::EmergencyAccessRequested => "emergency_access_requested",
             Self::EmergencyAccessResolved => "emergency_access_resolved",
             Self::EmergencyAccessCompleted => "emergency_access_completed",
+            Self::SecurityLevelChanged => "security_level_changed",
         }
     }
 
@@ -76,6 +78,7 @@ impl ActivityAction {
             "emergency_access_requested" => Some(Self::EmergencyAccessRequested),
             "emergency_access_resolved" => Some(Self::EmergencyAccessResolved),
             "emergency_access_completed" => Some(Self::EmergencyAccessCompleted),
+            "security_level_changed" => Some(Self::SecurityLevelChanged),
             _ => None,
         }
     }

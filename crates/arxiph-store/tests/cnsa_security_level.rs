@@ -1,0 +1,320 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Real end-to-end integration tests for vault security levels (`Standard` vs `CNSA 2.0`),
+//! default-on CNSA 2.0 for new vaults, incompatible seat/device refusal until re-enrolled,
+//! item re-wrapping, signed handoffs, signed vault export verification (`alg_id 0x02`/`0x12`),
+//! and shared-vault stricter-level CRDT convergence.
+
+use arxiph_core::ids::{ItemId, VaultId};
+use arxiph_core::item::{ItemContent, ItemMetadata, ItemPayload, LoginItem, VaultItem};
+use arxiph_crypto::secret::{ExposeSecret, SecretString};
+use arxiph_crypto::{ItemType, RecipientSecretKey, SecurityLevel, VaultSigningKey};
+use arxiph_store::privatebase::{LockConfig, Options, QuickstartKeystore};
+use arxiph_store::schema::{merge_rules_for_table, validate_all_synced_tables};
+use arxiph_store::{
+    ActivityAction, ArxiphVault, EnrolledParticipant, ParticipantKind, StoreError,
+    VaultOpenOptions, VaultProfile, VaultStore as _, effective_shared_vault_security_level,
+    open_level_handoff_envelope, verify_signed_export,
+};
+
+fn test_options(name: &str, key_slot: &str, level: Option<SecurityLevel>) -> VaultOpenOptions {
+    let pb_opts = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .key_slot(key_slot)
+        .network_enabled(false)
+        .lan_discovery(false)
+        .ephemeral(true);
+    let mut opts = VaultOpenOptions::new(name)
+        .with_profile(VaultProfile::Desktop)
+        .with_lock_config(LockConfig::off())
+        .with_privatebase_options(pb_opts);
+    if let Some(level) = level {
+        opts = opts.with_security_level(level);
+    }
+    opts
+}
+
+fn make_login_item(
+    vault_id: VaultId,
+    seed: u8,
+    title: &str,
+    username: &str,
+    password: &str,
+    now_ms: u64,
+) -> VaultItem {
+    let id = ItemId::new_v7(now_ms, [seed; 10]);
+    let metadata = ItemMetadata::new(id, vault_id, ItemType::Login, title, now_ms);
+    let payload = ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+        username: Some(username.to_owned()),
+        password: Some(SecretString::from(password.to_owned())),
+        ..LoginItem::default()
+    })));
+    let mut item = VaultItem::new(metadata, payload).expect("valid login item");
+    item.sync_metadata_from_payload();
+    item
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_vault_defaults_to_cnsa2_and_validates_crdt_schema() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("personal.db");
+
+    let vault = ArxiphVault::open(&db_path, test_options("Personal", "cnsa-default", None))
+        .await
+        .expect("open new vault");
+
+    assert_eq!(
+        vault.security_level().expect("read security level"),
+        SecurityLevel::Cnsa2
+    );
+
+    let validated =
+        validate_all_synced_tables(vault.privatebase()).expect("validate all 14 synced tables");
+    assert_eq!(validated.len(), 14);
+
+    // Export immediately on the default CNSA 2.0 vault and verify alg_id 0x12.
+    let signer = VaultSigningKey::generate(SecurityLevel::Cnsa2).expect("generate ML-DSA-87 key");
+    let export = vault
+        .export_signed_manifest(&signer, 1_798_588_800_000)
+        .expect("export CNSA 2.0 manifest");
+    assert_eq!(export.security_level, SecurityLevel::Cnsa2);
+    assert_eq!(export.verifying_key.alg_id, 0x12);
+    assert_eq!(export.signature.alg_id, 0x12);
+    verify_signed_export(&export).expect("verify CNSA 2.0 signed export");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn security_level_upgrade_refuses_legacy_participants_then_succeeds_after_reenrol() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("upgrade.db");
+    let base_ms = 1_798_588_800_000_u64;
+
+    // 1. Start with a pre-existing Standard vault and populate real items.
+    let vault = ArxiphVault::open(
+        &db_path,
+        test_options(
+            "Legacy Standard Vault",
+            "cnsa-upgrade",
+            Some(SecurityLevel::Standard),
+        ),
+    )
+    .await
+    .expect("open Standard vault");
+    assert_eq!(vault.security_level().unwrap(), SecurityLevel::Standard);
+
+    let vault_id = vault.vault_id();
+    let secret_pw = "super-secret-cnsa2-migration-password-!99";
+    let item1 = make_login_item(
+        vault_id,
+        1,
+        "Production Root Login",
+        "ops@arxiph.example",
+        secret_pw,
+        base_ms,
+    );
+    let item2 = make_login_item(
+        vault_id,
+        2,
+        "Backup Admin",
+        "backup@arxiph.example",
+        "backup-pass-42",
+        base_ms + 1,
+    );
+    let created = vault
+        .put_item(&item1, base_ms)
+        .await
+        .expect("put first login item");
+    let second = vault
+        .put_item(&item2, base_ms + 1)
+        .await
+        .expect("put second login item");
+
+    // 2. Enrol a Standard-only agent seat and a Standard-only secondary device.
+    let legacy_seat_sk = RecipientSecretKey::generate().expect("legacy seat X-Wing key");
+    let legacy_device_sk = RecipientSecretKey::generate().expect("legacy device X-Wing key");
+    let legacy_participants = vec![
+        EnrolledParticipant::new(
+            "seat-claude-01",
+            "Claude Code Seat",
+            ParticipantKind::AgentSeat,
+            legacy_seat_sk.public_key(),
+        ),
+        EnrolledParticipant::new(
+            "dev-ipad-02",
+            "Owner iPad",
+            ParticipantKind::Device,
+            legacy_device_sk.public_key(),
+        ),
+    ];
+
+    let cnsa_signer =
+        VaultSigningKey::generate(SecurityLevel::Cnsa2).expect("generate CNSA 2.0 signer");
+
+    // 3. Switching to CNSA 2.0 MUST fail and list BOTH incompatible participants without mutating DB.
+    let err = vault
+        .set_security_level(
+            SecurityLevel::Cnsa2,
+            &legacy_participants,
+            &cnsa_signer,
+            base_ms + 100,
+        )
+        .expect_err("must refuse upgrade while legacy participants are enrolled");
+    match err {
+        StoreError::IncompatibleParticipants {
+            target_level,
+            participants,
+        } => {
+            assert_eq!(target_level, SecurityLevel::Cnsa2);
+            assert_eq!(participants.len(), 2);
+            assert!(participants.iter().any(|p| p.contains("Claude Code Seat")));
+            assert!(participants.iter().any(|p| p.contains("Owner iPad")));
+        }
+        other => panic!("expected StoreError::IncompatibleParticipants, got {other:?}"),
+    }
+    assert_eq!(
+        vault.security_level().unwrap(),
+        SecurityLevel::Standard,
+        "failed level change must leave vault on Standard"
+    );
+
+    // 4. Re-enrol both the agent seat and secondary device with CNSA 2.0 ML-KEM-1024 (0x02) keys.
+    let cnsa_seat_sk = RecipientSecretKey::generate_cnsa2().expect("CNSA 2.0 seat key");
+    let cnsa_device_sk = RecipientSecretKey::generate_cnsa2().expect("CNSA 2.0 device key");
+    let upgraded_participants = vec![
+        EnrolledParticipant::new(
+            "seat-claude-01",
+            "Claude Code Seat",
+            ParticipantKind::AgentSeat,
+            cnsa_seat_sk.public_key(),
+        ),
+        EnrolledParticipant::new(
+            "dev-ipad-02",
+            "Owner iPad",
+            ParticipantKind::Device,
+            cnsa_device_sk.public_key(),
+        ),
+    ];
+
+    // 5. Switch to CNSA 2.0: re-wraps all items, seals ML-KEM-1024 + ML-DSA-87 handoffs.
+    let report = vault
+        .set_security_level(
+            SecurityLevel::Cnsa2,
+            &upgraded_participants,
+            &cnsa_signer,
+            base_ms + 200,
+        )
+        .expect("upgrade to CNSA 2.0 after re-enrol");
+
+    assert_eq!(report.previous_level, SecurityLevel::Standard);
+    assert_eq!(report.new_level, SecurityLevel::Cnsa2);
+    assert_eq!(report.previous_key_version, 1);
+    assert_eq!(report.new_key_version, 2);
+    assert_eq!(report.items_rewrapped, 2);
+    assert_eq!(report.wrap_alg_id, 0x02);
+    assert_eq!(report.signature_alg_id, 0x12);
+    assert_eq!(report.handoff_envelopes.len(), 2);
+
+    assert_eq!(vault.security_level().unwrap(), SecurityLevel::Cnsa2);
+
+    // 6. Both the agent seat and the enrolled device verify ML-DSA-87 and unwrap ML-KEM-1024.
+    let seat_env = &report.handoff_envelopes[0];
+    let device_env = &report.handoff_envelopes[1];
+    assert_eq!(seat_env.alg_id, 0x02);
+    assert_eq!(seat_env.signature_alg_id, 0x12);
+    assert_eq!(device_env.alg_id, 0x02);
+    assert_eq!(device_env.signature_alg_id, 0x12);
+
+    let seat_vik =
+        open_level_handoff_envelope(seat_env, &cnsa_seat_sk).expect("seat unwraps CNSA 2.0 key");
+    let device_vik = open_level_handoff_envelope(device_env, &cnsa_device_sk)
+        .expect("device unwraps CNSA 2.0 key");
+    assert_eq!(seat_vik, device_vik);
+
+    // Legacy X-Wing key cannot open CNSA 2.0 handoff; tampered handoff fails closed.
+    assert!(open_level_handoff_envelope(seat_env, &legacy_seat_sk).is_err());
+    let mut tampered_env = seat_env.clone();
+    tampered_env.key_version = 99;
+    assert!(open_level_handoff_envelope(&tampered_env, &cnsa_seat_sk).is_err());
+
+    // 7. Re-wrapped items remain readable with exact decrypted secret values.
+    let loaded = vault
+        .get_item(created.id)
+        .await
+        .expect("read re-wrapped item");
+    match loaded.payload.content {
+        ItemContent::Login(login) => {
+            assert_eq!(login.username.as_deref(), Some("ops@arxiph.example"));
+            assert_eq!(
+                login.password.as_ref().map(|p| p.expose_secret()),
+                Some(secret_pw)
+            );
+        }
+        other => panic!("expected Login, got {other:?}"),
+    }
+    let loaded_second = vault
+        .get_item(second.id)
+        .await
+        .expect("read second re-wrapped item");
+    assert_eq!(loaded_second.metadata.title, "Backup Admin");
+
+    // 8. Export signed manifest and verify alg_id == 0x12 (ML-DSA-87) + tamper rejection.
+    let export = vault
+        .export_signed_manifest(&cnsa_signer, base_ms + 300)
+        .expect("export CNSA 2.0 manifest");
+    assert_eq!(export.security_level, SecurityLevel::Cnsa2);
+    assert_eq!(export.key_version, 2);
+    assert_eq!(export.item_count, 2);
+    assert_eq!(export.verifying_key.alg_id, 0x12);
+    assert_eq!(export.signature.alg_id, 0x12);
+    verify_signed_export(&export).expect("verify CNSA 2.0 export signature");
+
+    let mut tampered_export = export.clone();
+    tampered_export.item_count = 999;
+    assert!(verify_signed_export(&tampered_export).is_err());
+
+    // Standard signer cannot sign a CNSA 2.0 vault export.
+    let std_signer = VaultSigningKey::generate(SecurityLevel::Standard).unwrap();
+    assert!(
+        vault
+            .export_signed_manifest(&std_signer, base_ms + 400)
+            .is_err()
+    );
+
+    // 9. Activity event recorded cleanly with zero secret leakage.
+    let events = vault.list_activity(20).await.expect("list activity");
+    let level_event = events
+        .iter()
+        .find(|e| e.action == ActivityAction::SecurityLevelChanged)
+        .expect("security_level_changed activity recorded");
+    assert!(level_event.detail_json.contains("cnsa_2_0"));
+    assert!(!level_event.detail_json.contains(secret_pw));
+}
+
+#[test]
+fn shared_vault_resolves_to_stricter_security_level_and_crdt_rank_prefers_cnsa2() {
+    assert_eq!(
+        effective_shared_vault_security_level(&[]),
+        SecurityLevel::Cnsa2
+    );
+    assert_eq!(
+        effective_shared_vault_security_level(&[SecurityLevel::Standard]),
+        SecurityLevel::Standard
+    );
+    assert_eq!(
+        effective_shared_vault_security_level(&[SecurityLevel::Standard, SecurityLevel::Cnsa2]),
+        SecurityLevel::Cnsa2
+    );
+    assert_eq!(
+        effective_shared_vault_security_level(&[SecurityLevel::Cnsa2, SecurityLevel::Standard]),
+        SecurityLevel::Cnsa2
+    );
+
+    // Verify `vault_meta.security_level` CRDT merge rule is declared as Ranked with `cnsa_2_0` > `standard`.
+    let rules = merge_rules_for_table("vault_meta").expect("vault_meta merge rules");
+    let debug_rules = format!("{rules:?}");
+    assert!(
+        debug_rules.contains("security_level") && debug_rules.contains("cnsa_2_0"),
+        "expected Ranked security_level rule in vault_meta: {debug_rules}"
+    );
+}

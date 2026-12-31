@@ -28,6 +28,7 @@ pub type SshError = SshAgentError;
 pub enum SshKeygenAlgorithm {
     Ed25519,
     EcdsaP256,
+    EcdsaP384,
 }
 
 /// OS CSPRNG adapter backed by [`arxiph_crypto::VaultKey::try_generate`] (`getrandom`) so
@@ -77,6 +78,12 @@ pub fn generate_ssh_keypair(
                 curve: EcdsaCurve::NistP256,
             },
             SshKeyType::EcdsaP256,
+        ),
+        SshKeygenAlgorithm::EcdsaP384 => (
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP384,
+            },
+            SshKeyType::EcdsaP384,
         ),
     };
 
@@ -560,6 +567,30 @@ mod keygen_tests {
         let signed = sign_ssh_payload(&item, b"arxiph-ecdsa-payload", 0)
             .expect("generated ecdsa key signs payloads");
         assert_eq!(signed.algorithm, "ecdsa-sha2-nistp256");
+        assert!(!signed.wire_signature.is_empty());
+    }
+
+    #[test]
+    fn generate_ecdsa_p384_keypair_roundtrips_with_parser_and_signer() {
+        let item = generate_ssh_keypair(SshKeygenAlgorithm::EcdsaP384, Some("p384@arxiph.test"))
+            .expect("ecdsa p384 keygen succeeds");
+        assert_eq!(item.key_type, Some(SshKeyType::EcdsaP384));
+        assert!(item.public_key.starts_with("ecdsa-sha2-nistp384 "));
+        assert!(item.public_key.ends_with("p384@arxiph.test"));
+        assert!(item.fingerprint.starts_with("SHA256:"));
+
+        let entry = parse_vault_ssh_public_key(
+            ItemId::new_v7(1_798_588_800_000, [2; 10]),
+            "Test ECDSA P-384",
+            &item,
+        )
+        .expect("generated P-384 public key parses cleanly");
+        assert_eq!(entry.algorithm, "ecdsa-sha2-nistp384");
+        assert_eq!(entry.fingerprint, item.fingerprint);
+
+        let signed = sign_ssh_payload(&item, b"arxiph-p384-payload", 0)
+            .expect("generated P-384 key signs payloads");
+        assert_eq!(signed.algorithm, "ecdsa-sha2-nistp384");
         assert!(!signed.wire_signature.is_empty());
     }
 }

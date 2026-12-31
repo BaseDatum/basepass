@@ -53,6 +53,9 @@ pub(crate) fn map_store_error(err: StoreError) -> FfiError {
         StoreError::Passkey(inner) => map_passkey_error(inner),
         StoreError::PrivateBase { code, message } => map_privatebase_code(code, message),
         StoreError::Validation(detail) => FfiError::InvalidCredentials { detail },
+        StoreError::IncompatibleParticipants { .. } => FfiError::Internal {
+            detail: err.to_string(),
+        },
         StoreError::Uri(inner) => FfiError::Internal {
             detail: inner.to_string(),
         },

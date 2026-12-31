@@ -3917,6 +3917,7 @@ fn activity_action_label(action: ActivityAction) -> &'static str {
         ActivityAction::EmergencyAccessRequested => "requested emergency access",
         ActivityAction::EmergencyAccessResolved => "resolved emergency access",
         ActivityAction::EmergencyAccessCompleted => "completed emergency access",
+        ActivityAction::SecurityLevelChanged => "changed vault security level",
     }
 }
 

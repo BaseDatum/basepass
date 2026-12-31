@@ -79,6 +79,7 @@ async fn open_test_vault() -> (TempDir, ArxiphVault) {
         vault_name: "Personal".to_owned(),
         lock_config: privatebase::LockConfig::default(),
         privatebase_options: pb_opts,
+        ..VaultOpenOptions::default()
     };
     let vault = ArxiphVault::open(&db_path, opts)
         .await
