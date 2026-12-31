@@ -23,7 +23,7 @@ arxiph-wasm = { path = "../crates/arxiph-wasm" }
 arxiph-win-plugin = { path = "../crates/arxiph-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ca2c17ea88770b0407b1c2e7233dbadd23a595bb" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 

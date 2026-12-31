@@ -88,7 +88,7 @@ dependencies = [
 [[package]]
 name = "agent-seat"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "blob-chunks",
@@ -105,7 +105,7 @@ dependencies = [
  "serde",
  "sqlite-change-capture",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tracing",
  "virtual-device-protocol",
  "zeroize",
@@ -236,7 +236,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "totp-rs",
  "url",
  "uuid",
@@ -255,7 +255,7 @@ dependencies = [
  "secrecy",
  "serde",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "uuid",
  "zeroize",
 ]
@@ -304,7 +304,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "twofish",
  "uuid",
  "zeroize",
@@ -323,7 +323,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "uuid",
  "x-wing",
  "zeroize",
@@ -340,7 +340,7 @@ dependencies = [
  "dirs",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "uuid",
  "zeroize",
@@ -366,7 +366,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "uuid",
  "widestring",
@@ -390,7 +390,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlite-change-capture",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "uuid",
  "zeroize",
@@ -436,7 +436,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "url",
  "zeroize",
 ]
@@ -454,7 +454,7 @@ dependencies = [
  "ciborium",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "uuid",
  "windows 0.62.2",
@@ -503,7 +503,7 @@ checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -535,7 +535,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "audit-export"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -546,7 +546,7 @@ dependencies = [
  "sealed-envelope",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -574,7 +574,7 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "smol_str",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tinyvec",
  "tracing",
  "unicode-segmentation",
@@ -816,9 +816,9 @@ checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
 name = "bitflags"
-version = "2.13.3"
+version = "2.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b5a669bcc736fea33ebf6dd91582933f8a3a409fec6b08e0a36d401736a86a6"
+checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blake2"
@@ -876,7 +876,7 @@ dependencies = [
 [[package]]
 name = "blind-token"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -893,14 +893,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
 [[package]]
 name = "blob-chunks"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "blake3",
@@ -911,7 +911,7 @@ dependencies = [
  "privatebase-atomic-write",
  "sealed-envelope",
  "serde",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "zeroize",
 ]
@@ -1180,7 +1180,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1210,19 +1210,19 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "collab-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "automerge",
  "postcard",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "yrs",
 ]
 
@@ -1568,7 +1568,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "strsim",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1579,7 +1579,7 @@ checksum = "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785"
 dependencies = [
  "darling_core",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1619,7 +1619,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdde6c5e6e982dc2c4808450ab3c79af70c3d7cfb7b8b4619e8a4399297882d7"
 dependencies = [
  "data-encoding",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1704,7 +1704,7 @@ checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1733,7 +1733,7 @@ dependencies = [
 [[package]]
 name = "device-keys"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -1753,14 +1753,14 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
 [[package]]
 name = "diagnostics-log"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "hex",
@@ -1834,7 +1834,7 @@ version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "block2",
  "libc",
  "objc2",
@@ -1848,7 +1848,7 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -1971,7 +1971,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "encrypted-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -1988,7 +1988,7 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2004,7 +2004,7 @@ dependencies = [
  "manyhow",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -2046,7 +2046,7 @@ dependencies = [
 [[package]]
 name = "evidence-verify"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "audit-export",
  "base64 0.23.1",
@@ -2060,7 +2060,7 @@ dependencies = [
  "sealed-envelope",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2262,7 +2262,7 @@ checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -2491,7 +2491,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3cbb0427b8b047790023c70cf9952a4e5da70c2322634d82d6be5896a8843529"
 dependencies = [
  "leb128",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -2857,7 +2857,7 @@ dependencies = [
  "hyper-util",
  "log",
  "rand 0.10.5",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "url",
  "xml-rs",
@@ -2893,7 +2893,7 @@ version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cc00ea907cab49550b7da656f80ebb97be1b997d931fbcd28d39734e17ce592"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "inotify-sys",
  "libc",
 ]
@@ -2930,18 +2930,18 @@ dependencies = [
 [[package]]
 name = "insight-dp"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "getrandom 0.4.4",
  "rand_core 0.10.1",
  "serde",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "insight-query"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "hex",
@@ -2949,13 +2949,13 @@ dependencies = [
  "postcard",
  "sealed-envelope",
  "serde",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "insight-report"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -2969,7 +2969,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
@@ -3264,7 +3264,7 @@ dependencies = [
  "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -3325,7 +3325,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "windows-link 0.100.0",
 ]
 
@@ -3339,7 +3339,7 @@ dependencies = [
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -3438,7 +3438,7 @@ dependencies = [
  "secrecy",
  "serde",
  "sha2 0.11.3",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "twofish",
  "uuid",
  "zeroize",
@@ -3485,7 +3485,7 @@ version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "libc",
 ]
 
@@ -3550,7 +3550,7 @@ dependencies = [
 [[package]]
 name = "link-core"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3568,7 +3568,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "unicode-normalization",
  "zeroize",
 ]
@@ -3576,12 +3576,12 @@ dependencies = [
 [[package]]
 name = "link-viewer-assets"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 
 [[package]]
 name = "link-web"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "blake3",
@@ -3675,7 +3675,7 @@ dependencies = [
  "manyhow-macros",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -3906,9 +3906,9 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "netdev"
-version = "0.48.1"
+version = "0.48.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d2d03a8549713c9017d647eeb25c7e472c3fdb5ee35da3c2060c1b604b8ae8"
+checksum = "2db9a88b3500e22d4ba3a4912bf0e5044c5d9e073f0ccd3561cf1c7c175059f7"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3940,7 +3940,7 @@ version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59d48ffc8b73a506e1ff0878528c72668f2bfbc3d875b6be890a96be5d0d5576"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "libc",
  "log",
  "netlink-packet-core",
@@ -3959,7 +3959,7 @@ dependencies = [
  "log",
  "netlink-packet-core",
  "netlink-sys",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -4018,7 +4018,7 @@ version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "cfg-if",
  "cfg_aliases",
  "libc",
@@ -4050,7 +4050,7 @@ dependencies = [
  "rustc-hash",
  "rustls",
  "socket2",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -4078,7 +4078,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tinyvec",
  "tracing",
  "web-time",
@@ -4104,7 +4104,7 @@ version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "inotify",
  "kqueue",
  "libc",
@@ -4123,7 +4123,7 @@ version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
 ]
 
 [[package]]
@@ -4255,7 +4255,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -4273,7 +4273,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "block2",
  "dispatch2",
  "libc",
@@ -4302,7 +4302,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "objc2",
  "objc2-core-foundation",
 ]
@@ -4313,7 +4313,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "dispatch2",
  "libc",
  "objc2",
@@ -4324,7 +4324,7 @@ dependencies = [
 [[package]]
 name = "object-store-s3"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "aws-credential-types",
@@ -4341,7 +4341,7 @@ dependencies = [
  "rustls",
  "serde",
  "sha2 0.11.3",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "url",
  "webpki-roots 1.0.12",
@@ -4498,7 +4498,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c6e88830f569feb0ed525138c6e41275a4bd951faeb29557cf305abf7c612d2"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "ciborium",
  "data-encoding",
  "indexmap 2.15.0",
@@ -4533,7 +4533,7 @@ dependencies = [
 [[package]]
 name = "peer-transport"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4547,7 +4547,7 @@ dependencies = [
  "sealed-envelope",
  "serde",
  "sha2 0.11.3",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "zeroize",
 ]
@@ -4555,7 +4555,7 @@ dependencies = [
 [[package]]
 name = "peer-transport-iroh"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4564,7 +4564,7 @@ dependencies = [
  "iroh",
  "mdns-sd",
  "peer-transport",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tracing",
  "url",
@@ -4623,7 +4623,7 @@ checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -4857,14 +4857,14 @@ dependencies = [
  "rand_core 0.10.1",
  "serde",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "turboshake",
 ]
 
 [[package]]
 name = "privatebase"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "agent-seat",
  "async-trait",
@@ -4889,7 +4889,7 @@ dependencies = [
 [[package]]
 name = "privatebase-argon2-wipe"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "argon2",
  "libc",
@@ -4899,7 +4899,7 @@ dependencies = [
 [[package]]
 name = "privatebase-atomic-write"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "tempfile",
 ]
@@ -4907,7 +4907,7 @@ dependencies = [
 [[package]]
 name = "privatebase-auth"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4922,24 +4922,24 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
 [[package]]
 name = "privatebase-crdt-merge"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "postcard",
  "serde",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
 name = "privatebase-native"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -4963,7 +4963,7 @@ dependencies = [
 [[package]]
 name = "privatebase-sync-engine"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "audit-export",
@@ -4991,6 +4991,7 @@ dependencies = [
  "insight-dp",
  "insight-query",
  "insight-report",
+ "jni 0.21.1",
  "link-core",
  "link-viewer-assets",
  "notify",
@@ -5014,7 +5015,7 @@ dependencies = [
  "sha2 0.11.3",
  "sqlite-change-capture",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -5074,7 +5075,7 @@ checksum = "01e34894696ff94f64a20c2c373a6440903e9c2789a303d68ec6e6f953f890e4"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -5095,7 +5096,7 @@ checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 [[package]]
 name = "push-wake"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -5113,7 +5114,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
@@ -5156,7 +5157,7 @@ dependencies = [
  "rustc-hash",
  "rustls",
  "socket2",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tracing",
  "web-time",
@@ -5179,7 +5180,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tinyvec",
  "tracing",
  "web-time",
@@ -5282,7 +5283,7 @@ version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
 ]
 
 [[package]]
@@ -5292,7 +5293,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -5312,7 +5313,7 @@ checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -5347,7 +5348,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "relay-server"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -5373,7 +5374,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -5473,7 +5474,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
 dependencies = [
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -5482,7 +5483,7 @@ version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "fallible-iterator",
  "fallible-streaming-iterator",
  "hashlink",
@@ -5523,7 +5524,7 @@ version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "errno",
  "libc",
  "linux-raw-sys",
@@ -5695,7 +5696,7 @@ dependencies = [
 [[package]]
 name = "sealed-envelope"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "aes-gcm-siv",
  "blake3",
@@ -5715,7 +5716,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "x-wing",
  "x25519-dalek",
  "zeroize",
@@ -5751,7 +5752,7 @@ version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "897b2245f0b511c87893af39b033e5ca9cce68824c4d7e7630b5a1d339658d02"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "core-foundation 0.9.4",
  "core-foundation-sys",
  "libc",
@@ -5764,7 +5765,7 @@ version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "libc",
@@ -5846,14 +5847,14 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "foldhash",
  "indexmap 2.15.0",
@@ -5895,7 +5896,7 @@ dependencies = [
  "darling",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -5911,7 +5912,7 @@ dependencies = [
 [[package]]
 name = "set-reconcile"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "postcard",
@@ -5919,7 +5920,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "sqlite-change-capture",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -6045,7 +6046,7 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
 ]
 
 [[package]]
@@ -6169,7 +6170,7 @@ dependencies = [
 [[package]]
 name = "sqlite-change-capture"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "blake3",
  "getrandom 0.4.4",
@@ -6179,7 +6180,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "uuid",
  "web-time",
 ]
@@ -6267,9 +6268,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.12"
+version = "3.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
+checksum = "eb102dd243519ded5f695c9d8e4dcf10756668fc35e65f6ed224d41b6f616c01"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6293,7 +6294,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -6302,7 +6303,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "core-foundation 0.10.1",
  "system-configuration-sys",
 ]
@@ -6341,11 +6342,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.27"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
+checksum = "4dc5c747d4823c24c0773989248e657999da4f3e6eba09d54d797c5f3f74dced"
 dependencies = [
- "thiserror-impl 2.0.27",
+ "thiserror-impl 2.0.28",
 ]
 
 [[package]]
@@ -6361,13 +6362,13 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.27"
+version = "2.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
+checksum = "285a655135c72c8fd80c76908cedb9aeff76faef0b3dc113efee16578a50aa0d"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
  "unicode-ident",
 ]
 
@@ -6472,7 +6473,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -6619,7 +6620,7 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
 dependencies = [
- "bitflags 2.13.3",
+ "bitflags 2.13.4",
  "bytes",
  "futures-util",
  "http",
@@ -6664,7 +6665,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
@@ -6726,7 +6727,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "sha1",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -6840,9 +6841,9 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.30.0"
+version = "1.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
+checksum = "d565c3f46bc4b62bdbff868a5e8625e36af4ec6e6f1d95e4a0a224166335fdb7"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
@@ -6853,9 +6854,9 @@ dependencies = [
 
 [[package]]
 name = "uuid-rng-internal"
-version = "1.30.0"
+version = "1.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+checksum = "a2c75f4744a3b7d07c79642eee6187eadfda91debb219b8d95d535aff7db91e9"
 dependencies = [
  "getrandom 0.4.4",
 ]
@@ -6881,7 +6882,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "virtual-device-protocol"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "async-trait",
  "blake3",
@@ -6895,12 +6896,13 @@ dependencies = [
  "object-store-s3",
  "postcard",
  "privatebase-crdt-merge",
+ "push-wake",
  "rustls",
  "rustls-pki-types",
  "sealed-envelope",
  "serde",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "tokio",
  "tokio-rustls",
  "tracing",
@@ -6981,7 +6983,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
  "wasm-bindgen-shared",
 ]
 
@@ -7070,7 +7072,7 @@ dependencies = [
 [[package]]
 name = "webhook-inbox"
 version = "0.1.0"
-source = "git+https://github.com/BaseDatum/privatebase.git?rev=ca2c17ea88770b0407b1c2e7233dbadd23a595bb#ca2c17ea88770b0407b1c2e7233dbadd23a595bb"
+source = "git+https://github.com/BaseDatum/privatebase.git?rev=a823511f2aeafb8f1e0fe6927070fe3ed1f0e864#a823511f2aeafb8f1e0fe6927070fe3ed1f0e864"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -7084,7 +7086,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "zeroize",
 ]
 
@@ -7610,7 +7612,7 @@ dependencies = [
  "futures",
  "log",
  "serde",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "windows 0.62.2",
  "windows-core",
 ]
@@ -7646,7 +7648,7 @@ dependencies = [
  "pharos",
  "rustc_version",
  "send_wrapper",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7726,7 +7728,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
  "synstructure",
 ]
 
@@ -7745,7 +7747,7 @@ dependencies = [
  "serde_json",
  "smallstr",
  "smallvec",
- "thiserror 2.0.27",
+ "thiserror 2.0.28",
 ]
 
 [[package]]
@@ -7785,7 +7787,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
  "synstructure",
 ]
 
@@ -7840,7 +7842,7 @@ checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.14",
 ]
 
 [[package]]
