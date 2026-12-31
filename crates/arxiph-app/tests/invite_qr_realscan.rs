@@ -49,7 +49,7 @@ fn render_invite_frames() {
     let (invite_len, broadcast) = rt.block_on(async {
         let vault = ArxiphVault::open(
             vault_dir.path().join("desktop.db"),
-            VaultOpenOptions::new("Real-scan Vault"),
+            VaultOpenOptions::new("Real-scan Vault").with_privatebase_options(privatebase::Options::new().keystore(privatebase::QuickstartKeystore::InMemoryTest).lan_discovery(false)),
         )
         .await
         .expect("open vault");

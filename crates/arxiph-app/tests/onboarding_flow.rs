@@ -99,6 +99,9 @@ fn spawn_test_runtime_for_path(
                     locked.pending_recovery_kit_resume = true;
                 }
             }
+            OnboardingStage::MasterPasswordRequired => {
+                state.enter_master_password_required();
+            }
             OnboardingStage::Complete => {
                 state.onboarding_stage = OnboardingStage::Complete;
             }
@@ -911,7 +914,7 @@ fn settings_import_export_disabled_export_button_has_zero_scrollport_paint_layer
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn join_from_device_path_ends_in_workspace_without_creating_second_recovery_kit() {
+async fn join_from_device_path_requires_master_password_without_creating_second_recovery_kit() {
     let dir_a = TempDir::new().expect("tempdir a");
     let db_a = dir_a.path().join("device-a.db");
 
@@ -993,14 +996,54 @@ async fn join_from_device_path_ends_in_workspace_without_creating_second_recover
     let sas = pending.comparison_words();
     assert_eq!(sas.len(), 4);
     assert!(sas.iter().all(|w| !w.is_empty()));
+    // Both devices show the same 4-word code derived from the request (never fixed text).
+    let expected_words = arxiph_store::invite_transfer::recovery_request_confirm_words(&request_uri)
+        .expect("confirmation words");
+    assert_eq!(
+        rt_b.state.onboarding().and_then(|o| o.qr_sas_words.clone()),
+        Some(expected_words)
+    );
     let _enrolled_device_id = pending.confirm().await.expect("device A confirm approval");
 
-    // Device B must land directly in the unlocked workspace (Step 7) — skipping Step 4!
+    // Device B must NOT open unlocked: it lands on mandatory master-password creation.
     assert!(
-        poll_until(&mut rt_b, Duration::from_secs(20), |s| {
+        poll_until(&mut rt_b, Duration::from_secs(30), |s| {
+            s.onboarding().is_some_and(|o| {
+                o.step == OnboardingStep::MasterPassword && o.password_required_only
+            })
+        }),
+        "joined device must require a master password before opening (stage={:?}, step={:?}, required_only={:?}, error={:?}, status={:?}, locked_error={:?})",
+        rt_b.state.onboarding_stage,
+        rt_b.state.onboarding().map(|o| o.step),
+        rt_b.state.onboarding().map(|o| o.password_required_only),
+        rt_b.state.onboarding().and_then(|o| o.error_message.clone()),
+        rt_b.state.onboarding().and_then(|o| o.status_message.clone()),
+        rt_b.state.locked().and_then(|l| l.error_message.clone()),
+    );
+    assert!(!rt_b.state.session.is_unlocked());
+    assert_eq!(
+        load_onboarding_stage(&db_b),
+        Some(OnboardingStage::MasterPasswordRequired),
+        "joined device must persist OnboardingStage::MasterPasswordRequired"
+    );
+    assert!(
+        find_el(&rt_b, "onboarding/back-btn").is_none(),
+        "mandatory master-password creation offers no way back"
+    );
+
+    let join_pw = "Joined-Device-Pass!2026";
+    if let Some(ob) = rt_b.state.onboarding_mut() {
+        ob.password_edit.replace_text(join_pw.to_owned());
+        ob.confirm_password_edit.replace_text(join_pw.to_owned());
+    }
+    rt_b.click("onboarding/create-vault-btn");
+
+    // Device B lands in the unlocked workspace (Step 7) — skipping Step 4!
+    assert!(
+        poll_until(&mut rt_b, Duration::from_secs(30), |s| {
             s.session.is_unlocked()
         }),
-        "joined device must land directly in the unlocked workspace without creating a second Recovery Kit"
+        "joined device must open after creating its master password, without a second Recovery Kit"
     );
     assert_eq!(
         load_onboarding_stage(&db_b),
@@ -1036,6 +1079,13 @@ async fn join_from_device_path_ends_in_workspace_without_creating_second_recover
     )
     .await
     .expect("reopen joined vault B");
+    assert!(
+        arxiph_store::VaultStore::is_locked(&check_b) && !check_b.requires_unlock_method_setup(),
+        "reopened joined vault must be locked behind its new master password"
+    );
+    check_b
+        .unlock_with_password(&arxiph_crypto::secret::SecretString::from(join_pw))
+        .expect("unlock joined vault B with its master password");
     let status_b = check_b.privatebase().recovery().status().expect("status b");
     assert!(
         !status_b.kit_available_here,

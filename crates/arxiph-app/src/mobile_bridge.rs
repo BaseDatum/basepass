@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::Duration;
 
 use arxiph_platform::unlock::{DesktopAdapterBundle, KeystoreBackendStatus};
 use privatebase::sync_engine::hosted_auth::PasskeyAuthenticator;
@@ -198,14 +199,60 @@ pub fn request_register_apns(token_hex: String, bundle_id: String, sandbox: bool
     })
 }
 
-/// Forward an APNs silent-push JSON payload into the active Rune vault worker.
-pub fn request_handle_push_wake(payload_json: String) -> bool {
-    send_worker_command(WorkerCommand::HandlePushWakeJson { payload_json })
+/// Send a command carrying an acknowledgement channel and block the calling (non-worker) thread
+/// until the worker answers or `timeout` elapses. Returns `false` on timeout or no worker.
+fn send_and_wait(
+    make: impl FnOnce(std::sync::mpsc::SyncSender<bool>) -> WorkerCommand,
+    timeout: Duration,
+) -> bool {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    if !send_worker_command(make(tx)) {
+        return false;
+    }
+    rx.recv_timeout(timeout).unwrap_or(false)
 }
 
-/// Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker.
+/// Deliver an APNs silent-push JSON payload to the active Rune vault worker and block until it
+/// is handled (a suspended vault is reopened locked for the wake and closed again). Call off the
+/// main thread. Returns `true` when the wake synced changes.
+pub fn request_handle_push_wake(payload_json: String, timeout: Duration) -> bool {
+    send_and_wait(
+        |ack| WorkerCommand::HandlePushWakeJson {
+            payload_json,
+            ack: Some(ack),
+        },
+        timeout,
+    )
+}
+
+/// Run a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker and
+/// block until it finishes (a suspended vault is reopened locked and closed again). Call off the
+/// main thread.
 pub fn request_bounded_sync(max_ms: u64) -> bool {
-    send_worker_command(WorkerCommand::RunBoundedSync { max_ms })
+    send_and_wait(
+        |ack| WorkerCommand::RunBoundedSync {
+            max_ms,
+            ack: Some(ack),
+        },
+        Duration::from_millis(max_ms).saturating_add(SUSPEND_ACK_TIMEOUT),
+    )
+}
+
+/// Upper bound for the worker to lock, stop sync, and close the vault database.
+pub const SUSPEND_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Lock the vault, stop all sync, and close its SQLite database before the app is suspended
+/// (prevents iOS `0xdead10cc` for files held open in the App Group container). Blocks until
+/// the worker acknowledges; call off the main thread inside a background task assertion.
+/// Returns `true` once the database handle is closed.
+pub fn request_suspend() -> bool {
+    send_and_wait(|ack| WorkerCommand::Suspend { ack: Some(ack) }, SUSPEND_ACK_TIMEOUT)
+}
+
+/// Reopen a vault closed by [`request_suspend`] (it reopens sealed, so the UI shows the lock
+/// screen). Blocks until the worker acknowledges.
+pub fn request_resume() -> bool {
+    send_and_wait(|ack| WorkerCommand::Resume { ack: Some(ack) }, SUSPEND_ACK_TIMEOUT)
 }
 
 /// Returns `true` when the host registered a native camera QR scanner.

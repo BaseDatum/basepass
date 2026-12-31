@@ -47,8 +47,13 @@ pub enum OnboardingStage {
     /// Master password has been configured and the vault exists on disk, but the mandatory
     /// 24-word Recovery Kit has NOT been confirmed yet. The workspace is strictly unreachable.
     RecoveryKitPending,
+    /// The vault holds an account (joined from another device, or a legacy vault) but has no
+    /// unlock method yet: the UI stays locked on a mandatory master-password creation step and
+    /// the workspace is strictly unreachable.
+    MasterPasswordRequired,
     /// Onboarding is finished (either the new account's Recovery Kit was confirmed, this device
-    /// joined an existing account via QR approval, or the vault pre-dated guided onboarding).
+    /// joined an existing account and created its master password, or the vault pre-dated
+    /// guided onboarding) and a master password protects the vault.
     Complete,
 }
 
@@ -184,7 +189,9 @@ fn temp_sibling_path(path: &Path) -> PathBuf {
 /// Resolve the effective [`OnboardingStage`] for an opened vault database.
 ///
 /// Rules:
-/// - Explicit `Complete` sidecar: already onboarded (including devices joined via QR approval).
+/// - Explicit `Complete` / `MasterPasswordRequired` sidecar: onboarded only when an unlock gate
+///   exists; without one the vault (e.g. joined via QR approval or invite scan, or a legacy
+///   keystore-only vault) must create a master password first (`MasterPasswordRequired`).
 /// - Explicit `RecoveryKitPending` sidecar with an unlock gate: resumes at mandatory Step 4.
 /// - Fresh / unconfigured vault (`!existed_before_open || !has_unlock_gate`) without a `Complete`
 ///   marker: starts guided onboarding at Step 1 (`NotStarted`).
@@ -197,7 +204,13 @@ pub fn resolve_vault_onboarding_stage(
     has_unlock_gate: bool,
 ) -> OnboardingStage {
     match load_onboarding_stage(db_path) {
-        Some(OnboardingStage::Complete) => OnboardingStage::Complete,
+        Some(OnboardingStage::Complete | OnboardingStage::MasterPasswordRequired) => {
+            if has_unlock_gate {
+                OnboardingStage::Complete
+            } else {
+                OnboardingStage::MasterPasswordRequired
+            }
+        }
         Some(OnboardingStage::RecoveryKitPending) => {
             if has_unlock_gate {
                 OnboardingStage::RecoveryKitPending
@@ -217,12 +230,22 @@ pub fn resolve_vault_onboarding_stage(
 
 /// Fast, synchronous Frame-1 probe (zero SQLite I/O) used before `App::run()` to avoid any
 /// startup race between Window Frame 1 and background `OpenVault`.
+///
+/// A `Complete` marker only counts when the `.privatebase-lock` envelope exists; otherwise the
+/// vault has no unlock method and must create a master password first.
 #[must_use]
 pub fn vault_initial_onboarding_stage(db_path: &Path) -> OnboardingStage {
     let db_exists = db_path.exists();
     let has_lock_envelope = privatebase::sync_engine::app_lock::envelope_path_for(db_path).exists();
     match load_onboarding_stage(db_path) {
-        Some(OnboardingStage::Complete) if db_exists => OnboardingStage::Complete,
+        Some(OnboardingStage::Complete | OnboardingStage::MasterPasswordRequired)
+            if db_exists && has_lock_envelope =>
+        {
+            OnboardingStage::Complete
+        }
+        Some(OnboardingStage::Complete | OnboardingStage::MasterPasswordRequired) if db_exists => {
+            OnboardingStage::MasterPasswordRequired
+        }
         Some(OnboardingStage::RecoveryKitPending) if db_exists && has_lock_envelope => {
             OnboardingStage::RecoveryKitPending
         }
@@ -295,6 +318,11 @@ pub struct OnboardingState {
     pub vault_created: bool,
     pub joined_existing_account: bool,
     pub resumed_for_recovery_kit: bool,
+    /// Mandatory master-password creation for a vault that already holds an account (joined
+    /// device or legacy keystore-only vault): Back is disabled and no Recovery Kit is created.
+    pub password_required_only: bool,
+    /// The worker confirmed that a master password now protects the vault.
+    pub master_password_set: bool,
 
     // Step 3: Master password creation
     pub password_edit: TextEdit,
@@ -367,6 +395,8 @@ impl OnboardingState {
             vault_created: false,
             joined_existing_account: false,
             resumed_for_recovery_kit: false,
+            password_required_only: false,
+            master_password_set: false,
             password_edit: TextEdit::new(String::new()).secure(),
             confirm_password_edit: TextEdit::new(String::new()).secure(),
             show_password: false,
@@ -424,6 +454,31 @@ impl OnboardingState {
         state
     }
 
+    /// Construct onboarding state locked on the mandatory master-password step for a vault that
+    /// already holds an account but has no unlock method (joined device or legacy vault).
+    #[must_use]
+    pub fn require_master_password(
+        biometric_available: bool,
+        biometric_label: String,
+        passkey_available: bool,
+        keystore_status: KeystoreBackendStatus,
+    ) -> Self {
+        let mut state = Self::new_welcome(
+            biometric_available,
+            biometric_label,
+            passkey_available,
+            keystore_status,
+        );
+        state.step = OnboardingStep::MasterPassword;
+        state.joined_existing_account = true;
+        state.password_required_only = true;
+        state.status_message = Some(
+            "Create a master password to protect this vault on this device. It is required before the vault can be opened."
+                .to_owned(),
+        );
+        state
+    }
+
     /// Returns `true` when at least one optional platform unlock method (biometric or FIDO2
     /// passkey PRF) is available on this platform, so Step 5 should be shown.
     #[must_use]
@@ -439,19 +494,19 @@ impl OnboardingState {
     pub const fn can_go_back(&self) -> bool {
         match self.step {
             OnboardingStep::Welcome => false,
-            OnboardingStep::ChoosePath
-            | OnboardingStep::JoinDevice
-            | OnboardingStep::MasterPassword => true,
+            OnboardingStep::ChoosePath | OnboardingStep::JoinDevice => true,
+            OnboardingStep::MasterPassword => !self.password_required_only,
             OnboardingStep::RecoveryKit => !self.vault_created && self.recovery_artifact.is_none(),
             OnboardingStep::Biometrics | OnboardingStep::Import => false,
         }
     }
 
     /// Returns `true` only when onboarding has satisfied the Recovery Kit invariant (or joined an
-    /// existing account) and is allowed to enter the unlocked workspace.
+    /// existing account and created this device's master password) and is allowed to enter the
+    /// unlocked workspace.
     #[must_use]
     pub const fn can_enter_workspace(&self) -> bool {
-        self.joined_existing_account || self.recovery_kit_confirmed
+        (self.joined_existing_account && self.master_password_set) || self.recovery_kit_confirmed
     }
 
     /// Recompute live password strength for Step 3 without retaining plaintext copies.
@@ -717,11 +772,12 @@ mod tests {
             OnboardingStage::RecoveryKitPending
         );
 
-        // Persisting Complete -> Complete even without a local lock gate (joined device)
+        // Persisting Complete without a local lock gate (joined device / legacy vault) never
+        // counts: the vault must create a master password first.
         save_onboarding_stage(&db, OnboardingStage::Complete).expect("save complete");
         assert_eq!(
             resolve_vault_onboarding_stage(&db, true, false),
-            OnboardingStage::Complete
+            OnboardingStage::MasterPasswordRequired
         );
         assert_eq!(
             resolve_vault_onboarding_stage(&db, true, true),

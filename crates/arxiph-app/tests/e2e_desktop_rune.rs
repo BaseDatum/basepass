@@ -1103,7 +1103,9 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
         let vault = Arc::new(
             ArxiphVault::open(
                 &db_path,
-                VaultOpenOptions::new("Desktop SSH E2E").with_privatebase_options(pb_opts),
+                VaultOpenOptions::new("Desktop SSH E2E")
+                    .with_lock_config(privatebase::LockConfig::off())
+                    .with_privatebase_options(pb_opts),
             )
             .await
             .expect("open vault"),

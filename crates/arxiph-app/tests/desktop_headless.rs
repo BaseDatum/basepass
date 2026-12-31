@@ -55,6 +55,19 @@ use rune::{
 };
 use uuid::Uuid;
 
+/// In-memory keystore (never the host keychain), offline, test-only unprotected vault options.
+fn hermetic_unprotected_options(name: &str) -> VaultOpenOptions {
+    VaultOpenOptions::new(name)
+        .with_lock_config(privatebase::LockConfig::off())
+        .with_privatebase_options(
+            privatebase::Options::new()
+                .keystore(privatebase::QuickstartKeystore::InMemoryTest)
+                .network_enabled(false)
+                .lan_discovery(false)
+                .ephemeral(true),
+        )
+}
+
 fn painted_texts(frame: &SnapshotFrame) -> Vec<String> {
     frame
         .snapshot
@@ -555,7 +568,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("ipc-test.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("IPC Test Vault"))
+        ArxiphVault::open(&db_path, hermetic_unprotected_options("IPC Test Vault"))
             .await
             .expect("open test vault"),
     );

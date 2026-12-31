@@ -67,6 +67,8 @@ pub struct PersistedAppSettings {
     pub keep_running_in_tray: bool,
     pub vault_mcp_configs: BTreeMap<String, McpServerPersistedConfig>,
     pub vault_proxy_configs: BTreeMap<String, McpServerPersistedConfig>,
+    /// Opt-in for the synchronizable platform recovery key store (default off).
+    pub recovery_platform_key_opt_in: bool,
 }
 
 impl Default for PersistedAppSettings {
@@ -88,6 +90,7 @@ impl Default for PersistedAppSettings {
             keep_running_in_tray: true,
             vault_mcp_configs: BTreeMap::new(),
             vault_proxy_configs: BTreeMap::new(),
+            recovery_platform_key_opt_in: false,
         }
     }
 }
@@ -172,11 +175,17 @@ impl PersistedAppSettings {
                 .is_some_and(|u| u.feature_views.watchtower.hibp_opt_in),
             quick_access_accelerator: state.desktop.shortcuts.quick_access_accelerator.clone(),
             lock_accelerator: state.desktop.shortcuts.lock_accelerator.clone(),
-            relay_endpoint: state.client_config.relay_endpoint.clone(),
+            // The built-in default relay is not persisted, so a future default change applies.
+            relay_endpoint: state
+                .client_config
+                .relay_endpoint
+                .clone()
+                .filter(|relay| relay != arxiph_store::DEFAULT_PRIVATEBASE_RELAY_URL),
             virtual_device_endpoint: state.client_config.virtual_device.clone(),
             keep_running_in_tray: state.desktop.keep_running_in_tray,
             vault_mcp_configs: existing,
             vault_proxy_configs: existing_proxy,
+            recovery_platform_key_opt_in: state.desktop.security.recovery_platform_key_opt_in,
         }
     }
 
@@ -196,6 +205,7 @@ impl PersistedAppSettings {
         state.desktop.security.auto_lock_idle_secs = self.auto_lock_idle_secs.clamp(30, 86_400);
         state.desktop.security.lock_on_sleep = self.lock_on_sleep;
         state.desktop.security.lock_on_screen_lock = self.lock_on_screen_lock;
+        state.desktop.security.recovery_platform_key_opt_in = self.recovery_platform_key_opt_in;
         state.desktop.keep_running_in_tray = self.keep_running_in_tray;
         if state.desktop.security.capture_support == CaptureProtectionSupport::Supported {
             state.desktop.security.exclude_from_capture = self.exclude_from_capture;
@@ -219,9 +229,14 @@ impl PersistedAppSettings {
         }
 
         // Preserve explicit environment variable overrides while applying persisted endpoints when
-        // no environment override was supplied.
-        if state.client_config.relay_endpoint.is_none() {
-            state.client_config.relay_endpoint = normalize_optional_endpoint(&self.relay_endpoint);
+        // no environment override was supplied (without either, the built-in default relay from
+        // `PrivateBaseClientConfig::from_env` stays).
+        let relay_env_override = std::env::var(arxiph_store::ENV_PRIVATEBASE_RELAY_URL)
+            .is_ok_and(|v| !v.trim().is_empty());
+        if !relay_env_override
+            && let Some(persisted) = normalize_optional_endpoint(&self.relay_endpoint)
+        {
+            state.client_config.relay_endpoint = Some(persisted);
         }
         if state.client_config.virtual_device.is_none() {
             state.client_config.virtual_device =
@@ -488,6 +503,7 @@ mod tests {
             relay_endpoint: Some("https://relay.example.invalid".to_owned()),
             virtual_device_endpoint: Some("vd.example.invalid:443".to_owned()),
             keep_running_in_tray: true,
+            recovery_platform_key_opt_in: true,
             vault_mcp_configs: BTreeMap::from([(
                 "/tmp/personal.db".to_owned(),
                 McpServerPersistedConfig {

@@ -761,10 +761,19 @@ async fn dispatch_rpc_request(
             }
         }
         IpcRequest::Lock { .. } => {
-            if let Some(vault) = current_vault(vault_slot) {
-                let _ = vault.lock();
-            }
             approvals.cancel_all();
+            if let Some(vault) = current_vault(vault_slot) {
+                match vault.lock() {
+                    // A vault with no unlock method already refuses every data operation.
+                    Ok(_) | Err(StoreError::UnlockMethodNotConfigured) => {}
+                    Err(err) => {
+                        return IpcResponse::Error {
+                            code: IpcErrorCode::Internal,
+                            message: format!("failed to lock vault: {err}"),
+                        };
+                    }
+                }
+            }
             inbox.push(WorkerEvent::VaultLocked {
                 reason: format!("Vault locked by local client ({client_label})"),
             });

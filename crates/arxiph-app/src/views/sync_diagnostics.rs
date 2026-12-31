@@ -525,6 +525,30 @@ pub fn encode_device_invite_qr(invite: &SecretString) -> InviteQrPlan {
     }
 }
 
+/// Last encoded device invite plan, keyed by a BLAKE3 digest of the invite (never the token).
+type InviteQrCacheEntry = ([u8; 32], std::sync::Arc<InviteQrPlan>);
+static INVITE_QR_CACHE: std::sync::Mutex<Option<InviteQrCacheEntry>> =
+    std::sync::Mutex::new(None);
+
+/// [`encode_device_invite_qr`] memoized for the invite currently on screen, so a view rebuilt
+/// every frame does not re-encode (and re-log) a 50 KB post-quantum invite into dozens of QR
+/// frames each time.
+#[must_use]
+pub fn cached_device_invite_qr(invite: &SecretString) -> std::sync::Arc<InviteQrPlan> {
+    let key: [u8; 32] = blake3::hash(invite.expose_secret().trim().as_bytes()).into();
+    let mut guard = INVITE_QR_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((cached_key, plan)) = guard.as_ref()
+        && *cached_key == key
+    {
+        return std::sync::Arc::clone(plan);
+    }
+    let plan = std::sync::Arc::new(encode_device_invite_qr(invite));
+    *guard = Some((key, std::sync::Arc::clone(&plan)));
+    plan
+}
+
 fn build_device_linking_card(
     unlocked: &ZeroizingVaultState,
     has_worker: bool,
@@ -631,16 +655,17 @@ fn build_device_linking_card(
         let qr_size = if compact { 236.0 } else { 268.0 };
         let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
         // Fallback when the animated broadcast could not start (no back-channel endpoint).
-        match encode_device_invite_qr(invite) {
-            InviteQrPlan::Single {
-                matrix,
+        let plan = cached_device_invite_qr(invite);
+        match &*plan {
+            &InviteQrPlan::Single {
+                ref matrix,
                 token_bytes,
                 encoded_bytes,
                 used_raw_bytes,
             } => {
                 let qr = totp_well::qr_canvas_with_prefix(
                     "sync-invite-qr",
-                    &matrix,
+                    matrix,
                     qr_size,
                     "Private Base device invite QR",
                     k,
@@ -670,8 +695,8 @@ fn build_device_linking_card(
                         .w_full(),
                     );
             }
-            InviteQrPlan::MultiFrame { token_bytes, .. }
-            | InviteQrPlan::TooLarge { token_bytes, .. } => {
+            &(InviteQrPlan::MultiFrame { token_bytes, .. }
+            | InviteQrPlan::TooLarge { token_bytes, .. }) => {
                 invite_well = invite_well.child(
                     Callout::warning()
                         .title("Copy the Invite Instead")

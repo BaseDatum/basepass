@@ -330,7 +330,7 @@ async fn local_mcp_direct_handle_stop_and_per_vault_settings_persistence() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("direct-mcp.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("Direct Vault"))
+        ArxiphVault::open(&db_path, VaultOpenOptions::new("Direct Vault").with_privatebase_options(privatebase::Options::new().keystore(privatebase::QuickstartKeystore::InMemoryTest).lan_discovery(false)))
             .await
             .expect("open vault"),
     );
@@ -516,7 +516,7 @@ fn security_key_enrollment_creates_credential_and_maps_ctap_and_biometric_errors
 async fn real_privatebase_device_invite_produces_scannable_qr_plan() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("invite-qr.db");
-    let vault = ArxiphVault::open(&db_path, VaultOpenOptions::new("Invite QR Vault"))
+    let vault = ArxiphVault::open(&db_path, VaultOpenOptions::new("Invite QR Vault").with_privatebase_options(privatebase::Options::new().keystore(privatebase::QuickstartKeystore::InMemoryTest).lan_discovery(false)))
         .await
         .expect("open vault");
     vault

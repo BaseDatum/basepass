@@ -65,6 +65,9 @@ fn main() {
                             locked.pending_recovery_kit_resume = true;
                         }
                     }
+                    arxiph_app::OnboardingStage::MasterPasswordRequired => {
+                        state.enter_master_password_required();
+                    }
                     arxiph_app::OnboardingStage::Complete => {
                         state.onboarding_stage = arxiph_app::OnboardingStage::Complete;
                         if let Some(locked) = state.locked_mut() {
@@ -72,6 +75,11 @@ fn main() {
                             locked.pending_recovery_kit_resume = false;
                         }
                     }
+                }
+                if state.desktop.security.recovery_platform_key_opt_in {
+                    let _ = worker.send(WorkerCommand::SetRecoveryPlatformKeyOptIn {
+                        enabled: true,
+                    });
                 }
                 let _ = worker.send(WorkerCommand::OpenVault {
                     path: db_path,

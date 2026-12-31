@@ -106,6 +106,9 @@ pub struct DesktopSecurityState {
     pub capture_support: CaptureProtectionSupport,
     pub settings_modal_open: bool,
     pub last_idle_poll_at: f64,
+    /// Owner opted in to the synchronizable platform recovery key store (iCloud Keychain /
+    /// OS platform key). Off by default.
+    pub recovery_platform_key_opt_in: bool,
 }
 
 /// Default screen-capture protection policy: enabled in release builds on platforms that support
@@ -128,6 +131,7 @@ impl Default for DesktopSecurityState {
             capture_support,
             settings_modal_open: false,
             last_idle_poll_at: 0.0,
+            recovery_platform_key_opt_in: false,
         }
     }
 }

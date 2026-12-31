@@ -52,7 +52,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::onboarding_state::{
-    OnboardingStage, resolve_vault_onboarding_stage, save_onboarding_stage,
+    OnboardingStage, load_onboarding_stage, resolve_vault_onboarding_stage, save_onboarding_stage,
     vault_initial_onboarding_stage,
 };
 
@@ -344,13 +344,32 @@ pub enum WorkerCommand {
         bundle_id: String,
         sandbox: bool,
     },
-    /// Mobile host incoming silent-push wake JSON payload.
+    /// Mobile host incoming silent-push wake JSON payload. A suspended vault is reopened (locked)
+    /// for the wake and closed again afterwards; `ack` reports whether the wake synced.
     HandlePushWakeJson {
         payload_json: String,
+        ack: Option<std::sync::mpsc::SyncSender<bool>>,
     },
-    /// Mobile host bounded background catch-up sync (`BGAppRefreshTask`, e.g. 25s budget).
+    /// Mobile host bounded background catch-up sync (`BGAppRefreshTask`, e.g. 25s budget). A
+    /// suspended vault is reopened (locked) for the window and closed again afterwards.
     RunBoundedSync {
         max_ms: u64,
+        ack: Option<std::sync::mpsc::SyncSender<bool>>,
+    },
+    /// Mobile host entering background: lock, stop sync (hub, transports, discovery, blob
+    /// bridge), and close the vault database so no SQLite file lock is held while suspended
+    /// (iOS `0xdead10cc`). `ack` receives `true` once the database handle is closed.
+    Suspend {
+        ack: Option<std::sync::mpsc::SyncSender<bool>>,
+    },
+    /// Mobile host returning to foreground: reopen a suspended vault (sealed, so locked).
+    Resume {
+        ack: Option<std::sync::mpsc::SyncSender<bool>>,
+    },
+    /// Opt in (or out) of the synchronizable platform recovery key store (iCloud Keychain /
+    /// OS platform key). Off by default; applies to the next vault open.
+    SetRecoveryPlatformKeyOptIn {
+        enabled: bool,
     },
     /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
     Desktop(crate::desktop_state::DesktopCommand),
@@ -626,9 +645,15 @@ impl fmt::Debug for WorkerCommand {
                 .field("sandbox", sandbox)
                 .finish(),
             Self::HandlePushWakeJson { .. } => f.write_str("HandlePushWakeJson"),
-            Self::RunBoundedSync { max_ms } => f
+            Self::RunBoundedSync { max_ms, .. } => f
                 .debug_struct("RunBoundedSync")
                 .field("max_ms", max_ms)
+                .finish(),
+            Self::Suspend { .. } => f.write_str("Suspend"),
+            Self::Resume { .. } => f.write_str("Resume"),
+            Self::SetRecoveryPlatformKeyOptIn { enabled } => f
+                .debug_struct("SetRecoveryPlatformKeyOptIn")
+                .field("enabled", enabled)
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
             Self::FeatureViews(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
@@ -726,6 +751,12 @@ pub enum WorkerEvent {
     InviteScanUpdate(arxiph_store::invite_transfer::ScanStatus),
     /// The phone joined the account from a scanned or pasted invite.
     InviteScanJoined,
+    /// A master password now protects a vault that previously had no unlock method (joined
+    /// device or legacy vault); onboarding is `Complete`.
+    MasterPasswordConfigured,
+    /// The vault database was closed for background suspension (`closed == false` when another
+    /// handle still held it and only sync could be stopped).
+    VaultSuspended { closed: bool },
     /// The invite scan was cancelled (camera closed or Cancel pressed).
     InviteScanCancelled,
     /// Offline LAN pairing offer generated.
@@ -917,6 +948,11 @@ impl fmt::Debug for WorkerEvent {
                 f.debug_tuple("InviteScanUpdate").field(status).finish()
             }
             Self::InviteScanJoined => f.write_str("InviteScanJoined"),
+            Self::MasterPasswordConfigured => f.write_str("MasterPasswordConfigured"),
+            Self::VaultSuspended { closed } => f
+                .debug_struct("VaultSuspended")
+                .field("closed", closed)
+                .finish(),
             Self::InviteScanCancelled => f.write_str("InviteScanCancelled"),
             Self::LanPairingOfferCreated(_) => f.write_str("LanPairingOfferCreated(..)"),
             Self::LanPairingConfirmationsUpdated(list) => f
@@ -1198,6 +1234,10 @@ struct WorkerState {
     invite_scan: Option<arxiph_store::invite_transfer::InviteScanSession>,
     /// Last scan status pushed to the UI (suppresses duplicate camera-frame updates).
     last_scan_status: Option<arxiph_store::invite_transfer::ScanStatus>,
+    /// The vault was closed by [`WorkerCommand::Suspend`] and reopens on `Resume`.
+    suspended: bool,
+    /// Owner opted in to the synchronizable platform recovery key store (default off).
+    recovery_platform_key_opt_in: bool,
 }
 
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
@@ -1247,14 +1287,14 @@ async fn run_worker_loop(
         invite_broadcast: None,
         invite_scan: None,
         last_scan_status: None,
+        suspended: false,
+        recovery_platform_key_opt_in: false,
     };
 
     while let Some(cmd) = rx.recv().await {
         match cmd {
             WorkerCommand::Shutdown => {
-                state.ipc_approvals.cancel_all();
                 state.ctap_bridge.cancel_all();
-                state.pending_import_bytes = None;
                 #[cfg(not(target_os = "ios"))]
                 {
                     if let Some(mut srv) = state.ipc_server.take() {
@@ -1277,26 +1317,7 @@ async fn run_worker_loop(
                     state.mcp_server = None;
                     state.agent_proxy = None;
                 }
-                if let Some(task) = state.change_task.take() {
-                    task.abort();
-                }
-                state.watch_guard = None;
-                state.blob_subscription = None;
-                if let (Some(sub_id), Some(vault)) =
-                    (state.agent_event_sub_id.take(), state.vault.as_ref())
-                {
-                    let _ = vault.privatebase().agents().unsubscribe(sub_id);
-                }
-                state.pending_recovery_kit = None;
-                state.pending_qr_approval = None;
-                if let Some(task) = state.qr_request_task.take() {
-                    task.abort();
-                }
-                if let Some(b) = state.invite_broadcast.take() {
-                    b.close().await;
-                }
-                state.invite_scan = None;
-                state.onboarding_session_password = None;
+                release_vault_bindings(&mut state).await;
                 if let Ok(mut slot) = state.shared_vault.write() {
                     *slot = None;
                 }
@@ -1361,6 +1382,7 @@ async fn run_worker_loop(
                                 });
                                 return;
                             }
+                            restart_sync_after_unlock(&vault).await;
                             let wt = WatchtowerEngine::new();
                             match load_snapshot(&vault, &vault_name, &wt, &client_config).await {
                                 Ok(snapshot) => {
@@ -1428,6 +1450,13 @@ async fn run_worker_loop(
                                 reason: "Vault locked".to_owned(),
                             });
                         }
+                        Err(StoreError::UnlockMethodNotConfigured) => {
+                            // No unlock method yet: the handle already refuses every data
+                            // operation and the UI stays on mandatory master-password creation.
+                            tracing::info!(
+                                "lock requested for a vault without an unlock method; access stays refused until a master password is created"
+                            );
+                        }
                         Err(err) => {
                             inbox.push(WorkerEvent::Error {
                                 message: format!("failed to lock vault: {err}"),
@@ -1435,6 +1464,22 @@ async fn run_worker_loop(
                         }
                     }
                 }
+            }
+            WorkerCommand::Suspend { ack } => {
+                let closed = suspend_vault(&mut state, &inbox).await;
+                inbox.push(WorkerEvent::VaultSuspended { closed });
+                if let Some(ack) = ack {
+                    let _ = ack.send(closed);
+                }
+            }
+            WorkerCommand::Resume { ack } => {
+                let reopened = resume_vault(&mut state, &cmd_tx, &inbox).await;
+                if let Some(ack) = ack {
+                    let _ = ack.send(reopened);
+                }
+            }
+            WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled } => {
+                state.recovery_platform_key_opt_in = enabled;
             }
             WorkerCommand::RefreshVault => {
                 state.refresh_pending.store(false, Ordering::Release);
@@ -1902,7 +1947,6 @@ async fn run_worker_loop(
                     path,
                     invite_token.expose_secret(),
                     false,
-                    &cmd_tx,
                     &inbox,
                 )
                 .await
@@ -1918,7 +1962,7 @@ async fn run_worker_loop(
             WorkerCommand::InviteScanLink(ev) => {
                 if let Some(session) = state.invite_scan.as_mut() {
                     let status = session.on_link_event(ev);
-                    publish_scan_status(&mut state, status, &cmd_tx, &inbox).await;
+                    publish_scan_status(&mut state, status, &inbox).await;
                 }
             }
             WorkerCommand::InviteScanCancel => {
@@ -1983,8 +2027,10 @@ async fn run_worker_loop(
                 lock_on_screen_lock,
             } => {
                 if let Some(vault) = state.vault.as_ref() {
-                    let mut cfg = vault.privatebase().lock_config();
-                    cfg.enabled = enabled;
+                    // `enabled` is the user's *auto*-lock switch: it only controls the idle
+                    // timeout. The app-lock gate itself always stays on (manual lock, cold
+                    // start, and background locking keep working).
+                    let mut cfg = vault.desired_lock_config();
                     cfg.idle_timeout = if enabled && idle_secs > 0 {
                         Some(Duration::from_secs(idle_secs))
                     } else {
@@ -1992,17 +2038,12 @@ async fn run_worker_loop(
                     };
                     cfg.lock_on_system_sleep = lock_on_sleep;
                     cfg.lock_on_screen_lock = lock_on_screen_lock;
-                    if let Err(err) = vault.privatebase().set_lock_config(cfg) {
-                        // Ignore during first-run onboarding before a master password or key gate
-                        // has been enrolled; lock config is applied once setup completes.
-                        let msg = err.to_string();
-                        if !msg.contains("no unlock method configured")
-                            && !msg.contains("unlock method not configured")
-                        {
-                            inbox.push(WorkerEvent::Error {
-                                message: format!("failed to apply lock configuration: {err}"),
-                            });
-                        }
+                    // A vault without an unlock method stores the policy and applies it as soon
+                    // as the master password exists; every other failure is surfaced.
+                    if let Err(err) = vault.set_desired_lock_config(cfg) {
+                        inbox.push(WorkerEvent::Error {
+                            message: format!("failed to apply lock configuration: {err}"),
+                        });
                     }
                 }
             }
@@ -2015,19 +2056,35 @@ async fn run_worker_loop(
                         .iter()
                         .filter(|s| s.status == "active")
                         .map(|seat| {
-                            let legacy_pk =
-                                arxiph_crypto::RecipientSecretKey::from_seed_deterministic(
-                                    &[0x01; 32],
+                            // Agent seats hold no Arxiph recipient key (they authenticate through
+                            // Private Base `agent-seat`), so the handoff envelope sealed for them
+                            // is never opened. Seal it to a fresh random key at the target level
+                            // whose secret half is dropped here: nobody can ever open it. The
+                            // previous fixed seed (`[0x01; 32]`) made the envelope's
+                            // `VaultItemKey` recoverable by anyone.
+                            let wrap_pk =
+                                arxiph_crypto::RecipientSecretKey::generate_for_level(target_level)
+                                    .map(|sk| sk.public_key());
+                            wrap_pk.map(|pk| {
+                                arxiph_store::EnrolledParticipant::new(
+                                    seat.grant_id.clone(),
+                                    seat.label.clone(),
+                                    arxiph_store::ParticipantKind::AgentSeat,
+                                    pk,
                                 )
-                                .public_key();
-                            arxiph_store::EnrolledParticipant::new(
-                                seat.grant_id.clone(),
-                                seat.label.clone(),
-                                arxiph_store::ParticipantKind::AgentSeat,
-                                legacy_pk,
-                            )
+                            })
                         })
-                        .collect();
+                        .collect::<Result<_, _>>()
+                        .unwrap_or_else(|err| {
+                            inbox.push(WorkerEvent::Error {
+                                message: format!("failed to generate seat handoff key: {err}"),
+                            });
+                            Vec::new()
+                        });
+                    if participants.len() != seats.iter().filter(|s| s.status == "active").count()
+                    {
+                        continue;
+                    }
 
                     match arxiph_crypto::VaultSigningKey::generate(target_level) {
                         Ok(signer) => {
@@ -2109,6 +2166,14 @@ async fn run_worker_loop(
             }
             WorkerCommand::EnrollBiometric { current_password } => {
                 if let Some(vault) = state.vault.as_ref() {
+                    // Biometric unlock is an explicit opt-in on an unlocked, password-protected
+                    // vault only (Private Base also re-verifies `current_password`).
+                    if vault.is_locked() || !vault.has_unlock_method() {
+                        inbox.push(WorkerEvent::Error {
+                            message: "Unlock the vault with your master password before enabling biometric unlock.".to_owned(),
+                        });
+                        continue;
+                    }
                     let prompt = BiometricPromptOptions {
                         title: "Enroll Biometric Unlock".to_owned(),
                         subtitle: Some(state.vault_name.clone()),
@@ -2513,14 +2578,24 @@ async fn run_worker_loop(
                 match PrivateBase::recover_request_with(&target_path, pb_opts).await {
                     Ok(req) => {
                         let request_code = req.qr_text().to_owned();
+                        let sas_words =
+                            match arxiph_store::invite_transfer::recovery_request_confirm_words(
+                                &request_code,
+                            ) {
+                                Ok(words) => words,
+                                Err(err) => {
+                                    req.cancel();
+                                    inbox.push(WorkerEvent::Error {
+                                        message: format!(
+                                            "Failed to derive the device approval code: {err}"
+                                        ),
+                                    });
+                                    continue;
+                                }
+                            };
                         inbox.push(WorkerEvent::QrApprovalChallenge {
                             request_code,
-                            sas_words: [
-                                "Scan".to_owned(),
-                                "QR".to_owned(),
-                                "to".to_owned(),
-                                "confirm".to_owned(),
-                            ],
+                            sas_words,
                         });
                         let task_inbox = inbox.clone();
                         let refresh_cmd_tx = cmd_tx.clone();
@@ -2532,13 +2607,15 @@ async fn run_worker_loop(
                                 Ok(recovered_pb) => {
                                     recovered_pb.close().await;
                                     // Private Base Recovery Kits belong to the account, not per
-                                    // device. Joining an existing account delivers the account's
-                                    // SharedRecoveryVault directly, so mark onboarding Complete
-                                    // and never generate a second Recovery Kit.
-                                    let _ = save_onboarding_stage(
+                                    // device: joining never generates a second Recovery Kit. The
+                                    // joined vault has no unlock method yet, so onboarding stays
+                                    // on mandatory master-password creation until one exists.
+                                    if let Err(err) = save_onboarding_stage(
                                         &target_path,
-                                        OnboardingStage::Complete,
-                                    );
+                                        OnboardingStage::MasterPasswordRequired,
+                                    ) {
+                                        tracing::warn!(error = %err, "failed to persist onboarding stage after device approval");
+                                    }
                                     task_inbox.push(WorkerEvent::QrRecoveryCompleted {
                                         device_id_hex: "recovered".to_owned(),
                                     });
@@ -2774,13 +2851,23 @@ async fn run_worker_loop(
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.privatebase().recovery().approve(&request_code).await {
                         Ok(pending) => {
-                            let words = pending.comparison_words();
-                            let sas_words = [
-                                words[0].to_owned(),
-                                words[1].to_owned(),
-                                words[2].to_owned(),
-                                words[3].to_owned(),
-                            ];
+                            // Same derivation as the requesting device shows next to its QR, so
+                            // the owner confirms this device scanned that exact request.
+                            let sas_words =
+                                match arxiph_store::invite_transfer::recovery_request_confirm_words(
+                                    &request_code,
+                                ) {
+                                    Ok(words) => words,
+                                    Err(err) => {
+                                        let _ = pending.reject().await;
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!(
+                                                "Failed to derive the device approval code: {err}"
+                                            ),
+                                        });
+                                        continue;
+                                    }
+                                };
                             state.pending_qr_approval = Some(pending);
                             inbox.push(WorkerEvent::QrApprovalChallenge {
                                 request_code,
@@ -3054,21 +3141,33 @@ async fn run_worker_loop(
                     }
                 }
             }
-            WorkerCommand::HandlePushWakeJson { payload_json } => {
+            WorkerCommand::HandlePushWakeJson { payload_json, ack } => {
+                let reopened = state.suspended && resume_vault(&mut state, &cmd_tx, &inbox).await;
+                let mut synced = false;
                 if let Some(vault) = state.vault.as_ref()
                     && let Some(raw_envelope) = privatebase::wake::extract_payload(&payload_json)
                 {
                     let outcome = vault.privatebase().handle_wake(&raw_envelope).await;
-                    if matches!(
+                    synced = matches!(
                         outcome.kind,
                         privatebase::WakeOutcomeKind::Synced
                             | privatebase::WakeOutcomeKind::PartiallySynced
-                    ) {
+                    );
+                    if synced {
                         schedule_refresh(&cmd_tx, &state.refresh_pending);
                     }
                 }
+                if reopened {
+                    let closed = suspend_vault(&mut state, &inbox).await;
+                    inbox.push(WorkerEvent::VaultSuspended { closed });
+                }
+                if let Some(ack) = ack {
+                    let _ = ack.send(synced);
+                }
             }
-            WorkerCommand::RunBoundedSync { max_ms } => {
+            WorkerCommand::RunBoundedSync { max_ms, ack } => {
+                let reopened = state.suspended && resume_vault(&mut state, &cmd_tx, &inbox).await;
+                let mut ok = false;
                 if let Some(vault) = state.vault.as_ref() {
                     match vault
                         .privatebase()
@@ -3076,12 +3175,20 @@ async fn run_worker_loop(
                         .await
                     {
                         Ok(_) => {
+                            ok = true;
                             schedule_refresh(&cmd_tx, &state.refresh_pending);
                         }
                         Err(err) => {
                             tracing::warn!(error = %err, "bounded background sync failed");
                         }
                     }
+                }
+                if reopened {
+                    let closed = suspend_vault(&mut state, &inbox).await;
+                    inbox.push(WorkerEvent::VaultSuspended { closed });
+                }
+                if let Some(ack) = ack {
+                    let _ = ack.send(ok);
                 }
             }
             WorkerCommand::Desktop(desktop_cmd) => {
@@ -3725,16 +3832,20 @@ async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Pa
     if state.onboarding_stage != OnboardingStage::NotStarted || has_lock_envelope {
         return !target_path.exists();
     }
+    // The placeholder has no unlock method, so the item API refuses it; count rows directly
+    // (no secret is read).
     let placeholder_is_empty = match state.vault.as_ref() {
         None => true,
         Some(v) => v
-            .list_items(&ItemFilter {
-                include_trashed: true,
-                ..ItemFilter::default()
+            .privatebase()
+            .query("SELECT COUNT(*) FROM vault_items", ())
+            .ok()
+            .and_then(|res| {
+                res.rows
+                    .first()
+                    .and_then(|row| privatebase::QueryRowExt::as_i64(row, 0))
             })
-            .await
-            .map(|items| items.is_empty())
-            .unwrap_or(false),
+            == Some(0),
     };
     if !placeholder_is_empty {
         return false;
@@ -3764,7 +3875,6 @@ async fn join_vault_with_invite(
     path: PathBuf,
     invite_token: &str,
     completes_onboarding: bool,
-    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) -> Result<(), StoreError> {
     let pb_opts = local_vault_privatebase_options(state);
@@ -3774,10 +3884,21 @@ async fn join_vault_with_invite(
     let joined = ArxiphVault::join_with_invite(&path, invite_token, open_opts).await?;
     let vault = Arc::new(joined);
     crate::mobile_bridge::notify_backup_exclude(&path);
+    // Recovery Kits belong to the account; joining never creates a second kit. The joined vault
+    // has no unlock method yet, so it is never opened unlocked: the UI stays on mandatory
+    // master-password creation until one exists.
+    let stage = if vault.requires_unlock_method_setup() {
+        OnboardingStage::MasterPasswordRequired
+    } else {
+        OnboardingStage::Complete
+    };
+    state.onboarding_stage = stage;
+    if let Err(err) = save_onboarding_stage(&path, stage) {
+        inbox.push(WorkerEvent::Error {
+            message: format!("failed to persist onboarding stage: {err}"),
+        });
+    }
     if completes_onboarding {
-        // Recovery Kits belong to the account; joining never creates a second kit.
-        state.onboarding_stage = OnboardingStage::Complete;
-        let _ = save_onboarding_stage(&path, OnboardingStage::Complete);
         inbox.push(WorkerEvent::InviteScanJoined);
     }
     state.vault_path = Some(path);
@@ -3785,19 +3906,27 @@ async fn join_vault_with_invite(
     if let Ok(mut slot) = state.shared_vault.write() {
         *slot = Some(Arc::clone(&vault));
     }
+    let biometric_available = matches!(
+        state.adapters.biometric.availability(),
+        privatebase::BiometricAvailability::Available
+    );
+    inbox.push(WorkerEvent::VaultOpened {
+        vault_name: state.vault_name.clone(),
+        is_locked: true,
+        is_first_run: false,
+        onboarding_stage: stage,
+        parked_updates_count: vault.park_status().parked_count,
+        biometric_available,
+        biometric_label: biometric_platform_label(&state.adapters),
+        keystore_status: state.adapters.keystore_status,
+    });
     if !vault.is_locked() {
-        let _ = vault.on_unlocked();
-        attach_unlocked_subscriptions(state, cmd_tx, inbox);
-        if let Ok(snapshot) = load_snapshot(
-            &vault,
-            &state.vault_name,
-            &state.watchtower,
-            &state.client_config,
-        )
-        .await
-        {
-            inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
-        }
+        // Only reachable for a joined vault that already carries an unlock method.
+        vault.on_unlocked()?;
+        vault.lock()?;
+        inbox.push(WorkerEvent::VaultLocked {
+            reason: "Vault locked".to_owned(),
+        });
     }
     Ok(())
 }
@@ -3838,11 +3967,11 @@ async fn handle_invite_scan_submit(
                     }
                 });
             }
-            publish_scan_status(state, status, cmd_tx, inbox).await;
+            publish_scan_status(state, status, inbox).await;
         }
         Err(err) if pasted => {
             state.invite_scan = None;
-            publish_scan_status(state, failed_scan_status(err.to_string()), cmd_tx, inbox).await;
+            publish_scan_status(state, failed_scan_status(err.to_string()), inbox).await;
         }
         Err(err) => {
             // The camera also sees unrelated QR codes and stale frames; keep scanning.
@@ -3855,7 +3984,6 @@ async fn handle_invite_scan_submit(
 async fn publish_scan_status(
     state: &mut WorkerState,
     status: arxiph_store::invite_transfer::ScanStatus,
-    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
     use arxiph_store::invite_transfer::ScanPhase;
@@ -3896,7 +4024,7 @@ async fn publish_scan_status(
                 return;
             }
             if let Err(err) =
-                join_vault_with_invite(state, path, token.as_str(), true, cmd_tx, inbox).await
+                join_vault_with_invite(state, path, token.as_str(), true, inbox).await
             {
                 fail(format!("Could not join with this invite: {err}"));
             }
@@ -3994,10 +4122,169 @@ fn local_vault_privatebase_options(state: &WorkerState) -> privatebase::Options 
             ARXIPH_SERVICE_NAME,
             state.keystore_selection.clone(),
         ));
-    if let Some(store) = state.adapters.platform_key_store.clone() {
+    // The synchronizable platform recovery key store (iCloud Keychain) is opt-in only.
+    if state.recovery_platform_key_opt_in
+        && let Some(store) = state.adapters.platform_key_store.clone()
+    {
         pb_opts = pb_opts.platform_key_store(store);
     }
     state.client_config.apply_to_privatebase_options(pb_opts)
+}
+
+/// Legacy Private Base database name used for the local vault before it was pinned to
+/// [`LOCAL_VAULT_DATABASE_NAME`]; its OS-keystore slot is stale.
+const LEGACY_LOCAL_VAULT_DATABASE_NAME: &str = "Personal";
+
+/// Delete the stale pre-pin keystore slot (`privatebase-<stem>-Personal-<hash>`) for `path`.
+///
+/// Kept while a quarantined `<path>.unreadable-*` vault exists, because that preserved file may
+/// only decrypt with the legacy key.
+fn delete_stale_legacy_key_slot(vault: &ArxiphVault, path: &Path) {
+    let legacy = privatebase::sync_engine::account_recovery::recover::default_key_slot_for(
+        path,
+        LEGACY_LOCAL_VAULT_DATABASE_NAME,
+    );
+    let current = privatebase::sync_engine::account_recovery::recover::default_key_slot_for(
+        path,
+        LOCAL_VAULT_DATABASE_NAME,
+    );
+    if legacy == current || has_quarantined_sibling(path) {
+        return;
+    }
+    let Some(keystore) = vault.lock_controller().keystore() else {
+        return;
+    };
+    if let Err(err) = keystore.delete_key(&legacy) {
+        tracing::debug!(error = %err, "stale legacy vault key slot not deleted");
+    }
+}
+
+/// `true` when first-open-fix preserved an unreadable vault next to `path`.
+fn has_quarantined_sibling(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return false;
+    };
+    let prefix = format!("{name}.unreadable-");
+    fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })
+        .map(|entries| {
+            entries.filter_map(Result::ok).any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with(&prefix))
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Tear down every subscription and task bound to the open vault (watch streams, blob bridge,
+/// agent events, invite broadcast/scan, pending approvals, transient secrets).
+async fn release_vault_bindings(state: &mut WorkerState) {
+    state.ipc_approvals.cancel_all();
+    if let Some(task) = state.change_task.take() {
+        task.abort();
+    }
+    state.watch_guard = None;
+    state.blob_subscription = None;
+    if let (Some(sub_id), Some(vault)) = (state.agent_event_sub_id.take(), state.vault.as_ref()) {
+        let _ = vault.privatebase().agents().unsubscribe(sub_id);
+    }
+    state.pending_recovery_kit = None;
+    state.pending_qr_approval = None;
+    if let Some(task) = state.qr_request_task.take() {
+        task.abort();
+    }
+    if let Some(b) = state.invite_broadcast.take() {
+        b.close().await;
+    }
+    state.invite_scan = None;
+    state.last_scan_status = None;
+    state.onboarding_session_password = None;
+    state.pending_import_bytes = None;
+}
+
+/// How long background suspension waits for transient vault clones (spawned tasks) to drop.
+const SUSPEND_CLOSE_GRACE: Duration = Duration::from_secs(3);
+
+/// Lock the vault, stop sync, and close the database file for background suspension. Returns
+/// `true` once the SQLite handle is closed (or no vault was open).
+async fn suspend_vault(state: &mut WorkerState, inbox: &WorkerInbox) -> bool {
+    let Some(vault) = state.vault.clone() else {
+        return true;
+    };
+    if !vault.is_locked() {
+        match vault.lock() {
+            Ok(_) => inbox.push(WorkerEvent::VaultLocked {
+                reason: "Vault locked while Arxiph is in the background".to_owned(),
+            }),
+            Err(StoreError::UnlockMethodNotConfigured) => {}
+            Err(err) => inbox.push(WorkerEvent::Error {
+                message: format!("failed to lock vault before suspending: {err}"),
+            }),
+        }
+    }
+    drop(vault);
+    #[cfg(not(target_os = "ios"))]
+    {
+        if let Some(mcp) = state.mcp_server.take() {
+            mcp.stop(inbox).await;
+        }
+        if let Some(proxy) = state.agent_proxy.take() {
+            proxy.stop(inbox);
+        }
+    }
+    release_vault_bindings(state).await;
+    if let Ok(mut slot) = state.shared_vault.write() {
+        *slot = None;
+    }
+    let Some(vault) = state.vault.take() else {
+        return true;
+    };
+    state.suspended = true;
+    close_vault_handle(vault, SUSPEND_CLOSE_GRACE).await
+}
+
+/// Close `vault` once every transient clone is dropped (bounded by `grace`). When it stays
+/// shared, sync is stopped and `false` is returned.
+async fn close_vault_handle(mut vault: Arc<ArxiphVault>, grace: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + grace;
+    loop {
+        match Arc::try_unwrap(vault) {
+            Ok(owned) => return owned.close_with_grace(grace).await,
+            Err(shared) => {
+                if tokio::time::Instant::now() >= deadline {
+                    let _ = shared.stop_sync().await;
+                    tracing::warn!("vault still shared at suspend; stopped sync only");
+                    return false;
+                }
+                vault = shared;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+}
+
+/// Reopen a vault closed by [`suspend_vault`]. Private Base opens a password-protected vault
+/// sealed, so the UI always returns to the lock (or master-password) screen.
+async fn resume_vault(
+    state: &mut WorkerState,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) -> bool {
+    if state.vault.is_some() {
+        return true;
+    }
+    if !state.suspended {
+        return false;
+    }
+    let Some(path) = state.vault_path.clone() else {
+        return false;
+    };
+    state.suspended = false;
+    let vault_name = state.vault_name.clone();
+    let profile = state.vault_profile;
+    handle_open_vault(state, path, vault_name, profile, cmd_tx, inbox).await;
+    state.vault.is_some()
 }
 
 async fn handle_open_vault(
@@ -4130,18 +4417,24 @@ async fn handle_open_vault(
         }));
     }
 
-    let has_unlock_gate = match vault.privatebase().unlock_status() {
-        Ok(status) => {
-            status.has_master_password || status.has_biometric || status.enrolled_gate_count > 0
-        }
-        Err(_) => false,
-    };
+    let has_unlock_gate = vault.has_unlock_method();
     let onboarding_stage =
         resolve_vault_onboarding_stage(&path, existed_before_open, has_unlock_gate);
+    if onboarding_stage == OnboardingStage::MasterPasswordRequired
+        && load_onboarding_stage(&path) != Some(OnboardingStage::MasterPasswordRequired)
+        && let Err(err) = save_onboarding_stage(&path, onboarding_stage)
+    {
+        inbox.push(WorkerEvent::Error {
+            message: format!("failed to persist onboarding stage: {err}"),
+        });
+    }
+    delete_stale_legacy_key_slot(&vault, &path);
     let is_first_run = onboarding_stage == OnboardingStage::NotStarted;
-    // Never treat an unconfigured first-run vault as unlocked: the user must complete onboarding
-    // (master password + confirmed Recovery Kit, or Join from another device) first.
-    let is_locked = vault.is_locked() || is_first_run;
+    // Never treat an unconfigured vault as unlocked: the user must complete onboarding (master
+    // password + confirmed Recovery Kit) or, for a joined/legacy vault, create a master password.
+    let is_locked = vault.is_locked()
+        || is_first_run
+        || onboarding_stage == OnboardingStage::MasterPasswordRequired;
     let parked_updates_count = vault.park_status().parked_count;
     let biometric_available = matches!(
         state.adapters.biometric.availability(),
@@ -4268,7 +4561,22 @@ async fn handle_unlock_password(
 
     match unlock_res {
         Ok(_) => {
-            if configured_new_vault {
+            if configured_new_vault && state.onboarding_stage == OnboardingStage::MasterPasswordRequired
+            {
+                // Joined/legacy vault: the account's Recovery Kit already exists, so creating the
+                // master password completes onboarding. Private Base removed the raw keystore
+                // database key once the password envelope was durable.
+                state.onboarding_stage = OnboardingStage::Complete;
+                state.onboarding_session_password = None;
+                if let Some(path) = state.vault_path.as_ref()
+                    && let Err(err) = save_onboarding_stage(path, OnboardingStage::Complete)
+                {
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("failed to persist onboarding stage: {err}"),
+                    });
+                }
+                inbox.push(WorkerEvent::MasterPasswordConfigured);
+            } else if configured_new_vault {
                 state.onboarding_stage = OnboardingStage::RecoveryKitPending;
                 state.onboarding_session_password = Some(password.clone());
                 if let Some(path) = state.vault_path.as_ref()
@@ -4288,6 +4596,7 @@ async fn handle_unlock_password(
                 });
                 return;
             }
+            restart_sync_after_unlock(&vault).await;
             attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_snapshot(
                 &vault,
@@ -4310,6 +4619,14 @@ async fn handle_unlock_password(
                 rate_limited,
             });
         }
+    }
+}
+
+/// Restart sync once after the first unlock of a vault that opened sealed, so the blob fetch
+/// scheduler (which cannot start against a sealed database) comes up.
+async fn restart_sync_after_unlock(vault: &ArxiphVault) {
+    if let Err(err) = vault.restart_sync_after_first_unlock().await {
+        tracing::warn!(error = %err, "failed to restart sync after unlock");
     }
 }
 
@@ -4343,6 +4660,7 @@ async fn handle_unlock_biometric(
                 });
                 return;
             }
+            restart_sync_after_unlock(&vault).await;
             attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_snapshot(
                 &vault,
@@ -4394,6 +4712,7 @@ async fn handle_reset_lock_with_kit(
                     });
                     return;
                 }
+                restart_sync_after_unlock(&vault).await;
                 attach_unlocked_subscriptions(state, cmd_tx, inbox);
                 if let Ok(snapshot) = load_snapshot(
                     &vault,

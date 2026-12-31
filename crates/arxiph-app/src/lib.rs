@@ -295,6 +295,9 @@ pub fn prepare_mobile_live_state(db_path: std::path::PathBuf) -> AppState {
                 locked.pending_recovery_kit_resume = true;
             }
         }
+        OnboardingStage::MasterPasswordRequired => {
+            state.enter_master_password_required();
+        }
         OnboardingStage::Complete => {
             state.onboarding_stage = OnboardingStage::Complete;
             if let Some(locked) = state.locked_mut() {
@@ -307,6 +310,11 @@ pub fn prepare_mobile_live_state(db_path: std::path::PathBuf) -> AppState {
     match worker::VaultWorkerHandle::spawn(state.inbox.clone()) {
         Ok(worker) => {
             mobile_bridge::register_active_worker(worker.clone());
+            if state.desktop.security.recovery_platform_key_opt_in {
+                let _ = worker.send(worker::WorkerCommand::SetRecoveryPlatformKeyOptIn {
+                    enabled: true,
+                });
+            }
             let _ = worker.send(worker::WorkerCommand::OpenVault {
                 path: db_path,
                 vault_name: state.vault_name.clone(),

@@ -40,6 +40,7 @@ workspace = true
 agent-seat.workspace = true
 async-trait = "0.1.92"
 base64.workspace = true
+blake3.workspace = true
 arxiph-agent.workspace = true
 arxiph-core.workspace = true
 arxiph-crypto.workspace = true
@@ -94,6 +95,7 @@ arxiph-platform = { workspace = true, features = ["fido2"] }
 privatebase-native = { workspace = true, features = ["fido2"] }
 
 [dev-dependencies]
+arxiph-store = { workspace = true, features = ["insecure-unprotected-vaults"] }
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
 rune = { workspace = true, features = ["cpu-boot", "headless"] }
 rune-headless.workspace = true

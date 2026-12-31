@@ -586,7 +586,9 @@ pub unsafe extern "C" fn arxiph_ios_rune_register_apns(
     arxiph_app::mobile_bridge::request_register_apns(token_hex, bundle_id, sandbox)
 }
 
-/// Deliver an APNs silent push wake JSON payload to the active Rune Private Base worker.
+/// Deliver an APNs silent push wake JSON payload to the active Rune Private Base worker and block
+/// until it is handled (up to 25 s; a suspended vault is reopened locked for the wake and closed
+/// again). Call off the main thread. Returns `true` when the wake synced changes.
 ///
 /// # Safety
 /// `payload_json_utf8` must be a valid NUL-terminated UTF-8 string when non-null.
@@ -598,10 +600,29 @@ pub unsafe extern "C" fn arxiph_ios_rune_handle_push_wake(
     let Some(payload) = (unsafe { read_opt_cstr(payload_json_utf8) }) else {
         return false;
     };
-    arxiph_app::mobile_bridge::request_handle_push_wake(payload)
+    arxiph_app::mobile_bridge::request_handle_push_wake(payload, std::time::Duration::from_secs(25))
 }
 
-/// Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker.
+/// Lock the vault, stop all sync, and close its SQLite database before iOS suspends the app
+/// (prevents `0xdead10cc` termination for a file lock held in the App Group container).
+///
+/// Blocks until the worker acknowledges (at most 5 s): call off the main thread inside a
+/// `UIApplication.beginBackgroundTask` assertion. Returns `true` once the database is closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn arxiph_ios_rune_suspend() -> bool {
+    arxiph_app::mobile_bridge::request_suspend()
+}
+
+/// Reopen a vault closed by [`arxiph_ios_rune_suspend`] when the app returns to the foreground.
+/// The vault reopens sealed, so the UI shows the lock screen. Blocks until acknowledged.
+#[unsafe(no_mangle)]
+pub extern "C" fn arxiph_ios_rune_resume() -> bool {
+    arxiph_app::mobile_bridge::request_resume()
+}
+
+/// Run a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker and
+/// block until it finishes; a suspended vault is reopened locked and closed again afterwards.
+/// Call off the main thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn arxiph_ios_rune_run_bounded_sync(max_ms: u64) -> bool {
     arxiph_app::mobile_bridge::request_bounded_sync(max_ms)

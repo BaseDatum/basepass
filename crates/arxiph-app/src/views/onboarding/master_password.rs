@@ -188,10 +188,11 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             .key("onboarding/confirm-password-field"),
     );
 
-    let submit_label = if ob.creating_vault {
-        "Creating Encrypted Vault..."
-    } else {
-        "Create Vault & Continue"
+    let submit_label = match (ob.creating_vault, ob.password_required_only) {
+        (true, true) => "Protecting Vault...",
+        (true, false) => "Creating Encrypted Vault...",
+        (false, true) => "Create Master Password",
+        (false, false) => "Create Vault & Continue",
     };
     let submit_btn = scroll_safe_disabled(
         Button::new(submit_label)
@@ -227,7 +228,16 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
     .build(k)
     .key("onboarding/back-btn");
 
-    let footer = if compact {
+    // Mandatory master-password creation for a joined/legacy vault offers no way back.
+    let footer = if ob.password_required_only {
+        row()
+            .key("onboarding/password-footer")
+            .w_full()
+            .pt(4.0)
+            .items_center()
+            .justify_end()
+            .child(if compact { submit_btn.w_full() } else { submit_btn })
+    } else if compact {
         col()
             .key("onboarding/password-footer")
             .w_full()
@@ -245,6 +255,17 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             .gap(12.0)
             .child(back_btn)
             .child(submit_btn)
+    };
+    let (subtitle, warning) = if ob.password_required_only {
+        (
+            "This vault was added to this device without a password. Create one now: it locks the vault on this device using Argon2id and is required to open it.",
+            "Arxiph has no server and never sees your master password. Your account's existing Recovery Kit stays valid.",
+        )
+    } else {
+        (
+            "This password locks your encrypted vault on this device using Argon2id.",
+            "Arxiph has no server and never sees your master password. Next, you will save and confirm a 24-word Recovery Kit as your only offline backup.",
+        )
     };
 
     col()
@@ -266,7 +287,7 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
                         .w_full(),
                 )
                 .child(
-                    text("This password locks your encrypted vault on this device using Argon2id.")
+                    text(subtitle)
                         .key("onboarding/password-subtitle")
                         .font(k.ty.small)
                         .color(k.c.text_muted)
@@ -277,7 +298,7 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         .child(
             Callout::warning()
                 .title("Nobody can reset this password")
-                .description("Arxiph has no server and never sees your master password. Next, you will save and confirm a 24-word Recovery Kit as your only offline backup.")
+                .description(warning)
                 .icon(&icons::raw::SHIELD_ALERT)
                 .build(k)
                 .key("onboarding/no-reset-warning")

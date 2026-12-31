@@ -1813,6 +1813,34 @@ impl AppState {
         self.session = VaultSession::Onboarding(Box::new(ob));
     }
 
+    /// Lock the UI on the mandatory master-password step for a vault that already holds an
+    /// account but has no unlock method (joined device or legacy keystore-only vault). The
+    /// workspace stays unreachable until the worker reports the password was configured.
+    pub fn enter_master_password_required(&mut self) {
+        self.onboarding_stage = OnboardingStage::MasterPasswordRequired;
+        if let Some(ob) = self.onboarding_mut() {
+            ob.step = OnboardingStep::MasterPassword;
+            ob.joined_existing_account = true;
+            ob.password_required_only = true;
+            ob.master_password_set = false;
+            ob.creating_vault = false;
+            ob.join_request_pending = false;
+            ob.error_message = None;
+            ob.status_message = Some(
+                "Create a master password to protect this vault on this device. It is required before the vault can be opened."
+                    .to_owned(),
+            );
+            return;
+        }
+        let ob = OnboardingState::require_master_password(
+            self.biometric_available,
+            self.biometric_label.clone(),
+            ctap_prompt::is_passkey_prf_supported_on_platform(),
+            self.keystore_status,
+        );
+        self.session = VaultSession::Onboarding(Box::new(ob));
+    }
+
     /// Navigate one step backward inside guided onboarding when permitted.
     ///
     /// On Step 4 (Recovery Kit), Back is strictly disabled once the vault has been created or the
@@ -1989,7 +2017,11 @@ impl AppState {
             secret
         };
 
-        self.onboarding_stage = OnboardingStage::RecoveryKitPending;
+        // A joined/legacy vault only needs its master password; a new vault continues to the
+        // mandatory Recovery Kit step.
+        if self.onboarding_stage != OnboardingStage::MasterPasswordRequired {
+            self.onboarding_stage = OnboardingStage::RecoveryKitPending;
+        }
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPassword {
                 password,
@@ -3504,6 +3536,21 @@ impl AppState {
                             locked.keystore_status = keystore_status;
                         }
                     }
+                    OnboardingStage::MasterPasswordRequired => {
+                        if self.session.is_unlocked() {
+                            self.lock(tx);
+                        }
+                        self.enter_master_password_required();
+                        if let Some(ob) = self.onboarding_mut() {
+                            ob.biometric_available = biometric_available;
+                            ob.biometric_label = biometric_label;
+                            ob.keystore_status = keystore_status;
+                        }
+                        tx.announce(
+                            "Create a master password to protect this vault",
+                            LiveRegion::Polite,
+                        );
+                    }
                     OnboardingStage::Complete => {
                         // If we are finishing a Join-from-device flow, stay in Onboarding until
                         // the immediately following `Unlocked` event lands us in Step 7.
@@ -3529,6 +3576,31 @@ impl AppState {
                             }
                         }
                     }
+                }
+            }
+            WorkerEvent::Unlocked(_)
+                if self.onboarding_stage == OnboardingStage::MasterPasswordRequired
+                    || self
+                        .onboarding()
+                        .is_some_and(|ob| ob.password_required_only && !ob.master_password_set) =>
+            {
+                // Hard invariant: a vault without a master password never reaches the
+                // workspace. The worker only reports `Unlocked` after `MasterPasswordConfigured`.
+                tracing::warn!("ignored Unlocked while master password creation is pending");
+            }
+            WorkerEvent::MasterPasswordConfigured => {
+                self.onboarding_stage = OnboardingStage::Complete;
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.master_password_set = true;
+                    ob.creating_vault = false;
+                    ob.wipe_password_buffers();
+                    ob.status_message = Some("Master password created.".to_owned());
+                }
+                tx.announce("Master password created", LiveRegion::Polite);
+            }
+            WorkerEvent::VaultSuspended { closed } => {
+                if !closed {
+                    tracing::warn!("vault database stayed open while suspending");
                 }
             }
             WorkerEvent::Unlocked(snapshot) => {
@@ -3890,13 +3962,21 @@ impl AppState {
                 if let Some(ob) = self.onboarding_mut() {
                     ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Joined;
                     ob.scan.wipe();
-                    ob.joined_existing_account = true;
                     ob.error_message = None;
-                    ob.status_message =
-                        Some("Joined your account. Opening your vault...".to_owned());
-                    self.onboarding_stage = OnboardingStage::Complete;
-                    tx.announce("Joined your account", LiveRegion::Polite);
                 }
+                // The joined vault has no unlock method yet: creating this device's master
+                // password is mandatory before the vault can be opened.
+                self.enter_master_password_required();
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.status_message = Some(
+                        "Joined your account. Create a master password for this device to open your vault."
+                            .to_owned(),
+                    );
+                }
+                tx.announce(
+                    "Joined your account. Create a master password for this device.",
+                    LiveRegion::Polite,
+                );
             }
             WorkerEvent::InviteScanCancelled => {
                 if let Some(ob) = self.onboarding_mut() {
@@ -3965,11 +4045,18 @@ impl AppState {
             WorkerEvent::QrRecoveryCompleted { device_id_hex } => {
                 if let Some(ob) = self.onboarding_mut() {
                     ob.join_request_pending = false;
-                    ob.joined_existing_account = true;
                     ob.qr_request_uri = None;
                     ob.qr_sas_words = None;
-                    ob.status_message = Some("Device approved. Opening your vault...".to_owned());
-                    self.onboarding_stage = OnboardingStage::Complete;
+                }
+                if self.onboarding().is_some() {
+                    // Device approval delivers the account but no unlock method for this device.
+                    self.enter_master_password_required();
+                    if let Some(ob) = self.onboarding_mut() {
+                        ob.status_message = Some(
+                            "Device approved. Create a master password for this device to open your vault."
+                                .to_owned(),
+                        );
+                    }
                 }
                 if let Some(locked) = self.locked_mut() {
                     locked.qr_approval_request_uri = None;

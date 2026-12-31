@@ -252,6 +252,13 @@ fn post_setup_unreadable_vault_shows_error_without_moving_file() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("Personal.sqlite3");
     futures_lite_block_on(write_leftover_vault_under_other_key(&db_path));
+    // Setup only counts as complete when the vault's `.privatebase-lock` envelope exists; this
+    // one is unreadable too (as on a device whose keystore entry was lost).
+    std::fs::write(
+        privatebase::sync_engine::app_lock::envelope_path_for(&db_path),
+        b"not-a-lock-envelope",
+    )
+    .expect("write unreadable lock envelope");
     save_onboarding_stage(&db_path, OnboardingStage::Complete).expect("mark onboarding complete");
     assert_eq!(
         load_onboarding_stage(&db_path),

@@ -34,6 +34,19 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use privatebase::{InMemoryKeystore, Keystore};
 
+/// In-memory keystore (never the host keychain), offline, test-only unprotected vault options.
+fn hermetic_unprotected_options(name: &str) -> VaultOpenOptions {
+    VaultOpenOptions::new(name)
+        .with_lock_config(privatebase::LockConfig::off())
+        .with_privatebase_options(
+            privatebase::Options::new()
+                .keystore(privatebase::QuickstartKeystore::InMemoryTest)
+                .network_enabled(false)
+                .lan_discovery(false)
+                .ephemeral(true),
+        )
+}
+
 fn temp_ipc_endpoint(dir: &tempfile::TempDir, name: &str) -> IpcEndpoint {
     #[cfg(unix)]
     {
@@ -408,7 +421,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("passkey-ipc.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("Passkey IPC Vault"))
+        ArxiphVault::open(&db_path, hermetic_unprotected_options("Passkey IPC Vault"))
             .await
             .expect("open vault"),
     );
@@ -771,7 +784,7 @@ async fn s6_ssh_sign_enforces_fingerprint_approval_and_signs_git_payload() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("ssh-ipc.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("SSH IPC Vault"))
+        ArxiphVault::open(&db_path, hermetic_unprotected_options("SSH IPC Vault"))
             .await
             .expect("open vault"),
     );
@@ -962,7 +975,7 @@ async fn passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("passkey-hash-ipc.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("Passkey Hash IPC Vault"))
+        ArxiphVault::open(&db_path, hermetic_unprotected_options("Passkey Hash IPC Vault"))
             .await
             .expect("open vault"),
     );
@@ -1157,11 +1170,27 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("sec01-ipc.db");
+    // Production lock policy: IPC Lock must really seal a password-protected vault.
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, VaultOpenOptions::new("SEC01 IPC Vault"))
-            .await
-            .expect("open vault"),
+        ArxiphVault::open(
+            &db_path,
+            VaultOpenOptions::new("SEC01 IPC Vault").with_privatebase_options(
+                privatebase::Options::new()
+                    .keystore(privatebase::QuickstartKeystore::InMemoryTest)
+                    .network_enabled(false)
+                    .lan_discovery(false)
+                    .ephemeral(true),
+            ),
+        )
+        .await
+        .expect("open vault"),
     );
+    vault
+        .configure_master_password(
+            &SecretString::from("SEC01-IPC-Master-Pass!2026"),
+            privatebase::KdfProfile::MobileLowMemory,
+        )
+        .expect("configure master password");
 
     let active_id = ItemId::new_v7(1_798_588_950_000, [0xA1; 10]);
     let trashed_id = ItemId::new_v7(1_798_588_951_000, [0xA2; 10]);

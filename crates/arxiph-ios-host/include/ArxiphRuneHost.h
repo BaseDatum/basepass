@@ -126,11 +126,24 @@ bool arxiph_ios_rune_register_apns(
     bool sandbox
 );
 
-/* Deliver a silent APNs push wake JSON payload to the active Rune Private Base worker. */
+/* Deliver a silent APNs push wake JSON payload to the active Rune Private Base worker. Blocks
+ * until handled (max 25 s; a suspended vault is reopened locked and closed again). Call off the
+ * main thread. */
 bool arxiph_ios_rune_handle_push_wake(const char *payload_json_utf8);
 
-/* Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker. */
+/* Run a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker and block
+ * until it finishes (a suspended vault is reopened locked and closed again). Call off the main
+ * thread. */
 bool arxiph_ios_rune_run_bounded_sync(uint64_t max_ms);
+
+/* Lock the vault, stop all sync, and close its SQLite database before iOS suspends the app
+ * (prevents 0xdead10cc). Blocks until acknowledged (max 5 s): call off the main thread inside a
+ * UIApplication background task. Returns true once the database is closed. */
+bool arxiph_ios_rune_suspend(void);
+
+/* Reopen the vault closed by arxiph_ios_rune_suspend (sealed, so the lock screen shows). Blocks
+ * until acknowledged. */
+bool arxiph_ios_rune_resume(void);
 
 /* Scan entry point: one QR payload decoded by the native camera (raw data-segment bytes or the
  * UTF-8 of its string value). */
