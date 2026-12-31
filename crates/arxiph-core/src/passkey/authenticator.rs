@@ -226,7 +226,7 @@ pub struct PasskeyAuthenticatorConfig {
 impl PasskeyAuthenticatorConfig {
     /// Returns the default COSE algorithm list for this build configuration.
     ///
-    /// - Default (`default = ["pq-passkeys"]`): `[ML_DSA_65 (-49), ML_DSA_44 (-48), ES256 (-7), EdDSA (-8), Ed25519 (-19)]`.
+    /// - Default (`default = ["pq-passkeys"]`): `[ML_DSA_65 (-49), ML_DSA_87 (-50), ML_DSA_44 (-48), ES256 (-7), EdDSA (-8), Ed25519 (-19)]`.
     /// - With `--no-default-features` (`pq-passkeys` disabled): `[ES256 (-7), EdDSA (-8), Ed25519 (-19)]` for classical-only compatibility.
     #[must_use]
     pub fn default_algorithms() -> Vec<iana::Algorithm> {
@@ -234,6 +234,7 @@ impl PasskeyAuthenticatorConfig {
         {
             vec![
                 iana::Algorithm::ML_DSA_65,
+                iana::Algorithm::ML_DSA_87,
                 iana::Algorithm::ML_DSA_44,
                 iana::Algorithm::ES256,
                 iana::Algorithm::EdDSA,
@@ -274,6 +275,7 @@ impl Default for PasskeyAuthenticatorConfig {
 /// - Runtime-agnostic async execution (no Tokio dependency; `wasm32`-clean).
 pub struct PasskeyAuthenticator<B, U> {
     inner: Authenticator<ArxiphCredentialStore<B>, U, RustCryptoBackend>,
+    configured_algorithms: Vec<iana::Algorithm>,
 }
 
 impl<B, U> PasskeyAuthenticator<B, U>
@@ -305,7 +307,10 @@ where
             .set_algorithms(&config.algorithms)
             .map_err(|e| PasskeyError::Ctap2(e.into()))?;
 
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            configured_algorithms: config.algorithms,
+        })
     }
 
     /// Borrows the underlying `passkey_authenticator::Authenticator`.
@@ -353,6 +358,27 @@ where
         let _ = crate::passkey::validate_client_data_hash(request.client_data_hash.as_ref())?;
         validate_rp_id(&request.rp.id, origin)?;
         request.rp.id = request.rp.id.to_ascii_lowercase();
+
+        // When post-quantum passkeys are enabled, prefer ML-DSA algorithms offered by the RP
+        // (COSE -49 ML-DSA-65 first, then -50 ML-DSA-87, then -48 ML-DSA-44) ahead of classical
+        // algorithms even when the RP lists ES256 (-7) earlier for legacy browser compatibility.
+        #[cfg(feature = "pq-passkeys")]
+        {
+            let allowed = &self.configured_algorithms;
+            request.pub_key_cred_params.sort_by_key(|param| {
+                let alg = param.alg;
+                if !allowed.contains(&alg) {
+                    return 4u8;
+                }
+                match alg {
+                    iana::Algorithm::ML_DSA_65 => 0u8,
+                    iana::Algorithm::ML_DSA_87 => 1u8,
+                    iana::Algorithm::ML_DSA_44 => 2u8,
+                    _ => 3u8,
+                }
+            });
+        }
+
         self.inner.store_mut().set_now_ms(now_ms);
 
         let response = self
