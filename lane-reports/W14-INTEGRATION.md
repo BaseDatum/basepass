@@ -53,3 +53,102 @@ Verified on both host (`aarch64-apple-darwin`) and iOS Simulator (`aarch64-apple
 | Extension | `cd extension && npm run typecheck && npm test && npm run build` | **25 passed, 0 failed** |
 | Web | `cd web && npm run typecheck && npm test && npm run build` | **11 passed, 0 failed** |
 | **Phase 1 Combined** | Rust + Extension + Web | **685 passed, 0 failed, 1 pre-existing ignored** |
+
+
+---
+
+## Phase 2 — Reliability Fixes, Local MCP Server Card, Menu Bar Show/Hide, & Publishing Identity
+
+### 2.1 Root Causes Found & Fixes Implemented
+
+1. **Structured Logging (`crates/cipharx-app/src/logging.rs`, `main.rs`):**
+   - **Root cause:** `cipharx-app` had no `tracing` subscriber initialized, so running with `RUST_LOG=info` produced 0 bytes of diagnostics.
+   - **Fix:** Added `logging::init_logging()` wiring `tracing-subscriber` with `EnvFilter` (`RUST_LOG`, default `info`) to both `stderr` and a size-rotating file sink (`<data_dir>/logs/cipharx.log`, 2 MiB × 3 backups, `0o700` dir / `0o600` file perms on Unix). Secret values are never logged.
+   - **Verification:** Verified live launch wrote structured startup diagnostics to both `stderr` and `<temp_data_dir>/logs/cipharx.log` (`-rw-------`).
+
+2. **Security Key Enrollment `E3000` (`crates/cipharx-app/src/desktop/ctap_prompt.rs`, `worker.rs`, `views/settings.rs`):**
+   - **Root causes (two compounding bugs):**
+     - **Bug 2a (missing password authorization):** Prior to W13 Amendment 3, `settings.rs` sent `EnrollPasskeyPrf { current_password: None }`, causing `device_keys::add_custom_gate_slot` to return `DeviceKeysError::FactorAuthorizationRequired`, which `sync_engine::map_device_keys_error` fell through to `SyncEngineError::DeviceKeys(other)` and `convert.rs` flattened to catch-all **`E3000` (CRYPTO)**. Master-password modal + `"Touch your security key now..."` landed in W13 Amendment 3 and remains verified by `security_key_enrollment_prompts_for_master_password_and_sends_some_password`.
+     - **Bug 2b (no credential creation before `get` + swallowed CTAP2 errors):** `privatebase::PasskeyPrfKeyGate::enroll_secret` only executes `authenticator.get(...)` with `allowCredentials: []` and never calls `authenticator.create(...)`. On a fresh YubiKey 5 with no prior `cipharx.com` credential, `CtapPasskeyAuthenticator::get` fails with `CTAP2_ERR_NO_CREDENTIALS` (`PasskeyError::Failed("no matching credential on security key")`), which `PasskeyPrfKeyGate::run_ceremony` stripped to generic `DeviceKeysError::BiometricAuthFailed`.
+   - **Fix:**
+     - Added `create_prf_credential_for_enrollment` (calls `authenticator.create(...)` with `residentKey: "required"`, `userVerification: "required"`, `extensions: { "prf": {} }`) and passes `.with_credential_id(cred_id)` into `PasskeyPrfKeyGate` during both Settings and Onboarding enrollment.
+     - Added `DiagnosticPasskeyAuthenticator` wrapper capturing the exact underlying `PasskeyError` before Private Base flattens it, plus `format_passkey_authenticator_error` and `format_passkey_enrollment_error` translating no key, no PIN set, wrong PIN, PIN blocked, touch timeout/cancel, missing hmac-secret/PRF, and wrong password into plain actionable messages (never bare `E3000`).
+   - **Upstream ask for Private Base desk:** Give `DeviceKeys` gate-enrollment errors dedicated error codes instead of falling through to `E3000` (`CRYPTO`), and preserve underlying `PasskeyError` context in `PasskeyPrfKeyGate::run_ceremony`.
+
+3. **Touch ID Enrollment Failure (`crates/cipharx-app/src/desktop/ctap_prompt.rs`, `worker.rs`, `scripts/package-macos.sh`):**
+   - **Root cause:** `MacSecureEnclaveBiometricProvider::seal_biometric_secret` creates a Secure Enclave P-256 key in `Location::DataProtectionKeychain`, which macOS unconditionally restricts to signed `.app` bundles with the `keychain-access-groups` entitlement (`8H548FVL95.com.cipharx.shared`). Unsigned / ad-hoc / `cargo run` binaries fail with **`OSStatus -34018` (`errSecMissingEntitlement`)**.
+   - **Fix:**
+     - Added `format_biometric_error` surfacing exact Apple `OSStatus` codes (`-34018`, `-25293`, `-25308`, `-128`) and explaining why Touch ID requires a signed `CiphArx.app` bundle built with `scripts/package-macos.sh`.
+     - Created `scripts/package-macos.sh` + `platforms/apple/macOS/Info.plist` + `platforms/apple/macOS/Cipharx.entitlements` (reads `$CIPHARX_SIGN_IDENTITY`, falls back to ad-hoc `-` without touching the user's login keychain, and gates `notarytool` / `stapler` on `CIPHARX_NOTARIZE=1`). Verified `scripts/package-macos.sh --profile debug --skip-build` produces a valid, `codesign --verify --deep --strict`-clean `CiphArx.app`.
+
+4. **Unlocked "Prepare Recovery Kit" Button (`views/recovery_center.rs`, `state.rs`):**
+   - Verified the shared `RecoveryKitReady` unlocked handler and `unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words` remain green (presses button while unlocked, renders all 24 BIP-39 words, confirms 3 words, closes and wipes buffers).
+
+5. **Create Device Invite Shows No QR (`crates/cipharx-app/src/views/sync_diagnostics.rs`):**
+   - **Root cause:** `sync_diagnostics.rs` previously called `QrMatrix::encode_secret(invite, ErrorCorrection::Medium).ok()`, silently dropping `QrError::DataTooLarge`. Measuring a real Private Base `vault.create_device_invite()` token in `real_privatebase_device_invite_produces_scannable_qr_plan` revealed the real post-quantum invite token is **51,736 characters** (due to ML-DSA-65 signatures & X-Wing membership state), far exceeding even Version-40 Low ECC single-QR capacity (2,953 bytes).
+   - **Fix:** Implemented `encode_device_invite_qr` following the owner's priority order:
+     1. Measures and logs token byte length (never token content).
+     2. Tries Low ECC UTF-8 single QR (`<= 2,953 B`).
+     3. If base64/base64url text, tries raw decoded bytes at Low ECC (~25% smaller).
+     4. For post-quantum invites exceeding 2,953 bytes, frames via Private Base's `chunk_invite_token_into_frames(token, 800)` (`privatebase-pair://v1/f/...`) producing **69 scannable 97×97-module QR frames** for the measured 51,736-char invite, with interactive `Previous Frame` / `Frame X of N` / `Next Frame` controls, generous scannable sizing (`268 pt` desktop / `236 pt` phone), explicit explanation, and Copy Invite fallback (plus `"Too Large for QR — Copy Instead"` callout if framing ever fails). Surfaced active invite card at the top of Sync & Devices so desktop, tablet, and phone users see the QR immediately above the fold.
+
+6. **Local MCP Server Settings Card (`crates/cipharx-app/src/desktop/mcp_server.rs`, `views/settings.rs`, `settings_store.rs`, `worker.rs`):**
+   - Added a dedicated `Settings › Agents` tab with the full **Local MCP Server** card backed by `cipharx_mcp::server::serve_http` (`rmcp` + `agent-seat::mcp`):
+     - On/off switch starting and stopping the real loopback Streamable HTTP server inside the desktop app.
+     - Loopback-only address & port fields defaulting to `127.0.0.1:7460` (`127.0.0.1`, `::1`, `localhost` only; port `0` = auto free port; non-loopback and port-in-use errors shown inline in a red `Callout`).
+     - Keystore-backed per-vault `pbseat_...` bearer token (`CIPHARX_KEYSTORE=memory` in tests, never written to `settings.json` or logged), displayed masked with `Copy Token` (concealed clipboard countdown), `Rotate Token` (invalidates old token & restarts listener), and `Copy MCP Client Config` JSON button.
+     - Retained stdio pairing option (`Copy Pair Command` -> `cipharx-mcp --pair-ipc`).
+     - Persisted per vault in `settings.json`; auto-starts on unlock when enabled and stops immediately on vault lock / shutdown.
+
+7. **Menu Bar (Tray) Show/Hide Fix (`crates/cipharx-app/src/desktop/tray.rs`, `desktop/mod.rs`, `main.rs`, `views/settings.rs`):**
+   - **Root cause:** `tray.rs` hardcoded `"Show CiphArx"` regardless of window state, mapped `TrayEvent::Activate` only to `ShowWindow`, returned `CloseResponse::Close` (destroying the main window instead of hiding it), `desktop/mod.rs` only called `tx.focus_window("main")` (a no-op on hidden/closed/`Cmd+H` windows), and `main.rs` never captured Rune's `AppHandle<AppState>` (`open`, `hide`, `unhide_app`, `is_visible`, `is_minimized`).
+   - **Fix:**
+     - Captured `AppHandle<AppState>` in `main.rs` via `tray::install_app_handle(app.handle())`, wired `on_close`, `on_focus`, and `on_reopen` hooks.
+     - Added pure `decide_tray_toggle` / `tray_toggle_label` state machine keeping `"Hide CiphArx"` vs `"Show CiphArx"` strictly synchronized with real window visibility and minimized state.
+     - `show_main_window` calls `unhide_app()` + `open("main")` + `focus_window("main")` (restoring from close, hide, minimize, and `Cmd+H` onto the current Space); `hide_main_window` calls `hide("main")`; `TrayEvent::Activate` and the menu item both toggle; closing the window defers & hides when `keep_running_in_tray` is enabled (configurable in `Settings › Security`); Quit always exits.
+   - **Live macOS hand-test (`CIPHARX_KEYSTORE=memory`, `PRIVATEBASE_NOTIFY=off`, temp `CIPHARX_DATA_DIR`):**
+     - Launched built `cipharx-app`: initial System Events check reported `visible=true, frontmost=true, windows=1` and `menu bar 2` status item count = `1`.
+     - Triggered hide (`visible=false`): verified `visible=false, windows=1`.
+     - Triggered show/re-activate: verified `visible=true, frontmost=true, windows=1`, clean `SIGTERM` shutdown, and structured startup log in `<temp_data_dir>/logs/cipharx.log`.
+
+8. **Headless Test Stability Fix (`crates/cipharx-app/src/desktop/security.rs`):**
+   - `poll_auto_lock_and_clipboard` previously queried live host OS HID idle time (`rune::system_idle_time()`) during in-process `App::headless_runtime` integration tests on unattended build hosts, auto-locking test vaults on frame 1. Updated to skip live OS HID idle polling when `CIPHARX_KEYSTORE=memory` is active (leaving production auto-lock and explicit-idle tests completely intact).
+
+### 2.2 Publishing Identity & Packaging Status (`packaging/identity.toml`, `packaging/PUBLISHING.md`)
+Single source of truth created at `packaging/identity.toml` (Apple Team `8H548FVL95`, `group.com.cipharx`, `$(AppIdentifierPrefix)com.cipharx.shared`) and verified by `cargo test -p cipharx-platform --test packaging_identity` (zero leftover BasePass or `com.basedatum` packaging IDs):
+
+| Platform | Canonical Identity | Repo Packaging Status | Still Needed for Release |
+|---|---|---|---|
+| **macOS** | `com.cipharx.macos` (`8H548FVL95`) | **Ready:** `platforms/apple/macOS/{Info.plist,Cipharx.entitlements}`, `PrivacyInfo.xcprivacy`, `AppIcon.icns`, `scripts/package-macos.sh` (ad-hoc verified) | Apple Portal App ID / App Group registration, `$CIPHARX_SIGN_IDENTITY`, `.provisionprofile`, notarization credentials |
+| **iOS** | `com.cipharx.ios`, `com.cipharx.ios.autofill` (`8H548FVL95`) | **Ready:** `project.yml`, `Signing.xcconfig` (`DEVELOPMENT_TEAM = 8H548FVL95`), plists (`ITSAppUsesNonExemptEncryption = true`), entitlements, `PrivacyInfo.xcprivacy` | App Store Connect API key, provisioning profiles, store listing, BIS encryption declaration |
+| **Android** | `com.cipharx.android` | **Ready:** `build.gradle.kts` (Cargo version + env-only signing), `AndroidManifest.xml` (App Links `link.cipharx.com`, `cipharx://`, AutoFill + CredMan) | Upload keystore env vars, Play App Signing SHA-256 fingerprint for `assetlinks.json`, Play Console listing |
+| **Linux** | `com.cipharx.linux` | **Ready:** `.desktop`, AppStream `.metainfo.xml`, Flatpak `.yml`, `.deb`/`.rpm`/AppImage scripts, udev FIDO2 rules, native messaging (`com.cipharx.native_host`), `validate-manifests.sh` (11/11 PASS) | Optional apt/dnf GPG key, Flathub PR with vendored `cargo-sources.json` |
+| **Windows** | `com.cipharx.windows` | **Ready:** `AppxManifest.xml` (`CN=CiphArx Dev` placeholder + COM passkey plugin), `build-dev-msix.ps1` (env-gated production signing) | EV / Azure Trusted Signing cert + final Publisher DN |
+| **Extension** | `extension@cipharx.com`, `com.cipharx.native_host`, Safari `com.cipharx.macos.safari-extension` | **Ready:** MV3 manifests (`chrome`, `edge`, `firefox`, `safari`), Safari Xcode project & entitlements, all 4 browser bundles built & tested | Chrome/Edge Web Store permanent key, AMO signing API creds |
+| **Web** | `link.cipharx.com` | **Ready:** `web/well-known/apple-app-site-association` (`8H548FVL95.com.cipharx.{ios,macos}`), `web/well-known/assetlinks.json` (`com.cipharx.android`), branded viewer theme + PNG assets | Android cert SHA-256 fingerprint in `assetlinks.json`, Private Base viewer publish key |
+| **CLI** | `cx` | **Ready:** binary name `cx`, native host installer aligned to `com.cipharx.native_host` & `extension@cipharx.com` | Distributed inside platform packages / release tarballs |
+
+### 2.3 Phase 2 Headless Snaps (`lane-reports/w14-snaps/`) — All 12/12 Visual QA PASS
+- `lane-reports/w14-snaps/settings-local-mcp-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/settings-local-mcp-error-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/sync-invite-qr-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/desktop-ctap-prompt-{desktop,tablet,phone}.png`
+- **Visual audit findings resolved before push:** Replaced the 6-tab Settings `SegmentedControl` on compact phone widths with wrapping compact tab chips (eliminating 4-of-6 ellipsis truncations), and surfaced the active Device Invite QR card above Sync Diagnostics so desktop, tablet, and phone viewports all display the QR code, frame navigation, and Copy Invite action cleanly above the fold.
+
+### 2.4 Phase 2 Verification Gate
+| Gate | Command | Result |
+|---|---|---|
+| Workspace Compile | `CARGO_BUILD_JOBS=4 cargo check --workspace --all-targets` | **PASS** (0 errors) |
+| Clippy | `cargo clippy -p cipharx-app -p cipharx-core -p cipharx-store -p cipharx-ffi -p cipharx-mcp -p cipharx-platform -p cipharx-native-host --all-targets -- -D warnings` | **PASS** (0 warnings) |
+| Formatting | `cargo fmt --all -- --check` | **PASS** |
+| Rust Workspace Tests | `CIPHARX_KEYSTORE=memory PRIVATEBASE_NOTIFY=off cargo test --workspace < /dev/null` | **663 passed, 0 failed, 1 pre-existing ignored** |
+| Extension | `cd extension && npm run typecheck && npm test && npm run build` | **25 passed, 0 failed** |
+| Web | `cd web && npm run typecheck && npm test && npm run build` | **11 passed, 0 failed** |
+| Linux Manifests | `bash platforms/linux/tests/validate-manifests.sh` | **11/11 PASS** |
+| macOS Bundler | `bash -n scripts/package-macos.sh` + dry bundle smoke test | **PASS** (`codesign --verify --deep --strict`) |
+| **Phase 2 Combined** | Rust + Extension + Web | **699 passed, 0 failed, 1 pre-existing ignored** |
+
+### 2.5 Open Items After Phase 2
+- **Upstream Private Base asks:** (1) Remove unconditional `peer-transport` trait crate dependency in `privatebase-sync-engine/Cargo.toml:626` for slim local-vault builds; (2) Give `DeviceKeys` gate-enrollment failures dedicated error codes instead of catch-all `E3000` and preserve `PasskeyError` details through `PasskeyPrfKeyGate::run_ceremony`.
+- **Owner hardware verification:** Run `CIPHARX_SIGN_IDENTITY="Apple Development: ... (8H548FVL95)" CIPHARX_PROVISIONING_PROFILE=... bash scripts/package-macos.sh --profile debug` to test physical Touch ID and YubiKey 5 enrollment end-to-end on signed hardware.
+- **iOS AutoFill memory (`31.50 MiB` on iOS 26 Simulator vs `30.00 MiB` Jetsam limit):** Needs physical iPhone measurement / upstream SQLite & Argon2id scratch-buffer optimization without weakening Argon2id parameters.
