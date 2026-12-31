@@ -1,0 +1,2323 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    1180.0,
+    740.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": true,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "lock/root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "lock/titlebar-drag",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/bar",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fdrag-left",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        489.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/drag-left"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Ftitle",
+      "role": "text",
+      "rect": [
+        563.55,
+        10.5,
+        52.89,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/title",
+      "text": "Arxiph",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        36.89,
+        16.0
+      ],
+      "baseline": 22.5,
+      "inkBounds": [
+        571.55,
+        10.5,
+        36.88,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        616.45,
+        0.0,
+        489.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fbalance",
+      "role": "group",
+      "rect": [
+        1106.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/balance"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fdivider",
+      "role": "group",
+      "rect": [
+        0.0,
+        37.0,
+        1180.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "lock/titlebar-drag/divider"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        1180.0,
+        702.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/scroll",
+      "baseline": 351.71,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        1180.0,
+        702.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/viewport",
+      "baseline": 351.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard",
+      "role": "main",
+      "rect": [
+        420.0,
+        228.29,
+        340.0,
+        311.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/card",
+      "label": "Unlock Arxiph Vault",
+      "baseline": 351.72
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader",
+      "role": "group",
+      "rect": [
+        444.0,
+        228.29,
+        292.0,
+        213.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/header",
+      "baseline": 351.72
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage",
+      "role": "group",
+      "rect": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-mark-stage"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-halo",
+      "role": "group",
+      "rect": [
+        541.87,
+        241.87,
+        96.27,
+        96.27
+      ],
+      "opacity": 0.550000011920929,
+      "layerOpacity": 1.0,
+      "scale": 0.7799999713897705,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 61.71,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-halo",
+      "borderColor": "#44c4c08c",
+      "target": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-corona",
+      "role": "group",
+      "rect": [
+        508.46,
+        208.46,
+        163.08,
+        163.08
+      ],
+      "opacity": 0.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 61.71,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-corona",
+      "target": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-progress-ring",
+      "role": "progressbar",
+      "rect": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-progress-ring",
+      "label": "Unlocking vault"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Fbrand-mark",
+      "role": "icon",
+      "rect": [
+        545.4,
+        245.4,
+        89.2,
+        89.2
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 0.8600000143051147,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/brand-mark",
+      "color": "#ffffffff",
+      "target": [
+        552.0,
+        252.0,
+        76.0,
+        76.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle",
+      "role": "heading",
+      "rect": [
+        467.83,
+        359.71,
+        244.34,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title",
+      "baseline": 386.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle/#!lock%2Ftitle-prefix",
+      "role": "text",
+      "rect": [
+        467.83,
+        359.71,
+        153.73,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title-prefix",
+      "text": "Unlocking...",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 28.0,
+        "weight": 700.0,
+        "lineHeight": 34.0,
+        "tracking": -0.56,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        153.73,
+        34.0
+      ],
+      "baseline": 386.21,
+      "inkBounds": [
+        467.83,
+        359.71,
+        153.72,
+        34.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle/#!lock%2Ftitle-brand",
+      "role": "text",
+      "rect": [
+        627.55,
+        359.71,
+        84.62,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title-brand",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 28.0,
+        "weight": 700.0,
+        "lineHeight": 34.0,
+        "tracking": -0.56,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        84.62,
+        34.0
+      ],
+      "baseline": 386.21,
+      "inkBounds": [
+        627.55,
+        359.71,
+        84.62,
+        34.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta",
+      "role": "group",
+      "rect": [
+        444.0,
+        401.71,
+        292.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/vault-meta",
+      "baseline": 413.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fsubtitle",
+      "role": "group",
+      "rect": [
+        444.0,
+        401.71,
+        292.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/subtitle",
+      "baseline": 413.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fsubtitle/#!lock%2Fvault-name",
+      "role": "text",
+      "rect": [
+        492.73,
+        401.71,
+        194.53,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/vault-name",
+      "text": "Personal Vault · Private Base E2EE",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        194.53,
+        16.0
+      ],
+      "baseline": 413.71,
+      "inkBounds": [
+        492.73,
+        401.71,
+        194.53,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge",
+      "role": "group",
+      "rect": [
+        516.55,
+        423.71,
+        146.9,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "lock/pq-badge",
+      "borderColor": "#332b24ff",
+      "baseline": 438.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge/#!lock%2Fpq-badge%2Ficon",
+      "role": "icon",
+      "rect": [
+        523.55,
+        427.21,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/pq-badge/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge/#!lock%2Fpq-badge%2Flabel",
+      "role": "text",
+      "rect": [
+        538.55,
+        425.71,
+        117.9,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/pq-badge/label",
+      "text": "X-Wing + ML-DSA-65",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        117.9,
+        14.0
+      ],
+      "baseline": 436.71,
+      "inkBounds": [
+        538.55,
+        425.71,
+        117.89,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage",
+      "role": "status",
+      "rect": [
+        450.0,
+        453.71,
+        280.0,
+        86.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-stage",
+      "label": "Unlocking vault with Security key",
+      "baseline": 468.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-status-row",
+      "role": "group",
+      "rect": [
+        450.0,
+        453.71,
+        280.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-status-row",
+      "baseline": 468.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-status-row/#!lock%2Funlock-status",
+      "role": "text",
+      "rect": [
+        512.55,
+        453.71,
+        154.91,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-status",
+      "text": "Touch your security key",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        154.91,
+        20.0
+      ],
+      "baseline": 468.21,
+      "inkBounds": [
+        512.55,
+        453.71,
+        154.91,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill",
+      "role": "group",
+      "rect": [
+        541.5,
+        485.71,
+        97.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "lock/unlock-method-pill",
+      "borderColor": "#44c4c04d",
+      "baseline": 500.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill/#!lock%2Funlock-method-pill%2Ficon",
+      "role": "icon",
+      "rect": [
+        548.5,
+        489.21,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-method-pill/icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill/#!lock%2Funlock-method-pill%2Flabel",
+      "role": "text",
+      "rect": [
+        563.5,
+        487.71,
+        68.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-method-pill/label",
+      "text": "Security key",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        68.0,
+        14.0
+      ],
+      "baseline": 498.71,
+      "inkBounds": [
+        563.5,
+        487.71,
+        68.0,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Fuse-password-btn",
+      "role": "button",
+      "rect": [
+        482.51,
+        515.71,
+        214.98,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/use-password-btn",
+      "label": "Use master password instead",
+      "baseline": 532.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Fuse-password-btn/label",
+      "role": "text",
+      "rect": [
+        494.51,
+        517.71,
+        190.98,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Use master password instead",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        190.98,
+        20.0
+      ],
+      "baseline": 532.21,
+      "inkBounds": [
+        494.51,
+        517.71,
+        190.98,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-scrim",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100ea6",
+      "key": "lock/ctap-dialog-scrim"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/ctap-dialog-layer",
+      "baseline": 245.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog",
+      "role": "dialog",
+      "rect": [
+        360.0,
+        202.0,
+        460.0,
+        336.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "lock/ctap-dialog",
+      "label": "Hardware Security Key",
+      "description": "FIDO2 CTAP2 Passkey PRF authentication.",
+      "baseline": 245.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 8.0,
+          "blur": 16.0,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/surface-shield",
+      "role": "none",
+      "rect": [
+        360.0,
+        202.0,
+        460.0,
+        336.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "surface-shield"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body",
+      "role": "group",
+      "rect": [
+        360.0,
+        202.0,
+        460.0,
+        280.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "body",
+      "baseline": 245.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader",
+      "role": "group",
+      "rect": [
+        360.0,
+        202.0,
+        460.0,
+        66.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/header",
+      "borderColor": "#332b24ff",
+      "baseline": 245.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fbrand-mark",
+      "role": "icon",
+      "rect": [
+        376.0,
+        225.0,
+        20.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/brand-mark",
+      "color": "#ffffffff"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fheader-text",
+      "role": "group",
+      "rect": [
+        406.0,
+        216.0,
+        364.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/header-text",
+      "baseline": 230.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fheader-text/#!ctap%2Ftitle",
+      "role": "heading",
+      "rect": [
+        406.0,
+        216.0,
+        364.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/title",
+      "text": "Hardware Security Key",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        148.08,
+        20.0
+      ],
+      "baseline": 230.5,
+      "inkBounds": [
+        406.0,
+        216.0,
+        148.08,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fheader-text/#!ctap%2Fsubtitle",
+      "role": "text",
+      "rect": [
+        406.0,
+        238.0,
+        364.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/subtitle",
+      "text": "FIDO2 CTAP2 Passkey PRF authentication",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        237.68,
+        16.0
+      ],
+      "baseline": 250.0,
+      "inkBounds": [
+        406.0,
+        238.0,
+        237.68,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fclose-btn",
+      "role": "button",
+      "rect": [
+        780.0,
+        223.0,
+        24.0,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": true,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/close-btn",
+      "label": "Close",
+      "baseline": 243.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fheader/#!ctap%2Fclose-btn/icon",
+      "role": "icon",
+      "rect": [
+        784.0,
+        227.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody",
+      "role": "group",
+      "rect": [
+        360.0,
+        268.0,
+        460.0,
+        214.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/body",
+      "baseline": 296.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row",
+      "role": "group",
+      "rect": [
+        376.0,
+        282.0,
+        428.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/rp-row",
+      "baseline": 296.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Frp-badge",
+      "role": "group",
+      "rect": [
+        376.0,
+        282.0,
+        111.63,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "ctap/rp-badge",
+      "borderColor": "#332b24ff",
+      "baseline": 296.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Frp-badge/#!ctap%2Frp-badge%2Ficon",
+      "role": "icon",
+      "rect": [
+        383.0,
+        285.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/rp-badge/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Frp-badge/#!ctap%2Frp-badge%2Flabel",
+      "role": "text",
+      "rect": [
+        398.0,
+        284.0,
+        82.63,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/rp-badge/label",
+      "text": "RP: arxiph.com",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        82.63,
+        14.0
+      ],
+      "baseline": 295.0,
+      "inkBounds": [
+        398.0,
+        284.0,
+        82.62,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Fproto-badge",
+      "role": "group",
+      "rect": [
+        713.48,
+        282.0,
+        90.52,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "ctap/proto-badge",
+      "borderColor": "#44c4c04d",
+      "baseline": 296.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Fproto-badge/#!ctap%2Fproto-badge%2Ficon",
+      "role": "icon",
+      "rect": [
+        720.48,
+        285.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/proto-badge/icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Frp-row/#!ctap%2Fproto-badge/#!ctap%2Fproto-badge%2Flabel",
+      "role": "text",
+      "rect": [
+        735.48,
+        284.0,
+        61.52,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/proto-badge/label",
+      "text": "CTAP2 PRF",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        61.52,
+        14.0
+      ],
+      "baseline": 295.0,
+      "inkBounds": [
+        735.48,
+        284.0,
+        61.51,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card",
+      "role": "group",
+      "rect": [
+        376.0,
+        312.0,
+        428.0,
+        156.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "ctap/touch-card",
+      "borderColor": "#332b24ff",
+      "baseline": 366.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card/#!ctap%2Ftouch-content",
+      "role": "group",
+      "rect": [
+        388.0,
+        322.0,
+        404.0,
+        136.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/touch-content",
+      "baseline": 366.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card/#!ctap%2Ftouch-content/#!ctap%2Ftouch-icon-well",
+      "role": "group",
+      "rect": [
+        566.0,
+        330.0,
+        48.0,
+        48.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 24.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "ctap/touch-icon-well",
+      "baseline": 366.0
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card/#!ctap%2Ftouch-content/#!ctap%2Ftouch-icon-well/#!ctap%2Ftouch-icon",
+      "role": "icon",
+      "rect": [
+        578.0,
+        342.0,
+        24.0,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/touch-icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card/#!ctap%2Ftouch-content/#!ctap%2Ftouch-title",
+      "role": "text",
+      "rect": [
+        512.55,
+        388.0,
+        154.91,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/touch-title",
+      "text": "Touch your security key",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        154.91,
+        20.0
+      ],
+      "baseline": 402.5,
+      "inkBounds": [
+        512.55,
+        388.0,
+        154.91,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/body/#!ctap%2Fbody/#!ctap%2Ftouch-card/#!ctap%2Ftouch-content/#!ctap%2Ftouch-help",
+      "role": "text",
+      "rect": [
+        388.0,
+        418.0,
+        404.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/touch-help",
+      "text": "Tap the sensor on your connected USB or NFC FIDO2 security key to unlock Arxiph.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        390.88,
+        32.0
+      ],
+      "baseline": 430.0,
+      "inkBounds": [
+        388.0,
+        418.0,
+        394.25,
+        32.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/footer",
+      "role": "group",
+      "rect": [
+        360.0,
+        482.0,
+        460.0,
+        56.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "footer",
+      "borderColor": "#332b24ff",
+      "baseline": 514.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/footer/#!ctap%2Ffooter",
+      "role": "group",
+      "rect": [
+        735.19,
+        498.0,
+        68.81,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/footer",
+      "baseline": 514.5
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/footer/#!ctap%2Ffooter/#!ctap%2Fcancel-btn",
+      "role": "button",
+      "rect": [
+        735.19,
+        498.0,
+        68.81,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "ctap/cancel-btn",
+      "label": "Cancel",
+      "baseline": 514.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Fctap-dialog-layer/#!lock%2Fctap-dialog/footer/#!ctap%2Ffooter/#!ctap%2Fcancel-btn/label",
+      "role": "text",
+      "rect": [
+        747.19,
+        500.0,
+        44.81,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Cancel",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.81,
+        20.0
+      ],
+      "baseline": 514.5,
+      "inkBounds": [
+        747.19,
+        500.0,
+        44.81,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      1180.0,
+      740.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1180.0,
+          740.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              1180.0,
+              740.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  360.0,
+                  202.0,
+                  460.0,
+                  336.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-up",
+                      "scroll-down",
+                      "set-scroll-offset"
+                    ],
+                    "bounds": [
+                      360.0,
+                      202.0,
+                      460.0,
+                      280.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          360.0,
+                          202.0,
+                          460.0,
+                          66.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              406.0,
+                              216.0,
+                              364.0,
+                              38.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  406.0,
+                                  216.0,
+                                  364.0,
+                                  20.0
+                                ],
+                                "key": "ctap/title",
+                                "name": "Hardware Security Key",
+                                "role": "heading"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  406.0,
+                                  238.0,
+                                  364.0,
+                                  16.0
+                                ],
+                                "key": "ctap/subtitle",
+                                "name": "FIDO2 CTAP2 Passkey PRF authentication",
+                                "role": "label"
+                              }
+                            ],
+                            "key": "ctap/header-text",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "click",
+                              "focus",
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              780.0,
+                              223.0,
+                              24.0,
+                              24.0
+                            ],
+                            "key": "ctap/close-btn",
+                            "name": "Close",
+                            "role": "button",
+                            "states": [
+                              "focused"
+                            ]
+                          }
+                        ],
+                        "key": "ctap/header",
+                        "role": "group"
+                      },
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          360.0,
+                          268.0,
+                          460.0,
+                          214.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              376.0,
+                              282.0,
+                              428.0,
+                              18.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  376.0,
+                                  282.0,
+                                  111.6,
+                                  18.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      398.0,
+                                      284.0,
+                                      82.6,
+                                      14.0
+                                    ],
+                                    "key": "ctap/rp-badge/label",
+                                    "name": "RP: arxiph.com",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "ctap/rp-badge",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  713.5,
+                                  282.0,
+                                  90.5,
+                                  18.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      735.5,
+                                      284.0,
+                                      61.5,
+                                      14.0
+                                    ],
+                                    "key": "ctap/proto-badge/label",
+                                    "name": "CTAP2 PRF",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "ctap/proto-badge",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "ctap/rp-row",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              376.0,
+                              312.0,
+                              428.0,
+                              156.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  388.0,
+                                  322.0,
+                                  404.0,
+                                  136.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      566.0,
+                                      330.0,
+                                      48.0,
+                                      48.0
+                                    ],
+                                    "key": "ctap/touch-icon-well",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      512.6,
+                                      388.0,
+                                      154.9,
+                                      20.0
+                                    ],
+                                    "key": "ctap/touch-title",
+                                    "name": "Touch your security key",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      388.0,
+                                      418.0,
+                                      404.0,
+                                      32.0
+                                    ],
+                                    "key": "ctap/touch-help",
+                                    "name": "Tap the sensor on your connected USB or NFC FIDO2 security key to unlock Arxiph.",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "ctap/touch-content",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "ctap/touch-card",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "ctap/body",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "body",
+                    "role": "scroll-view",
+                    "scroll": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "states": [
+                      "clips"
+                    ]
+                  },
+                  {
+                    "bounds": [
+                      360.0,
+                      482.0,
+                      460.0,
+                      56.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          735.2,
+                          498.0,
+                          68.8,
+                          24.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "click",
+                              "focus"
+                            ],
+                            "bounds": [
+                              735.2,
+                              498.0,
+                              68.8,
+                              24.0
+                            ],
+                            "key": "ctap/cancel-btn",
+                            "name": "Cancel",
+                            "role": "button"
+                          }
+                        ],
+                        "key": "ctap/footer",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "footer",
+                    "role": "group"
+                  }
+                ],
+                "description": "FIDO2 CTAP2 Passkey PRF authentication.",
+                "key": "lock/ctap-dialog",
+                "name": "Hardware Security Key",
+                "role": "dialog",
+                "states": [
+                  "modal"
+                ]
+              }
+            ],
+            "key": "lock/ctap-dialog-layer",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}

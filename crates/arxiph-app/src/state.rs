@@ -343,6 +343,43 @@ impl fmt::Debug for RecoveryOnboardingState {
     }
 }
 
+/// Duration (seconds) of the non-password unlock reveal animation on the lock screen.
+///
+/// Short and purely decorative: the animation never gates the unlock, and `VaultSession::Unlocked`
+/// replaces the lock screen the moment the worker reports the vault open.
+pub const UNLOCK_ANIMATION_SECS: f64 = 0.52;
+
+/// Unlock path the user chose on the lock screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnlockMethod {
+    /// Master password path: the password prompt stays on screen.
+    Password,
+    /// OS biometrics (Touch ID / Windows Hello / platform-keychain sealed key).
+    Biometric,
+    /// FIDO2 security key (CTAP2 Passkey PRF).
+    SecurityKey,
+    /// Offline 24-word Recovery Kit reset.
+    RecoveryKey,
+}
+
+impl UnlockMethod {
+    /// `true` for every unlock path that does not ask for the master password.
+    #[must_use]
+    pub const fn is_non_password(self) -> bool {
+        !matches!(self, Self::Password)
+    }
+}
+
+/// Which lock-screen surface is shown right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockScreenMode {
+    /// Master password prompt (plus the Touch ID / Security key / Recovery Kit entry points).
+    Password,
+    /// A non-password unlock is in flight: show the eclipse unlock animation instead of the
+    /// master password prompt until the vault opens, the unlock fails or is cancelled.
+    Unlocking(UnlockMethod),
+}
+
 /// Owned UI state while the vault is sealed on the Faience eclipse lock screen.
 pub struct LockedState {
     /// Secure master-password editor (`TextEdit::secure()`; volatile-wiped on drop and clear).
@@ -361,6 +398,12 @@ pub struct LockedState {
     pub passkey_available: bool,
     pub keystore_status: KeystoreBackendStatus,
     pub unlocking: bool,
+    /// Which unlock path is in flight (`Some` exactly while `unlocking` is `true`).
+    pub unlock_method: Option<UnlockMethod>,
+    /// `AppSpec::poll` clock (seconds) at which the active non-password unlock animation began.
+    pub unlock_anim_start: Option<f64>,
+    /// Linear `0.0..=1.0` progress of the non-password unlock animation, stepped in `poll`.
+    pub unlock_anim_progress: f32,
     pub error_message: Option<String>,
     /// Start time (in `AppSpec::poll` seconds) of the active damped rejection shake.
     pub reject_shake_start: Option<f64>,
@@ -405,6 +448,9 @@ impl Default for LockedState {
             passkey_available: true,
             keystore_status: KeystoreBackendStatus::NativeHardware,
             unlocking: false,
+            unlock_method: None,
+            unlock_anim_start: None,
+            unlock_anim_progress: 0.0,
             error_message: None,
             reject_shake_start: None,
             reject_shake_until: None,
@@ -422,9 +468,82 @@ impl LockedState {
         self.confirm_password_edit.replace_text(String::new());
     }
 
+    /// Enter the non-password unlock stage purely (no animation wake; used by scenes/tests).
+    pub fn start_nonpassword_unlock(&mut self, method: UnlockMethod, now: f64) {
+        self.unlocking = true;
+        self.unlock_method = Some(method);
+        self.error_message = None;
+        self.unlock_anim_start = method.is_non_password().then_some(now);
+        self.unlock_anim_progress = 0.0;
+    }
+
+    /// Start an unlock along `method` at `now`, clearing stale failures and waking the first
+    /// animation frame for non-password paths.
+    pub fn begin_unlock(&mut self, method: UnlockMethod, now: f64, tx: &mut Tx) {
+        self.start_nonpassword_unlock(method, now);
+        if method.is_non_password() {
+            tx.wake_after(Duration::from_millis(16));
+        }
+    }
+
+    /// End an in-flight unlock (success, failure, cancellation or switching to the password
+    /// path) without recording an error.
+    pub fn clear_unlock_state(&mut self) {
+        self.unlocking = false;
+        self.unlock_method = None;
+        self.unlock_anim_start = None;
+        self.unlock_anim_progress = 0.0;
+    }
+
+    /// Current lock-screen surface: the password prompt, or the non-password unlock animation.
+    #[must_use]
+    pub fn view_mode(&self) -> LockScreenMode {
+        match self.unlock_method {
+            Some(method) if self.unlocking && method.is_non_password() => {
+                LockScreenMode::Unlocking(method)
+            }
+            _ => LockScreenMode::Password,
+        }
+    }
+
+    /// Linear `0.0..=1.0` progress of the non-password unlock animation.
+    #[must_use]
+    pub fn unlock_anim_progress(&self) -> f32 {
+        self.unlock_anim_progress.clamp(0.0, 1.0)
+    }
+
+    /// Eased (`ease-out cubic`) `0.0..=1.0` progress of the non-password unlock reveal.
+    #[must_use]
+    pub fn unlock_anim_eased(&self) -> f32 {
+        let t = self.unlock_anim_progress();
+        1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    }
+
+    /// Step the non-password unlock animation during `AppSpec::poll`.
+    ///
+    /// Returns `true` only while the progress value actually advances, and schedules a 16 ms
+    /// wake while frames remain so the screen idles at zero work once the reveal settles.
+    pub fn step_unlock_animation(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(start) = self.unlock_anim_start else {
+            return false;
+        };
+        if !matches!(self.view_mode(), LockScreenMode::Unlocking(_)) {
+            return false;
+        }
+        let target = (((now - start) / UNLOCK_ANIMATION_SECS).clamp(0.0, 1.0)) as f32;
+        let changed = target > self.unlock_anim_progress + f32::EPSILON;
+        if changed {
+            self.unlock_anim_progress = target;
+        }
+        if self.unlock_anim_progress < 1.0 {
+            tx.wake_after(Duration::from_millis(16));
+        }
+        changed
+    }
+
     /// Trigger the damped horizontal rejected-auth shake (`motion::AUTH_REJECT_SECS` = 0.28 s).
     pub fn trigger_reject_shake(&mut self, message: impl Into<String>, now: f64, tx: &mut Tx) {
-        self.unlocking = false;
+        self.clear_unlock_state();
         self.error_message = Some(message.into());
         self.reject_shake_start = Some(now);
         self.reject_shake_until = Some(now + f64::from(motion::AUTH_REJECT_SECS));
@@ -2503,8 +2622,7 @@ impl AppState {
         let password = secret_string(std::mem::take(&mut locked.password_edit.text));
         locked.password_edit.replace_text(String::new());
         locked.confirm_password_edit.replace_text(String::new());
-        locked.error_message = None;
-        locked.unlocking = true;
+        locked.begin_unlock(UnlockMethod::Password, now, tx);
 
         if pin_mode && let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPin { pin: password });
@@ -2543,8 +2661,7 @@ impl AppState {
             locked.trigger_reject_shake("Biometric unlock is unavailable on this device.", now, tx);
             return;
         }
-        locked.error_message = None;
-        locked.unlocking = true;
+        locked.begin_unlock(UnlockMethod::Biometric, now, tx);
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockBiometric);
         } else {
@@ -2563,9 +2680,11 @@ impl AppState {
         if locked.worker_startup_error.is_some() {
             return;
         }
+        let now = self.clock;
+        // Enter the non-password unlock stage first so the master password prompt is gone
+        // from the very first frame of the security-key ceremony.
+        locked.begin_unlock(UnlockMethod::SecurityKey, now, tx);
         if let Some(worker) = &self.worker {
-            locked.error_message = None;
-            locked.unlocking = true;
             let _ = worker.send(WorkerCommand::UnlockPasskeyPrf {
                 rp_id: crate::desktop::ctap_prompt::ARXIPH_UNLOCK_RP_ID.to_owned(),
             });
@@ -2575,6 +2694,27 @@ impl AppState {
             tx.instant();
             tx.announce("Vault unlocked with passkey", LiveRegion::Polite);
         }
+    }
+
+    /// Leave the non-password unlock stage and show the master password prompt (cancels any
+    /// active CTAP2 security-key prompt so the worker stops waiting for a touch).
+    pub fn use_password_instead(&mut self, tx: &mut Tx) {
+        let prompt = self.desktop.ctap_prompt.take();
+        if let Some(mut prompt) = prompt {
+            prompt.clear_pin();
+            let prompt_id = prompt.prompt_id;
+            if let Some(worker) = &self.worker {
+                let _ = worker.send(WorkerCommand::Desktop(
+                    crate::desktop_state::DesktopCommand::CancelCtapPrompt { prompt_id },
+                ));
+            }
+        }
+        if let Some(locked) = self.locked_mut() {
+            locked.clear_unlock_state();
+            locked.error_message = None;
+        }
+        tx.focus("lock/password", true);
+        tx.announce("Enter your master password", LiveRegion::Polite);
     }
 
     /// Open the Recovery Kit onboarding / offline reset dialog on the lock screen.
@@ -2622,6 +2762,7 @@ impl AppState {
                     .recovery_modal
                     .reset_words_edit
                     .replace_text(String::new());
+                locked.begin_unlock(UnlockMethod::RecoveryKey, self.clock, tx);
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::ResetLockWithRecoveryKit { kit_words });
                 } else {
@@ -3456,6 +3597,13 @@ impl AppState {
             changed = true;
         }
 
+        // 3b. Step the non-password unlock reveal ONLY while it is still advancing.
+        if let Some(locked) = self.locked_mut()
+            && locked.step_unlock_animation(now, tx)
+        {
+            changed = true;
+        }
+
         // 4. Expire transient status toast ONLY when a deadline is armed and reached.
         if let Some(unlocked) = self.unlocked_mut()
             && let Some(until) = unlocked.toast_until
@@ -4251,7 +4399,11 @@ impl AppState {
                     ob.passkey_enrolling = false;
                     ob.error_message = Some(message);
                 } else if let Some(locked) = self.locked_mut() {
-                    locked.error_message = Some(message);
+                    if locked.unlocking {
+                        locked.trigger_reject_shake(message, now, tx);
+                    } else {
+                        locked.error_message = Some(message);
+                    }
                 }
             }
         }
@@ -4315,6 +4467,13 @@ pub type SceneEntry = (&'static str, fn(&mut AppState));
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
     ("lock-light", scene_lock_light),
+    ("lock-passkey-pending", scene_lock_passkey_pending),
+    ("lock-unlock-animating", scene_lock_unlock_animating),
+    (
+        "lock-unlock-animating-light",
+        scene_lock_unlock_animating_light,
+    ),
+    ("lock-passkey-failed", scene_lock_passkey_failed),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),
     ("workspace-contrast", scene_workspace_contrast),
@@ -4558,6 +4717,64 @@ pub fn scene_lock_light(state: &mut AppState) {
         increased_contrast: false,
     }));
     state.session = VaultSession::Locked(LockedState::default());
+}
+
+/// Scene `lock-passkey-pending`: security-key unlock in progress with the CTAP2 touch prompt
+/// modal open; the master password prompt is replaced by the eclipse unlock animation.
+pub fn scene_lock_passkey_pending(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut locked = LockedState::default();
+    locked.start_nonpassword_unlock(UnlockMethod::SecurityKey, 0.0);
+    state.session = VaultSession::Locked(locked);
+    state.desktop = crate::desktop_state::DesktopState::default();
+    state.desktop.ctap_prompt = Some(crate::desktop_state::CtapPromptState::new_touch(
+        Uuid::from_bytes([0xd4; 16]),
+        "arxiph.com",
+    ));
+}
+
+/// Scene `lock-unlock-animating`: dark security-key unlock reveal mid-flight (snap it with
+/// `--at 0.26`), master password prompt hidden.
+pub fn scene_lock_unlock_animating(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut locked = LockedState::default();
+    locked.start_nonpassword_unlock(UnlockMethod::SecurityKey, 0.0);
+    state.session = VaultSession::Locked(locked);
+    state.desktop = crate::desktop_state::DesktopState::default();
+}
+
+/// Scene `lock-unlock-animating-light`: light Touch ID unlock reveal mid-flight (`--at 0.26`).
+pub fn scene_lock_unlock_animating_light(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: false,
+        increased_contrast: false,
+    }));
+    let mut locked = LockedState::default();
+    locked.biometric_label = "Touch ID".to_owned();
+    locked.start_nonpassword_unlock(UnlockMethod::Biometric, 0.0);
+    state.session = VaultSession::Locked(locked);
+    state.desktop = crate::desktop_state::DesktopState::default();
+}
+
+/// Scene `lock-passkey-failed`: security-key unlock failed/cancelled -> master password prompt
+/// with a clear error message.
+pub fn scene_lock_passkey_failed(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut locked = LockedState::default();
+    locked.error_message = Some(
+        "Security key ceremony was cancelled or timed out waiting for touch. Tap your key when it blinks and try again."
+            .to_owned(),
+    );
+    state.session = VaultSession::Locked(locked);
 }
 
 /// Scene `workspace-dark`: 3-pane unlocked vault workspace in Dark Ink mode.

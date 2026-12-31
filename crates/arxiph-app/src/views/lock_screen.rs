@@ -12,15 +12,18 @@ use arxiph_core::qr::{ErrorCorrection, QrMatrix};
 use arxiph_crypto::secret::{ExposeSecret, secret_string};
 use arxiph_theme::{ArxiphExt, DISPLAY, Kit, brand, icons, metrics};
 use rune::{
-    Anim, Color, Cx, El, FileDialogOptions, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text,
+    Anim, Color, Cx, El, FileDialogOptions, LiveRegion, ScrollSpec, TextStyle, Tx, col, el, row,
+    text,
 };
 use rune_kit_core::{
-    Button, ButtonVariant, Callout, ControlSize, Dialog, Field, TextArea, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Field, ProgressCircle, TextArea, TextInput,
 };
 use zeroize::Zeroizing;
 
 use crate::desktop::ctap_prompt;
-use crate::state::{AppState, LockRecoverySubTab, LockedState, RecoveryModalMode};
+use crate::state::{
+    AppState, LockRecoverySubTab, LockScreenMode, LockedState, RecoveryModalMode, UnlockMethod,
+};
 use crate::views::components::{self, PillTone};
 use crate::views::totp_well;
 use crate::worker::WorkerCommand;
@@ -42,6 +45,15 @@ const LOCK_GLOW_RADIUS_PT: f32 = 340.0;
 
 /// Corner radius of the lock-screen master password input (`10 pt`).
 const LOCK_INPUT_RADIUS_PT: f32 = 10.0;
+
+/// Diameter of the eclipse progress ring framing the P2 mark during a non-password unlock.
+const UNLOCK_RING_DIAMETER_PT: f32 = 108.0;
+/// `ProgressCircle` outer box that paints a ring of [`UNLOCK_RING_DIAMETER_PT`] (7/8 ratio).
+const UNLOCK_RING_SIZE_PT: f32 = UNLOCK_RING_DIAMETER_PT * 8.0 / 7.0;
+/// Inset of the 76 pt P2 mark inside the centred unlock stage.
+const UNLOCK_MARK_INSET_PT: f32 = (UNLOCK_RING_SIZE_PT - LOCK_BRAND_MARK_PT) * 0.5;
+/// Starting tilt (radians) of the P2 mark as the eclipse opens.
+const UNLOCK_MARK_TILT_RAD: f32 = -0.52;
 
 /// Explicit v1 portable backup disclosure surfaced on restore & export panels (`G14`).
 pub(crate) const PRIVATEBASE_BACKUP_V1_ATTACHMENTS_WARNING: &str = "Private Base v1 portable backups restore all encrypted vault items, folders, tags, and \
@@ -150,6 +162,11 @@ pub fn view(
     };
     let has_error = locked.error_message.is_some();
     let fatal_startup = locked.worker_startup_error.is_some();
+    let unlock_method = match locked.view_mode() {
+        LockScreenMode::Unlocking(method) => Some(method),
+        LockScreenMode::Password => None,
+    };
+    let reduced_motion = cx.is_reduced_motion();
 
     let heading_el = if locked.is_first_run {
         text("Create Your Arxiph Vault")
@@ -168,11 +185,15 @@ pub fn view(
             .gap(6.0)
             .max_w_full()
             .child(
-                text("Unlock")
-                    .key("lock/title-prefix")
-                    .font(k.text(LOCK_TITLE_STYLE))
-                    .color(k.c.text_strong)
-                    .nowrap(),
+                text(if unlock_method.is_some() {
+                    "Unlocking..."
+                } else {
+                    "Unlock"
+                })
+                .key("lock/title-prefix")
+                .font(k.text(LOCK_TITLE_STYLE))
+                .color(k.c.text_strong)
+                .nowrap(),
             )
             .child(brand::wordmark_styled(k, k.text(LOCK_TITLE_STYLE)).key("lock/title-brand"))
     };
@@ -256,11 +277,13 @@ pub fn view(
         .min_w(0.0)
         .items_center()
         .gap(8.0)
-        .child(
+        .child(if unlock_method.is_some() {
+            build_unlock_mark_stage(locked, k, reduced_motion)
+        } else {
             brand::mark_l(k.dark, LOCK_BRAND_MARK_PT)
                 .key("lock/brand-mark")
-                .a11y_hidden(),
-        )
+                .a11y_hidden()
+        })
         .child(heading_el)
         .child(meta_col);
 
@@ -548,65 +571,71 @@ pub fn view(
             );
     }
 
-    card = card.child(password_input);
-    if let Some(confirm) = confirm_input {
-        card = card.child(confirm);
-    }
-
-    if let Some(err) = &locked.error_message {
-        let err_border = if k.is_increased_contrast() {
-            k.c.danger.border
-        } else {
-            k.alpha(k.c.danger.border, 0.40)
-        };
-        card = card.child(
-            row()
-                .key("lock/error")
-                .role("alert")
-                .live_region(LiveRegion::Assertive)
-                .w_full()
-                .max_w(metrics::LOCK_INPUT_W)
-                .px(10.0)
-                .py(7.0)
-                .gap(6.0)
-                .items_center()
-                .radius(k.radius.md)
-                .fill(k.c.danger.bg)
-                .border(1.0, err_border)
-                .child(
-                    icons::triangle_alert(k.text_size(14.0), k.c.danger.icon)
-                        .key("lock/error-icon")
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(err.as_str())
-                        .key("lock/error-text")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.danger.fg)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
-        );
-    }
-
-    card = card.child(unlock_btn);
-    if !locked.is_first_run {
-        card = card.child(secondary_row);
-        if !prf_platform_ok {
-            #[cfg(target_os = "windows")]
-            {
-                card = card.child(
-                    text("Hardware security key PRF unlock is not available on Windows yet.")
-                        .key("lock/win-prf-note")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_faint)
-                        .wrap()
-                        .max_w(metrics::LOCK_INPUT_W),
-                );
-            }
+    if let Some(method) = unlock_method {
+        // Non-password unlock in flight: never mount the master password prompt — show the
+        // eclipse unlock reveal until the vault view, a failure or a cancel replaces it.
+        card = card.child(build_unlock_stage(state, locked, k, ext, method));
+    } else {
+        card = card.child(password_input);
+        if let Some(confirm) = confirm_input {
+            card = card.child(confirm);
         }
-        card = card.child(recovery_btn);
+
+        if let Some(err) = &locked.error_message {
+            let err_border = if k.is_increased_contrast() {
+                k.c.danger.border
+            } else {
+                k.alpha(k.c.danger.border, 0.40)
+            };
+            card = card.child(
+                row()
+                    .key("lock/error")
+                    .role("alert")
+                    .live_region(LiveRegion::Assertive)
+                    .w_full()
+                    .max_w(metrics::LOCK_INPUT_W)
+                    .px(10.0)
+                    .py(7.0)
+                    .gap(6.0)
+                    .items_center()
+                    .radius(k.radius.md)
+                    .fill(k.c.danger.bg)
+                    .border(1.0, err_border)
+                    .child(
+                        icons::triangle_alert(k.text_size(14.0), k.c.danger.icon)
+                            .key("lock/error-icon")
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        text(err.as_str())
+                            .key("lock/error-text")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.danger.fg)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+        }
+
+        card = card.child(unlock_btn);
+        if !locked.is_first_run {
+            card = card.child(secondary_row);
+            if !prf_platform_ok {
+                #[cfg(target_os = "windows")]
+                {
+                    card = card.child(
+                        text("Hardware security key PRF unlock is not available on Windows yet.")
+                            .key("lock/win-prf-note")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_faint)
+                            .wrap()
+                            .max_w(metrics::LOCK_INPUT_W),
+                    );
+                }
+            }
+            card = card.child(recovery_btn);
+        }
     }
 
     if locked.recovery_modal.confirmed {
@@ -679,6 +708,195 @@ pub fn view(
                     .child(card),
             ),
     )
+}
+
+/// Eclipse unlock reveal: the P2 Diamond Ring mark framed by a Faience progress ring with an
+/// expanding halo and rotating corona sweep. Under Reduce Motion every transform snaps to the
+/// settled pose and the halo/corona are not painted.
+fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) -> El {
+    let eased = if reduced_motion {
+        1.0
+    } else {
+        locked.unlock_anim_eased()
+    };
+    let linear = if reduced_motion {
+        1.0
+    } else {
+        locked.unlock_anim_progress()
+    };
+    let ring_d = UNLOCK_RING_SIZE_PT;
+
+    let halo_scale = 0.78 + 0.42 * eased;
+    let halo_opacity = if reduced_motion {
+        0.0
+    } else {
+        0.55 * (1.0 - eased)
+    };
+    let halo = el()
+        .key("lock/unlock-halo")
+        .absolute(0.0, 0.0)
+        .w(ring_d)
+        .h(ring_d)
+        .radius(ring_d * 0.5)
+        .border(1.5, k.alpha(k.c.text_accent, 0.55))
+        .scale_xy(halo_scale, halo_scale)
+        .scale_motion(Anim::INSTANT)
+        .opacity(halo_opacity)
+        .opacity_motion(Anim::INSTANT)
+        .a11y_hidden();
+
+    let sweep_opacity = if reduced_motion {
+        0.0
+    } else {
+        (linear * std::f32::consts::PI).sin() * 0.85
+    };
+    let sweep_angle = -1.15 + linear * (std::f32::consts::TAU * 0.75);
+    let corona = el()
+        .key("lock/unlock-corona")
+        .absolute(0.0, 0.0)
+        .w(ring_d)
+        .h(ring_d)
+        .radius(ring_d * 0.5)
+        .fill(Color::TRANSPARENT)
+        .conic_gradient(
+            [0.5, 0.5],
+            0.0,
+            [
+                (0.0, Color::TRANSPARENT),
+                (0.58, Color::TRANSPARENT),
+                (0.88, k.alpha(k.c.text_accent, 0.55)),
+                (1.0, Color::TRANSPARENT),
+            ],
+        )
+        .rotate(sweep_angle)
+        .rotate_motion(Anim::INSTANT)
+        .opacity(sweep_opacity.clamp(0.0, 1.0))
+        .opacity_motion(Anim::INSTANT)
+        .a11y_hidden();
+
+    let ring = ProgressCircle::new(eased)
+        .size(ring_d)
+        .thickness(3.0)
+        .color(k.c.text_accent)
+        .track_color(k.c.border_muted)
+        .label("Unlocking vault")
+        .value_text("Unlocking...")
+        .build(k)
+        .key("lock/unlock-progress-ring")
+        .absolute(0.0, 0.0);
+
+    let tilt = UNLOCK_MARK_TILT_RAD * (1.0 - eased);
+    let mark_scale = 0.86 + 0.14 * eased;
+    let mark = brand::mark_l(k.dark, LOCK_BRAND_MARK_PT)
+        .key("lock/brand-mark")
+        .absolute(UNLOCK_MARK_INSET_PT, UNLOCK_MARK_INSET_PT)
+        .rotate(tilt)
+        .rotate_motion(Anim::INSTANT)
+        .scale_xy(mark_scale, mark_scale)
+        .scale_motion(Anim::INSTANT)
+        .a11y_hidden();
+
+    col()
+        .key("lock/unlock-mark-stage")
+        .w(ring_d)
+        .h(ring_d)
+        .child(halo)
+        .child(corona)
+        .child(ring)
+        .child(mark)
+}
+
+/// Status line shown under the unlock reveal for the active non-password path.
+fn unlock_status_line(state: &AppState, locked: &LockedState, method: UnlockMethod) -> String {
+    match method {
+        UnlockMethod::SecurityKey => match state.desktop.ctap_prompt.as_ref().map(|p| &p.kind) {
+            Some(crate::desktop_state::CtapPromptKind::TouchKey { .. }) => {
+                "Touch your security key".to_owned()
+            }
+            Some(crate::desktop_state::CtapPromptKind::EnterPin { .. }) => {
+                "Enter your security key PIN".to_owned()
+            }
+            Some(crate::desktop_state::CtapPromptKind::ChooseAccount { .. }) => {
+                "Choose a passkey account".to_owned()
+            }
+            None => "Verifying your security key...".to_owned(),
+        },
+        UnlockMethod::Biometric => format!("Confirm with {}...", locked.biometric_label),
+        UnlockMethod::RecoveryKey => "Verifying your Recovery Kit...".to_owned(),
+        UnlockMethod::Password => "Unlocking...".to_owned(),
+    }
+}
+
+/// Non-password unlock body: status line, method pill, and the explicit "Use master password
+/// instead" escape hatch. The master password prompt itself is not mounted.
+fn build_unlock_stage(
+    state: &AppState,
+    locked: &LockedState,
+    k: &Kit,
+    ext: &ArxiphExt,
+    method: UnlockMethod,
+) -> El {
+    let (icon, pill_label) = match method {
+        UnlockMethod::SecurityKey => (&icons::raw::KEY_ROUND, "Security key"),
+        UnlockMethod::Biometric => (
+            &icons::raw::FINGERPRINT_PATTERN,
+            locked.biometric_label.as_str(),
+        ),
+        UnlockMethod::RecoveryKey => (&icons::raw::SHIELD_CHECK, "Recovery Kit"),
+        UnlockMethod::Password => (&icons::raw::LOCK, "Master password"),
+    };
+    let status_line = unlock_status_line(state, locked, method);
+    let alt_min_h = if k.touch_controls() {
+        metrics::TOUCH_TARGET_MIN
+    } else {
+        0.0
+    };
+
+    col()
+        .key("lock/unlock-stage")
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .label(format!("Unlocking vault with {pill_label}"))
+        .w_full()
+        .max_w(metrics::LOCK_INPUT_W)
+        .items_center()
+        .gap(12.0)
+        .child(
+            row()
+                .key("lock/unlock-status-row")
+                .w_full()
+                .justify_center()
+                .child(
+                    text(status_line)
+                        .key("lock/unlock-status")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_strong)
+                        .wrap()
+                        .max_w_full(),
+                ),
+        )
+        .child(
+            components::status_pill(
+                "lock/unlock-method-pill",
+                pill_label.to_owned(),
+                Some(icon),
+                PillTone::Accent,
+                k,
+                ext,
+            )
+            .max_w_full(),
+        )
+        .child(
+            Button::new("Use master password instead")
+                .variant(ButtonVariant::GhostFaint)
+                .control_size(ControlSize::Regular)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.use_password_instead(tx))
+                .build(k)
+                .key("lock/use-password-btn")
+                .min_h(alt_min_h)
+                .max_w_full(),
+        )
 }
 
 fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<El>) {

@@ -1,0 +1,1460 @@
+{
+  "t": 0.26666666666666666,
+  "anim_t": 0.26666666666666666,
+  "viewport": [
+    1180.0,
+    740.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": true,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        740.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "lock/root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "lock/titlebar-drag",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        1180.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/bar",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fdrag-left",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        489.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/drag-left"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Ftitle",
+      "role": "text",
+      "rect": [
+        563.55,
+        10.5,
+        52.89,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/title",
+      "text": "Arxiph",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        36.89,
+        16.0
+      ],
+      "baseline": 22.5,
+      "inkBounds": [
+        571.55,
+        10.5,
+        36.88,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        616.45,
+        0.0,
+        489.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fbar/#!lock%2Ftitlebar-drag%2Fbalance",
+      "role": "group",
+      "rect": [
+        1106.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/titlebar-drag/balance"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Ftitlebar-drag/#!lock%2Ftitlebar-drag%2Fdivider",
+      "role": "group",
+      "rect": [
+        0.0,
+        37.0,
+        1180.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "lock/titlebar-drag/divider"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        1180.0,
+        702.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/scroll",
+      "baseline": 351.71,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        1180.0,
+        702.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/viewport",
+      "baseline": 351.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard",
+      "role": "main",
+      "rect": [
+        420.0,
+        228.29,
+        340.0,
+        311.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/card",
+      "label": "Unlock Arxiph Vault",
+      "baseline": 351.72
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader",
+      "role": "group",
+      "rect": [
+        444.0,
+        228.29,
+        292.0,
+        213.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/header",
+      "baseline": 351.72
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage",
+      "role": "group",
+      "rect": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-mark-stage"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-halo",
+      "role": "group",
+      "rect": [
+        518.95,
+        218.95,
+        142.11,
+        142.11
+      ],
+      "opacity": 0.06400000303983688,
+      "layerOpacity": 1.0,
+      "scale": 1.1513999700546265,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 61.71,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-halo",
+      "borderColor": "#44c4c08c",
+      "target": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-corona",
+      "role": "group",
+      "rect": [
+        512.63,
+        212.64,
+        154.73,
+        154.73
+      ],
+      "opacity": 0.8489999771118164,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 61.71,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-corona",
+      "target": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Funlock-progress-ring",
+      "role": "progressbar",
+      "rect": [
+        528.29,
+        228.29,
+        123.43,
+        123.43
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-progress-ring",
+      "label": "Unlocking vault"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Funlock-mark-stage/#!lock%2Fbrand-mark",
+      "role": "icon",
+      "rect": [
+        550.44,
+        250.44,
+        79.12,
+        79.12
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 0.9837999939918518,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/brand-mark",
+      "color": "#ffffffff",
+      "target": [
+        552.0,
+        252.0,
+        76.0,
+        76.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle",
+      "role": "heading",
+      "rect": [
+        467.83,
+        359.71,
+        244.34,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title",
+      "baseline": 386.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle/#!lock%2Ftitle-prefix",
+      "role": "text",
+      "rect": [
+        467.83,
+        359.71,
+        153.73,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title-prefix",
+      "text": "Unlocking...",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 28.0,
+        "weight": 700.0,
+        "lineHeight": 34.0,
+        "tracking": -0.56,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        153.73,
+        34.0
+      ],
+      "baseline": 386.21,
+      "inkBounds": [
+        467.83,
+        359.71,
+        153.72,
+        34.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Ftitle/#!lock%2Ftitle-brand",
+      "role": "text",
+      "rect": [
+        627.55,
+        359.71,
+        84.62,
+        34.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/title-brand",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 28.0,
+        "weight": 700.0,
+        "lineHeight": 34.0,
+        "tracking": -0.56,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        84.62,
+        34.0
+      ],
+      "baseline": 386.21,
+      "inkBounds": [
+        627.55,
+        359.71,
+        84.62,
+        34.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta",
+      "role": "group",
+      "rect": [
+        444.0,
+        401.71,
+        292.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/vault-meta",
+      "baseline": 413.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fsubtitle",
+      "role": "group",
+      "rect": [
+        444.0,
+        401.71,
+        292.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/subtitle",
+      "baseline": 413.71
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fsubtitle/#!lock%2Fvault-name",
+      "role": "text",
+      "rect": [
+        492.73,
+        401.71,
+        194.53,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/vault-name",
+      "text": "Personal Vault · Private Base E2EE",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        194.53,
+        16.0
+      ],
+      "baseline": 413.71,
+      "inkBounds": [
+        492.73,
+        401.71,
+        194.53,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge",
+      "role": "group",
+      "rect": [
+        516.55,
+        423.71,
+        146.9,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "lock/pq-badge",
+      "borderColor": "#332b24ff",
+      "baseline": 438.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge/#!lock%2Fpq-badge%2Ficon",
+      "role": "icon",
+      "rect": [
+        523.55,
+        427.21,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/pq-badge/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Fheader/#!lock%2Fvault-meta/#!lock%2Fpq-badge/#!lock%2Fpq-badge%2Flabel",
+      "role": "text",
+      "rect": [
+        538.55,
+        425.71,
+        117.9,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/pq-badge/label",
+      "text": "X-Wing + ML-DSA-65",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        117.9,
+        14.0
+      ],
+      "baseline": 436.71,
+      "inkBounds": [
+        538.55,
+        425.71,
+        117.89,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage",
+      "role": "status",
+      "rect": [
+        450.0,
+        453.71,
+        280.0,
+        86.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-stage",
+      "label": "Unlocking vault with Security key",
+      "baseline": 468.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-status-row",
+      "role": "group",
+      "rect": [
+        450.0,
+        453.71,
+        280.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-status-row",
+      "baseline": 468.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-status-row/#!lock%2Funlock-status",
+      "role": "text",
+      "rect": [
+        497.52,
+        453.71,
+        184.95,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-status",
+      "text": "Verifying your security key...",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        184.95,
+        20.0
+      ],
+      "baseline": 468.21,
+      "inkBounds": [
+        497.52,
+        453.71,
+        184.95,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill",
+      "role": "group",
+      "rect": [
+        541.5,
+        485.71,
+        97.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "lock/unlock-method-pill",
+      "borderColor": "#44c4c04d",
+      "baseline": 500.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill/#!lock%2Funlock-method-pill%2Ficon",
+      "role": "icon",
+      "rect": [
+        548.5,
+        489.21,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-method-pill/icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Funlock-method-pill/#!lock%2Funlock-method-pill%2Flabel",
+      "role": "text",
+      "rect": [
+        563.5,
+        487.71,
+        68.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/unlock-method-pill/label",
+      "text": "Security key",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        68.0,
+        14.0
+      ],
+      "baseline": 498.71,
+      "inkBounds": [
+        563.5,
+        487.71,
+        68.0,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Fuse-password-btn",
+      "role": "button",
+      "rect": [
+        482.51,
+        515.71,
+        214.98,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "lock/use-password-btn",
+      "label": "Use master password instead",
+      "baseline": 532.21
+    },
+    {
+      "path": "kit-root/#!lock%2Froot/#!lock%2Fscroll/#!lock%2Fviewport/#!lock%2Fcard/#!lock%2Funlock-stage/#!lock%2Fuse-password-btn/label",
+      "role": "text",
+      "rect": [
+        494.51,
+        517.71,
+        190.98,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Use master password instead",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        190.98,
+        20.0
+      ],
+      "baseline": 532.21,
+      "inkBounds": [
+        494.51,
+        517.71,
+        190.98,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      1180.0,
+      740.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1180.0,
+          740.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              1180.0,
+              740.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  0.0,
+                  0.0,
+                  1180.0,
+                  38.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      0.0,
+                      0.0,
+                      1180.0,
+                      37.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          563.6,
+                          10.5,
+                          52.9,
+                          16.0
+                        ],
+                        "key": "lock/titlebar-drag/title",
+                        "name": "Arxiph",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "lock/titlebar-drag/bar",
+                    "role": "group"
+                  }
+                ],
+                "key": "lock/titlebar-drag",
+                "role": "group"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  0.0,
+                  38.0,
+                  1180.0,
+                  702.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      0.0,
+                      38.0,
+                      1180.0,
+                      702.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          420.0,
+                          228.3,
+                          340.0,
+                          311.4
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              444.0,
+                              228.3,
+                              292.0,
+                              213.4
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  528.3,
+                                  228.3,
+                                  123.4,
+                                  123.4
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      528.3,
+                                      228.3,
+                                      123.4,
+                                      123.4
+                                    ],
+                                    "key": "lock/unlock-progress-ring",
+                                    "name": "Unlocking vault",
+                                    "range": [
+                                      0.8844,
+                                      0.0,
+                                      1.0,
+                                      null
+                                    ],
+                                    "role": "progress-indicator",
+                                    "value": "Unlocking..."
+                                  }
+                                ],
+                                "key": "lock/unlock-mark-stage",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  467.8,
+                                  359.7,
+                                  244.3,
+                                  34.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      467.8,
+                                      359.7,
+                                      153.7,
+                                      34.0
+                                    ],
+                                    "key": "lock/title-prefix",
+                                    "name": "Unlocking...",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      627.6,
+                                      359.7,
+                                      84.6,
+                                      34.0
+                                    ],
+                                    "key": "lock/title-brand",
+                                    "name": "Arxiph",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "lock/title",
+                                "name": "Unlocking... Arxiph",
+                                "role": "heading"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  444.0,
+                                  401.7,
+                                  292.0,
+                                  40.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      444.0,
+                                      401.7,
+                                      292.0,
+                                      16.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          492.8,
+                                          401.7,
+                                          194.5,
+                                          16.0
+                                        ],
+                                        "key": "lock/vault-name",
+                                        "name": "Personal Vault · Private Base E2EE",
+                                        "role": "label"
+                                      }
+                                    ],
+                                    "key": "lock/subtitle",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      516.6,
+                                      423.7,
+                                      146.9,
+                                      18.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          538.6,
+                                          425.7,
+                                          117.9,
+                                          14.0
+                                        ],
+                                        "key": "lock/pq-badge/label",
+                                        "name": "X-Wing + ML-DSA-65",
+                                        "role": "label"
+                                      }
+                                    ],
+                                    "key": "lock/pq-badge",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "lock/vault-meta",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "lock/header",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              450.0,
+                              453.7,
+                              280.0,
+                              86.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  450.0,
+                                  453.7,
+                                  280.0,
+                                  20.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      497.5,
+                                      453.7,
+                                      185.0,
+                                      20.0
+                                    ],
+                                    "key": "lock/unlock-status",
+                                    "name": "Verifying your security key...",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "lock/unlock-status-row",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  541.5,
+                                  485.7,
+                                  97.0,
+                                  18.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      563.5,
+                                      487.7,
+                                      68.0,
+                                      14.0
+                                    ],
+                                    "key": "lock/unlock-method-pill/label",
+                                    "name": "Security key",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "lock/unlock-method-pill",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "click",
+                                  "focus",
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  482.5,
+                                  515.7,
+                                  215.0,
+                                  24.0
+                                ],
+                                "key": "lock/use-password-btn",
+                                "name": "Use master password instead",
+                                "role": "button"
+                              }
+                            ],
+                            "key": "lock/unlock-stage",
+                            "name": "Unlocking vault with Security key",
+                            "role": "status",
+                            "states": [
+                              "live-polite"
+                            ]
+                          }
+                        ],
+                        "key": "lock/card",
+                        "name": "Unlock Arxiph Vault",
+                        "role": "main"
+                      }
+                    ],
+                    "key": "lock/viewport",
+                    "role": "group"
+                  }
+                ],
+                "key": "lock/scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "lock/root",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}

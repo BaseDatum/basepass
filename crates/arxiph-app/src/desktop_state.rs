@@ -1145,7 +1145,7 @@ pub fn scene_desktop_ctap_prompt(state: &mut AppState) {
         increased_contrast: false,
     }));
     let mut locked = LockedState::default();
-    locked.unlocking = true;
+    locked.start_nonpassword_unlock(crate::state::UnlockMethod::SecurityKey, 0.0);
     state.session = VaultSession::Locked(locked);
     state.desktop = DesktopState::default();
     state.desktop.ctap_prompt = Some(CtapPromptState::new_pin(
