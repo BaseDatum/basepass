@@ -197,7 +197,24 @@ targets:
         "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]":
           - "$(inherited)"
           - "@executable_path/../Frameworks"
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]":
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/include/ArxiphRuneHost"
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]":
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/include/ArxiphRuneHost"
+        "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]":
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/include/ArxiphRuneHost"
+        "SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]":
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/include/ArxiphRuneHost"
     dependencies:
+      - framework: Generated/ArxiphRuneHost.xcframework
+        embed: false
+        link: true
+        destinationFilters:
+          - iOS
       - target: ArxiphFFI
         embed: true
         link: true
@@ -211,10 +228,25 @@ targets:
       - sdk: AuthenticationServices.framework
       - sdk: BackgroundTasks.framework
         weak: true
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
       - sdk: Foundation.framework
       - sdk: LocalAuthentication.framework
+      - sdk: Metal.framework
+      - sdk: Network.framework
+      - sdk: PhotosUI.framework
+        destinationFilters:
+          - iOS
+      - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: SwiftUI.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: UIKit.framework
+        destinationFilters:
+          - iOS
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: libiconv.tbd
+      - sdk: libresolv.tbd
 
   ArxiphUnitTests:
     type: bundle.unit-test

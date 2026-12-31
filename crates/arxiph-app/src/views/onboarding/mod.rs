@@ -124,7 +124,8 @@ pub fn view(
                 .role("alert")
                 .build(k)
                 .key("onboarding/error")
-                .w_full(),
+                .w_full()
+                .clip_x(),
         );
     }
 
@@ -156,12 +157,20 @@ pub fn view(
         ctap_prompt::dialog_view(state, k, ext, layer);
     }
 
+    let kb = {
+        let raw = cx.keyboard_inset();
+        if raw.is_finite() && raw > 0.0 {
+            raw
+        } else {
+            0.0
+        }
+    };
     let vp_pt = (safe[0].max(0.0)) + if compact { 14.0 } else { 24.0 };
-    let vp_pb = (safe[2].max(0.0)) + if compact { 24.0 } else { 36.0 };
+    let vp_pb = safe[2].max(0.0).max(kb) + if compact { 24.0 } else { 36.0 };
     let vp_pl = (safe[3].max(0.0)) + if compact { 12.0 } else { 24.0 };
     let vp_pr = (safe[1].max(0.0)) + if compact { 12.0 } else { 24.0 };
 
-    col()
+    let mut root = col()
         .key("onboarding/root")
         .w_full()
         .h_full()
@@ -171,34 +180,36 @@ pub fn view(
             [0.5, 0.28],
             ONBOARDING_GLOW_RADIUS_PT,
             [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
-        )
-        .child(components::titlebar::titlebar_row(
+        );
+    if safe[0] <= 0.0 {
+        root = root.child(components::titlebar::titlebar_row(
             "onboarding/titlebar-drag",
             titlebar_inset,
             Some("Arxiph"),
             None,
             k,
-        ))
-        .child(
-            col()
-                .key("onboarding/scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(
-                    col()
-                        .key("onboarding/viewport")
-                        .w_full()
-                        .min_h_frac(1.0)
-                        .center()
-                        .pt(vp_pt)
-                        .pb(vp_pb)
-                        .pl(vp_pl)
-                        .pr(vp_pr)
-                        .child(card),
-                ),
-        )
+        ));
+    }
+    root.child(
+        col()
+            .key("onboarding/scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .key("onboarding/viewport")
+                    .w_full()
+                    .min_h_frac(1.0)
+                    .center()
+                    .pt(vp_pt)
+                    .pb(vp_pb)
+                    .pl(vp_pl)
+                    .pr(vp_pr)
+                    .child(card),
+            ),
+    )
 }
 
 /// Shared 7-step progress indicator (dots + tabular `"N / 7"` readout).

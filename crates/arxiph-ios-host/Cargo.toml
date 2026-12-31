@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-ios-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Thin C/UIKit FFI host embedding the full Rune arxiph-app UI inside ArxiphApp on iOS."
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+arxiph-app = { path = "../arxiph-app" }
+arxiph-platform = { workspace = true, default-features = false }
+device-keys.workspace = true
+privatebase = { workspace = true, features = ["bundled", "full", "agents"] }
+rune.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+zeroize.workspace = true
+
+[lints]
+workspace = true

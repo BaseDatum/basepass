@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Pure-Rust (`#![forbid(unsafe_code)]`) mobile host bridge connecting native iOS/Android host
+//! services (App Group storage path, Face ID / Touch ID `BiometricProvider`, Apple Passkey PRF
+//! `PasskeyAuthenticator`, iCloud Keychain `PlatformKeyStore`, backup exclusion, AutoFill
+//! identity sync, APNs push wake, and background lock/sync triggers) to `arxiph-app`'s Rune UI
+//! and background `VaultWorkerHandle`.
+//!
+//! On desktop targets no mobile host hooks are registered, so every accessor returns `None` and
+//! desktop code paths execute unchanged.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use arxiph_platform::unlock::{DesktopAdapterBundle, KeystoreBackendStatus};
+use privatebase::sync_engine::hosted_auth::PasskeyAuthenticator;
+use privatebase::{BiometricProvider, PlatformKeyStore, UnsupportedBiometricProvider};
+
+use crate::worker::{VaultWorkerHandle, WorkerCommand};
+
+/// Host-supplied native adapters and lifecycle callbacks registered by `arxiph-ios-host` (or a
+/// future Android Rune host) before mounting the Rune view.
+#[derive(Default, Clone)]
+pub struct MobileHostHooks {
+    /// Shared App Group / container vault SQLite file path (e.g.
+    /// `<AppGroup>/Vaults/Personal.sqlite3`), matching `ArxiphCredentialProvider`.
+    pub vault_path: Option<PathBuf>,
+    /// Native OS biometric provider (Apple `LocalAuthentication` + `SecAccessControl`).
+    pub biometric: Option<Arc<dyn BiometricProvider>>,
+    /// Human-readable biometric label detected on this device (e.g. `"Face ID"`, `"Touch ID"`).
+    pub biometric_label: Option<String>,
+    /// Native platform Passkey PRF authenticator (`ASAuthorizationPlatformPublicKeyCredentialProvider`).
+    pub passkey_authenticator: Option<Arc<dyn PasskeyAuthenticator>>,
+    /// Native synchronizable platform recovery key store (Apple iCloud Keychain).
+    pub platform_key_store: Option<Arc<dyn PlatformKeyStore>>,
+    /// Native backup-exclusion hook invoked after opening or creating a vault so the SQLite file
+    /// and Private Base sidecars are marked `isExcludedFromBackup = true`.
+    pub on_backup_exclude: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    /// Native AutoFill identity sync hook invoked after unlock or item mutation so iOS
+    /// `ASCredentialIdentityStore` stays synchronized with the vault.
+    pub on_autofill_sync: Option<Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>>,
+}
+
+/// Non-secret credential metadata forwarded to native iOS `ASCredentialIdentityStore` after
+/// unlock or item CRUD. Never contains passwords, notes, or TOTP secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoFillIdentitySummary {
+    pub item_id: String,
+    pub username: String,
+    pub domain: String,
+}
+
+static MOBILE_HOOKS: OnceLock<RwLock<MobileHostHooks>> = OnceLock::new();
+static ACTIVE_WORKER: OnceLock<Mutex<Option<VaultWorkerHandle>>> = OnceLock::new();
+
+fn hooks_lock() -> &'static RwLock<MobileHostHooks> {
+    MOBILE_HOOKS.get_or_init(|| RwLock::new(MobileHostHooks::default()))
+}
+
+fn worker_lock() -> &'static Mutex<Option<VaultWorkerHandle>> {
+    ACTIVE_WORKER.get_or_init(|| Mutex::new(None))
+}
+
+/// Register (or replace) the process-wide mobile host hooks.
+pub fn register_hooks(hooks: MobileHostHooks) {
+    if let Ok(mut guard) = hooks_lock().write() {
+        *guard = hooks;
+    }
+}
+
+/// Snapshot the currently registered mobile host hooks.
+#[must_use]
+pub fn current_hooks() -> MobileHostHooks {
+    hooks_lock().read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Return the host-configured vault database path if registered (e.g. App Group SQLite URL).
+#[must_use]
+pub fn configured_vault_path() -> Option<PathBuf> {
+    hooks_lock().read().ok().and_then(|g| g.vault_path.clone())
+}
+
+/// Return the host-configured data directory (parent of `vault_path`) for sibling `settings.json`.
+#[must_use]
+pub fn configured_data_dir() -> Option<PathBuf> {
+    configured_vault_path().and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// Build an [`DesktopAdapterBundle`] from registered mobile native hooks when available.
+#[must_use]
+pub fn mobile_adapter_bundle() -> Option<DesktopAdapterBundle> {
+    let hooks = current_hooks();
+    if hooks.biometric.is_none() && hooks.platform_key_store.is_none() {
+        return None;
+    }
+    let biometric = hooks
+        .biometric
+        .unwrap_or_else(|| Arc::new(UnsupportedBiometricProvider));
+    Some(DesktopAdapterBundle {
+        biometric,
+        platform_key_store: hooks.platform_key_store,
+        keystore_status: KeystoreBackendStatus::NativeHardware,
+    })
+}
+
+/// Return the host-provided biometric display label (e.g. `"Face ID"`), if registered.
+#[must_use]
+pub fn biometric_label_override() -> Option<String> {
+    hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.biometric_label.clone())
+}
+
+/// Return the host-provided native Passkey PRF authenticator, if registered.
+#[must_use]
+pub fn passkey_authenticator() -> Option<Arc<dyn PasskeyAuthenticator>> {
+    hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.passkey_authenticator.clone())
+}
+
+/// Return `true` when the mobile host has registered a Passkey PRF authenticator that advertises
+/// PRF support on this OS version.
+#[must_use]
+pub fn is_mobile_passkey_prf_available() -> bool {
+    passkey_authenticator().is_some_and(|auth| {
+        let caps = auth.capabilities();
+        caps.available
+            && caps.prf != privatebase::sync_engine::hosted_auth::PrfSupport::NotSupported
+    })
+}
+
+/// Notify the native host to exclude `vault_path` and its Private Base sidecars from OS backups.
+pub fn notify_backup_exclude(vault_path: &Path) {
+    let hook = hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.on_backup_exclude.clone());
+    if let Some(cb) = hook {
+        cb(vault_path);
+    }
+}
+
+/// Notify the native host to refresh OS AutoFill credential identities (`ASCredentialIdentityStore`).
+pub fn notify_autofill_sync(entries: Vec<AutoFillIdentitySummary>) {
+    let hook = hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.on_autofill_sync.clone());
+    if let Some(cb) = hook {
+        cb(entries);
+    }
+}
+
+/// Register the live Rune app's [`VaultWorkerHandle`] so native lifecycle hooks (background lock,
+/// APNs silent push wake, `BGAppRefreshTask` bounded sync) route straight into the active worker.
+pub fn register_active_worker(worker: VaultWorkerHandle) {
+    if let Ok(mut guard) = worker_lock().lock() {
+        *guard = Some(worker);
+    }
+}
+
+/// Dispatch a [`WorkerCommand`] to the active Rune worker if running.
+pub fn send_worker_command(cmd: WorkerCommand) -> bool {
+    let handle = worker_lock().lock().ok().and_then(|g| g.clone());
+    handle.is_some_and(|w| w.send(cmd))
+}
+
+/// Lock and zeroize the active Rune vault immediately (called from Swift `didEnterBackground` /
+/// privacy shield).
+pub fn request_lock() -> bool {
+    send_worker_command(WorkerCommand::Lock)
+}
+
+/// Register the APNs device token hex with the active Rune vault's Private Base push wake engine.
+pub fn request_register_apns(token_hex: String, bundle_id: String, sandbox: bool) -> bool {
+    send_worker_command(WorkerCommand::RegisterApnsPushWake {
+        token_hex,
+        bundle_id,
+        sandbox,
+    })
+}
+
+/// Forward an APNs silent-push JSON payload into the active Rune vault worker.
+pub fn request_handle_push_wake(payload_json: String) -> bool {
+    send_worker_command(WorkerCommand::HandlePushWakeJson { payload_json })
+}
+
+/// Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker.
+pub fn request_bounded_sync(max_ms: u64) -> bool {
+    send_worker_command(WorkerCommand::RunBoundedSync { max_ms })
+}

@@ -219,6 +219,7 @@ fn compact_phone_shell(
     layer: &mut Vec<El>,
 ) -> El {
     let safe = sanitize_safe_area(cx.safe_area());
+    let kb = sanitize_inset(cx.keyboard_inset());
     let titlebar_inset = sanitize_inset(cx.titlebar_inset());
     let reduced = cx.is_reduced_motion();
     let is_list_nav = is_item_list_nav(&unlocked.nav);
@@ -276,9 +277,18 @@ fn compact_phone_shell(
                     .child(main_pane)
             };
 
-            shell = shell
-                .child(body_el)
-                .child(phone_bottom_tab_bar(unlocked, safe, k, ext));
+            shell = shell.child(body_el);
+            if kb > 0.0 {
+                // Keep scrollable lists and settings/form views above the iOS soft keyboard.
+                shell = shell.child(
+                    el().key("responsive/phone-kb-spacer")
+                        .w_full()
+                        .h(kb)
+                        .a11y_hidden(),
+                );
+            } else {
+                shell = shell.child(phone_bottom_tab_bar(unlocked, safe, k, ext));
+            }
 
             if is_list_nav {
                 swipe_context_menu(
@@ -312,8 +322,9 @@ fn compact_phone_shell(
 
             shell = shell.child(phone_detail_topbar(detail_title, is_list_nav, safe, k));
 
+            let detail_safe = [safe[0], safe[1], safe[2].max(kb), safe[3]];
             let body_el = if is_list_nav {
-                compact_detail_view(unlocked, safe, k, ext, layer)
+                compact_detail_view(unlocked, detail_safe, k, ext, layer)
             } else {
                 col()
                     .key("responsive/phone-detail-pane")
@@ -321,9 +332,9 @@ fn compact_phone_shell(
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .pl(safe[3])
-                    .pr(safe[1])
-                    .pb(safe[2])
+                    .pl(detail_safe[3])
+                    .pr(detail_safe[1])
+                    .pb(detail_safe[2])
                     .child(detail_el)
             };
             shell = shell.child(body_el);
@@ -2762,6 +2773,8 @@ fn medium_tablet_shell(
     layer: &mut Vec<El>,
 ) -> El {
     let safe = sanitize_safe_area(cx.safe_area());
+    let kb = sanitize_inset(cx.keyboard_inset());
+    let tablet_bottom = safe[2].max(kb);
     let titlebar_inset = sanitize_inset(cx.titlebar_inset());
     let win_w = cx.window_width();
     let usable_w = (win_w - safe[1] - safe[3]).max(0.0);
@@ -2866,7 +2879,7 @@ fn medium_tablet_shell(
             .min_h(0.0)
             .pl(safe[3])
             .pr(safe[1])
-            .pb(safe[2])
+            .pb(tablet_bottom)
             .child(
                 col()
                     .key("responsive/tablet-main")
@@ -2885,7 +2898,7 @@ fn medium_tablet_shell(
             .min_h(0.0)
             .pl(safe[3])
             .pr(safe[1])
-            .pb(safe[2])
+            .pb(tablet_bottom)
             .child(
                 col()
                     .key("responsive/tablet-main")

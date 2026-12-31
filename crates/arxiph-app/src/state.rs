@@ -370,6 +370,21 @@ pub struct LockedState {
     pub recovery_modal: RecoveryOnboardingState,
 }
 
+fn default_platform_biometric_label() -> String {
+    #[cfg(target_os = "ios")]
+    {
+        crate::mobile_bridge::biometric_label_override().unwrap_or_else(|| "Face ID".to_owned())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "Windows Hello".to_owned()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "windows")))]
+    {
+        "Touch ID".to_owned()
+    }
+}
+
 impl Default for LockedState {
     fn default() -> Self {
         Self {
@@ -383,7 +398,7 @@ impl Default for LockedState {
             qr_approval_sas_words: None,
             worker_startup_error: None,
             biometric_available: true,
-            biometric_label: "Touch ID".to_owned(),
+            biometric_label: default_platform_biometric_label(),
             passkey_available: true,
             keystore_status: KeystoreBackendStatus::NativeHardware,
             unlocking: false,
@@ -1668,7 +1683,7 @@ impl AppState {
             desktop: crate::desktop_state::DesktopState::default(),
             responsive: crate::responsive_state::ResponsiveState::default(),
             biometric_available: true,
-            biometric_label: "Touch ID".to_owned(),
+            biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
         }
     }
@@ -1697,7 +1712,7 @@ impl AppState {
             desktop: crate::desktop_state::DesktopState::default(),
             responsive: crate::responsive_state::ResponsiveState::default(),
             biometric_available: true,
-            biometric_label: "Touch ID".to_owned(),
+            biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
         }
     }

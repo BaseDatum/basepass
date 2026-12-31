@@ -282,6 +282,9 @@ pub fn default_settings_path() -> PathBuf {
     {
         return PathBuf::from(dir).join("settings.json");
     }
+    if let Some(dir) = crate::mobile_bridge::configured_data_dir() {
+        return dir.join("settings.json");
+    }
 
     #[cfg(target_os = "macos")]
     {

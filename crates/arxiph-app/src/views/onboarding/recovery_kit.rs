@@ -295,7 +295,11 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             let input = TextInput::new(&ob.confirm_word_edits[slot_idx])
                 .label(label.clone())
                 .placeholder(format!("Word #{pos}"))
-                .height(if compact { 38.0 } else { input_h })
+                .height(if compact {
+                    arxiph_theme::metrics::TOUCH_TARGET_MIN
+                } else {
+                    input_h
+                })
                 .width(None)
                 .disabled(ob.confirming_kit)
                 .on_edit_opt(move |s: &mut AppState| {
@@ -353,7 +357,11 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         .build(k)
         .key("onboarding/confirm-kit-btn")
         .w_full()
-        .h(if compact { 42.0 } else { input_h })
+        .h(if compact {
+            arxiph_theme::metrics::TOUCH_TARGET_MIN
+        } else {
+            input_h
+        })
         .radius(k.radius.md)
         .default_button();
 

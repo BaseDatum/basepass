@@ -119,10 +119,20 @@ pub(super) fn biometrics_step(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, co
             .min_w(84.0)
         };
 
-        options_col = options_col.child(unlock_option_row(
-            "onboarding/passkey-row",
+        #[cfg(target_os = "ios")]
+        let (passkey_title, passkey_desc) = (
+            "Passkey or security key (PRF)",
+            "Enroll an iCloud Passkey or NFC/USB FIDO2 security key with PRF support for unlock.",
+        );
+        #[cfg(not(target_os = "ios"))]
+        let (passkey_title, passkey_desc) = (
             "Hardware security key (FIDO2)",
             "Enroll a CTAP2 security key with PRF support for hardware-backed unlock.",
+        );
+        options_col = options_col.child(unlock_option_row(
+            "onboarding/passkey-row",
+            passkey_title,
+            passkey_desc,
             &icons::raw::KEY_ROUND,
             trailing,
             border,

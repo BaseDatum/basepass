@@ -175,7 +175,7 @@ main() {
     local abs_key_path
     abs_key_path="$(resolve_abs_path "${ASC_KEY_PATH}")"
 
-    local out_root="${REPO_ROOT}/target/apple"
+    local out_root="${CARGO_TARGET_DIR}/apple"
     mkdir -p "$out_root"
     if [ -z "$ARCHIVE_PATH" ]; then
         ARCHIVE_PATH="${out_root}/Arxiph-${MARKETING_VERSION}-${BUILD_NUMBER}.xcarchive"
@@ -186,16 +186,21 @@ main() {
 
     log "version=${MARKETING_VERSION} build=${BUILD_NUMBER} rust_profile=${RUST_PROFILE} team=${TEAM_ID}"
 
-    # Step 1: Build iOS Rust core XCFramework (aarch64-apple-ios + aarch64-apple-ios-sim).
+    # Step 1: Build iOS Rust core XCFrameworks sequentially (Rune-free ArxiphFFI for AutoFill
+    # extension + ArxiphShared, and ArxiphRuneHost for ArxiphApp).
     if [ "$SKIP_RUST_BUILD" = "0" ]; then
         bash "${SCRIPT_DIR}/build-xcframework.sh" \
             --ios-only \
             --profile "$RUST_PROFILE" \
             --skip-xcodegen
+        bash "${SCRIPT_DIR}/build-rune-xcframework.sh" \
+            --profile "$RUST_PROFILE"
     else
         [ -d "${APPLE_DIR}/Generated/ArxiphFFI.xcframework" ] \
             || die "--skip-rust-build passed but ${APPLE_DIR}/Generated/ArxiphFFI.xcframework is missing"
-        log "reusing existing ArxiphFFI.xcframework"
+        [ -d "${APPLE_DIR}/Generated/ArxiphRuneHost.xcframework" ] \
+            || die "--skip-rust-build passed but ${APPLE_DIR}/Generated/ArxiphRuneHost.xcframework is missing"
+        log "reusing existing ArxiphFFI.xcframework and ArxiphRuneHost.xcframework"
     fi
 
     # Step 2: Generate Xcode project cleanly from project.yml.

@@ -42,12 +42,20 @@ pub const ARXIPH_UNLOCK_RP_ID: &str = "arxiph.com";
 /// Private Base's `privatebase-native::ctap` backend is intentionally disabled on Windows
 /// (`cfg(not(target_os = "windows"))` because `authenticator` is Unix-only).
 #[must_use]
-pub const fn is_passkey_prf_supported_on_platform() -> bool {
+pub fn is_passkey_prf_supported_on_platform() -> bool {
     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
     {
         true
     }
-    #[cfg(not(any(target_os = "macos", all(feature = "fido2", target_os = "linux"))))]
+    #[cfg(target_os = "ios")]
+    {
+        crate::mobile_bridge::is_mobile_passkey_prf_available()
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        all(feature = "fido2", target_os = "linux")
+    )))]
     {
         false
     }
@@ -60,7 +68,11 @@ pub const fn passkey_prf_unavailable_reason() -> &'static str {
     {
         "Hardware security key PRF unlock is not available on Windows yet. Unlock using Windows Hello or your master password."
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "ios")]
+    {
+        "Passkey PRF unlock requires iOS 18 or later with a supported Apple Passkey. Unlock using Face ID, Touch ID, or your master password."
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "ios")))]
     {
         "USB FIDO2 hardware security key unlock requires the optional `fido2` build feature on Linux. Unlock using your master password."
     }
@@ -725,7 +737,45 @@ pub async fn run_passkey_prf_unlock(
         }
     }
 
-    #[cfg(not(any(target_os = "macos", all(feature = "fido2", target_os = "linux"))))]
+    #[cfg(target_os = "ios")]
+    {
+        let _ = bridge;
+        let Some(raw_auth) = crate::mobile_bridge::passkey_authenticator() else {
+            return Err(passkey_prf_unavailable_reason().to_owned());
+        };
+        let join_res = tokio::task::spawn_blocking(move || {
+            let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
+            let gate = privatebase::PasskeyPrfKeyGate::new(
+                "arxiph.apple.passkey.prf.v1",
+                "Apple Passkey (PRF)",
+                rp_id,
+                Arc::clone(&diag_auth)
+                    as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+            )
+            .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
+            vault
+                .unlock_with_key_gate(&gate)
+                .map(|_| ())
+                .map_err(|err| {
+                    if let Some(auth_err) = diag_auth.take_last_error() {
+                        format_passkey_authenticator_error(&auth_err)
+                    } else {
+                        format_passkey_unlock_error(&err)
+                    }
+                })
+        })
+        .await;
+        match join_res {
+            Ok(inner) => inner,
+            Err(err) => Err(format!("Passkey PRF unlock task aborted: {err}")),
+        }
+    }
+
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        all(feature = "fido2", target_os = "linux")
+    )))]
     {
         let _ = (vault, bridge, rp_id);
         Err(passkey_prf_unavailable_reason().to_owned())
