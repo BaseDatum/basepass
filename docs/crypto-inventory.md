@@ -9,7 +9,7 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 - **Default for new vaults:** **CNSA 2.0** (`ML-KEM-1024`, `ML-DSA-87`, `AES-256-GCM`, `XChaCha20-Poly1305`, `BLAKE3`, `Argon2id`).
 - **Standard profile (existing vaults & interoperability):** **Hybrid post-quantum** (`X-Wing = X25519 + ML-KEM-768`, RFC 10073 composite `ML-DSA-65 + Ed25519`).
 - **Passkeys:** Post-quantum **ML-DSA-65 (COSE `-49`)** and **ML-DSA-87 (COSE `-50`)** are **enabled by default** and chosen automatically whenever a website offers them.
-- **No silent downgrades:** On every TLS connection Arxiph controls directly (local outbound proxy, protocol endpoints, and opt-in HIBP breach checks), Arxiph requires TLS 1.3 with post-quantum key exchange and refuses classical-only servers.
+- **Post-quantum TLS with honest fallback tracking:** On local loopback links between Arxiph and local agents (`LocalCa`), Arxiph always enforces PQ-only TLS 1.3. For outbound third-party HTTPS/TLS (`arxiph-proxy` and opt-in HIBP checks), **CNSA 2.0** (and per-endpoint `require_pq`) strictly refuses classical-only servers with an actionable error naming the host; **Standard** mode offers hybrid ML-KEM groups first, allows classical TLS 1.3 fallback (`X25519`/`P-256`/`P-384`) so legacy third-party APIs keep working, and records every classical fallback as a warning in the proxy audit log and **Quantum exposure**.
 - **Honest exposure reporting:** Anything that still depends on classical public-key cryptography — whether due to a website, OpenSSH, hardware security keys, or upstream Private Base transport — is surfaced explicitly in **Quantum exposure** inside the app.
 
 ---
@@ -18,8 +18,8 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 
 | Setting | Key Encapsulation (Wrap) | Digital Signatures | Controlled TLS 1.3 Transport | Default |
 | :--- | :--- | :--- | :--- | :--- |
-| **CNSA 2.0** | Pure FIPS 203 `ML-KEM-1024` HPKE (`HKDF-SHA384` + `AES-256-GCM`, `alg_id 0x02`) | Pure FIPS 204 `ML-DSA-87` (`alg_id 0x12`) | `SECP384R1MLKEM1024` / `MLKEM1024`, `TLS_AES_256_GCM_SHA384` | **Default ON for new vaults** |
-| **Standard** | Hybrid HPKE `X-Wing` (`X25519 + ML-KEM-768`, `alg_id 0x01`) | RFC 10073 Composite `ML-DSA-65 + Ed25519` (`alg_id 0x01`) | `SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768` (no classical fallback) | Existing vaults until upgraded |
+| **CNSA 2.0** | Pure FIPS 203 `ML-KEM-1024` HPKE (`HKDF-SHA384` + `AES-256-GCM`, `alg_id 0x02`) | Pure FIPS 204 `ML-DSA-87` (`alg_id 0x12`) | `SECP384R1MLKEM1024` / `MLKEM1024`, `TLS_AES_256_GCM_SHA384` (refuses classical-only and ML-KEM-768-only servers, naming host & how to allow) | **Default ON for new vaults** |
+| **Standard** | Hybrid HPKE `X-Wing` (`X25519 + ML-KEM-768`, `alg_id 0x01`) | RFC 10073 Composite `ML-DSA-65 + Ed25519` (`alg_id 0x01`) | Loopback CA server: PQ-only (`SECP384R1MLKEM1024`/`X25519MLKEM768`). Upstream APIs & HIBP: offers ML-KEM first with `X25519`/`P-256`/`P-384` fallback flagged in proxy audit & Quantum exposure (per-endpoint `require_pq` refuses classical) | Existing vaults until upgraded |
 
 - **Shared vaults** automatically enforce the **stricter** security level across all members (`CNSA 2.0` overrides `Standard`).
 - **Upgrading a vault's level** verifies that every enrolled device, agent seat, and shared-vault member supports the target level first. If any device or seat cannot meet it, Arxiph refuses the change and lists each one until re-enrolled. Once compatible, Arxiph rotates the vault item key, re-wraps every item key, and seals signed handoff envelopes at the new level.
@@ -50,7 +50,7 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 | Recipient key wrapping (Standard) | `HPKE X-Wing (X25519 + ML-KEM-768)` + `ChaCha20-Poly1305` (`alg 0x01`) | **Hybrid (NIST Category 3)** | Standard vaults, shared vault eviction handoffs, Emergency Access, Request links |
 | Signatures (Standard) | `RFC 10073 ML-DSA-65 + Ed25519` strict AND-gate (`alg 0x01`) | **Hybrid (NIST Category 3)** | Standard vault exports, `.pbevidence` packs, Emergency Access, Travel Mode, MCP receipts, Link Viewer releases |
 | Local IPC channel | Ephemeral `X-Wing` + `XChaCha20-Poly1305` | **Hybrid** | Desktop ↔ CLI, browser native host, MCP server, SSH agent, Windows passkey plugin |
-| Controlled HTTPS / TLS transport | `TLS 1.3` hybrid/PQ-only (`SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768`) | **Hybrid / PQ-only** | Local proxy upstream & MITM, protocol endpoints (mTLS/Postgres/Redis), opt-in HIBP range checks (refuses classical-only peers) |
+| Controlled HTTPS / TLS transport | `TLS 1.3` PQ/hybrid (`SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768`) | **Hybrid / PQ (strict in CNSA 2.0 & loopback)** | Local loopback MITM server stays PQ-only. Upstream proxy, protocol endpoints, and HIBP refuse classical-only servers in CNSA 2.0 or per-endpoint `require_pq`; Standard mode prefers ML-KEM first and flags classical TLS 1.3 fallback (`X25519`/`P-256`/`P-384`) in audit & Quantum exposure |
 | Share message chain certificates | `ML-DSA-65 + Ed25519` | **Hybrid** | Private Base share message stream epoch certificates |
 
 ### Named Classical Exceptions (Transparently Surfaced)
