@@ -7,6 +7,7 @@
 use std::fmt;
 
 use agent_seat::mcp::{ProposalOpCheck, ScopeSummary, SeatLimitsView, ToolCapabilityRequirement};
+use arxiph_agent::SeatAccessMode;
 use arxiph_crypto::secret::{REDACTED, SecretString, serde_helpers as crypto_secret_serde};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use rmcp::schemars::JsonSchema;
@@ -76,6 +77,8 @@ pub struct ArxiphSeatStatusOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_applied_unix_secs: Option<u64>,
     pub approval_mode: String,
+    #[serde(default)]
+    pub access_mode: SeatAccessMode,
     pub is_cloud_model: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_warning: Option<String>,

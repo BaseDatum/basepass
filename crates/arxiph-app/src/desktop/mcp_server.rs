@@ -256,8 +256,11 @@ impl DesktopMcpServerHandle {
             ));
         }
 
-        let backend = Arc::new(DesktopVaultSeatBackend::new(vault, vault_name));
-        let handler = ArxiphMcpHandler::builder(backend).build();
+        let backend = Arc::new(DesktopVaultSeatBackend::new(Arc::clone(&vault), vault_name));
+        let handler = ArxiphMcpHandler::builder(backend)
+            .with_vault(vault)
+            .with_access_mode(arxiph_agent::SeatAccessMode::UseOnly)
+            .build();
 
         let http_config = SeatHttpConfig {
             bind_addr,

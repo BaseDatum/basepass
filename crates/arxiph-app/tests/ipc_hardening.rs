@@ -1226,6 +1226,7 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
                 vault_id: vault.vault_id().as_uuid(),
                 item_id: trashed_id.as_uuid(),
                 include_secrets: true,
+                seat_id: None,
             },
         )
         .await
@@ -1244,6 +1245,7 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
             &IpcRequest::TotpCode {
                 vault_id: vault.vault_id().as_uuid(),
                 item_id: trashed_id.as_uuid(),
+                seat_id: None,
             },
         )
         .await
@@ -1266,6 +1268,7 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
                     vault_id: vault.vault_id().as_uuid(),
                     item_id: active_id.as_uuid(),
                     include_secrets: true,
+                    seat_id: None,
                 },
             )
             .await

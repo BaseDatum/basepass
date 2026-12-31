@@ -213,6 +213,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -233,6 +234,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -252,6 +254,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -314,6 +317,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             no_newline: true,
             out_file: Some(read_out.clone()),
             file_mode: None,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -342,6 +346,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
             no_newline: true,
             out_file: None,
             file_mode: None,
+            seat: None,
         },
         59,
     )
@@ -361,6 +366,7 @@ PASS={{ cx://personal/GitHub%20Prod/password }}\n";
             out_file: Some(inject_out.clone()),
             vault: None,
             file_mode: None,
+            seat: None,
         },
         Some(tpl),
         TEST_NOW_SECS,
@@ -389,6 +395,7 @@ PASS={{ cx://personal/GitHub%20Prod/password }}\n";
             out_file: Some(bad_inject_out.clone()),
             vault: None,
             file_mode: None,
+            seat: None,
         },
         Some(
             "OK={{ cx://personal/GitHub%20Prod/username }}\n\
@@ -436,6 +443,7 @@ PASS={{ cx://personal/GitHub%20Prod/password }}\n";
             env_files: vec![env_file],
             vault: None,
             no_masking: false,
+            seat: None,
             command: run_cmd,
         },
         &[],

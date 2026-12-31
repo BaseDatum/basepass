@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use arxiph_agent::{
     AgentAuditEntry, AgentModelDisclosure, AgentPlacement, ArxiphSeatScope, GrantSeatRequest,
-    GrantedSeatInvite, SeatGrantSummary, SeatProposalRecord, cloud_model_warning,
+    GrantedSeatInvite, SeatAccessMode, SeatGrantSummary, SeatProposalRecord, cloud_model_warning,
+    cloud_model_warning_for_mode,
 };
 use arxiph_core::ItemType;
 use arxiph_core::ids::{FolderId, ItemId, VaultId};
@@ -1049,6 +1050,7 @@ pub struct SeatGrantModalState {
     pub ttl_secs: u64,
     pub allow_proposals: bool,
     pub include_attachments: bool,
+    pub access_mode: SeatAccessMode,
     pub preset: SeatExecutionPreset,
     pub cloud_warning_acknowledged: bool,
     pub error_message: Option<String>,
@@ -1065,6 +1067,7 @@ impl Default for SeatGrantModalState {
             ttl_secs: 3_600,
             allow_proposals: false,
             include_attachments: false,
+            access_mode: SeatAccessMode::UseOnly,
             preset: SeatExecutionPreset::RemoteCloudModel,
             cloud_warning_acknowledged: false,
             error_message: None,
@@ -1073,13 +1076,14 @@ impl Default for SeatGrantModalState {
 }
 
 impl SeatGrantModalState {
-    /// Compute the mandatory plain-language cloud model warning via `arxiph_agent::cloud_model_warning`.
+    /// Compute the mandatory plain-language cloud model warning via
+    /// `arxiph_agent::cloud_model_warning_for_mode`. Returns `None` in `UseOnly` mode.
     #[must_use]
     pub fn current_cloud_warning(&self) -> Option<String> {
         let provider_raw = self.provider_edit.text.trim();
         let provider = (!provider_raw.is_empty()).then_some(provider_raw);
         let (placement, disclosure) = self.preset.to_privatebase_disclosure(provider_raw);
-        cloud_model_warning(&placement, &disclosure, provider)
+        cloud_model_warning_for_mode(self.access_mode, &placement, &disclosure, provider)
     }
 
     /// Whether the modal form is valid and ready to grant a seat.
@@ -1108,6 +1112,7 @@ impl SeatGrantModalState {
             placement,
             model_disclosure,
             provider_display_name,
+            access_mode: self.access_mode,
             cloud_warning_acknowledged: self.cloud_warning_acknowledged,
             max_reads_per_minute: Some(60),
             max_rows_per_read: Some(100),
@@ -1124,6 +1129,7 @@ impl SeatGrantModalState {
         self.ttl_secs = 3_600;
         self.allow_proposals = false;
         self.include_attachments = false;
+        self.access_mode = SeatAccessMode::UseOnly;
         self.preset = SeatExecutionPreset::RemoteCloudModel;
         self.cloud_warning_acknowledged = false;
         self.error_message = None;
@@ -1138,6 +1144,7 @@ impl fmt::Debug for SeatGrantModalState {
             .field("selected_items", &self.selected_item_ids.len())
             .field("ttl_secs", &self.ttl_secs)
             .field("allow_proposals", &self.allow_proposals)
+            .field("access_mode", &self.access_mode)
             .field("preset", &self.preset)
             .field(
                 "cloud_warning_acknowledged",
@@ -3153,7 +3160,12 @@ impl AppState {
                 // Standalone / headless mode: create a local summary + audit entry immediately.
                 let seq = unlocked.seats.len() + 1;
                 let grant_id = format!("seat-demo-{seq:03}");
-                let is_cloud_model = warning.is_some();
+                let is_cloud_model = cloud_model_warning(
+                    &req.placement,
+                    &req.model_disclosure,
+                    req.provider_display_name.as_deref(),
+                )
+                .is_some();
                 let scope_count = req.scope.item_ids.len();
                 let summary = SeatGrantSummary {
                     grant_id: grant_id.clone(),
@@ -3162,6 +3174,7 @@ impl AppState {
                     expires_at_unix_secs: unlocked.totp_now_unix_secs + req.expires_in_secs,
                     allow_proposals: req.scope.allow_proposals,
                     is_cloud_model,
+                    access_mode: req.access_mode,
                     scope_description: format!("{scope_count} scoped item(s)"),
                 };
                 unlocked.seats.insert(0, summary.clone());
@@ -3988,6 +4001,9 @@ pub const SCENES: &[SceneEntry] = &[
     ("workspace-contrast", scene_workspace_contrast),
     ("workspace-10k", scene_workspace_10k),
     ("workspace-seats", scene_workspace_seats),
+    ("seats-grant-use-only", scene_seats_grant_use_only),
+    ("seats-grant-reveal-local", scene_seats_grant_reveal_local),
+    ("seats-grant-reveal-cloud", scene_seats_grant_reveal_cloud),
     ("workspace-audit", scene_workspace_audit),
     ("views-totp", crate::views_state::scene_views_totp),
     ("views-generator", crate::views_state::scene_views_generator),
@@ -4229,7 +4245,7 @@ pub fn scene_workspace_10k(state: &mut AppState) {
     state.session = VaultSession::Unlocked(Box::new(large_vault_state(10_000)));
 }
 
-/// Scene `workspace-seats`: BP-48 Agent Seats management panel with cloud grant modal preview.
+/// Scene `workspace-seats`: BP-48 Agent Seats management panel with mode badges.
 pub fn scene_workspace_seats(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
         dark: true,
@@ -4237,8 +4253,71 @@ pub fn scene_workspace_seats(state: &mut AppState) {
     }));
     let mut unlocked = demo_vault_state("Personal Vault");
     unlocked.nav = NavSection::AgentSeats;
+    unlocked.selected_seat_id = unlocked.seats.first().map(|s| s.grant_id.clone());
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+fn prepare_grant_seat_scene(
+    state: &mut AppState,
+    label: &str,
+    access_mode: SeatAccessMode,
+    preset: SeatExecutionPreset,
+    provider: &str,
+) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut unlocked = demo_vault_state("Personal Vault");
+    unlocked.nav = NavSection::AgentSeats;
+    unlocked.recompute_filtered();
+    unlocked.seat_modal.reset();
+    unlocked.seat_modal.open = true;
+    unlocked.seat_modal.label_edit.replace_text(label);
+    unlocked.seat_modal.access_mode = access_mode;
+    unlocked.seat_modal.preset = preset;
+    unlocked.seat_modal.provider_edit.replace_text(provider);
+    if let Some(first) = unlocked.items.first() {
+        unlocked
+            .seat_modal
+            .selected_item_ids
+            .push(first.metadata.id);
+    }
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Scene `seats-grant-use-only`: Grant AI Agent Seat modal in default Use-only mode (calm note).
+pub fn scene_seats_grant_use_only(state: &mut AppState) {
+    prepare_grant_seat_scene(
+        state,
+        "Claude Code",
+        SeatAccessMode::UseOnly,
+        SeatExecutionPreset::RemoteCloudModel,
+        "Anthropic",
+    );
+}
+
+/// Scene `seats-grant-reveal-local`: Grant AI Agent Seat modal in Reveal mode with Local model.
+pub fn scene_seats_grant_reveal_local(state: &mut AppState) {
+    prepare_grant_seat_scene(
+        state,
+        "Local Ollama",
+        SeatAccessMode::Reveal,
+        SeatExecutionPreset::LocalOnDevice,
+        "",
+    );
+}
+
+/// Scene `seats-grant-reveal-cloud`: Grant AI Agent Seat modal in Reveal mode with Cloud model warning.
+pub fn scene_seats_grant_reveal_cloud(state: &mut AppState) {
+    prepare_grant_seat_scene(
+        state,
+        "Claude Code",
+        SeatAccessMode::Reveal,
+        SeatExecutionPreset::RemoteCloudModel,
+        "Anthropic",
+    );
 }
 
 /// Scene `workspace-audit`: BP-48 unified Audit Trail table.
@@ -4518,6 +4597,7 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
             expires_at_unix_secs: SCENE_UNIX_SECS + 86_400,
             allow_proposals: false,
             is_cloud_model: false,
+            access_mode: SeatAccessMode::UseOnly,
             scope_description: "1 scoped item (Stripe Production API)".to_owned(),
         },
         SeatGrantSummary {
@@ -4527,6 +4607,7 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
             expires_at_unix_secs: SCENE_UNIX_SECS + 3_600,
             allow_proposals: true,
             is_cloud_model: true,
+            access_mode: SeatAccessMode::Reveal,
             scope_description: "2 scoped items (GitHub Enterprise, Production Bastion SSH)"
                 .to_owned(),
         },

@@ -22,6 +22,7 @@ use arxiph_store::ArxiphVault;
 use clap::Args;
 use zeroize::Zeroizing;
 
+use crate::agent::enforce_cli_seat_secret_access;
 use crate::commands::secret_ref::{
     SECRET_REF_SCHEME, SecretReference, parse_secret_reference, resolve_secret_reference,
 };
@@ -46,6 +47,9 @@ pub struct InjectArgs {
     /// Unix file permission mode in octal for `--out-file` (default: 0600).
     #[arg(long = "file-mode")]
     pub file_mode: Option<String>,
+    /// Optional AI agent seat ID or label (overrides `ARXIPH_SEAT` for access-mode enforcement).
+    #[arg(long)]
+    pub seat: Option<String>,
 }
 
 /// A parsed `{{ cx://... }}` placeholder span discovered inside a template.
@@ -187,6 +191,18 @@ pub async fn execute_inject(
             owned_template.as_str()
         }
     };
+
+    let placeholders = scan_template_placeholders(template)?;
+    if !placeholders.is_empty() {
+        enforce_cli_seat_secret_access(
+            vault,
+            args.seat.as_deref(),
+            None,
+            "template_secrets",
+            "cx inject",
+        )
+        .await?;
+    }
 
     let rendered = render_template(vault, template, now_unix_secs).await?;
     emit_rendered(rendered.expose_secret(), args.out_file.as_deref(), mode)

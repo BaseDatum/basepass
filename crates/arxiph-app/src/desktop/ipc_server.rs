@@ -19,6 +19,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use arxiph_agent::{
+    ArxiphAgentManager, SeatAccessMode as AgentSeatAccessMode, use_only_refusal_message,
+};
 use arxiph_core::ids::{FolderId, ItemId};
 use arxiph_core::item::{
     CustomFieldValue, ItemContent, ItemMetadata, LinkedFieldTarget, VaultItem,
@@ -32,8 +35,9 @@ use arxiph_crypto::secret::{SecretString, secret_string};
 use arxiph_ipc::{
     AgentDisclosureField, DEFAULT_PAIRING_TTL_SECS, InMemoryPairedClientStore, IpcErrorCode,
     IpcRequest, IpcResponse, ItemField, ItemPayload, ItemSummary, PROTOCOL_VERSION,
-    PairedClientRecord, ServerHandshake, ServerPairing, UnlockMethod, UserVerificationRequirement,
-    WireFrame, WirePayload, XWingKeypair, generate_client_id,
+    PairedClientRecord, SeatAccessMode as IpcSeatAccessMode, ServerHandshake, ServerPairing,
+    UnlockMethod, UserVerificationRequirement, WireFrame, WirePayload, XWingKeypair,
+    generate_client_id,
 };
 use arxiph_platform::ipc::{
     IpcConnection, IpcEndpoint, IpcListener, IpcTransportError, PersistentIpcServerStore,
@@ -736,6 +740,90 @@ fn current_vault(slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>) -> Option<Arc<Arx
     slot.read().ok().and_then(|g| g.clone())
 }
 
+const fn ipc_to_agent_access_mode(mode: IpcSeatAccessMode) -> AgentSeatAccessMode {
+    match mode {
+        IpcSeatAccessMode::UseOnly => AgentSeatAccessMode::UseOnly,
+        IpcSeatAccessMode::Reveal => AgentSeatAccessMode::Reveal,
+    }
+}
+
+/// Resolve and enforce a seat's [`AgentSeatAccessMode`] for `ItemGet` / `TotpCode` IPC calls
+/// carrying a `seat_id`. Returns `Ok(Some((grant_id, label)))` when the seat is active and
+/// explicitly allows revealing values, or `Err(IpcResponse)` (with audit entry written) when the
+/// seat is `UseOnly`, inactive, or unknown.
+async fn check_ipc_seat_reveal_policy(
+    vault: &ArxiphVault,
+    seat_selector: &str,
+    item_id: ItemId,
+    field_kind: &str,
+    reason: &str,
+) -> Result<(String, String), Box<IpcResponse>> {
+    let mgr = ArxiphAgentManager::new(vault);
+    let found = mgr.find_seat(seat_selector).ok().flatten();
+    match found {
+        Some(seat) if seat.status == "active" && seat.access_mode.allows_reveal() => {
+            Ok((seat.grant_id, seat.label))
+        }
+        Some(seat) if seat.status == "active" => {
+            let _ = mgr
+                .record_secret_access_audit(
+                    &seat.grant_id,
+                    &seat.label,
+                    seat.access_mode,
+                    Some(item_id),
+                    Some(field_kind),
+                    "ipc",
+                    false,
+                    Some(reason),
+                )
+                .await;
+            Err(Box::new(IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message: use_only_refusal_message(&seat.label, Some(field_kind)),
+            }))
+        }
+        Some(seat) => {
+            let _ = mgr
+                .record_secret_access_audit(
+                    &seat.grant_id,
+                    &seat.label,
+                    seat.access_mode,
+                    Some(item_id),
+                    Some(field_kind),
+                    "ipc",
+                    false,
+                    Some("seat_not_active"),
+                )
+                .await;
+            Err(Box::new(IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message: format!(
+                    "Agent seat '{}' is {} and cannot read secret values.",
+                    seat.label, seat.status
+                ),
+            }))
+        }
+        None => {
+            let _ = mgr
+                .record_secret_access_audit(
+                    seat_selector,
+                    seat_selector,
+                    AgentSeatAccessMode::UseOnly,
+                    Some(item_id),
+                    Some(field_kind),
+                    "ipc",
+                    false,
+                    Some("unknown_seat_fail_closed"),
+                )
+                .await;
+            Err(Box::new(IpcResponse::Error {
+                code: IpcErrorCode::PermissionDenied,
+                message: use_only_refusal_message(seat_selector, Some(field_kind)),
+            }))
+        }
+    }
+}
+
 async fn dispatch_rpc_request(
     req: IpcRequest,
     client_label: &str,
@@ -865,6 +953,7 @@ async fn dispatch_rpc_request(
         IpcRequest::ItemGet {
             item_id,
             include_secrets,
+            seat_id,
             ..
         } => {
             let vault = match require_unlocked_vault(vault_slot) {
@@ -898,6 +987,26 @@ async fn dispatch_rpc_request(
                 };
             };
             let item_title = meta.title;
+
+            // Enforce per-seat access mode before prompting the vault owner.
+            let active_reveal_seat: Option<(String, String)> = if include_secrets
+                && let Some(ref seat_sel) = seat_id
+            {
+                match check_ipc_seat_reveal_policy(
+                    &vault,
+                    seat_sel,
+                    target_id,
+                    "item_secrets",
+                    "ipc_item_get",
+                )
+                .await
+                {
+                    Ok(pair) => Some(pair),
+                    Err(err_resp) => return *err_resp,
+                }
+            } else {
+                None
+            };
             drop(vault);
 
             if include_secrets {
@@ -909,6 +1018,23 @@ async fn dispatch_rpc_request(
                 )
                 .await;
                 if !approved {
+                    if let Some((ref gid, ref slabel)) = active_reveal_seat
+                        && let Some(v) = current_vault(vault_slot)
+                        && !v.is_locked()
+                    {
+                        let _ = ArxiphAgentManager::new(&v)
+                            .record_secret_access_audit(
+                                gid,
+                                slabel,
+                                AgentSeatAccessMode::Reveal,
+                                Some(target_id),
+                                Some("item_secrets"),
+                                "ipc",
+                                false,
+                                Some("owner_denied"),
+                            )
+                            .await;
+                    }
                     if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
                         return IpcResponse::Error {
                             code: IpcErrorCode::VaultLocked,
@@ -944,11 +1070,28 @@ async fn dispatch_rpc_request(
                 }
             };
 
+            if include_secrets && let Some((ref gid, ref slabel)) = active_reveal_seat {
+                let _ = ArxiphAgentManager::new(&vault_after)
+                    .record_secret_access_audit(
+                        gid,
+                        slabel,
+                        AgentSeatAccessMode::Reveal,
+                        Some(target_id),
+                        Some("item_secrets"),
+                        "ipc",
+                        true,
+                        Some("ipc_item_get"),
+                    )
+                    .await;
+            }
+
             IpcResponse::ItemDetail {
                 item: vault_item_to_ipc_payload(&item, include_secrets),
             }
         }
-        IpcRequest::TotpCode { item_id, .. } => {
+        IpcRequest::TotpCode {
+            item_id, seat_id, ..
+        } => {
             let vault = match require_unlocked_vault(vault_slot) {
                 Ok(v) => v,
                 Err(err_resp) => return *err_resp,
@@ -980,6 +1123,23 @@ async fn dispatch_rpc_request(
                 };
             };
             let item_title = meta.title;
+
+            let active_reveal_seat: Option<(String, String)> = if let Some(ref seat_sel) = seat_id {
+                match check_ipc_seat_reveal_policy(
+                    &vault,
+                    seat_sel,
+                    target_id,
+                    "totp",
+                    "ipc_totp_code",
+                )
+                .await
+                {
+                    Ok(pair) => Some(pair),
+                    Err(err_resp) => return *err_resp,
+                }
+            } else {
+                None
+            };
             drop(vault);
 
             let approved = request_owner_approval(
@@ -990,6 +1150,23 @@ async fn dispatch_rpc_request(
             )
             .await;
             if !approved {
+                if let Some((ref gid, ref slabel)) = active_reveal_seat
+                    && let Some(v) = current_vault(vault_slot)
+                    && !v.is_locked()
+                {
+                    let _ = ArxiphAgentManager::new(&v)
+                        .record_secret_access_audit(
+                            gid,
+                            slabel,
+                            AgentSeatAccessMode::Reveal,
+                            Some(target_id),
+                            Some("totp"),
+                            "ipc",
+                            false,
+                            Some("owner_denied"),
+                        )
+                        .await;
+                }
                 if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
                     return IpcResponse::Error {
                         code: IpcErrorCode::VaultLocked,
@@ -1035,11 +1212,27 @@ async fn dispatch_rpc_request(
             };
 
             match totp_secret.code_at(now_unix_secs()) {
-                Ok(code) => IpcResponse::TotpCode {
-                    code: code.code,
-                    remaining_secs: code.remaining_secs,
-                    period_secs: totp_secret.period(),
-                },
+                Ok(code) => {
+                    if let Some((ref gid, ref slabel)) = active_reveal_seat {
+                        let _ = ArxiphAgentManager::new(&vault_after)
+                            .record_secret_access_audit(
+                                gid,
+                                slabel,
+                                AgentSeatAccessMode::Reveal,
+                                Some(target_id),
+                                Some("totp"),
+                                "ipc",
+                                true,
+                                Some("ipc_totp_code"),
+                            )
+                            .await;
+                    }
+                    IpcResponse::TotpCode {
+                        code: code.code,
+                        remaining_secs: code.remaining_secs,
+                        period_secs: totp_secret.period(),
+                    }
+                }
                 Err(_) => IpcResponse::Error {
                     code: IpcErrorCode::Internal,
                     message: "failed to compute TOTP code".to_owned(),
@@ -1054,6 +1247,7 @@ async fn dispatch_rpc_request(
             reason,
             is_cloud_model,
             cloud_warning,
+            access_mode,
             ..
         } => {
             let Some(vault) = current_vault(vault_slot) else {
@@ -1069,7 +1263,40 @@ async fn dispatch_rpc_request(
                 };
             }
 
-            let item = match vault.get_item(ItemId::from_uuid(item_id)).await {
+            let target_item_id = ItemId::from_uuid(item_id);
+            let field_label = agent_disclosure_field_label(&field);
+
+            // Authoritative per-seat access mode enforcement: a vault-recorded `UseOnly` seat
+            // can NEVER be escalated to `Reveal` by a client wire message, and the default is
+            // `UseOnly` (use without revealing).
+            let wire_mode = ipc_to_agent_access_mode(access_mode);
+            let mgr = ArxiphAgentManager::new(&vault);
+            let effective_mode = match mgr.seat_access_mode_opt(&grant_id) {
+                Ok(Some(AgentSeatAccessMode::UseOnly)) => AgentSeatAccessMode::UseOnly,
+                Ok(Some(AgentSeatAccessMode::Reveal)) => wire_mode,
+                Ok(None) | Err(_) => wire_mode,
+            };
+
+            if effective_mode.is_use_only() {
+                let _ = mgr
+                    .record_secret_access_audit(
+                        &grant_id,
+                        &seat_label,
+                        AgentSeatAccessMode::UseOnly,
+                        Some(target_item_id),
+                        Some(&field_label),
+                        "ipc",
+                        false,
+                        Some(reason.trim()).filter(|s| !s.is_empty()),
+                    )
+                    .await;
+                return IpcResponse::Error {
+                    code: IpcErrorCode::PermissionDenied,
+                    message: use_only_refusal_message(&seat_label, Some(&field_label)),
+                };
+            }
+
+            let item = match vault.get_item(target_item_id).await {
                 Ok(item) if !item.metadata.is_deleted() => item,
                 _ => {
                     return IpcResponse::Error {
@@ -1088,7 +1315,6 @@ async fn dispatch_rpc_request(
                 };
             }
 
-            let field_label = agent_disclosure_field_label(&field);
             let short_grant: String = grant_id.chars().take(12).collect();
             let reason_clean = reason.trim();
             let action_summary = if reason_clean.is_empty() {
@@ -1121,6 +1347,22 @@ async fn dispatch_rpc_request(
             );
             let approved = request_owner_approval_prompt(prompt, inbox, approvals).await;
             if !approved {
+                if let Some(v) = current_vault(vault_slot)
+                    && !v.is_locked()
+                {
+                    let _ = ArxiphAgentManager::new(&v)
+                        .record_secret_access_audit(
+                            &grant_id,
+                            &seat_label,
+                            AgentSeatAccessMode::Reveal,
+                            Some(target_item_id),
+                            Some(&field_label),
+                            "ipc",
+                            false,
+                            Some("owner_denied"),
+                        )
+                        .await;
+                }
                 if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
                     return IpcResponse::Error {
                         code: IpcErrorCode::VaultLocked,
@@ -1147,7 +1389,7 @@ async fn dispatch_rpc_request(
                 };
             }
 
-            let fresh_item = match vault_after.get_item(ItemId::from_uuid(item_id)).await {
+            let fresh_item = match vault_after.get_item(target_item_id).await {
                 Ok(item) if !item.metadata.is_deleted() => item,
                 _ => {
                     return IpcResponse::Error {
@@ -1159,6 +1401,18 @@ async fn dispatch_rpc_request(
 
             match extract_agent_disclosure_field(&fresh_item, &field, now_unix_secs()) {
                 Ok((value, totp_remaining_secs, totp_period_secs)) => {
+                    let _ = ArxiphAgentManager::new(&vault_after)
+                        .record_secret_access_audit(
+                            &grant_id,
+                            &seat_label,
+                            AgentSeatAccessMode::Reveal,
+                            Some(target_item_id),
+                            Some(&field_label),
+                            "ipc",
+                            true,
+                            Some(reason_clean).filter(|s| !s.is_empty()),
+                        )
+                        .await;
                     IpcResponse::AgentDisclosureApproved {
                         value,
                         totp_remaining_secs,

@@ -1076,6 +1076,7 @@ pub async fn try_ipc_item_get(
     vault_id: Uuid,
     item_id: Uuid,
     include_secrets: bool,
+    seat_id: Option<String>,
 ) -> Result<Option<IpcItemPayload>, CliError> {
     let Ok(Some(mut channel)) = connect_desktop_ipc(false).await else {
         return Ok(None);
@@ -1088,6 +1089,7 @@ pub async fn try_ipc_item_get(
                 vault_id,
                 item_id,
                 include_secrets,
+                seat_id,
             },
         )
         .await;
@@ -1100,6 +1102,10 @@ pub async fn try_ipc_item_get(
                 code: arxiph_ipc::IpcErrorCode::NotFound,
                 message,
             } => Err(CliError::not_found(message)),
+            IpcResponse::Error {
+                code: arxiph_ipc::IpcErrorCode::PermissionDenied,
+                message,
+            } => Err(CliError::new(CliExitCode::PlanOrPolicyDenied, message)),
             _ => Ok(None),
         },
         Err(_) => Ok(None),
@@ -1110,13 +1116,21 @@ pub async fn try_ipc_item_get(
 pub async fn try_ipc_totp_code(
     vault_id: Uuid,
     item_id: Uuid,
+    seat_id: Option<String>,
 ) -> Result<Option<(SecretString, u32, u32)>, CliError> {
     let Ok(Some(mut channel)) = connect_desktop_ipc(false).await else {
         return Ok(None);
     };
 
     let resp = channel
-        .request(1, &IpcRequest::TotpCode { vault_id, item_id })
+        .request(
+            1,
+            &IpcRequest::TotpCode {
+                vault_id,
+                item_id,
+                seat_id,
+            },
+        )
         .await;
     channel.close();
 
@@ -1127,6 +1141,10 @@ pub async fn try_ipc_totp_code(
                 remaining_secs,
                 period_secs,
             } => Ok(Some((code, remaining_secs, period_secs))),
+            IpcResponse::Error {
+                code: arxiph_ipc::IpcErrorCode::PermissionDenied,
+                message,
+            } => Err(CliError::new(CliExitCode::PlanOrPolicyDenied, message)),
             _ => Ok(None),
         },
         Err(_) => Ok(None),

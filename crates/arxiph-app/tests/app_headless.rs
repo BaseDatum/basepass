@@ -10,7 +10,7 @@
 
 #![forbid(unsafe_code)]
 
-use arxiph_agent::CLOUD_MODEL_DISCLOSURE_PREFIX;
+use arxiph_agent::{CLOUD_MODEL_DISCLOSURE_PREFIX, SeatAccessMode, USE_ONLY_CALM_NOTE};
 use arxiph_app::state::{
     SCENES, SeatExecutionPreset, ThemeOverride, demo_vault_state, large_vault_state,
 };
@@ -434,12 +434,28 @@ fn agent_seats_cloud_warning_gates_grant_and_updates_audit_trail() {
         "missing seats/row/seat-002"
     );
 
-    // Open Grant Agent Seat modal and choose a Remote Cloud model preset.
+    // Open Grant Agent Seat modal: default mode MUST be UseOnly, showing the calm note
+    // and hiding the cloud-model warning/checkbox even when RemoteCloudModel is selected.
     rt.click("seats/new-btn");
     rt.frame(1.0 / 60.0);
     assert!(
         rt.find("seats/grant-modal").is_some(),
         "Grant Agent Seat modal should be mounted"
+    );
+    assert!(
+        rt.find("seats/access-mode/use-only").is_some(),
+        "Use-only radio option must be mounted"
+    );
+    assert!(
+        rt.find("seats/access-mode/reveal").is_some(),
+        "Reveal radio option must be mounted"
+    );
+    assert_eq!(
+        rt.state
+            .unlocked()
+            .map(|u| u.seat_modal.access_mode),
+        Some(SeatAccessMode::UseOnly),
+        "Grant Agent Seat modal must default to UseOnly"
     );
 
     rt.update(|s, _tx| {
@@ -452,10 +468,66 @@ fn agent_seats_cloud_warning_gates_grant_and_updates_audit_trail() {
             u.seat_modal.cloud_warning_acknowledged = false;
         }
     });
+    let use_only_snap = rt.frame_snapshot(1.0 / 60.0);
+    assert!(
+        rt.find("seats/use-only-note").is_some(),
+        "UseOnly mode must display the calm proxy/SSH note"
+    );
+    assert!(
+        rt.find("seats/cloud-warning").is_none(),
+        "UseOnly mode must NOT show cloud-model warning"
+    );
+    assert!(
+        rt.find("seats/cloud-ack").is_none(),
+        "UseOnly mode must NOT show cloud acknowledgment checkbox"
+    );
+    let use_only_text = painted_texts(&use_only_snap).join(" ");
+    assert!(
+        use_only_text.contains("Use without revealing (recommended)")
+            && use_only_text.contains("Allow reading values"),
+        "dialog must render both access mode options, got: {use_only_text:?}"
+    );
+    assert!(
+        use_only_text.contains("local proxy") && use_only_text.contains("never see the values"),
+        "calm note must match USE_ONLY_CALM_NOTE ({USE_ONLY_CALM_NOTE}), got: {use_only_text:?}"
+    );
+    assert!(
+        rt.state.unlocked().is_some_and(|u| u.seat_modal.can_submit()),
+        "UseOnly + RemoteCloud seat must be submittable without cloud acknowledgment"
+    );
+
+    // Switch to Reveal + LocalOnDevice -> still NO cloud warning or checkbox.
+    rt.click("seats/access-mode/reveal");
+    rt.update(|s, _tx| {
+        if let Some(u) = s.unlocked_mut() {
+            u.seat_modal.preset = SeatExecutionPreset::LocalOnDevice;
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("seats/use-only-note").is_none(),
+        "Reveal mode must hide UseOnly calm note"
+    );
+    assert!(
+        rt.find("seats/cloud-warning").is_none(),
+        "Reveal + Local model must NOT show cloud-model warning"
+    );
+
+    // Switch to Reveal + RemoteCloudModel -> cloud warning + checkbox MUST appear and gate submit.
+    rt.update(|s, _tx| {
+        if let Some(u) = s.unlocked_mut() {
+            u.seat_modal.preset = SeatExecutionPreset::RemoteCloudModel;
+            u.seat_modal.cloud_warning_acknowledged = false;
+        }
+    });
     let modal_snap = rt.frame_snapshot(1.0 / 60.0);
     assert!(
         rt.find("seats/cloud-warning").is_some(),
-        "seats/cloud-warning callout must render for RemoteCloud seats"
+        "seats/cloud-warning callout must render for Reveal + RemoteCloud seats"
+    );
+    assert!(
+        rt.find("seats/cloud-ack").is_some(),
+        "seats/cloud-ack checkbox must render for Reveal + RemoteCloud seats"
     );
     let modal_text = painted_texts(&modal_snap).join(" ");
     assert!(

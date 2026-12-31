@@ -31,6 +31,7 @@ use arxiph_store::{ArxiphVault, ItemFilter, SearchQuery, VaultStore as _};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
+use crate::agent::{enforce_cli_seat_secret_access, resolve_active_seat};
 use crate::clipboard::{DEFAULT_CLIPBOARD_CLEAR_SECS, copy_secret_with_auto_clear};
 use crate::commands::{
     MASKED_SECRET, parse_item_type, resolve_folder_id, resolve_item_id, resolve_or_create_tag_ids,
@@ -98,6 +99,9 @@ pub struct GetArgs {
     /// Emit structured JSON output (secrets masked unless `--reveal` is passed).
     #[arg(long)]
     pub json: bool,
+    /// Optional AI agent seat ID or label (overrides `ARXIPH_SEAT` for access-mode enforcement).
+    #[arg(long)]
+    pub seat: Option<String>,
 }
 
 /// Generator customization flags accepted alongside `--generate` on `cx add` / `cx edit`.
@@ -431,9 +435,11 @@ async fn try_run_get_via_ipc(args: &GetArgs) -> Result<Option<CommandOutput>, Cl
         return Ok(None);
     };
 
+    let active_seat = resolve_active_seat(args.seat.as_deref());
+
     if args.totp {
         let Some((code, remaining_secs, period_secs)) =
-            try_ipc_totp_code(vault_id, summary.item_id).await?
+            try_ipc_totp_code(vault_id, summary.item_id, active_seat.clone()).await?
         else {
             return Ok(None);
         };
@@ -473,7 +479,9 @@ async fn try_run_get_via_ipc(args: &GetArgs) -> Result<Option<CommandOutput>, Cl
     // For full typed fields (card/identity/custom TOTP/etc.) with `--field`, fall back cleanly
     // when IPC doesn't expose a requested non-standard field.
     let include_secrets = args.reveal || args.copy || args.field.is_some();
-    let Some(payload) = try_ipc_item_get(vault_id, summary.item_id, include_secrets).await? else {
+    let Some(payload) =
+        try_ipc_item_get(vault_id, summary.item_id, include_secrets, active_seat).await?
+    else {
         return Ok(None);
     };
 
@@ -622,6 +630,23 @@ pub async fn execute_get(
     now_secs: u64,
 ) -> Result<CommandOutput, CliError> {
     let item_id = resolve_item_id(vault, &args.id_or_title).await?;
+    if args.totp || args.reveal || args.copy || args.field.is_some() {
+        let field_kind = if args.totp {
+            "totp"
+        } else if let Some(ref field_name) = args.field {
+            field_name.as_str()
+        } else {
+            "secret"
+        };
+        enforce_cli_seat_secret_access(
+            vault,
+            args.seat.as_deref(),
+            Some(item_id),
+            field_kind,
+            "cx get",
+        )
+        .await?;
+    }
     let item = vault.get_item(item_id).await?;
 
     if args.totp {

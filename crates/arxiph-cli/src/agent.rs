@@ -4,10 +4,11 @@
 //! CLI `cx seats` (visible alias: `agent`) subcommand for granting, confirming, listing,
 //! extending, revoking, reviewing proposals, and auditing AI agent seats (BP-48 / BP-23).
 //!
-//! Plainly displays `CLOUD MODEL WARNING:` whenever an agent's model runs in the cloud (or is
-//! unknown) and requires `--acknowledge-cloud` before issuing the grant. Supports `--seat-key`
-//! (`pbseatpk1_...`) bound via [`ArxiphAgentManager::grant_seat_for_key`] for `arxiph-mcp`
-//! pairing.
+//! Plainly displays `CLOUD MODEL WARNING:` whenever an agent seat allows revealing secret values
+//! to a cloud-hosted (or unknown) model and requires `--acknowledge-cloud` before issuing the
+//! grant. Seats default to `--access-mode use-only` (use without revealing through Arxiph's local
+//! proxy or SSH agent). Supports `--seat-key` (`pbseatpk1_...`) bound via
+//! [`ArxiphAgentManager::grant_seat_for_key`] for `arxiph-mcp` pairing.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ use std::path::{Path, PathBuf};
 use arxiph_agent::disclosure::remote_model_disclosure;
 use arxiph_agent::{
     AgentAuditEntry, AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphSeatScope,
-    GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary, SeatProposalRecord, cloud_model_warning,
+    GrantSeatRequest, GrantedSeatInvite, SeatAccessMode, SeatGrantSummary, SeatProposalRecord,
+    cloud_model_warning_for_mode, use_only_refusal_message,
 };
 use arxiph_core::ids::ItemId;
 use arxiph_platform::ipc::{
@@ -23,10 +25,149 @@ use arxiph_platform::ipc::{
     default_ipc_endpoint, pair_client_over_connection,
 };
 use arxiph_store::ArxiphVault;
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 
 use crate::exit::{CliError, CliExitCode, CommandOutput};
 use crate::session::{now_unix_secs, open_and_unlock_vault, resolve_vault_path};
+
+/// Environment variable identifying the active AI agent seat (set by `cx agent launch`).
+pub const ENV_ARXIPH_SEAT: &str = "ARXIPH_SEAT";
+
+/// CLI flag representation of [`SeatAccessMode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum AccessModeArg {
+    /// Use secrets without revealing raw values (default; proxy / SSH agent only).
+    #[default]
+    #[value(name = "use-only", alias = "use_only")]
+    UseOnly,
+    /// Allow reading raw secret values (subject to owner approval & cloud-model warning).
+    #[value(name = "reveal")]
+    Reveal,
+}
+
+impl AccessModeArg {
+    /// Convert to [`SeatAccessMode`].
+    #[must_use]
+    pub const fn into_mode(self) -> SeatAccessMode {
+        match self {
+            Self::UseOnly => SeatAccessMode::UseOnly,
+            Self::Reveal => SeatAccessMode::Reveal,
+        }
+    }
+}
+
+/// Read the active AI agent seat identifier from `ARXIPH_SEAT`, if set and non-empty.
+#[must_use]
+pub fn active_seat_from_env() -> Option<String> {
+    std::env::var(ENV_ARXIPH_SEAT)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// Resolve the active AI agent seat selector from an explicit `--seat` flag or `ARXIPH_SEAT`.
+#[must_use]
+pub fn resolve_active_seat(explicit: Option<&str>) -> Option<String> {
+    explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(active_seat_from_env)
+}
+
+/// Enforce the active agent seat's [`SeatAccessMode`] before a CLI command reads or reveals a
+/// raw secret value, writing every refusal and every reveal to the vault audit log.
+///
+/// When neither `explicit_seat` nor `ARXIPH_SEAT` is set (direct human CLI usage), returns
+/// `Ok(())` without modifying behavior.
+pub async fn enforce_cli_seat_secret_access(
+    vault: &ArxiphVault,
+    explicit_seat: Option<&str>,
+    item_id: Option<ItemId>,
+    field_kind: &str,
+    command_name: &str,
+) -> Result<(), CliError> {
+    let Some(seat_selector) = resolve_active_seat(explicit_seat) else {
+        return Ok(());
+    };
+
+    let manager = ArxiphAgentManager::new(vault);
+    let seat_opt = manager.find_seat(&seat_selector)?;
+    match seat_opt {
+        Some(seat) if seat.status == "active" && seat.access_mode.allows_reveal() => {
+            let _ = manager
+                .record_secret_access_audit(
+                    &seat.grant_id,
+                    &seat.label,
+                    seat.access_mode,
+                    item_id,
+                    Some(field_kind),
+                    "cli",
+                    true,
+                    Some(command_name),
+                )
+                .await;
+            Ok(())
+        }
+        Some(seat) if seat.status == "active" => {
+            let _ = manager
+                .record_secret_access_audit(
+                    &seat.grant_id,
+                    &seat.label,
+                    seat.access_mode,
+                    item_id,
+                    Some(field_kind),
+                    "cli",
+                    false,
+                    Some(command_name),
+                )
+                .await;
+            Err(CliError::new(
+                CliExitCode::PlanOrPolicyDenied,
+                use_only_refusal_message(&seat.label, Some(field_kind)),
+            ))
+        }
+        Some(seat) => {
+            let _ = manager
+                .record_secret_access_audit(
+                    &seat.grant_id,
+                    &seat.label,
+                    seat.access_mode,
+                    item_id,
+                    Some(field_kind),
+                    "cli",
+                    false,
+                    Some("seat_not_active"),
+                )
+                .await;
+            Err(CliError::new(
+                CliExitCode::PlanOrPolicyDenied,
+                format!(
+                    "Agent seat '{}' is {} and cannot read secret values.",
+                    seat.label, seat.status
+                ),
+            ))
+        }
+        None => {
+            let _ = manager
+                .record_secret_access_audit(
+                    &seat_selector,
+                    &seat_selector,
+                    SeatAccessMode::UseOnly,
+                    item_id,
+                    Some(field_kind),
+                    "cli",
+                    false,
+                    Some("unknown_seat_fail_closed"),
+                )
+                .await;
+            Err(CliError::new(
+                CliExitCode::PlanOrPolicyDenied,
+                use_only_refusal_message(&seat_selector, Some(field_kind)),
+            ))
+        }
+    }
+}
 
 /// Top-level arguments for `cx seats <subcommand>` (and `arxiph agent <subcommand>`).
 #[derive(Debug, Args)]
@@ -55,6 +196,9 @@ pub enum AgentCommand {
         /// Allow the agent seat to create reviewable change proposals.
         #[arg(long)]
         allow_propose: bool,
+        /// Secret access mode: `use-only` (default, use via proxy/SSH without revealing) or `reveal`.
+        #[arg(long = "access-mode", value_enum, default_value_t = AccessModeArg::UseOnly)]
+        access_mode: AccessModeArg,
         /// Cloud model provider name (or `"local"` / `"unknown"`).
         #[arg(long)]
         cloud_provider: Option<String>,
@@ -412,6 +556,7 @@ pub async fn execute_agent_command(
             item_ids,
             ttl_secs,
             allow_propose,
+            access_mode,
             cloud_provider,
             acknowledge_cloud,
             seat_key,
@@ -419,10 +564,12 @@ pub async fn execute_agent_command(
         } => {
             let parsed_ids = parse_item_ids(&item_ids)?;
             let placement = AgentPlacement::OnDevice;
+            let access_mode = access_mode.into_mode();
             let (model_disclosure, provider_display_name) =
                 resolve_model_disclosure(cloud_provider.as_deref());
 
-            let warning = cloud_model_warning(
+            let warning = cloud_model_warning_for_mode(
+                access_mode,
                 &placement,
                 &model_disclosure,
                 provider_display_name.as_deref(),
@@ -434,7 +581,7 @@ pub async fn execute_agent_command(
                     CliExitCode::PlanOrPolicyDenied,
                     format!(
                         "{text}\nRe-run with --acknowledge-cloud to confirm granting a \
-                         cloud-backed agent seat."
+                         cloud-backed agent seat with value reveal access."
                     ),
                 )
                 .with_warning(text.clone()));
@@ -451,6 +598,7 @@ pub async fn execute_agent_command(
                 placement,
                 model_disclosure,
                 provider_display_name,
+                access_mode,
                 cloud_warning_acknowledged: acknowledge_cloud,
                 max_reads_per_minute: None,
                 max_rows_per_read: None,
@@ -641,6 +789,7 @@ fn format_grant_output(invite: &GrantedSeatInvite) -> String {
     let _ = writeln!(out, "  Grant ID: {}", invite.grant.grant_id);
     let _ = writeln!(out, "  Label:    {}", invite.grant.label);
     let _ = writeln!(out, "  Status:   {}", invite.grant.status);
+    let _ = writeln!(out, "  Access:   {}", invite.grant.access_mode.as_str());
     let _ = writeln!(out, "  Scope:    {}", invite.grant.scope_description);
     let _ = writeln!(
         out,
@@ -671,15 +820,16 @@ fn format_seat_list(seats: &[SeatGrantSummary]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{:<32}  {:<8}  {:<5}  {:<10}  {:<24}  LABEL",
-        "GRANT_ID", "STATUS", "CLOUD", "EXPIRES", "SCOPE"
+        "{:<32}  {:<8}  {:<8}  {:<5}  {:<10}  {:<24}  LABEL",
+        "GRANT_ID", "STATUS", "ACCESS", "CLOUD", "EXPIRES", "SCOPE"
     );
     for seat in seats {
         let _ = writeln!(
             out,
-            "{:<32}  {:<8}  {:<5}  {:<10}  {:<24}  {}",
+            "{:<32}  {:<8}  {:<8}  {:<5}  {:<10}  {:<24}  {}",
             seat.grant_id,
             seat.status,
+            seat.access_mode.as_str(),
             if seat.is_cloud_model { "yes" } else { "no" },
             seat.expires_at_unix_secs,
             seat.scope_description,
@@ -786,6 +936,7 @@ mod tests {
                 item_ids,
                 ttl_secs,
                 allow_propose,
+                access_mode,
                 cloud_provider,
                 acknowledge_cloud,
                 seat_key,
@@ -795,6 +946,7 @@ mod tests {
                 assert_eq!(item_ids, vec![item_id]);
                 assert_eq!(ttl_secs, 7200);
                 assert!(allow_propose);
+                assert_eq!(access_mode, AccessModeArg::UseOnly);
                 assert_eq!(cloud_provider.as_deref(), Some("Anthropic"));
                 assert!(acknowledge_cloud);
                 assert_eq!(seat_key.as_deref(), Some("pbseatpk1_examplekey"));
@@ -909,6 +1061,7 @@ mod tests {
                 expires_at_unix_secs: 1_800_000_000,
                 allow_proposals: false,
                 is_cloud_model: true,
+                access_mode: SeatAccessMode::Reveal,
                 scope_description: "1 item (read-only)".to_owned(),
             },
             invite_url: "privatebase://agent/v1/test".to_owned(),
@@ -963,7 +1116,27 @@ mod tests {
             .expect("valid note item");
         vault.put_item(&item, now_ms).await.expect("put item");
 
-        // Unacknowledged cloud grant must fail with PlanOrPolicyDenied and CLOUD MODEL WARNING.
+        // Default UseOnly cloud grant succeeds WITHOUT `--acknowledge-cloud` and emits no warning.
+        let use_only_granted = execute_agent_command(
+            &vault,
+            AgentCommand::Grant {
+                vault: Some(db_path.clone()),
+                label: "Use-Only Cloud Bot".to_owned(),
+                item_ids: vec![item_id.to_string()],
+                ttl_secs: 3600,
+                allow_propose: false,
+                access_mode: AccessModeArg::UseOnly,
+                cloud_provider: Some("OpenAI".to_owned()),
+                acknowledge_cloud: false,
+                seat_key: None,
+            },
+        )
+        .await
+        .expect("default UseOnly cloud grant must succeed without cloud acknowledgment");
+        assert!(use_only_granted.stdout.contains("Access:   use_only"));
+        assert!(!use_only_granted.stdout.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
+
+        // Unacknowledged Reveal + cloud grant must fail with PlanOrPolicyDenied and CLOUD MODEL WARNING.
         let unack = execute_agent_command(
             &vault,
             AgentCommand::Grant {
@@ -972,13 +1145,14 @@ mod tests {
                 item_ids: vec![item_id.to_string()],
                 ttl_secs: 3600,
                 allow_propose: false,
+                access_mode: AccessModeArg::Reveal,
                 cloud_provider: Some("OpenAI".to_owned()),
                 acknowledge_cloud: false,
                 seat_key: None,
             },
         )
         .await
-        .expect_err("cloud grant without acknowledgment must fail");
+        .expect_err("reveal cloud grant without acknowledgment must fail");
         assert_eq!(unack.exit_code, CliExitCode::PlanOrPolicyDenied);
         assert!(unack.message.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
         assert!(
@@ -988,7 +1162,7 @@ mod tests {
                 .is_some_and(|w| w.starts_with(CLOUD_MODEL_DISCLOSURE_PREFIX))
         );
 
-        // Acknowledged cloud grant bound to an explicit PQ `--seat-key` succeeds.
+        // Acknowledged Reveal + cloud grant bound to an explicit PQ `--seat-key` succeeds.
         let seat = AgentSeat::create(SeatOptions::default()).expect("create seat key");
         let seat_pk = seat.public_key().expect("export seat public key");
         seat.close();
@@ -1001,6 +1175,7 @@ mod tests {
                 item_ids: vec![item_id.to_string()],
                 ttl_secs: 3600,
                 allow_propose: false,
+                access_mode: AccessModeArg::Reveal,
                 cloud_provider: Some("OpenAI".to_owned()),
                 acknowledge_cloud: true,
                 seat_key: Some(seat_pk),
@@ -1009,13 +1184,16 @@ mod tests {
         .await
         .expect("acknowledged cloud grant with --seat-key");
         assert!(granted.stdout.contains("Granted agent seat:"));
+        assert!(granted.stdout.contains("Access:   reveal"));
         assert!(granted.stdout.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
 
         let grant_id = ArxiphAgentManager::new(&vault)
             .list_seats()
-            .expect("list seats")[0]
-            .grant_id
-            .clone();
+            .expect("list seats")
+            .into_iter()
+            .find(|s| s.label == "Cloud Bot")
+            .expect("find Cloud Bot grant")
+            .grant_id;
 
         let listed = execute_agent_command(
             &vault,

@@ -25,7 +25,8 @@ use arxiph_agent::disclosure::{hosted_placement, remote_model_disclosure};
 use arxiph_agent::{
     AgentError, AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime,
     ArxiphSeatScope, CLOUD_MODEL_DISCLOSURE_PREFIX, DEFAULT_PRIVATEBASE_APP_ID_BYTES,
-    GrantSeatRequest, SeatBackend, SeatKeystoreMode, SeatOptions, cloud_model_warning,
+    GrantSeatRequest, SeatAccessMode, SeatBackend, SeatKeystoreMode, SeatOptions,
+    cloud_model_warning, cloud_model_warning_for_mode,
 };
 use arxiph_core::ids::{ItemId, VaultId};
 use arxiph_core::item::{ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, VaultItem};
@@ -139,6 +140,7 @@ async fn grant_read_scoped_items_reject_out_of_scope_propose_audit_and_revoke() 
                 placement: AgentPlacement::OnDevice,
                 model_disclosure: AgentModelDisclosure::Local,
                 provider_display_name: None,
+                access_mode: SeatAccessMode::UseOnly,
                 cloud_warning_acknowledged: false,
                 max_reads_per_minute: Some(60),
                 max_rows_per_read: Some(50),
@@ -149,6 +151,7 @@ async fn grant_read_scoped_items_reject_out_of_scope_propose_audit_and_revoke() 
         .expect("grant seat");
 
     assert_eq!(invite.grant.status, "active");
+    assert_eq!(invite.grant.access_mode, SeatAccessMode::UseOnly);
     assert!(!invite.grant.is_cloud_model);
     assert!(invite.cloud_warning.is_none());
 
@@ -335,6 +338,7 @@ async fn grant_read_scoped_items_reject_out_of_scope_propose_audit_and_revoke() 
     assert_eq!(listed[0].grant_id, invite.grant.grant_id);
     assert_eq!(listed[0].label, "Local Dev Helper");
     assert_eq!(listed[0].status, "active");
+    assert_eq!(listed[0].access_mode, SeatAccessMode::UseOnly);
 
     // Revoke seat and verify status transitions to revoked.
     manager
@@ -396,6 +400,7 @@ async fn read_only_seat_rejects_proposals_with_e8506() {
                 placement: AgentPlacement::OnDevice,
                 model_disclosure: AgentModelDisclosure::Local,
                 provider_display_name: None,
+                access_mode: SeatAccessMode::default(),
                 cloud_warning_acknowledged: false,
                 max_reads_per_minute: None,
                 max_rows_per_read: None,
@@ -451,8 +456,42 @@ async fn cloud_disclosure_required_before_granting_remote_or_hosted_seats() {
     let warning = cloud_model_warning(&AgentPlacement::OnDevice, &remote, Some("Anthropic"))
         .expect("remote model warning");
     assert!(warning.starts_with(CLOUD_MODEL_DISCLOSURE_PREFIX));
+    assert_eq!(
+        cloud_model_warning_for_mode(
+            SeatAccessMode::UseOnly,
+            &AgentPlacement::OnDevice,
+            &remote,
+            Some("Anthropic")
+        ),
+        None,
+        "UseOnly seats do not emit cloud disclosure warning"
+    );
 
-    // Unacknowledged remote model grant MUST be rejected.
+    // Default UseOnly + Remote Cloud grant succeeds WITHOUT cloud_warning_acknowledged.
+    let use_only_cloud = manager
+        .grant_seat(GrantSeatRequest {
+            label: "Claude Use-Only Agent".to_owned(),
+            scope: ArxiphSeatScope {
+                item_ids: vec![item.metadata.id],
+                allow_proposals: false,
+                include_attachments: false,
+            },
+            expires_in_secs: 3_600,
+            placement: AgentPlacement::OnDevice,
+            model_disclosure: remote,
+            provider_display_name: Some("Anthropic".to_owned()),
+            access_mode: SeatAccessMode::default(),
+            cloud_warning_acknowledged: false,
+            max_reads_per_minute: None,
+            max_rows_per_read: None,
+        })
+        .await
+        .expect("default UseOnly cloud seat must succeed without cloud ack");
+    assert_eq!(use_only_cloud.grant.access_mode, SeatAccessMode::UseOnly);
+    assert!(use_only_cloud.grant.is_cloud_model);
+    assert!(use_only_cloud.cloud_warning.is_none());
+
+    // Unacknowledged Reveal + remote model grant MUST be rejected.
     let err = manager
         .grant_seat(GrantSeatRequest {
             label: "Claude Agent".to_owned(),
@@ -465,15 +504,16 @@ async fn cloud_disclosure_required_before_granting_remote_or_hosted_seats() {
             placement: AgentPlacement::OnDevice,
             model_disclosure: remote,
             provider_display_name: Some("Anthropic".to_owned()),
+            access_mode: SeatAccessMode::Reveal,
             cloud_warning_acknowledged: false,
             max_reads_per_minute: None,
             max_rows_per_read: None,
         })
         .await
-        .expect_err("unacknowledged cloud model must fail");
+        .expect_err("unacknowledged cloud reveal model must fail");
     assert!(matches!(err, AgentError::CloudDisclosureNotAcknowledged));
 
-    // Unacknowledged hosted placement MUST also fail with CloudDisclosureNotAcknowledged.
+    // Unacknowledged Reveal + hosted placement MUST also fail with CloudDisclosureNotAcknowledged.
     let hosted_err = manager
         .grant_seat(GrantSeatRequest {
             label: "Hosted Runner".to_owned(),
@@ -486,18 +526,19 @@ async fn cloud_disclosure_required_before_granting_remote_or_hosted_seats() {
             placement: hosted_placement("Cloud Runner"),
             model_disclosure: AgentModelDisclosure::Local,
             provider_display_name: Some("Cloud Runner".to_owned()),
+            access_mode: SeatAccessMode::Reveal,
             cloud_warning_acknowledged: false,
             max_reads_per_minute: None,
             max_rows_per_read: None,
         })
         .await
-        .expect_err("unacknowledged hosted placement must fail");
+        .expect_err("unacknowledged hosted reveal placement must fail");
     assert!(matches!(
         hosted_err,
         AgentError::CloudDisclosureNotAcknowledged
     ));
 
-    // Once acknowledged, OnDevice + Remote succeeds and carries the cloud warning + flag.
+    // Once acknowledged, Reveal + OnDevice + Remote succeeds and carries the cloud warning + flag.
     let granted = manager
         .grant_seat(GrantSeatRequest {
             label: "Claude Agent".to_owned(),
@@ -510,18 +551,37 @@ async fn cloud_disclosure_required_before_granting_remote_or_hosted_seats() {
             placement: AgentPlacement::OnDevice,
             model_disclosure: remote,
             provider_display_name: Some("Anthropic".to_owned()),
+            access_mode: SeatAccessMode::Reveal,
             cloud_warning_acknowledged: true,
             max_reads_per_minute: None,
             max_rows_per_read: None,
         })
         .await
-        .expect("acknowledged cloud model should succeed");
+        .expect("acknowledged cloud reveal model should succeed");
+    assert_eq!(granted.grant.access_mode, SeatAccessMode::Reveal);
     assert!(granted.grant.is_cloud_model);
     assert!(
         granted
             .cloud_warning
             .as_deref()
             .is_some_and(|w| w.starts_with(CLOUD_MODEL_DISCLOSURE_PREFIX))
+    );
+
+    // Persisted access modes round-trip through list_seats().
+    let listed = manager.list_seats().expect("list seats");
+    assert_eq!(
+        listed
+            .iter()
+            .find(|s| s.grant_id == use_only_cloud.grant.grant_id)
+            .map(|s| s.access_mode),
+        Some(SeatAccessMode::UseOnly)
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .find(|s| s.grant_id == granted.grant.grant_id)
+            .map(|s| s.access_mode),
+        Some(SeatAccessMode::Reveal)
     );
 
     vault.close().await;

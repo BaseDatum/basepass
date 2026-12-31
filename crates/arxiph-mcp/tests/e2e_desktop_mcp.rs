@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use agent_seat::mcp::{SeatAuthError, SeatBearerToken, SeatHttpConfig};
 use arxiph_agent::{
     AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime, ArxiphSeatScope,
-    GrantSeatRequest, SeatKeystoreMode, SeatOptions,
+    GrantSeatRequest, SeatAccessMode, SeatKeystoreMode, SeatOptions,
 };
 use arxiph_core::ids::{ItemId, VaultId};
 use arxiph_core::item::{
@@ -176,6 +176,7 @@ async fn grant_and_activate_seat(
                 placement: AgentPlacement::OnDevice,
                 model_disclosure: AgentModelDisclosure::Local,
                 provider_display_name: None,
+                access_mode: SeatAccessMode::Reveal,
                 cloud_warning_acknowledged: false,
                 max_reads_per_minute: Some(120),
                 max_rows_per_read: Some(50),

@@ -115,6 +115,7 @@ async fn cross_process_child_worker() {
                     &IpcRequest::TotpCode {
                         vault_id: Uuid::nil(),
                         item_id: Uuid::nil(),
+                        seat_id: None,
                     },
                 )
                 .await

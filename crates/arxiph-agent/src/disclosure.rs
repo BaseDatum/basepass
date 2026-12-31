@@ -1,16 +1,145 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Plain-language cloud model disclosure helpers for Arxiph agent seat grants.
+//! Plain-language cloud model disclosure and per-seat secret access mode helpers for Arxiph
+//! agent seat grants.
+//!
+//! By default, Arxiph agent seats run in [`SeatAccessMode::UseOnly`] mode: the agent can use
+//! credentials through Arxiph's local outbound proxy (`arxiph-proxy`) or local OpenSSH agent
+//! (`arxiph-ssh`) without ever seeing raw secret values.
 //!
 //! Both GUI (`arxiph-app`) and CLI (`arxiph-cli`) grant screens MUST display
-//! [`cloud_model_warning`] prominently whenever an agent's AI model runs in the cloud,
-//! its model location is unknown, or the seat itself is hosted by a third-party operator.
+//! [`cloud_model_warning`] prominently whenever [`SeatAccessMode::Reveal`] is chosen together
+//! with an agent whose AI model runs in the cloud, whose model location is unknown, or whose
+//! seat is hosted by a third-party operator.
+
+use std::fmt;
 
 use device_keys::agent_types::{AgentModelDisclosure, AgentPlacement};
+use serde::{Deserialize, Serialize};
 
 /// Frozen prefix required on every cloud-model disclosure warning rendered in GUI and CLI.
 pub const CLOUD_MODEL_DISCLOSURE_PREFIX: &str = "CLOUD MODEL WARNING:";
+
+/// Short calm note shown in place of the cloud-model warning when a seat is granted in
+/// [`SeatAccessMode::UseOnly`] mode.
+pub const USE_ONLY_CALM_NOTE: &str = "This agent can sign in and call APIs with these items \
+    through Arxiph's local proxy or SSH agent; the model and its provider never see the values.";
+
+/// Per-seat secret access policy controlling whether an AI agent may read plaintext secret values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
+#[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
+#[serde(rename_all = "snake_case")]
+pub enum SeatAccessMode {
+    /// Default: the agent can use credentials through Arxiph's local proxy or SSH agent without
+    /// ever receiving raw secret values.
+    #[default]
+    UseOnly,
+    /// The agent may request plaintext secret values (subject to scope, cloud disclosure, and
+    /// owner approval).
+    Reveal,
+}
+
+impl SeatAccessMode {
+    /// Return the canonical `snake_case` wire/storage identifier (`"use_only"` or `"reveal"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UseOnly => "use_only",
+            Self::Reveal => "reveal",
+        }
+    }
+
+    /// Parse a persisted or user-supplied access mode string.
+    #[must_use]
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        let normalized = raw.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            "use_only" | "use-only" | "useonly" => Some(Self::UseOnly),
+            "reveal" => Some(Self::Reveal),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable badge label for GUI seat lists, details, and CLI tables.
+    #[must_use]
+    pub const fn badge_label(self) -> &'static str {
+        match self {
+            Self::UseOnly => "Use-only",
+            Self::Reveal => "Reveal",
+        }
+    }
+
+    /// Return `true` when this seat is restricted to proxy/SSH use without revealing values.
+    #[must_use]
+    pub const fn is_use_only(self) -> bool {
+        matches!(self, Self::UseOnly)
+    }
+
+    /// Return `true` when this seat is permitted to request plaintext secret values.
+    #[must_use]
+    pub const fn allows_reveal(self) -> bool {
+        matches!(self, Self::Reveal)
+    }
+}
+
+impl fmt::Display for SeatAccessMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Build an actionable refusal message returned when a [`SeatAccessMode::UseOnly`] seat asks for
+/// a raw secret value over MCP, CLI, or IPC.
+#[must_use]
+pub fn use_only_refusal_message(seat_label: &str, field_hint: Option<&str>) -> String {
+    let label = seat_label.trim();
+    let seat_desc = if label.is_empty() {
+        "This agent seat".to_owned()
+    } else {
+        format!("Agent seat '{label}'")
+    };
+    let target = field_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|f| format!(" (requested '{f}')"))
+        .unwrap_or_default();
+    format!(
+        "{seat_desc} is configured in use-only mode and cannot reveal raw secret values{target}. \
+         Use the credential without revealing it via a proxy reference (cx://<vault>/<item>/<field> \
+         through Arxiph's local proxy / HTTPS_PROXY) or through the Arxiph SSH agent (SSH_AUTH_SOCK)."
+    )
+}
+
+/// Return `true` when granting a seat with `access_mode`, `placement`, and `disclosure` requires
+/// displaying and acknowledging a cloud-model disclosure warning.
+///
+/// Only [`SeatAccessMode::Reveal`] seats backed by a remote cloud model, hosted operator, or
+/// unknown model location send secret values to a cloud provider.
+#[must_use]
+pub const fn requires_cloud_disclosure(
+    access_mode: SeatAccessMode,
+    placement: &AgentPlacement,
+    disclosure: &AgentModelDisclosure,
+) -> bool {
+    access_mode.allows_reveal() && is_cloud_model(placement, disclosure)
+}
+
+/// Return the cloud-model disclosure warning for `(access_mode, placement, disclosure)`, or
+/// `None` when `access_mode` is [`SeatAccessMode::UseOnly`] or the model is strictly local.
+#[must_use]
+pub fn cloud_model_warning_for_mode(
+    access_mode: SeatAccessMode,
+    placement: &AgentPlacement,
+    disclosure: &AgentModelDisclosure,
+    provider_display_name: Option<&str>,
+) -> Option<String> {
+    if !access_mode.allows_reveal() {
+        return None;
+    }
+    cloud_model_warning(placement, disclosure, provider_display_name)
+}
 
 /// BLAKE3 KDF domain context for deriving pseudonymous 32-byte provider/operator label hashes.
 const PROVIDER_LABEL_HASH_CONTEXT: &str = "Arxiph 2026 agent provider label v1";
@@ -193,5 +322,80 @@ mod tests {
             provider_label_hash("Anthropic"),
             provider_label_hash("OpenAI")
         );
+    }
+
+    #[test]
+    fn seat_access_mode_defaults_to_use_only_and_gates_cloud_warning() {
+        assert_eq!(SeatAccessMode::default(), SeatAccessMode::UseOnly);
+        assert!(SeatAccessMode::UseOnly.is_use_only());
+        assert!(!SeatAccessMode::UseOnly.allows_reveal());
+        assert!(SeatAccessMode::Reveal.allows_reveal());
+        assert_eq!(
+            SeatAccessMode::parse_str("use-only"),
+            Some(SeatAccessMode::UseOnly)
+        );
+        assert_eq!(
+            SeatAccessMode::parse_str("use_only"),
+            Some(SeatAccessMode::UseOnly)
+        );
+        assert_eq!(
+            SeatAccessMode::parse_str("reveal"),
+            Some(SeatAccessMode::Reveal)
+        );
+
+        let remote = remote_model_disclosure("Anthropic");
+        // UseOnly never triggers cloud warning even with Remote, Hosted, or Unknown.
+        assert_eq!(
+            cloud_model_warning_for_mode(
+                SeatAccessMode::UseOnly,
+                &AgentPlacement::OnDevice,
+                &remote,
+                Some("Anthropic"),
+            ),
+            None
+        );
+        assert_eq!(
+            cloud_model_warning_for_mode(
+                SeatAccessMode::UseOnly,
+                &hosted_placement("Cloud Runner"),
+                &AgentModelDisclosure::Unknown,
+                Some("Cloud Runner"),
+            ),
+            None
+        );
+        assert!(!requires_cloud_disclosure(
+            SeatAccessMode::UseOnly,
+            &AgentPlacement::UserMachine,
+            &AgentModelDisclosure::Unknown,
+        ));
+
+        // Reveal + Cloud/Hosted/Unknown triggers the canonical warning; Reveal + Local does not.
+        let warn = cloud_model_warning_for_mode(
+            SeatAccessMode::Reveal,
+            &AgentPlacement::OnDevice,
+            &remote,
+            Some("Anthropic"),
+        )
+        .expect("Reveal + Remote must warn");
+        assert!(warn.starts_with(CLOUD_MODEL_DISCLOSURE_PREFIX));
+        assert!(requires_cloud_disclosure(
+            SeatAccessMode::Reveal,
+            &AgentPlacement::OnDevice,
+            &remote,
+        ));
+        assert_eq!(
+            cloud_model_warning_for_mode(
+                SeatAccessMode::Reveal,
+                &AgentPlacement::OnDevice,
+                &AgentModelDisclosure::Local,
+                None,
+            ),
+            None
+        );
+
+        let refusal = use_only_refusal_message("Claude Code", Some("password"));
+        assert!(refusal.contains("use-only"));
+        assert!(refusal.contains("proxy"));
+        assert!(refusal.contains("SSH agent"));
     }
 }

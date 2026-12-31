@@ -12,8 +12,12 @@ use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use arxiph_agent::SeatAccessMode;
 use arxiph_core::ids::ItemId;
-use arxiph_ipc::{AgentDisclosureField, ClientCredentials, IpcErrorCode, IpcRequest, IpcResponse};
+use arxiph_ipc::{
+    AgentDisclosureField, ClientCredentials, IpcErrorCode, IpcRequest, IpcResponse,
+    SeatAccessMode as IpcSeatAccessMode,
+};
 use arxiph_platform::ipc::{
     AuthenticatedClientChannel, IpcEndpoint, IpcTransportError, PairedCredentialFile,
     default_ipc_endpoint,
@@ -67,6 +71,8 @@ pub struct SecretDisclosureRequest {
     pub reason: String,
     pub is_cloud_model: bool,
     pub cloud_warning: Option<String>,
+    #[serde(default)]
+    pub access_mode: SeatAccessMode,
 }
 
 /// Owner decision returned by a [`SecretDisclosureApprover`].
@@ -359,6 +365,7 @@ impl SecretDisclosureApprover for IpcOwnerApprover {
             reason: req.reason.clone(),
             is_cloud_model: req.is_cloud_model,
             cloud_warning: req.cloud_warning.clone(),
+            access_mode: to_ipc_access_mode(req.access_mode),
         };
 
         let decision = match channel.request(2, &ipc_req).await {
@@ -405,6 +412,13 @@ impl SecretDisclosureApprover for IpcOwnerApprover {
 
         channel.close();
         Ok(decision)
+    }
+}
+
+fn to_ipc_access_mode(mode: SeatAccessMode) -> IpcSeatAccessMode {
+    match mode {
+        SeatAccessMode::UseOnly => IpcSeatAccessMode::UseOnly,
+        SeatAccessMode::Reveal => IpcSeatAccessMode::Reveal,
     }
 }
 
@@ -487,6 +501,7 @@ mod tests {
             reason: "Authenticate staging deployment".to_owned(),
             is_cloud_model: false,
             cloud_warning: None,
+            access_mode: SeatAccessMode::Reveal,
         }
     }
 

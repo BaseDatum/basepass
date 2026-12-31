@@ -32,6 +32,7 @@ use arxiph_store::ArxiphVault;
 use clap::Args;
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::agent::enforce_cli_seat_secret_access;
 use crate::commands::secret_ref::{
     SECRET_REF_SCHEME, parse_secret_reference, resolve_secret_reference,
 };
@@ -56,6 +57,9 @@ pub struct RunArgs {
     /// Disable stdout/stderr secret masking (`<concealed by Arxiph>`).
     #[arg(long)]
     pub no_masking: bool,
+    /// Optional AI agent seat ID or label (overrides `ARXIPH_SEAT` for access-mode enforcement).
+    #[arg(long)]
+    pub seat: Option<String>,
     /// Command and arguments to execute (typically passed after `--`).
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     pub command: Vec<String>,
@@ -507,6 +511,18 @@ pub async fn run_command_process(args: &RunArgs) -> Result<RunOutcome, CliError>
     let resolved = if needs_vault {
         let vault_path = resolve_vault_path(args.vault.as_deref())?;
         let vault = open_and_unlock_vault(&vault_path, true).await?;
+        let policy_res = enforce_cli_seat_secret_access(
+            &vault,
+            args.seat.as_deref(),
+            None,
+            "env_secrets",
+            "cx run",
+        )
+        .await;
+        if let Err(err) = policy_res {
+            vault.close().await;
+            return Err(err);
+        }
         let res = resolve_run_env(&vault, &process_env, &args.env_files, now_unix_secs()).await;
         vault.close().await;
         res?
@@ -543,6 +559,35 @@ pub async fn execute_run_captured(
 ) -> Result<(RunOutcome, Vec<u8>, Vec<u8>), CliError> {
     if args.command.is_empty() {
         return Err(CliError::usage("cx run requires a command to execute"));
+    }
+
+    let mut has_secret_refs = base_env
+        .iter()
+        .any(|(_, val)| env_value_has_secret_ref(val));
+    if !has_secret_refs {
+        for path in &args.env_files {
+            let contents = read_env_file(path)?;
+            let label = path.display().to_string();
+            for (_, v) in parse_env_file_contents(contents.as_str(), &label)? {
+                if env_value_has_secret_ref(v.expose_secret()) {
+                    has_secret_refs = true;
+                    break;
+                }
+            }
+            if has_secret_refs {
+                break;
+            }
+        }
+    }
+    if has_secret_refs {
+        enforce_cli_seat_secret_access(
+            vault,
+            args.seat.as_deref(),
+            None,
+            "env_secrets",
+            "cx run",
+        )
+        .await?;
     }
 
     let resolved = resolve_run_env(vault, base_env, &args.env_files, now_unix_secs).await?;

@@ -329,6 +329,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -350,6 +351,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -370,6 +372,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         TEST_NOW_SECS,
     )
@@ -456,6 +459,7 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
             copy: false,
             clear_after: DEFAULT_CLIPBOARD_CLEAR_SECS,
             json: false,
+            seat: None,
         },
         59,
     )

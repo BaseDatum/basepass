@@ -24,6 +24,7 @@ use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
 use clap::Args;
 use privatebase::QueryRowExt as _;
 
+use crate::agent::enforce_cli_seat_secret_access;
 use crate::commands::resolve_item_id;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
@@ -63,6 +64,9 @@ pub struct ReadArgs {
     /// Unix file permission mode in octal for `--out-file` (default: 0600).
     #[arg(long = "file-mode")]
     pub file_mode: Option<String>,
+    /// Optional AI agent seat ID or label (overrides `ARXIPH_SEAT` for access-mode enforcement).
+    #[arg(long)]
+    pub seat: Option<String>,
 }
 
 /// Parse a `cx://<vault>/<item>/<field>` (or 4-segment `section/field`) reference URI.
@@ -287,6 +291,20 @@ pub async fn execute_read(
         Some(raw) => Some(parse_octal_file_mode(raw)?),
         None => None,
     };
+
+    let audit_item_id = if !vault.is_locked() && vault_matches_selector(vault, &reference.vault) {
+        resolve_item_id(vault, &reference.item).await.ok()
+    } else {
+        None
+    };
+    enforce_cli_seat_secret_access(
+        vault,
+        args.seat.as_deref(),
+        audit_item_id,
+        &reference.field,
+        "cx read",
+    )
+    .await?;
 
     let secret = resolve_secret_reference(vault, &reference, now_unix_secs).await?;
 

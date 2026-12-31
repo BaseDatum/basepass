@@ -17,14 +17,18 @@ use agent_seat::mcp::{
     MAX_PROPOSAL_SUMMARY_BYTES, ProposeInput, ProposeOpInput, ReadRowsInput, RowWithBase,
     SeatBackend, SeatGrantSnapshot, SeatToolError, SeatToolRouter, ToolReceiptRecord,
 };
-use arxiph_agent::disclosure::{cloud_model_warning, is_cloud_model};
+use arxiph_agent::disclosure::{
+    cloud_model_warning_for_mode, is_cloud_model, use_only_refusal_message,
+};
 use arxiph_agent::scope::VAULT_ITEMS_TABLE;
-use arxiph_agent::{AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime};
+use arxiph_agent::{
+    AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime, SeatAccessMode,
+};
 use arxiph_core::ids::ItemId;
 use arxiph_crypto::ItemType;
 use arxiph_crypto::secret::ExposeSecret;
 use arxiph_store::schema::SECRET_COLUMNS;
-use arxiph_store::{ActivityAction, ArxiphVault};
+use arxiph_store::{ActivityAction, ArxiphVault, VaultStore as _};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, JsonObject,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -60,24 +64,29 @@ pub struct SeatDisclosureMetadata {
     pub model_disclosure: AgentModelDisclosure,
     pub provider_display_name: Option<String>,
     pub approval_mode: String,
+    /// Optional explicit access mode override when no vault grant lookup is attached.
+    /// Defaults to `None` (resolves from vault grant, or fails closed to `SeatAccessMode::UseOnly`).
+    pub access_mode: Option<SeatAccessMode>,
 }
 
 impl Default for SeatDisclosureMetadata {
     fn default() -> Self {
-        // Default to `Unknown` model disclosure so cloud-model transparency fails safe
-        // whenever an active grant cannot prove a strictly local model.
+        // Default to `Unknown` model disclosure and fail-closed `UseOnly` access mode so
+        // secret revelation is never granted unless explicitly authorized by the seat grant.
         Self {
             seat_label: None,
             placement: AgentPlacement::OnDevice,
             model_disclosure: AgentModelDisclosure::Unknown,
             provider_display_name: None,
             approval_mode: "fail_closed".to_owned(),
+            access_mode: None,
         }
     }
 }
 
 struct EffectiveDisclosure {
     seat_label: String,
+    access_mode: SeatAccessMode,
     is_cloud_model: bool,
     cloud_warning: Option<String>,
 }
@@ -198,6 +207,14 @@ impl ArxiphMcpHandlerBuilder {
     #[must_use]
     pub fn with_approval_mode_label(mut self, mode: impl Into<String>) -> Self {
         self.metadata.approval_mode = mode.into();
+        self
+    }
+
+    /// Configure the seat secret access mode (`UseOnly` by default; `Reveal` allows requesting
+    /// plaintext values subject to vault policy and owner approval).
+    #[must_use]
+    pub const fn with_access_mode(mut self, mode: SeatAccessMode) -> Self {
+        self.metadata.access_mode = Some(mode);
         self
     }
 
@@ -406,6 +423,7 @@ impl ArxiphMcpHandler {
                     open_proposals: status.open_proposals,
                     last_applied_unix_secs: status.last_applied_unix_secs,
                     approval_mode: self.inner.metadata.approval_mode.clone(),
+                    access_mode: meta.access_mode,
                     is_cloud_model: meta.is_cloud_model,
                     cloud_warning: meta.cloud_warning.clone(),
                 };
@@ -513,8 +531,13 @@ impl ArxiphMcpHandler {
             "allowed",
             None,
         );
-        self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-            .await;
+        self.record_vault_event(
+            ActivityAction::AgentSeatRead,
+            &event,
+            "read",
+            meta.access_mode,
+        )
+        .await;
 
         finish_structured_result(&out)
     }
@@ -545,6 +568,51 @@ impl ArxiphMcpHandler {
         }
 
         let field_kind = input.field.audit_label();
+
+        // 0a. If an attached local vault is locked, fail closed immediately with
+        //     `ARXIPH_SECRET_UNAVAILABLE` rather than misclassifying locked-vault policy lookup.
+        if self.inner.vault.as_ref().is_some_and(|v| v.is_locked()) {
+            let err = SeatToolError::new(
+                8516,
+                "ARXIPH_SECRET_UNAVAILABLE",
+                "vault is locked; unlock the vault before disclosing secrets",
+            );
+            self.record_audit(
+                grant_id_hex,
+                &meta.seat_label,
+                TOOL_ARXIPH_REQUEST_SECRET,
+                Some(item_id),
+                Some(field_kind),
+                "denied",
+                Some(err.detail.clone()),
+            );
+            return Ok(err.into_call_tool_result());
+        }
+
+        // 0b. Enforce per-seat access mode (`UseOnly` refuses raw secret disclosure BEFORE ever
+        //     touching the owner approver or vault secret resolver, and writes the refusal to audit).
+        if meta.access_mode.is_use_only() {
+            let refusal = use_only_refusal_message(&meta.seat_label, Some(&field_kind));
+            let err = SeatToolError::new(8517, "ARXIPH_SEAT_USE_ONLY", refusal);
+            let event = self.record_audit(
+                grant_id_hex,
+                &meta.seat_label,
+                TOOL_ARXIPH_REQUEST_SECRET,
+                Some(item_id),
+                Some(field_kind),
+                "use_only_refused",
+                Some(err.detail.clone()),
+            );
+            self.flush_and_deliver();
+            self.record_vault_event(
+                ActivityAction::AgentSeatRead,
+                &event,
+                "refuse",
+                meta.access_mode,
+            )
+            .await;
+            return Ok(err.into_call_tool_result());
+        }
 
         // 1. Strictly verify `item_id` belongs to the seat's granted scope copy BEFORE
         //    ever prompting the owner or touching the vault/IPC secret resolver.
@@ -589,8 +657,13 @@ impl ArxiphMcpHandler {
                 Some(err.detail.clone()),
             );
             self.flush_and_deliver();
-            self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-                .await;
+            self.record_vault_event(
+                ActivityAction::AgentSeatRead,
+                &event,
+                "refuse",
+                meta.access_mode,
+            )
+            .await;
             return Ok(err.into_call_tool_result());
         };
 
@@ -615,8 +688,13 @@ impl ArxiphMcpHandler {
                 Some(err.detail.clone()),
             );
             self.flush_and_deliver();
-            self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-                .await;
+            self.record_vault_event(
+                ActivityAction::AgentSeatRead,
+                &event,
+                "refuse",
+                meta.access_mode,
+            )
+            .await;
             return Ok(err.into_call_tool_result());
         }
 
@@ -641,6 +719,7 @@ impl ArxiphMcpHandler {
             reason: reason.clone(),
             is_cloud_model: meta.is_cloud_model,
             cloud_warning: meta.cloud_warning.clone(),
+            access_mode: meta.access_mode,
         };
 
         let lease_ttl_secs = match self.inner.approver.request_approval(&approval_req).await {
@@ -659,8 +738,13 @@ impl ArxiphMcpHandler {
                     Some(err.detail.clone()),
                 );
                 self.flush_and_deliver();
-                self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-                    .await;
+                self.record_vault_event(
+                    ActivityAction::AgentSeatRead,
+                    &event,
+                    "refuse",
+                    meta.access_mode,
+                )
+                .await;
                 return Ok(err.into_call_tool_result());
             }
             Err(err) => {
@@ -676,8 +760,13 @@ impl ArxiphMcpHandler {
                     Some(tool_err.detail.clone()),
                 );
                 self.flush_and_deliver();
-                self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-                    .await;
+                self.record_vault_event(
+                    ActivityAction::AgentSeatRead,
+                    &event,
+                    "refuse",
+                    meta.access_mode,
+                )
+                .await;
                 return Ok(tool_err.into_call_tool_result());
             }
         };
@@ -703,8 +792,13 @@ impl ArxiphMcpHandler {
                     Some(tool_err.detail.clone()),
                 );
                 self.flush_and_deliver();
-                self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-                    .await;
+                self.record_vault_event(
+                    ActivityAction::AgentSeatRead,
+                    &event,
+                    "refuse",
+                    meta.access_mode,
+                )
+                .await;
                 return Ok(tool_err.into_call_tool_result());
             }
         };
@@ -746,8 +840,13 @@ impl ArxiphMcpHandler {
             "allowed",
             Some(reason),
         );
-        self.record_vault_event(ActivityAction::AgentSeatRead, &event)
-            .await;
+        self.record_vault_event(
+            ActivityAction::AgentSeatRead,
+            &event,
+            "reveal",
+            meta.access_mode,
+        )
+        .await;
 
         let response = RequestSecretResponse {
             grant_id: grant_id_hex.to_owned(),
@@ -953,8 +1052,13 @@ impl ArxiphMcpHandler {
                     "allowed",
                     None,
                 );
-                self.record_vault_event(ActivityAction::AgentSeatProposal, &event)
-                    .await;
+                self.record_vault_event(
+                    ActivityAction::AgentSeatProposal,
+                    &event,
+                    "propose",
+                    meta.access_mode,
+                )
+                .await;
 
                 let out = ProposeItemUpdateOutput {
                     proposal_id: proposed.proposal_id,
@@ -1047,23 +1151,43 @@ impl ArxiphMcpHandler {
             );
 
         let grant_id_hex = hex::encode(snapshot.grant_id);
+        let vault_seat = self.inner.vault.as_ref().and_then(|vault| {
+            let seats = ArxiphAgentManager::new(vault).list_seats().ok()?;
+            seats
+                .into_iter()
+                .find(|s| s.grant_id.eq_ignore_ascii_case(&grant_id_hex))
+        });
+
         let seat_label = self
             .inner
             .metadata
             .seat_label
             .clone()
             .or_else(|| {
-                let vault = self.inner.vault.as_ref()?;
-                let seats = ArxiphAgentManager::new(vault).list_seats().ok()?;
-                seats
-                    .into_iter()
-                    .find(|s| s.grant_id == grant_id_hex && !s.label.trim().is_empty())
-                    .map(|s| s.label)
+                vault_seat
+                    .as_ref()
+                    .filter(|s| !s.label.trim().is_empty())
+                    .map(|s| s.label.clone())
             })
             .unwrap_or_else(|| ARXIPH_MCP_SERVER_NAME.to_owned());
 
+        // Vault grant policy is authoritative when present; a `UseOnly` grant can never be
+        // escalated to `Reveal`. Without a vault grant record, default fail-closed to `UseOnly`.
+        let access_mode = match (
+            vault_seat.as_ref().map(|s| s.access_mode),
+            self.inner.metadata.access_mode,
+        ) {
+            (Some(SeatAccessMode::UseOnly), _) | (_, Some(SeatAccessMode::UseOnly)) => {
+                SeatAccessMode::UseOnly
+            }
+            (Some(SeatAccessMode::Reveal), _) => SeatAccessMode::Reveal,
+            (None, Some(SeatAccessMode::Reveal)) => SeatAccessMode::Reveal,
+            (None, None) => SeatAccessMode::UseOnly,
+        };
+
         let cloud_flag = is_cloud_model(&placement, &model_disclosure);
-        let warning = cloud_model_warning(
+        let warning = cloud_model_warning_for_mode(
+            access_mode,
             &placement,
             &model_disclosure,
             self.inner.metadata.provider_display_name.as_deref(),
@@ -1071,6 +1195,7 @@ impl ArxiphMcpHandler {
 
         EffectiveDisclosure {
             seat_label,
+            access_mode,
             is_cloud_model: cloud_flag,
             cloud_warning: warning,
         }
@@ -1085,9 +1210,15 @@ impl ArxiphMcpHandler {
         }
     }
 
-    async fn record_vault_event(&self, action: ActivityAction, event: &McpAuditEvent) {
+    async fn record_vault_event(
+        &self,
+        action: ActivityAction,
+        event: &McpAuditEvent,
+        audit_action: &str,
+        access_mode: SeatAccessMode,
+    ) {
         if let Some(ref vault) = self.inner.vault {
-            record_vault_activity(vault, action, event).await;
+            record_vault_activity(vault, action, event, audit_action, access_mode).await;
         }
     }
 
