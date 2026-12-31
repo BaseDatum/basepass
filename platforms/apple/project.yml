@@ -128,6 +128,9 @@ targets:
         "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(ARXIPH_BUNDLE_ID_PREFIX).macos.autofill"
         PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).ios.autofill"
         INFOPLIST_FILE: ArxiphCredentialProvider/Info.plist
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": ArxiphCredentialProvider/ArxiphCredentialProvider.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": ArxiphCredentialProvider/ArxiphCredentialProvider.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": ArxiphCredentialProvider/ArxiphCredentialProvider.macOS.entitlements
         CODE_SIGN_ENTITLEMENTS: ArxiphCredentialProvider/ArxiphCredentialProvider.entitlements
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
@@ -180,7 +183,11 @@ targets:
         "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(ARXIPH_BUNDLE_ID_PREFIX).macos"
         PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).ios"
         INFOPLIST_FILE: ArxiphApp/Info.plist
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": ArxiphApp/ArxiphApp.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": ArxiphApp/ArxiphApp.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": macOS/Arxiph.entitlements
         CODE_SIGN_ENTITLEMENTS: ArxiphApp/ArxiphApp.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         "LD_RUNPATH_SEARCH_PATHS[sdk=iphoneos*]":
           - "$(inherited)"
           - "@executable_path/Frameworks"

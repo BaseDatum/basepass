@@ -30,6 +30,7 @@ PROFILE="debug"
 IOS_MIN_VERSION="17.0"
 MACOS_MIN_VERSION="14.0"
 SKIP_XCODEGEN=0
+IOS_ONLY=0
 TMP_WORK=""
 
 # Enforce workspace build discipline (shared macOS host).
@@ -77,6 +78,7 @@ Options:
   --release-small                           Shorthand for --profile release-small
   --ios-min-version <ver>                   iOS deployment target (default: 17.0)
   --macos-min-version <ver>                 macOS deployment target (default: 14.0)
+  --ios-only                                Build only iOS device + iOS Simulator slices (skip macOS slices)
   --skip-xcodegen                           Skip regenerating platforms/apple/Arxiph.xcodeproj
   -h, --help                                Show this help text
 EOF
@@ -122,6 +124,10 @@ parse_args() {
                 ;;
             --macos-min-version=*)
                 MACOS_MIN_VERSION="${1#--macos-min-version=}"
+                shift
+                ;;
+            --ios-only)
+                IOS_ONLY=1
                 shift
                 ;;
             --skip-xcodegen)
@@ -274,8 +280,10 @@ main() {
 
     require_rust_target "$IOS_DEVICE_TARGET"
     require_rust_target "$IOS_SIM_TARGET"
-    require_rust_target "$MACOS_ARM64_TARGET"
-    require_rust_target "$MACOS_X86_64_TARGET"
+    if [ "$IOS_ONLY" = "0" ]; then
+        require_rust_target "$MACOS_ARM64_TARGET"
+        require_rust_target "$MACOS_X86_64_TARGET"
+    fi
 
     local target_dir="${CARGO_TARGET_DIR}"
     case "$target_dir" in
@@ -283,18 +291,11 @@ main() {
         *) target_dir="${PWD}/${target_dir}" ;;
     esac
 
-    # Step 1: Build host dylib (no mcp) and generate Swift bindings via arxiph-bindgen.
-    # For `release-small`, build the throwaway host bindgen dylib in `debug` so `strip = "symbols"`
-    # in `[profile.release-small]` never strips UniFFI metadata symbols and we avoid wasted host LTO;
-    # all three XCFramework staticlib slices below compile with `--profile release-small`.
-    local host_profile="$PROFILE"
-    if [ "$PROFILE" = "release-small" ]; then
-        host_profile="debug"
-    fi
+    # Step 1: Build throwaway host dylib (debug, no mcp) and generate Swift bindings via arxiph-bindgen.
+    # Using `debug` for the host bindgen dylib preserves UniFFI metadata symbols (even when slice
+    # profiles strip symbols) and avoids redundant host release compilation.
+    local host_profile="debug"
     local host_build_cmd=(cargo build -p arxiph-ffi --lib)
-    if [ "$host_profile" = "release" ]; then
-        host_build_cmd+=(--release)
-    fi
     log "building host arxiph-ffi dylib for UniFFI bindgen (host_profile=${host_profile}, slice_profile=${PROFILE})..."
     (
         cd "$REPO_ROOT"
@@ -332,28 +333,33 @@ main() {
     # Step 2: Sequentially cross-compile staticlib slices (one Cargo build at a time).
     build_staticlib_slice "$IOS_DEVICE_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
     build_staticlib_slice "$IOS_SIM_TARGET" "IPHONEOS_DEPLOYMENT_TARGET" "$IOS_MIN_VERSION" "$target_dir"
-    build_staticlib_slice "$MACOS_ARM64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
-    build_staticlib_slice "$MACOS_X86_64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+    if [ "$IOS_ONLY" = "0" ]; then
+        build_staticlib_slice "$MACOS_ARM64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+        build_staticlib_slice "$MACOS_X86_64_TARGET" "MACOSX_DEPLOYMENT_TARGET" "$MACOS_MIN_VERSION" "$target_dir"
+    fi
 
     local ios_device_lib="${target_dir}/${IOS_DEVICE_TARGET}/${PROFILE}/libarxiph_ffi.a"
     local ios_sim_lib="${target_dir}/${IOS_SIM_TARGET}/${PROFILE}/libarxiph_ffi.a"
-    local macos_arm64_lib="${target_dir}/${MACOS_ARM64_TARGET}/${PROFILE}/libarxiph_ffi.a"
-    local macos_x86_64_lib="${target_dir}/${MACOS_X86_64_TARGET}/${PROFILE}/libarxiph_ffi.a"
 
     mkdir -p "${target_dir}/tmp"
     TMP_WORK="$(mktemp -d "${target_dir}/tmp/arxiph-xcframework.XXXXXX")"
 
-    # Combine Apple Silicon + Intel macOS slices into a universal macOS static library (G27).
-    mkdir -p "${TMP_WORK}/macos"
-    local macos_lib="${TMP_WORK}/macos/libarxiph_ffi.a"
-    log "combining universal macOS staticlib (arm64 + x86_64) via lipo..."
-    lipo -create "$macos_arm64_lib" "$macos_x86_64_lib" -output "$macos_lib"
-    require_nonempty_file "$macos_lib"
-    local macos_archs
-    macos_archs="$(lipo -archs "$macos_lib")"
-    if ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])arm64($|[[:space:]])' \
-        || ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])x86_64($|[[:space:]])'; then
-        die "expected universal arm64+x86_64 macOS slice, found '${macos_archs}'"
+    local macos_lib=""
+    if [ "$IOS_ONLY" = "0" ]; then
+        local macos_arm64_lib="${target_dir}/${MACOS_ARM64_TARGET}/${PROFILE}/libarxiph_ffi.a"
+        local macos_x86_64_lib="${target_dir}/${MACOS_X86_64_TARGET}/${PROFILE}/libarxiph_ffi.a"
+        # Combine Apple Silicon + Intel macOS slices into a universal macOS static library (G27).
+        mkdir -p "${TMP_WORK}/macos"
+        macos_lib="${TMP_WORK}/macos/libarxiph_ffi.a"
+        log "combining universal macOS staticlib (arm64 + x86_64) via lipo..."
+        lipo -create "$macos_arm64_lib" "$macos_x86_64_lib" -output "$macos_lib"
+        require_nonempty_file "$macos_lib"
+        local macos_archs
+        macos_archs="$(lipo -archs "$macos_lib")"
+        if ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])arm64($|[[:space:]])' \
+            || ! printf '%s\n' "$macos_archs" | grep -Eq '(^|[[:space:]])x86_64($|[[:space:]])'; then
+            die "expected universal arm64+x86_64 macOS slice, found '${macos_archs}'"
+        fi
     fi
 
     local swift_gen_dir="${APPLE_DIR}/Generated/Swift"
@@ -370,15 +376,18 @@ main() {
     local xcframework_dir="${APPLE_DIR}/Generated/ArxiphFFI.xcframework"
     rm -rf "$xcframework_dir"
 
+    local xcfw_args=(
+        -library "$ios_device_lib"
+        -headers "$headers_dir"
+        -library "$ios_sim_lib"
+        -headers "$headers_dir"
+    )
+    if [ "$IOS_ONLY" = "0" ]; then
+        xcfw_args+=(-library "$macos_lib" -headers "$headers_dir")
+    fi
+
     log "assembling multi-slice ${xcframework_dir} via xcodebuild -create-xcframework..."
-    xcodebuild -create-xcframework \
-        -library "$ios_device_lib" \
-        -headers "$headers_dir" \
-        -library "$ios_sim_lib" \
-        -headers "$headers_dir" \
-        -library "$macos_lib" \
-        -headers "$headers_dir" \
-        -output "$xcframework_dir" >/dev/null
+    xcodebuild -create-xcframework "${xcfw_args[@]}" -output "$xcframework_dir" >/dev/null
 
     require_nonempty_file "${xcframework_dir}/Info.plist"
     plutil -lint "${xcframework_dir}/Info.plist" >/dev/null
@@ -397,18 +406,26 @@ main() {
         esac
     done
 
-    for candidate in "${xcframework_dir}"/macos-*/libarxiph_ffi.a; do
-        if [ -f "$candidate" ]; then
-            xcfw_macos="$candidate"
-            break
-        fi
-    done
+    if [ "$IOS_ONLY" = "0" ]; then
+        for candidate in "${xcframework_dir}"/macos-*/libarxiph_ffi.a; do
+            if [ -f "$candidate" ]; then
+                xcfw_macos="$candidate"
+                break
+            fi
+        done
+    fi
 
     [ -n "$xcfw_ios_device" ] || die "assembled XCFramework missing iOS device slice"
     [ -n "$xcfw_ios_sim" ] || die "assembled XCFramework missing iOS Simulator slice"
-    [ -n "$xcfw_macos" ] || die "assembled XCFramework missing macOS slice"
+    if [ "$IOS_ONLY" = "0" ]; then
+        [ -n "$xcfw_macos" ] || die "assembled XCFramework missing macOS slice"
+    fi
 
-    for candidate in "$xcfw_ios_device" "$xcfw_ios_sim" "$xcfw_macos"; do
+    local check_slices=("$xcfw_ios_device" "$xcfw_ios_sim")
+    if [ "$IOS_ONLY" = "0" ]; then
+        check_slices+=("$xcfw_macos")
+    fi
+    for candidate in "${check_slices[@]}"; do
         local slice_headers
         slice_headers="$(dirname "$candidate")/Headers"
         require_nonempty_file "${slice_headers}/ArxiphFFIFFI.h"
@@ -422,8 +439,12 @@ main() {
 
     log "  ios-device:    ${xcfw_ios_device} (sha256=$(sha256_file "$xcfw_ios_device"))"
     log "  ios-simulator: ${xcfw_ios_sim} (sha256=$(sha256_file "$xcfw_ios_sim"))"
-    log "  macos:         ${xcfw_macos} (sha256=$(sha256_file "$xcfw_macos"))"
-    log "PASS: assembled multi-slice ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET}, ${MACOS_ARM64_TARGET}+${MACOS_X86_64_TARGET})"
+    if [ "$IOS_ONLY" = "0" ]; then
+        log "  macos:         ${xcfw_macos} (sha256=$(sha256_file "$xcfw_macos"))"
+        log "PASS: assembled multi-slice ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET}, ${MACOS_ARM64_TARGET}+${MACOS_X86_64_TARGET})"
+    else
+        log "PASS: assembled iOS ${xcframework_dir} (${IOS_DEVICE_TARGET}, ${IOS_SIM_TARGET})"
+    fi
 }
 
 main "$@"

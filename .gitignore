@@ -20,6 +20,7 @@ extension/wasm/
 platforms/apple/Arxiph.xcodeproj/
 platforms/apple/Generated/
 platforms/apple/Config/Signing.local.xcconfig
+.signing/
 
 # Android (Gradle, UniFFI JNI libs, local SDK paths)
 platforms/android/.gradle/

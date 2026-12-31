@@ -31,10 +31,10 @@
 	<key>ArxiphAppGroup</key>
 	<string>$(ARXIPH_APP_GROUP)</string>
 	<key>ArxiphKeychainAccessGroup</key>
-	<string>$(AppIdentifierPrefix)$(ARXIPH_KEYCHAIN_ACCESS_GROUP_SUFFIX)</string>
-	<!-- Non-exempt end-to-end vault cryptography (ML-KEM-768 / ChaCha20-Poly1305); see packaging/PUBLISHING.md. -->
+	<string>$(DEVELOPMENT_TEAM).$(ARXIPH_KEYCHAIN_ACCESS_GROUP_SUFFIX)</string>
+	<!-- Standard OS/TLS cryptography exemption confirmed by owner for TestFlight / App Store export compliance. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
-	<true/>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -60,7 +60,10 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
