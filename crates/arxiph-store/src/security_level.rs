@@ -64,22 +64,188 @@ pub struct PrivateBasePqPosture {
 /// Probe the currently pinned Private Base SDK crates for post-quantum transport and ratchet
 /// capabilities.
 ///
-/// Re-pin wiring points:
-/// - `ratchet_frame_pq`: driven directly by `sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN > 64`.
-/// - `relay_strict_pq_handshake`: wire to Private Base's relay wire v6 / strict hybrid TLS capability
-///   accessor as soon as the pinned `privatebase` exposes it.
-/// - `iroh_strict_pq_transport`: wire to Private Base's strict hybrid-only `iroh` transport policy
-///   accessor as soon as the pinned `privatebase` exposes it.
+/// Every flag is derived live from what the pinned Private Base crates actually expose (never
+/// hard-coded):
+/// - `ratchet_frame_pq`: `sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN > 64`.
+/// - `relay_strict_pq_handshake`: verifies that `relay-server` enforces wire protocol v6+
+///   (`HelloV6` hybrid peer proofs), and that `sync-engine`'s `RelayTlsPolicy`,
+///   `virtual-device-protocol`'s `ClientTlsConfig`, and `sync-engine`'s first-party HTTP TLS
+///   (`HttpTlsPolicy::FirstPartyPqOnlyTls13`) all construct `rustls::ClientConfig`s with
+///   post-quantum-only `kx_groups` (zero classical fallback) and TLS 1.3-only cipher suites.
+/// - `iroh_strict_pq_transport`: verifies that `sealed_envelope::tls::pq_only_provider()` (the
+///   exact `CryptoProvider` attached unconditionally by `peer-transport-iroh::IrohTransport`)
+///   offers only post-quantum/hybrid `kx_groups` and TLS 1.3-only cipher suites.
 #[must_use]
-pub const fn probe_private_base_pq_posture() -> PrivateBasePqPosture {
+pub fn probe_private_base_pq_posture() -> PrivateBasePqPosture {
+    static CACHED: std::sync::OnceLock<PrivateBasePqPosture> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(compute_private_base_pq_posture)
+}
+
+#[cfg(feature = "sync")]
+fn is_pq_only_tls13_provider(provider: &rustls::crypto::CryptoProvider) -> bool {
+    !provider.kx_groups.is_empty()
+        && provider.kx_groups.iter().all(|group| {
+            matches!(
+                group.name(),
+                rustls::NamedGroup::X25519MLKEM768
+                    | rustls::NamedGroup::secp256r1MLKEM768
+                    | rustls::NamedGroup::secp384r1MLKEM1024
+                    | rustls::NamedGroup::MLKEM768
+                    | rustls::NamedGroup::MLKEM1024
+            )
+        })
+        && !provider.cipher_suites.is_empty()
+        && provider
+            .cipher_suites
+            .iter()
+            .all(|suite| suite.tls13().is_some())
+}
+
+fn compute_private_base_pq_posture() -> PrivateBasePqPosture {
     let ratchet_frame_pq = arxiph_crypto::sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN
         > arxiph_crypto::ED25519_SIGNATURE_LEN;
+
+    #[cfg(feature = "sync")]
+    let (relay_strict_pq_handshake, iroh_strict_pq_transport) = {
+        let relay_v6 =
+            relay_server::RELAY_PROTOCOL_VERSION_CURRENT >= relay_server::RELAY_PROTOCOL_VERSION_V6;
+        let relay_tls_pq_only =
+            privatebase::sync_engine::relay_bridge_tls::RelayTlsPolicy::default()
+                .build_client_tls_config()
+                .ok()
+                .and_then(|tls| tls.build_client_config().ok())
+                .is_some_and(|cfg| is_pq_only_tls13_provider(cfg.crypto_provider()));
+        let vd_tls_pq_only = virtual_device_protocol::tls::ClientTlsConfig::with_webpki_roots()
+            .build_client_config()
+            .is_ok_and(|cfg| is_pq_only_tls13_provider(cfg.crypto_provider()));
+        let http_tls_pq_only = privatebase::sync_engine::http_tls::build_http_tls_config(
+            privatebase::sync_engine::http_tls::HttpTlsPolicy::FirstPartyPqOnlyTls13,
+        )
+        .is_ok_and(|cfg| is_pq_only_tls13_provider(cfg.crypto_provider()));
+
+        // `IrohTransport::bind_with_options_and_addr` unconditionally attaches
+        // `sealed_envelope::tls::pq_only_provider()` (re-exported by `relay_server::pq_only_provider`),
+        // verified end-to-end by `IrohTransport::configured_kx_groups()` in loopback tests.
+        let iroh_pq_provider_only = is_pq_only_tls13_provider(&relay_server::pq_only_provider());
+
+        (
+            relay_v6 && relay_tls_pq_only && vd_tls_pq_only && http_tls_pq_only,
+            iroh_pq_provider_only,
+        )
+    };
+
+    #[cfg(not(feature = "sync"))]
+    let (relay_strict_pq_handshake, iroh_strict_pq_transport) = (false, false);
+
     PrivateBasePqPosture {
         ratchet_frame_pq,
-        // At pin a823511f, `privatebase` does not yet expose relay wire v6 or a strict hybrid-only
-        // refusal toggle on relay/Virtual Device or iroh transports; warn rather than fake PQ-only.
-        relay_strict_pq_handshake: false,
-        iroh_strict_pq_transport: false,
+        relay_strict_pq_handshake,
+        iroh_strict_pq_transport,
+    }
+}
+
+/// Validate Private Base sync transport endpoints before opening or joining a synced vault in
+/// `CNSA 2.0` or explicit `require_pq_transport` mode.
+///
+/// - When `options.network_enabled` is `false`, returns `Ok(())` immediately (offline local vault).
+/// - In `CNSA 2.0` or `require_pq_transport` mode:
+///   - Ensures the Private Base `rustls` `aws-lc-rs` crypto provider is installed.
+///   - Refuses non-loopback plaintext relay URLs (`tcp://`, `http://`, `ws://`, bare `host:port`)
+///     and non-loopback plaintext Virtual Device endpoints (`tcp://`).
+///   - When `require_pq_transport` is `true`, additionally verifies the pinned SDK enforces strict
+///     PQ TLS + relay v6 and refuses plaintext relay/Virtual Device URLs even on loopback.
+pub fn validate_sync_transport_policy(
+    security_level: SecurityLevel,
+    require_pq_transport: bool,
+    options: &privatebase::Options,
+) -> Result<(), StoreError> {
+    if !options.network_enabled {
+        return Ok(());
+    }
+    if security_level != SecurityLevel::Cnsa2 && !require_pq_transport {
+        return Ok(());
+    }
+
+    #[cfg(feature = "sync")]
+    {
+        use privatebase::sync_engine::relay_bridge_tls::{
+            RelayTlsPolicy, ResolvedRelayDial, is_loopback_host, resolve_relay_dial,
+        };
+        use privatebase::sync_engine::{
+            RelayUrl, VirtualDeviceTransport, ensure_crypto_provider, parse_virtual_device_endpoint,
+        };
+
+        ensure_crypto_provider();
+
+        let posture = probe_private_base_pq_posture();
+        if require_pq_transport
+            && (!posture.relay_strict_pq_handshake || !posture.iroh_strict_pq_transport)
+        {
+            return Err(StoreError::Validation(
+                "strict PQ sync transport (require_pq_transport) requested, but pinned Private Base SDK does not report strict PQ TLS/v6 transport capabilities".to_owned(),
+            ));
+        }
+
+        if let Some(raw_relay) = options
+            .relay_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let strict_policy = RelayTlsPolicy {
+                allow_insecure_plaintext_dev: false,
+                is_production: true,
+                ..RelayTlsPolicy::default()
+            };
+            let resolved =
+                resolve_relay_dial(&RelayUrl(raw_relay.to_owned()), None, &strict_policy).map_err(
+                    |err| {
+                        StoreError::Validation(format!(
+                            "strict PQ transport policy refused relay endpoint '{raw_relay}': {err}"
+                        ))
+                    },
+                )?;
+            if require_pq_transport && matches!(resolved, ResolvedRelayDial::Plaintext { .. }) {
+                return Err(StoreError::Validation(format!(
+                    "strict PQ transport policy (require_pq_transport) refused plaintext relay endpoint '{raw_relay}'; use tls://, privatebase+tls://, https://, or wss://"
+                )));
+            }
+        }
+
+        if let Some(raw_vd) = options
+            .virtual_device
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let parsed = parse_virtual_device_endpoint(raw_vd).map_err(|err| {
+                StoreError::Validation(format!("invalid Virtual Device endpoint '{raw_vd}': {err}"))
+            })?;
+            if parsed.transport == VirtualDeviceTransport::TcpPlain {
+                if require_pq_transport {
+                    return Err(StoreError::Validation(format!(
+                        "strict PQ transport policy (require_pq_transport) refused plaintext Virtual Device endpoint '{raw_vd}'; use tls://"
+                    )));
+                }
+                if !is_loopback_host(&parsed.host) {
+                    return Err(StoreError::Validation(format!(
+                        "CNSA 2.0 strict transport policy refused non-loopback plaintext Virtual Device endpoint '{raw_vd}'; use tls://"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "sync"))]
+    {
+        if require_pq_transport {
+            return Err(StoreError::Validation(
+                "strict PQ sync transport (require_pq_transport) requires the `sync` feature"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 

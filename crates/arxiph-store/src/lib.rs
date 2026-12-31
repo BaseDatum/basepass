@@ -59,7 +59,8 @@ pub use security_level::{
     PrivateBasePqPosture, SIGNED_VAULT_EXPORT_FORMAT_V1, SecurityLevelChangeReport,
     SignedVaultExport, VAULT_EXPORT_SIG_CONTEXT, VaultKeyHandoffEnvelope,
     effective_shared_vault_security_level, open_level_handoff_envelope,
-    probe_private_base_pq_posture, seal_level_handoff_envelope, verify_signed_export,
+    probe_private_base_pq_posture, seal_level_handoff_envelope, validate_sync_transport_policy,
+    verify_signed_export,
 };
 #[cfg(feature = "full")]
 pub use shared::{

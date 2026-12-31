@@ -244,6 +244,9 @@ pub struct VaultOpenOptions {
     /// Cryptographic security level written to `vault_meta` on initial creation
     /// (defaults to [`SecurityLevel::Cnsa2`]).
     pub security_level: SecurityLevel,
+    /// When `true`, strictly enforce PQ TLS (`tls://`/`https://`/`wss://`) for configured relay
+    /// and Virtual Device sync endpoints even on loopback, refusing plaintext `tcp://` links.
+    pub require_pq_transport: bool,
     /// App-lock policy (defaults to [`LockScope::WholeDatabase`] +
     /// [`LockedSyncMode::receive_and_park_default`]).
     pub lock_config: LockConfig,
@@ -257,6 +260,7 @@ impl Default for VaultOpenOptions {
             profile: VaultProfile::platform_default(),
             vault_name: "Personal".to_owned(),
             security_level: SecurityLevel::default(),
+            require_pq_transport: false,
             lock_config: LockConfig::never()
                 .scope(LockScope::WholeDatabase)
                 .locked_sync_mode(LockedSyncMode::receive_and_park_default()),
@@ -286,6 +290,14 @@ impl VaultOpenOptions {
     #[must_use]
     pub const fn with_security_level(mut self, security_level: SecurityLevel) -> Self {
         self.security_level = security_level;
+        self
+    }
+
+    /// Enforce strict PQ TLS transport (refusing plaintext relay/Virtual Device URLs even on
+    /// loopback) when opening or joining a synced vault.
+    #[must_use]
+    pub const fn with_require_pq_transport(mut self, require_pq_transport: bool) -> Self {
+        self.require_pq_transport = require_pq_transport;
         self
     }
 
@@ -346,6 +358,11 @@ impl ArxiphVault {
         path: impl AsRef<Path>,
         options: VaultOpenOptions,
     ) -> Result<Self, StoreError> {
+        crate::security_level::validate_sync_transport_policy(
+            options.security_level,
+            options.require_pq_transport,
+            &options.privatebase_options,
+        )?;
         let is_join = options.privatebase_options.invite.is_some();
         let pb = Arc::new(
             PrivateBase::open_with(path, options.privatebase_options)

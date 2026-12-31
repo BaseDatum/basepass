@@ -17,7 +17,15 @@ workspace = true
 [features]
 default = ["full"]
 # Peer-to-peer / virtual-device sync and encrypted push wake (disabled in local-vault AutoFill builds).
-sync = ["privatebase/sync", "privatebase/push"]
+sync = [
+    "privatebase/sync",
+    "privatebase/push",
+    "dep:peer-transport",
+    "dep:peer-transport-iroh",
+    "dep:relay-server",
+    "dep:virtual-device-protocol",
+    "dep:rustls",
+]
 # Full desktop/CLI vault features (Sends, Data Requests, Shared Vaults, Travel Mode, Emergency Access).
 # Disabled by mobile AutoFill extensions (`arxiph-ffi`) to reduce binary size and dirty memory footprint.
 full = ["sync", "dep:link-core", "dep:evidence-verify", "privatebase/full"]
@@ -32,6 +40,11 @@ privatebase-crdt-merge.workspace = true
 sqlite-change-capture.workspace = true
 link-core = { workspace = true, optional = true }
 evidence-verify = { workspace = true, optional = true }
+peer-transport = { workspace = true, optional = true }
+peer-transport-iroh = { workspace = true, optional = true }
+relay-server = { workspace = true, optional = true }
+virtual-device-protocol = { workspace = true, optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 
 # Runtime, serialization, crypto & utilities (exact Wave 3 contract versions)
 async-trait = "0.1.92"
@@ -45,4 +58,10 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+bytes = "1.12.2"
+iroh = "1.7.0"
+postcard = { version = "1.2.0", features = ["use-std"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "crypto", "aws_lc_rs"] }
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
 tempfile = "3.27.0"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
