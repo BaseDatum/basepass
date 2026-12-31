@@ -23,7 +23,7 @@ arxiph-wasm = { path = "../crates/arxiph-wasm" }
 arxiph-win-plugin = { path = "../crates/arxiph-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 
@@ -54,3 +54,8 @@ path = "fuzz_targets/share_link_decoding.rs"
 test = false
 doc = false
 bench = false
+
+# openmls 0.10.0 lists `openmls_sqlite_storage` (rusqlite 0.41) behind weak features; reuse
+# Private Base's empty stand-in at the same pinned rev so rusqlite/sqlite-wasm-rs stay aligned.
+[patch.crates-io]
+openmls_sqlite_storage = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }

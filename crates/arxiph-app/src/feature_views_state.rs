@@ -177,13 +177,25 @@ pub struct WatchtowerViewState {
     pub last_hibp_error: Option<String>,
 }
 
+fn probed_private_base_capabilities() -> arxiph_watchtower::PrivateBasePqCapabilities {
+    let pb_posture = arxiph_store::probe_private_base_pq_posture();
+    arxiph_watchtower::PrivateBasePqCapabilities {
+        ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+        relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+        iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+    }
+}
+
 impl Default for WatchtowerViewState {
     fn default() -> Self {
+        let pb_caps = probed_private_base_capabilities();
         Self {
             report: None,
             quantum_exposure: arxiph_watchtower::QuantumExposureReport {
                 vault_items: Vec::new(),
-                platform_exceptions: arxiph_watchtower::private_base_platform_exceptions(),
+                platform_exceptions: arxiph_watchtower::private_base_platform_exceptions_for(
+                    &pb_caps,
+                ),
             },
             filter: WatchtowerFilter::All,
             selected_finding_index: None,
@@ -197,10 +209,11 @@ impl Default for WatchtowerViewState {
 impl WatchtowerViewState {
     /// Reset transient Watchtower view state on vault lock.
     pub fn clear_and_zeroize(&mut self) {
+        let pb_caps = probed_private_base_capabilities();
         self.report = None;
         self.quantum_exposure = arxiph_watchtower::QuantumExposureReport {
             vault_items: Vec::new(),
-            platform_exceptions: arxiph_watchtower::private_base_platform_exceptions(),
+            platform_exceptions: arxiph_watchtower::private_base_platform_exceptions_for(&pb_caps),
         };
         self.filter = WatchtowerFilter::All;
         self.selected_finding_index = None;
@@ -3038,7 +3051,9 @@ pub fn scene_views_watchtower(state: &mut AppState) {
         SCENE_UNIX_MS,
         &WatchtowerConfig::default(),
     );
-    let q_report = arxiph_watchtower::audit_quantum_exposure(&all_items, &[]);
+    let pb_caps = probed_private_base_capabilities();
+    let q_report =
+        arxiph_watchtower::audit_quantum_exposure_with_capabilities(&all_items, &[], &pb_caps);
     unlocked.watchtower_summary = Some(report.summary.clone());
     unlocked.feature_views.watchtower.selected_finding_index =
         (!report.findings.is_empty()).then_some(0);
@@ -3200,7 +3215,9 @@ fn build_quantum_exposure_empty_scene(state: &mut AppState, dark: bool) {
         SCENE_UNIX_MS,
         &WatchtowerConfig::default(),
     );
-    let q_report = arxiph_watchtower::audit_quantum_exposure(&all_items, &[]);
+    let pb_caps = probed_private_base_capabilities();
+    let q_report =
+        arxiph_watchtower::audit_quantum_exposure_with_capabilities(&all_items, &[], &pb_caps);
     unlocked.watchtower_summary = Some(report.summary.clone());
     unlocked.feature_views.watchtower.report = Some(report);
     unlocked.feature_views.watchtower.quantum_exposure = q_report;

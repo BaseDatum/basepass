@@ -103,8 +103,12 @@ fn quantum_exposure_populated_and_empty_states_render_exact_copy() {
     );
     assert!(painted.contains("Rotate"), "expected Rotate action button");
     assert!(
-        painted.contains(PENDING_PRIVATE_BASE_LABEL),
-        "expected honest pending Private Base transport label"
+        painted.contains("Share message frames (Private Base ratchet)"),
+        "expected named Ed25519 ratchet exception row"
+    );
+    assert!(
+        !painted.contains(PENDING_PRIVATE_BASE_LABEL),
+        "pending Private Base transport rows must clear automatically through probe_private_base_pq_posture()"
     );
     assert!(
         !painted.contains("Post-Quantum Vault Passkey"),

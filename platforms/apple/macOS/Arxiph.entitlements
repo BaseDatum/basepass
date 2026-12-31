@@ -2,18 +2,29 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
-  macOS entitlements for Arxiph.app (com.arxiph.macos, Apple Team 8H548FVL95).
-  Required for:
-    - Touch ID Secure Enclave Data Protection Keychain (`keychain-access-groups`)
-    - Shared App Group container (`group.com.arxiph`)
-    - Localhost-only MCP / outbound proxy / protocol listeners (`network.server`)
-    - Private Base peer/relay sync (`network.client`)
-    - Associated Domains (`applinks:link.arxiph.com`, `webcredentials:arxiph.com`)
-    - Hardened Runtime (`codesign --options runtime`)
+  macOS Developer ID entitlements for Arxiph.app (com.arxiph.macos, Apple Team 8H548FVL95).
+  Hardened Runtime is applied by codesign (see scripts/package-macos.sh).
+  These restricted entitlements REQUIRE an embedded Developer ID provisioning profile
+  (Contents/embedded.provisionprofile): scripts/package-macos.sh embeds it from
+  ARXIPH_MACOS_PROFILE and derives the signed entitlements from what the profile grants,
+  refusing to sign if a restricted entitlement below is not granted by the profile.
+  Without a profile the script signs only the network client/server entitlements.
+  Entitlements:
+    - com.apple.application-identifier (8H548FVL95.com.arxiph.macos) for the Data Protection Keychain
+    - com.apple.developer.team-identifier (8H548FVL95)
+    - keychain-access-groups (8H548FVL95.com.arxiph.shared) for Touch ID Secure Enclave keychain
+    - com.apple.developer.associated-domains (applinks:link.arxiph.com, webcredentials:arxiph.com)
+    - com.apple.security.application-groups (group.com.arxiph)
+    - Localhost-only MCP / outbound proxy / protocol listeners (network.server)
+    - Private Base peer/relay sync (network.client)
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>com.apple.application-identifier</key>
+	<string>8H548FVL95.com.arxiph.macos</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>8H548FVL95</string>
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<key>com.apple.security.network.server</key>
@@ -24,7 +35,7 @@
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.arxiph.shared</string>
+		<string>8H548FVL95.com.arxiph.shared</string>
 	</array>
 	<key>com.apple.developer.associated-domains</key>
 	<array>

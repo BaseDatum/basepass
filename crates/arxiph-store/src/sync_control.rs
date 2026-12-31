@@ -158,6 +158,7 @@ impl ArxiphVault {
     /// Start or resume background P2P and virtual-device sync on this vault.
     #[cfg(feature = "sync")]
     pub async fn start_sync(&self) -> Result<(), StoreError> {
+        privatebase::sync_engine::ensure_crypto_provider();
         self.privatebase()
             .start_sync()
             .await
@@ -269,6 +270,11 @@ async fn join_with_invite_inner(
             "device invite token must not be empty".to_owned(),
         ));
     }
+    crate::security_level::validate_sync_transport_policy(
+        options.security_level,
+        options.require_pq_transport,
+        &options.privatebase_options,
+    )?;
 
     let pb = Arc::new(
         PrivateBase::join_with(path, trimmed, options.privatebase_options)

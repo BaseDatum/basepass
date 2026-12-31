@@ -43,18 +43,22 @@ arxiph-ssh = { path = "crates/arxiph-ssh" }
 arxiph-proxy = { path = "crates/arxiph-proxy" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
-privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864", default-features = false }
-agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864", default-features = false }
-evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-link-web = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
-privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "a823511f2aeafb8f1e0fe6927070fe3ed1f0e864" }
+privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9", default-features = false }
+agent-seat = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+sealed-envelope = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+device-keys = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+privatebase-native = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+privatebase-crdt-merge = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+sqlite-change-capture = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+encrypted-sqlite = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9", default-features = false }
+evidence-verify = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+link-web = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+privatebase-wasm = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+peer-transport = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+peer-transport-iroh = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
+relay-server = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9", default-features = false }
+virtual-device-protocol = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }
 
 # Pinned Rune GUI crate (single exact rev from anomalyco/rune dev HEAD)
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false, features = [
@@ -170,6 +174,10 @@ aes-gcm-siv = { opt-level = 2 }
 polyval = { opt-level = 2 }
 ghash = { opt-level = 2 }
 universal-hash = { opt-level = 2 }
+# MLS group operations (openmls + libcrux ML-KEM / ML-DSA) on the message-group path
+libcrux-ml-kem = { opt-level = 2 }
+libcrux-ml-dsa = { opt-level = 2 }
+openmls = { opt-level = 1 }
 # Linux Secret Service session (dbus-secret-service: DH key exchange, AES-CBC)
 num-bigint = { opt-level = 2 }
 cbc = { opt-level = 2 }
@@ -184,3 +192,8 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# openmls 0.10.0 lists `openmls_sqlite_storage` (rusqlite 0.41) behind weak features; Cargo locks it
+# anyway and its SQLite `links` collide with ours. Reuse Private Base's empty stand-in at the same rev.
+[patch.crates-io]
+openmls_sqlite_storage = { git = "https://github.com/BaseDatum/privatebase.git", rev = "054458ec40ecf1914bd8cf2ac8158d27297703a9" }

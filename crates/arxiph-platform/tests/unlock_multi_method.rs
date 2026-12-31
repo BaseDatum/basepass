@@ -115,8 +115,15 @@ impl PasskeyAuthenticator for ScriptedPrfAuthenticator {
             ));
         }
 
-        let _req: Value = serde_json::from_str(request_json)
+        let req: Value = serde_json::from_str(request_json)
             .map_err(|_| PasskeyError::Failed("invalid create json".to_owned()))?;
+        let chosen_alg = req
+            .get("pubKeyCredParams")
+            .and_then(Value::as_array)
+            .and_then(|params| params.first())
+            .and_then(|first| first.get("alg"))
+            .and_then(Value::as_i64)
+            .unwrap_or(-7);
         let seq = self.next_seq.fetch_add(1, Ordering::SeqCst);
         let cred_id = Self::derive_bytes("arxiph.test.cred-id", seq).to_vec();
         let cred_key = Self::derive_bytes("arxiph.test.cred-key", seq);
@@ -133,7 +140,7 @@ impl PasskeyAuthenticator for ScriptedPrfAuthenticator {
             "authenticatorAttachment": "cross-platform",
             "response": {
                 "clientDataJSON": URL_SAFE_NO_PAD.encode(b"{}"),
-                "attestationObject": URL_SAFE_NO_PAD.encode(b"\xa3"),
+                "publicKeyAlgorithm": chosen_alg,
             },
             "clientExtensionResults": {
                 "prf": { "enabled": true },
