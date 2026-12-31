@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-name: CiphArx — Linux CI, WASM32 & Fuzz Compile
+name: Arxiph — Linux CI, WASM32 & Fuzz Compile
 
 on:
   push:
@@ -82,35 +82,35 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy (workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Clippy (cipharx-agent with mcp)
-        run: cargo clippy -p cipharx-agent --features mcp --all-targets -- -D warnings
+      - name: Clippy (arxiph-agent with mcp)
+        run: cargo clippy -p arxiph-agent --features mcp --all-targets -- -D warnings
       - name: Run workspace, Secret Service, FIDO2, Desktop E2E & Linux manifest checks under D-Bus
         env:
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: |
           dbus-run-session -- bash -c '
             set -euo pipefail
-            printf "%s" "cipharx-ci-ephemeral" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1 || true
+            printf "%s" "arxiph-ci-ephemeral" | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1 || true
             cargo test --workspace --no-fail-fast
-            cargo test -p cipharx-platform --features fido2
-            cargo check -p cipharx-app --features fido2 --all-targets
-            cargo test -p cipharx-app \
+            cargo test -p arxiph-platform --features fido2
+            cargo check -p arxiph-app --features fido2 --all-targets
+            cargo test -p arxiph-app \
               --test app_headless \
               --test views_headless \
               --test desktop_headless \
               --test feature_views_headless \
               --test responsive_headless \
               --test e2e_desktop_rune
-            cargo test -p cipharx-app --features tooling \
+            cargo test -p arxiph-app --features tooling \
               --test e2e_desktop_rune \
               desktop_e2e_headless_binary_writes_tree_and_snap_without_starting_background_services
-            cargo test -p cipharx-cli --test e2e_desktop_cli
-            cargo test -p cipharx-store \
+            cargo test -p arxiph-cli --test e2e_desktop_cli
+            cargo test -p arxiph-store \
               --test e2e_desktop_vault \
               --test branded_viewer \
               --test store_sync_history
-            cargo test -p cipharx-agent --no-default-features
-            cargo test -p cipharx-agent --features mcp
+            cargo test -p arxiph-agent --no-default-features
+            cargo test -p arxiph-agent --features mcp
             bash platforms/linux/tests/validate-manifests.sh
           '
       - name: Duplicate dependency graph summary
@@ -146,18 +146,18 @@ jobs:
         run: |
           set -euo pipefail
           cargo check --target wasm32-unknown-unknown \
-            -p cipharx-crypto \
-            -p cipharx-core \
-            -p cipharx-ipc \
-            -p cipharx-wasm
+            -p arxiph-crypto \
+            -p arxiph-core \
+            -p arxiph-ipc \
+            -p arxiph-wasm
           cargo check --target wasm32-unknown-unknown \
-            -p cipharx-watchtower --no-default-features
+            -p arxiph-watchtower --no-default-features
           cargo check --target wasm32-unknown-unknown \
-            -p cipharx-wasm --features standalone-sync
-      - name: Clippy cipharx-wasm (wasm32-unknown-unknown)
+            -p arxiph-wasm --features standalone-sync
+      - name: Clippy arxiph-wasm (wasm32-unknown-unknown)
         env:
           CC_wasm32_unknown_unknown: clang
-        run: cargo clippy --target wasm32-unknown-unknown -p cipharx-wasm --lib --no-deps -- -D warnings
+        run: cargo clippy --target wasm32-unknown-unknown -p arxiph-wasm --lib --no-deps -- -D warnings
 
   fuzz-compile:
     name: Fuzz Targets Compile Check

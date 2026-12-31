@@ -47,7 +47,7 @@ function sampleInspectedManifest(): InspectedRequestManifest {
     locator_hex: "ffeeddccbbaa99887766554433221100",
     title: "Share AWS Staging Credentials",
     message: "Please share the staging API token and SSH public key.",
-    requester_label: "CiphArx Ops",
+    requester_label: "Arxiph Ops",
     fields: [
       { name: "api_key", label: "API Key", kind: "secret", required: true },
       { name: "notes", label: "Notes", kind: "multiline", required: false },
@@ -63,7 +63,7 @@ function sampleInspectedManifest(): InspectedRequestManifest {
   };
 }
 
-describe("CiphArx Static Request Portal", () => {
+describe("Arxiph Static Request Portal", () => {
   it("scrubs #1 fragment, verifies CollectManifestV1, seals answers to X-Wing request_key, and sends zero plaintext on wire", async () => {
     const replacedUrls: string[] = [];
     const submittedBlobs: Uint8Array[] = [];
@@ -247,7 +247,7 @@ describe("CiphArx Static Request Portal", () => {
     assert.equal(calls[0]?.init?.cache, "no-store");
   });
 
-  it("enforces strict CSP, read-only cipharx.css linkage, zero innerHTML, and zero browser storage", () => {
+  it("enforces strict CSP, read-only arxiph.css linkage, zero innerHTML, and zero browser storage", () => {
     const html = fs.readFileSync(path.join(WEB_ROOT, "request/index.html"), "utf8");
     const portalTs = fs.readFileSync(path.join(WEB_ROOT, "request/portal.ts"), "utf8");
     const indexTs = fs.readFileSync(path.join(WEB_ROOT, "request/index.ts"), "utf8");
@@ -258,7 +258,7 @@ describe("CiphArx Static Request Portal", () => {
     );
     assert.match(html, /name="referrer"\s+content="no-referrer"/);
     assert.match(html, /name="robots"\s+content="noindex, nofollow"/);
-    assert.match(html, /href="tokens\/cipharx\.css"/);
+    assert.match(html, /href="tokens\/arxiph\.css"/);
     assert.equal(RECOMMENDED_REQUEST_HEADERS["Referrer-Policy"], "no-referrer");
     assert.equal(RECOMMENDED_REQUEST_HEADERS["Cache-Control"], "no-store");
     assert.equal(RECOMMENDED_REQUEST_HEADERS["X-Content-Type-Options"], "nosniff");

@@ -292,7 +292,7 @@ function createEndToEndExtensionHarness(
   const state: E2eDesktopState = {
     paired: initialState.paired ?? true,
     locked: initialState.locked ?? false,
-    clientLabel: initialState.clientLabel ?? "CiphArx Chrome E2E",
+    clientLabel: initialState.clientLabel ?? "Arxiph Chrome E2E",
   };
   const vaultId = "11111111-1111-4111-8111-111111111111";
   const acmeItemId = "22222222-2222-4222-8222-222222222222";
@@ -338,7 +338,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "pairing_required",
-            message: "Extension is not paired with CiphArx Desktop",
+            message: "Extension is not paired with Arxiph Desktop",
           });
         }
         return withId(env.id, {
@@ -359,7 +359,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "vault_locked",
-            message: "CiphArx vault is locked",
+            message: "Arxiph vault is locked",
           });
         }
         return withId(env.id, {
@@ -394,7 +394,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "vault_locked",
-            message: "CiphArx vault is locked",
+            message: "Arxiph vault is locked",
           });
         }
         if (env.item_id === acmeItemId) {
@@ -427,7 +427,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "vault_locked",
-            message: "CiphArx vault is locked",
+            message: "Arxiph vault is locked",
           });
         }
         return withId(env.id, {
@@ -446,7 +446,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "vault_locked",
-            message: "Unlock CiphArx Desktop to create a passkey",
+            message: "Unlock Arxiph Desktop to create a passkey",
           });
         }
         const selectedAlg = env.pub_key_cred_params.includes(COSE_ALG_ML_DSA_65)
@@ -473,7 +473,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "error",
             code: "vault_locked",
-            message: "Unlock CiphArx Desktop to sign in with passkey",
+            message: "Unlock Arxiph Desktop to sign in with passkey",
           });
         }
         return withId(env.id, {
@@ -560,7 +560,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
         "popup.js",
         "popup.html",
         "popup.css",
-        "tokens/cipharx.css",
+        "tokens/arxiph.css",
       ]) {
         const full = path.join(targetDir, reqFile);
         assert.ok(
@@ -587,7 +587,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
 
       const manifest = JSON.parse(manifestRaw) as BuiltManifest;
       assert.equal(manifest.manifest_version, 3, `${target} must be Manifest V3`);
-      assert.equal(manifest.name, "CiphArx");
+      assert.equal(manifest.name, "Arxiph");
       assert.equal(manifest.action?.default_popup, "popup.html");
 
       for (const perm of ["nativeMessaging", "activeTab", "scripting", "storage", "alarms"]) {
@@ -641,7 +641,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
         assert.equal(manifest.background?.service_worker, "background.js");
       } else if (target === "firefox") {
         assert.deepEqual(manifest.background?.scripts, ["background.js"]);
-        assert.equal(manifest.browser_specific_settings?.gecko?.id, "cipharx@cipharx.com");
+        assert.equal(manifest.browser_specific_settings?.gecko?.id, "arxiph@arxiph.com");
         assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "128.0");
       } else if (target === "safari") {
         assert.equal(manifest.background?.service_worker, "background.js");
@@ -652,7 +652,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
   it("enforces zero secret storage, zero WasmIpcClient, and Closed Shadow DOM inside built content.js and passkey_hook.js", () => {
     const forbiddenInContent = [
       /WasmIpcClient/,
-      /cipharx-wasm/,
+      /arxiph-wasm/,
       /\blocalStorage\b/,
       /\bsessionStorage\b/,
       /\bchrome\.storage\b/,
@@ -667,7 +667,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
       const targetDir = path.join(EXTENSION_DIST_ROOT, target);
       const contentJs = fs.readFileSync(path.join(targetDir, "content.js"), "utf8");
       const passkeyJs = fs.readFileSync(path.join(targetDir, "passkey_hook.js"), "utf8");
-      const tokensCss = fs.readFileSync(path.join(targetDir, "tokens/cipharx.css"), "utf8");
+      const tokensCss = fs.readFileSync(path.join(targetDir, "tokens/arxiph.css"), "utf8");
 
       for (const pattern of forbiddenInContent) {
         assert.doesNotMatch(
@@ -689,11 +689,11 @@ describe("Built MV3 Extension Bundles E2E", () => {
       );
       assert.match(
         passkeyJs,
-        /com\.basedatum\.cipharx\.webauthn\.bridge\.v1/,
+        /com\.basedatum\.arxiph\.webauthn\.bridge\.v1/,
         `extension/dist/${target}/passkey_hook.js must use canonical bridge channel`,
       );
 
-      // Canonical Faience palette verification in built tokens/cipharx.css
+      // Canonical Faience palette verification in built tokens/arxiph.css
       assert.match(tokensCss, /#0b5d63/i);
       assert.match(tokensCss, /#44c4c0/i);
       assert.match(tokensCss, /#12100e/i);
@@ -725,7 +725,7 @@ describe("End-to-End Extension Autofill, TOTP, Passkey & Iframe Isolation Flows"
 
       const started = (await h.service.handleMessage({
         type: "POPUP_PAIR_START",
-        clientLabel: "CiphArx E2E Browser",
+        clientLabel: "Arxiph E2E Browser",
       })) as PopupActionReply;
       assert.equal(started.ok, true);
       assert.equal(started.code, "739-204");
@@ -734,7 +734,7 @@ describe("End-to-End Extension Autofill, TOTP, Passkey & Iframe Isolation Flows"
         type: "POPUP_PAIR_FINISH",
       })) as PopupActionReply;
       assert.equal(finished.ok, true);
-      assert.equal(h.storage.store.get("cipharx_paired_label"), "CiphArx E2E Browser");
+      assert.equal(h.storage.store.get("arxiph_paired_label"), "Arxiph E2E Browser");
       assert.equal(h.storage.store.size, 1, "storage.local must hold strictly non-secret UI label");
 
       const lockedMatches = (await h.service.handleMessage({

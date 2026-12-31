@@ -280,7 +280,7 @@ describe("Branded Link Viewer Theme Release Compliance E2E", () => {
 
       const theme = JSON.parse(themeText) as ViewerThemeShape;
       assert.equal(theme.schema, 1, "theme.json schema must be 1");
-      assert.equal(theme.app_name, "CiphArx");
+      assert.equal(theme.app_name, "Arxiph");
       assert.ok(theme.font !== undefined && VALID_FONTS.has(theme.font), `Invalid viewer font "${theme.font}"`);
       assert.ok(
         typeof theme.logo?.alt === "string" && theme.logo.alt.length > 0 && theme.logo.alt.length <= 80,
@@ -564,7 +564,7 @@ describe("Send & Request Portal HTTP Serving, Headers, SRI & Hygiene E2E", () =>
       const assetLinks = (await assetLinksResp.json()) as unknown[];
       assert.ok(Array.isArray(assetLinks) && assetLinks.length >= 1);
       const assetLinksRaw = JSON.stringify(assetLinks);
-      assert.match(assetLinksRaw, /com\.basedatum\.cipharx/);
+      assert.match(assetLinksRaw, /com\.basedatum\.arxiph/);
       assert.match(assetLinksRaw, /delegate_permission\/common\.get_login_creds/);
     } finally {
       await server.close();

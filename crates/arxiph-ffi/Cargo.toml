@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Rune-free UniFFI foreign-function bindings facade for iOS and Android hosts and autofill extensions"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "arxiph-bindgen"
+path = "src/bin/arxiph-bindgen.rs"
+doc = false
+required-features = ["bindgen-cli"]
+
+[[bin]]
+name = "arxiph-autofill-rss-bench"
+path = "src/bin/arxiph-autofill-rss-bench.rs"
+doc = false
+required-features = ["rss-bench"]
+
+[features]
+default = []
+# Enable peer-to-peer / virtual-device sync and encrypted push wake for full mobile host apps.
+# Off by default so memory-bound AutoFill / Credential Provider extensions link only Private Base's
+# local encrypted vault (`privatebase` `default-features = false, features = ["bundled"]`).
+sync = ["arxiph-store/sync", "privatebase/sync", "privatebase/push"]
+# Builds the `arxiph-bindgen` CLI using pinned `uniffi = "0.31.0"` for Swift & Kotlin codegen.
+bindgen-cli = ["uniffi/cli"]
+# Builds the Rune-free iOS Simulator AutoFill 30 MiB peak RSS harness binary (zero new deps).
+rss-bench = []
+# Opt out of exporting `JNI_OnLoad` on Android when embedded in a host `cdylib` defining its own.
+no-jni-onload = ["encrypted-sqlite/no-jni-onload"]
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+base64.workspace = true
+arxiph-core = { workspace = true, default-features = false, features = ["pq-passkeys", "generator"] }
+arxiph-crypto.workspace = true
+arxiph-platform = { workspace = true, default-features = false }
+arxiph-store = { workspace = true, default-features = false }
+device-keys.workspace = true
+encrypted-sqlite.workspace = true
+getrandom.workspace = true
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+privatebase = { workspace = true, default-features = false, features = ["bundled"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi.workspace = true
+url = "2.5.9"
+zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+uuid.workspace = true

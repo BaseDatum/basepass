@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Arxiph
+GenericName=Password Manager
+Comment=End-to-end encrypted password manager
+Exec=arxiph %U
+Icon=arxiph
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passkey;vault;2fa;
+StartupWMClass=arxiph

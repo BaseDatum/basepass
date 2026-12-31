@@ -11,9 +11,9 @@ use std::path::Path;
 use super::geom::{Font, MARK_L, MARK_XS, MarkGeom, Run, Xf, num};
 use super::{Result, pal};
 
-pub const WORDMARK: &str = "CiphArx";
-/// "Ciph" | "Arx": "Arx" takes the Faience accent, as in the product UI.
-const SPLIT: u32 = 4;
+pub const WORDMARK: &str = "Arxiph";
+/// Plain "Arxiph" wordmark (pending final wordmark accent ruling).
+const SPLIT: u32 = 6;
 pub const TAGLINE: &str = "Passwords, sealed end to end.";
 /// CSS letter-spacing used by the UI wordmark (`.wm`), in em.
 const WORDMARK_TRACKING: f64 = -0.02;
@@ -138,7 +138,7 @@ pub fn write_all(src: &Path, bold: &[u8], medium: &[u8]) -> Result<()> {
                 format!("mark-{label}-{t}.svg"),
                 doc(
                     [0.0, 0.0, 64.0, 64.0],
-                    &format!("CiphArx mark {label} ({t})"),
+                    &format!("Arxiph mark {label} ({t})"),
                     &body,
                 ),
             )?;
@@ -150,7 +150,7 @@ pub fn write_all(src: &Path, bold: &[u8], medium: &[u8]) -> Result<()> {
             format!("wordmark-{t}.svg"),
             doc(
                 run.bbox,
-                &format!("CiphArx wordmark ({t})"),
+                &format!("Arxiph wordmark ({t})"),
                 &text_paths(&run, tone),
             ),
         )?;
@@ -164,7 +164,7 @@ pub fn write_all(src: &Path, bold: &[u8], medium: &[u8]) -> Result<()> {
             format!("lockup-horizontal-{t}.svg"),
             doc(
                 union(mark_box, run.bbox),
-                &format!("CiphArx horizontal lockup ({t})"),
+                &format!("Arxiph horizontal lockup ({t})"),
                 &body,
             ),
         )?;
@@ -183,7 +183,7 @@ pub fn write_all(src: &Path, bold: &[u8], medium: &[u8]) -> Result<()> {
             format!("lockup-stacked-{t}.svg"),
             doc(
                 union(xf_box(mark_box, xf), run.bbox),
-                &format!("CiphArx stacked lockup ({t})"),
+                &format!("Arxiph stacked lockup ({t})"),
                 &body,
             ),
         )?;
@@ -195,7 +195,7 @@ pub fn write_all(src: &Path, bold: &[u8], medium: &[u8]) -> Result<()> {
         "tagline-dark.svg".into(),
         doc(
             run.bbox,
-            "CiphArx tagline (dark)",
+            "Arxiph tagline (dark)",
             &format!("<path fill=\"{}\" d=\"{d}\"/>\n", pal::BONE_SEC),
         ),
     )?;

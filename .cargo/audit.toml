@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# cargo-audit configuration for CiphArx.
-# CiphArx-owned advisories RUSTSEC-2026-0387 (crypto-bigint 0.5.5) and RUSTSEC-2023-0071
-# (rsa 0.9.10) were eliminated locally via crates/cipharx-ssh, and upstream zbus 4 /
+# cargo-audit configuration for Arxiph.
+# Arxiph-owned advisories RUSTSEC-2026-0387 (crypto-bigint 0.5.5) and RUSTSEC-2023-0071
+# (rsa 0.9.10) were eliminated locally via crates/arxiph-ssh, and upstream zbus 4 /
 # zvariant 4 advisories (RUSTSEC-2026-0740, RUSTSEC-2026-0724, RUSTSEC-2026-0741) were
 # eliminated by BaseDatum/privatebase@9ad18789. Zero vulnerability ignores remain.
 

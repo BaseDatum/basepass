@@ -1,21 +1,21 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# XcodeGen specification for CiphArx Apple multiplatform targets:
-#   - CipharxFFI: Swift bindings + multi-slice CipharxFFI.xcframework (Rune-free, mcp-free)
-#   - CipharxShared: App Group, Keychain sharing, platform adapters, VaultCoordinator, AutoFill engine
-#   - CipharxApp: Multiplatform iOS 17+ / macOS 14+ host app shell
-#   - CipharxCredentialProvider: AutoFill & Passkey Credential Provider (.appex, ZERO Rune)
-#   - CipharxUnitTests / CipharxUITests: Test targets (sources owned by W5-E2E-MOBILE)
+# XcodeGen specification for Arxiph Apple multiplatform targets:
+#   - ArxiphFFI: Swift bindings + multi-slice ArxiphFFI.xcframework (Rune-free, mcp-free)
+#   - ArxiphShared: App Group, Keychain sharing, platform adapters, VaultCoordinator, AutoFill engine
+#   - ArxiphApp: Multiplatform iOS 17+ / macOS 14+ host app shell
+#   - ArxiphCredentialProvider: AutoFill & Passkey Credential Provider (.appex, ZERO Rune)
+#   - ArxiphUnitTests / ArxiphUITests: Test targets (sources owned by W5-E2E-MOBILE)
 #
 # Reproducible generation:
 #   platforms/apple/Scripts/generate-project.sh
 #   platforms/apple/Scripts/build-xcframework.sh --profile debug
 
-name: Cipharx
+name: Arxiph
 
 options:
-  bundleIdPrefix: com.cipharx
+  bundleIdPrefix: com.arxiph
   deploymentTarget:
     iOS: "17.0"
     macOS: "14.0"
@@ -27,8 +27,8 @@ configFiles:
   Release: Config/Release.xcconfig
 
 packages:
-  CipharxTokens:
-    path: CipharxTokens
+  ArxiphTokens:
+    path: ArxiphTokens
 
 settings:
   base:
@@ -42,23 +42,23 @@ settings:
     SUPPORTS_MACCATALYST: "NO"
 
 targets:
-  CipharxFFI:
+  ArxiphFFI:
     type: framework
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: Config/CipharxFFIAnchor.swift
+      - path: Config/ArxiphFFIAnchor.swift
       - path: Generated/Swift
         optional: true
         includes:
           - "**/*.swift"
     settings:
       base:
-        PRODUCT_NAME: CipharxFFI
-        PRODUCT_MODULE_NAME: CipharxFFI
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).ffi"
+        PRODUCT_NAME: ArxiphFFI
+        PRODUCT_MODULE_NAME: ArxiphFFI
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).ffi"
         DEFINES_MODULE: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
         APPLICATION_EXTENSION_API_ONLY: "YES"
@@ -66,7 +66,7 @@ targets:
         INSTALL_PATH: "@rpath"
         DYLIB_INSTALL_NAME_BASE: "@rpath"
     dependencies:
-      - framework: Generated/CipharxFFI.xcframework
+      - framework: Generated/ArxiphFFI.xcframework
         embed: false
         link: true
       - sdk: CoreFoundation.framework
@@ -77,19 +77,19 @@ targets:
       - sdk: libiconv.tbd
       - sdk: libresolv.tbd
 
-  CipharxShared:
+  ArxiphShared:
     type: framework
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: CipharxShared
+      - path: ArxiphShared
     settings:
       base:
-        PRODUCT_NAME: CipharxShared
-        PRODUCT_MODULE_NAME: CipharxShared
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).shared"
+        PRODUCT_NAME: ArxiphShared
+        PRODUCT_MODULE_NAME: ArxiphShared
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).shared"
         DEFINES_MODULE: "YES"
         GENERATE_INFOPLIST_FILE: "YES"
         APPLICATION_EXTENSION_API_ONLY: "YES"
@@ -97,10 +97,10 @@ targets:
         INSTALL_PATH: "@rpath"
         DYLIB_INSTALL_NAME_BASE: "@rpath"
     dependencies:
-      - target: CipharxFFI
+      - target: ArxiphFFI
         embed: false
         link: true
-      - package: CipharxTokens
+      - package: ArxiphTokens
       - sdk: AuthenticationServices.framework
       - sdk: CryptoKit.framework
       - sdk: Foundation.framework
@@ -108,27 +108,27 @@ targets:
       - sdk: Security.framework
       - sdk: SwiftUI.framework
 
-  CipharxCredentialProvider:
+  ArxiphCredentialProvider:
     type: app-extension
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: CipharxCredentialProvider
+      - path: ArxiphCredentialProvider
         excludes:
           - "**/*.entitlements"
           - "**/Info.plist"
     settings:
       base:
-        PRODUCT_NAME: CipharxCredentialProvider
-        PRODUCT_MODULE_NAME: CipharxCredentialProvider
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(CIPHARX_BUNDLE_ID_PREFIX).macos.autofill"
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
-        INFOPLIST_FILE: CipharxCredentialProvider/Info.plist
-        CODE_SIGN_ENTITLEMENTS: CipharxCredentialProvider/CipharxCredentialProvider.entitlements
+        PRODUCT_NAME: ArxiphCredentialProvider
+        PRODUCT_MODULE_NAME: ArxiphCredentialProvider
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(ARXIPH_BUNDLE_ID_PREFIX).ios.autofill"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(ARXIPH_BUNDLE_ID_PREFIX).ios.autofill"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(ARXIPH_BUNDLE_ID_PREFIX).macos.autofill"
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).ios.autofill"
+        INFOPLIST_FILE: ArxiphCredentialProvider/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ArxiphCredentialProvider/ArxiphCredentialProvider.entitlements
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
         "LD_RUNPATH_SEARCH_PATHS[sdk=iphoneos*]":
@@ -143,16 +143,16 @@ targets:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
           - "@executable_path/../../../../Frameworks"
-    # Strictly ZERO Rune dependencies: links only CipharxShared + CipharxFFI + CipharxTokens
+    # Strictly ZERO Rune dependencies: links only ArxiphShared + ArxiphFFI + ArxiphTokens
     # to remain well within the iOS AutoFill extension < 25-30 MiB RSS budget.
     dependencies:
-      - target: CipharxShared
+      - target: ArxiphShared
         embed: false
         link: true
-      - target: CipharxFFI
+      - target: ArxiphFFI
         embed: false
         link: true
-      - package: CipharxTokens
+      - package: ArxiphTokens
       - sdk: AuthenticationServices.framework
       - sdk: CryptoKit.framework
       - sdk: Foundation.framework
@@ -160,27 +160,27 @@ targets:
       - sdk: Security.framework
       - sdk: SwiftUI.framework
 
-  CipharxApp:
+  ArxiphApp:
     type: application
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: CipharxApp
+      - path: ArxiphApp
         excludes:
           - "**/*.entitlements"
           - "**/Info.plist"
     settings:
       base:
-        PRODUCT_NAME: CipharxApp
-        PRODUCT_MODULE_NAME: CipharxApp
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
-        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(CIPHARX_BUNDLE_ID_PREFIX).macos"
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
-        INFOPLIST_FILE: CipharxApp/Info.plist
-        CODE_SIGN_ENTITLEMENTS: CipharxApp/CipharxApp.entitlements
+        PRODUCT_NAME: ArxiphApp
+        PRODUCT_MODULE_NAME: ArxiphApp
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(ARXIPH_BUNDLE_ID_PREFIX).ios"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(ARXIPH_BUNDLE_ID_PREFIX).ios"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(ARXIPH_BUNDLE_ID_PREFIX).macos"
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).ios"
+        INFOPLIST_FILE: ArxiphApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ArxiphApp/ArxiphApp.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=iphoneos*]":
           - "$(inherited)"
           - "@executable_path/Frameworks"
@@ -191,16 +191,16 @@ targets:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
     dependencies:
-      - target: CipharxFFI
+      - target: ArxiphFFI
         embed: true
         link: true
-      - target: CipharxShared
+      - target: ArxiphShared
         embed: true
         link: true
-      - target: CipharxCredentialProvider
+      - target: ArxiphCredentialProvider
         embed: true
         link: false
-      - package: CipharxTokens
+      - package: ArxiphTokens
       - sdk: AuthenticationServices.framework
       - sdk: BackgroundTasks.framework
         weak: true
@@ -209,73 +209,73 @@ targets:
       - sdk: Security.framework
       - sdk: SwiftUI.framework
 
-  CipharxUnitTests:
+  ArxiphUnitTests:
     type: bundle.unit-test
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: Tests/CipharxUnitTests
+      - path: Tests/ArxiphUnitTests
         includes:
-          - "CipharxSharedTests.swift"
-          - "CipharxCredentialProviderTests.swift"
+          - "ArxiphSharedTests.swift"
+          - "ArxiphCredentialProviderTests.swift"
           - "AutoFillMemoryBudgetTests.swift"
     settings:
       base:
-        PRODUCT_NAME: CipharxUnitTests
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).tests.unit"
+        PRODUCT_NAME: ArxiphUnitTests
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).tests.unit"
         GENERATE_INFOPLIST_FILE: "YES"
         BUNDLE_LOADER: "$(TEST_HOST)"
-        "TEST_HOST[sdk=iphoneos*]": "$(BUILT_PRODUCTS_DIR)/CipharxApp.app/CipharxApp"
-        "TEST_HOST[sdk=iphonesimulator*]": "$(BUILT_PRODUCTS_DIR)/CipharxApp.app/CipharxApp"
-        "TEST_HOST[sdk=macosx*]": "$(BUILT_PRODUCTS_DIR)/CipharxApp.app/Contents/MacOS/CipharxApp"
+        "TEST_HOST[sdk=iphoneos*]": "$(BUILT_PRODUCTS_DIR)/ArxiphApp.app/ArxiphApp"
+        "TEST_HOST[sdk=iphonesimulator*]": "$(BUILT_PRODUCTS_DIR)/ArxiphApp.app/ArxiphApp"
+        "TEST_HOST[sdk=macosx*]": "$(BUILT_PRODUCTS_DIR)/ArxiphApp.app/Contents/MacOS/ArxiphApp"
     dependencies:
-      - target: CipharxApp
-      - target: CipharxShared
+      - target: ArxiphApp
+      - target: ArxiphShared
         embed: false
         link: true
-      - target: CipharxFFI
+      - target: ArxiphFFI
         embed: false
         link: true
-      - package: CipharxTokens
+      - package: ArxiphTokens
 
-  CipharxUITests:
+  ArxiphUITests:
     type: bundle.ui-testing
     platform: auto
     supportedDestinations:
       - iOS
       - macOS
     sources:
-      - path: Tests/CipharxUITests
+      - path: Tests/ArxiphUITests
         includes:
-          - "CipharxMobileUITests.swift"
-          - "CipharxRuneLaunchUITests.swift"
+          - "ArxiphMobileUITests.swift"
+          - "ArxiphRuneLaunchUITests.swift"
     settings:
       base:
-        PRODUCT_NAME: CipharxUITests
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).tests.ui"
+        PRODUCT_NAME: ArxiphUITests
+        PRODUCT_BUNDLE_IDENTIFIER: "$(ARXIPH_BUNDLE_ID_PREFIX).tests.ui"
         GENERATE_INFOPLIST_FILE: "YES"
-        TEST_TARGET_NAME: CipharxApp
+        TEST_TARGET_NAME: ArxiphApp
     dependencies:
-      - target: CipharxApp
+      - target: ArxiphApp
 
 schemes:
-  CipharxApp:
+  ArxiphApp:
     build:
       targets:
-        CipharxFFI: all
-        CipharxShared: all
-        CipharxCredentialProvider: all
-        CipharxApp: all
-        CipharxUnitTests: [test]
-        CipharxUITests: [test]
+        ArxiphFFI: all
+        ArxiphShared: all
+        ArxiphCredentialProvider: all
+        ArxiphApp: all
+        ArxiphUnitTests: [test]
+        ArxiphUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - CipharxUnitTests
-        - CipharxUITests
+        - ArxiphUnitTests
+        - ArxiphUITests
     archive:
       config: Release

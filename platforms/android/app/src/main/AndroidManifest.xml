@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <application
-        android:name=".CipharxApplication"
+        android:name=".ArxiphApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/full_backup_content"
@@ -17,7 +17,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.CiphArx">
+        android:theme="@style/Theme.Arxiph">
 
         <activity
             android:name=".MainActivity"
@@ -34,14 +34,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="link.cipharx.com"
+                    android:host="link.arxiph.com"
                     android:pathPrefix="/s/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="cipharx" />
+                <data android:scheme="arxiph" />
             </intent-filter>
         </activity>
 
@@ -50,17 +50,17 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.CiphArx.Overlay" />
+            android:theme="@style/Theme.Arxiph.Overlay" />
 
         <activity
             android:name=".credman.CredentialProviderActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@style/Theme.CiphArx.Overlay" />
+            android:theme="@style/Theme.Arxiph.Overlay" />
 
         <service
-            android:name=".autofill.CipharxAutofillService"
+            android:name=".autofill.ArxiphAutofillService"
             android:exported="true"
             android:label="@string/autofill_service_label"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE">
@@ -73,7 +73,7 @@
         </service>
 
         <service
-            android:name=".credman.CipharxCredentialProviderService"
+            android:name=".credman.ArxiphCredentialProviderService"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"

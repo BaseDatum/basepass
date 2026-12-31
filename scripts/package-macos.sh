@@ -2,19 +2,19 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build, bundle, sign, and optionally notarize CiphArx.app for macOS.
+# Build, bundle, sign, and optionally notarize Arxiph.app for macOS.
 #
 # Security & signing discipline:
 #   - Never reads or queries the user's login keychain for signing identities.
-#   - Signs with `$CIPHARX_SIGN_IDENTITY` when explicitly provided (e.g.
-#     `CIPHARX_SIGN_IDENTITY="Apple Development: ... (8H548FVL95)"` or
-#     `CIPHARX_SIGN_IDENTITY="Developer ID Application: ... (8H548FVL95)"`).
-#   - Falls back to ad-hoc signing (`-`) when `$CIPHARX_SIGN_IDENTITY` is unset
+#   - Signs with `$ARXIPH_SIGN_IDENTITY` when explicitly provided (e.g.
+#     `ARXIPH_SIGN_IDENTITY="Apple Development: ... (8H548FVL95)"` or
+#     `ARXIPH_SIGN_IDENTITY="Developer ID Application: ... (8H548FVL95)"`).
+#   - Falls back to ad-hoc signing (`-`) when `$ARXIPH_SIGN_IDENTITY` is unset
 #     (note: macOS Touch ID Data Protection Keychain requires a real signing
-#     identity + provisioning profile matching `8H548FVL95.com.cipharx.shared`;
+#     identity + provisioning profile matching `8H548FVL95.com.arxiph.shared`;
 #     ad-hoc builds surface OSStatus -34018 on Touch ID enrollment).
 #   - Optional notarization (`xcrun notarytool submit --wait` + `xcrun stapler staple`)
-#     runs ONLY when `CIPHARX_NOTARIZE=1` and credentials are supplied via env vars.
+#     runs ONLY when `ARXIPH_NOTARIZE=1` and credentials are supplied via env vars.
 #
 # Usage:
 #   scripts/package-macos.sh [--profile debug|release] [--output <dir>] [--skip-build] [--dmg]
@@ -82,7 +82,7 @@ if not m:
 print(m.group(1))
 PY
 )"
-BUILD_NUMBER="${CIPHARX_BUILD_NUMBER:-1}"
+BUILD_NUMBER="${ARXIPH_BUILD_NUMBER:-1}"
 
 eval "$(python3 - "${REPO_ROOT}/packaging/identity.toml" <<'PY'
 import sys, tomllib
@@ -97,23 +97,23 @@ PY
 )"
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
-  BUILD_ARGS=(build -p cipharx-app --bin cipharx-app)
+  BUILD_ARGS=(build -p arxiph-app --bin arxiph-app)
   if [ "${PROFILE}" = "release" ]; then
     BUILD_ARGS+=(--release)
   fi
-  printf 'Building cipharx-app (%s)...\n' "${PROFILE}"
+  printf 'Building arxiph-app (%s)...\n' "${PROFILE}"
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
     CARGO_TARGET_DIR="${TARGET_DIR}" \
     cargo "${BUILD_ARGS[@]}" --manifest-path "${REPO_ROOT}/Cargo.toml"
 fi
 
-APP_BIN="${TARGET_DIR}/${PROFILE}/cipharx-app"
+APP_BIN="${TARGET_DIR}/${PROFILE}/arxiph-app"
 if [ ! -x "${APP_BIN}" ]; then
   printf 'package-macos.sh: missing binary at %s\n' "${APP_BIN}" >&2
   exit 1
 fi
 
-APP_BUNDLE="${OUTPUT_DIR}/CiphArx.app"
+APP_BUNDLE="${OUTPUT_DIR}/Arxiph.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RES_DIR="${CONTENTS_DIR}/Resources"
@@ -121,11 +121,11 @@ RES_DIR="${CONTENTS_DIR}/Resources"
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${RES_DIR}"
 
-cp "${APP_BIN}" "${MACOS_DIR}/cipharx-app"
-chmod 755 "${MACOS_DIR}/cipharx-app"
+cp "${APP_BIN}" "${MACOS_DIR}/arxiph-app"
+chmod 755 "${MACOS_DIR}/arxiph-app"
 
 # Bundle optional companion CLI/MCP/Native Host binaries if already built for the same profile.
-for helper in cx cipharx-mcp cipharx-native-host; do
+for helper in cx arxiph-mcp arxiph-native-host; do
   if [ -x "${TARGET_DIR}/${PROFILE}/${helper}" ]; then
     cp "${TARGET_DIR}/${PROFILE}/${helper}" "${MACOS_DIR}/${helper}"
     chmod 755 "${MACOS_DIR}/${helper}"
@@ -135,8 +135,8 @@ done
 # Stamp Info.plist with Cargo version and build number.
 PLIST_TEMPLATE="${REPO_ROOT}/platforms/apple/macOS/Info.plist"
 sed \
-  -e "s|@CIPHARX_VERSION@|${VERSION}|g" \
-  -e "s|@CIPHARX_BUILD_NUMBER@|${BUILD_NUMBER}|g" \
+  -e "s|@ARXIPH_VERSION@|${VERSION}|g" \
+  -e "s|@ARXIPH_BUILD_NUMBER@|${BUILD_NUMBER}|g" \
   "${PLIST_TEMPLATE}" > "${CONTENTS_DIR}/Info.plist"
 
 # Copy canonical macOS icon set from assets/brand/out/macos/AppIcon.icns.
@@ -148,27 +148,27 @@ else
 fi
 
 # Copy PrivacyInfo.xcprivacy into bundle Resources.
-PRIVACY_SRC="${REPO_ROOT}/platforms/apple/CipharxApp/PrivacyInfo.xcprivacy"
+PRIVACY_SRC="${REPO_ROOT}/platforms/apple/ArxiphApp/PrivacyInfo.xcprivacy"
 if [ -f "${PRIVACY_SRC}" ]; then
   cp "${PRIVACY_SRC}" "${RES_DIR}/PrivacyInfo.xcprivacy"
 fi
 
 # Embed optional provisioning profile (required by macOS for Touch ID Data Protection Keychain
 # and Associated Domains when signed with Apple Development / Developer ID).
-if [ -n "${CIPHARX_PROVISIONING_PROFILE:-}" ] && [ -f "${CIPHARX_PROVISIONING_PROFILE}" ]; then
-  cp "${CIPHARX_PROVISIONING_PROFILE}" "${CONTENTS_DIR}/embedded.provisionprofile"
+if [ -n "${ARXIPH_PROVISIONING_PROFILE:-}" ] && [ -f "${ARXIPH_PROVISIONING_PROFILE}" ]; then
+  cp "${ARXIPH_PROVISIONING_PROFILE}" "${CONTENTS_DIR}/embedded.provisionprofile"
 fi
 
 # Prepare resolved entitlements for signing (replace $(AppIdentifierPrefix) with "<TEAM_ID>."
 # when signing outside Xcode).
-STAGE_ENTITLEMENTS="${OUTPUT_DIR}/Cipharx.resolved.entitlements"
+STAGE_ENTITLEMENTS="${OUTPUT_DIR}/Arxiph.resolved.entitlements"
 sed \
   -e "s|\$(AppIdentifierPrefix)|${APPLE_TEAM_ID}.|g" \
-  "${REPO_ROOT}/platforms/apple/macOS/Cipharx.entitlements" > "${STAGE_ENTITLEMENTS}"
+  "${REPO_ROOT}/platforms/apple/macOS/Arxiph.entitlements" > "${STAGE_ENTITLEMENTS}"
 
-SIGN_IDENTITY="${CIPHARX_SIGN_IDENTITY:-}"
+SIGN_IDENTITY="${ARXIPH_SIGN_IDENTITY:-}"
 if [ -n "${SIGN_IDENTITY}" ]; then
-  printf 'Signing %s with identity from CIPHARX_SIGN_IDENTITY (team %s, bundle %s)...\n' \
+  printf 'Signing %s with identity from ARXIPH_SIGN_IDENTITY (team %s, bundle %s)...\n' \
     "${APP_BUNDLE}" "${APPLE_TEAM_ID}" "${MACOS_BUNDLE_ID}"
   codesign \
     --force \
@@ -179,7 +179,7 @@ if [ -n "${SIGN_IDENTITY}" ]; then
     --sign "${SIGN_IDENTITY}" \
     "${APP_BUNDLE}"
 else
-  printf 'CIPHARX_SIGN_IDENTITY not set; applying ad-hoc signature to %s (Touch ID requires a real dev/Developer ID cert).\n' \
+  printf 'ARXIPH_SIGN_IDENTITY not set; applying ad-hoc signature to %s (Touch ID requires a real dev/Developer ID cert).\n' \
     "${APP_BUNDLE}"
   codesign \
     --force \
@@ -192,11 +192,11 @@ codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 printf 'Bundle ready: %s (version %s, bundle id %s, app group %s, keychain group %s)\n' \
   "${APP_BUNDLE}" "${VERSION}" "${MACOS_BUNDLE_ID}" "${APPLE_APP_GROUP}" "${APPLE_KEYCHAIN_GROUP}"
 
-ARCHIVE_PATH="${OUTPUT_DIR}/CiphArx-${VERSION}-macos.zip"
+ARCHIVE_PATH="${OUTPUT_DIR}/Arxiph-${VERSION}-macos.zip"
 if [ "${BUILD_DMG}" -eq 1 ]; then
-  DMG_PATH="${OUTPUT_DIR}/CiphArx-${VERSION}-macos.dmg"
+  DMG_PATH="${OUTPUT_DIR}/Arxiph-${VERSION}-macos.dmg"
   rm -f "${DMG_PATH}"
-  hdiutil create -volname "CiphArx" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${DMG_PATH}"
+  hdiutil create -volname "Arxiph" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${DMG_PATH}"
   if [ -n "${SIGN_IDENTITY}" ]; then
     codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
   fi
@@ -205,9 +205,9 @@ if [ "${BUILD_DMG}" -eq 1 ]; then
 fi
 
 # Gated notarization & stapling (only runs when explicitly enabled via env vars).
-if [ "${CIPHARX_NOTARIZE:-0}" = "1" ]; then
+if [ "${ARXIPH_NOTARIZE:-0}" = "1" ]; then
   if [ -z "${SIGN_IDENTITY}" ]; then
-    printf 'package-macos.sh: CIPHARX_NOTARIZE=1 requires CIPHARX_SIGN_IDENTITY\n' >&2
+    printf 'package-macos.sh: ARXIPH_NOTARIZE=1 requires ARXIPH_SIGN_IDENTITY\n' >&2
     exit 1
   fi
   if [ "${BUILD_DMG}" -eq 0 ]; then
@@ -216,16 +216,16 @@ if [ "${CIPHARX_NOTARIZE:-0}" = "1" ]; then
   fi
 
   NOTARY_ARGS=(notarytool submit "${ARCHIVE_PATH}" --wait)
-  if [ -n "${CIPHARX_NOTARY_PROFILE:-}" ]; then
-    NOTARY_ARGS+=(--keychain-profile "${CIPHARX_NOTARY_PROFILE}")
-  elif [ -n "${CIPHARX_NOTARY_KEY_PATH:-}" ] && [ -n "${CIPHARX_NOTARY_KEY_ID:-}" ] && [ -n "${CIPHARX_NOTARY_ISSUER_ID:-}" ]; then
+  if [ -n "${ARXIPH_NOTARY_PROFILE:-}" ]; then
+    NOTARY_ARGS+=(--keychain-profile "${ARXIPH_NOTARY_PROFILE}")
+  elif [ -n "${ARXIPH_NOTARY_KEY_PATH:-}" ] && [ -n "${ARXIPH_NOTARY_KEY_ID:-}" ] && [ -n "${ARXIPH_NOTARY_ISSUER_ID:-}" ]; then
     NOTARY_ARGS+=(
-      --key "${CIPHARX_NOTARY_KEY_PATH}"
-      --key-id "${CIPHARX_NOTARY_KEY_ID}"
-      --issuer "${CIPHARX_NOTARY_ISSUER_ID}"
+      --key "${ARXIPH_NOTARY_KEY_PATH}"
+      --key-id "${ARXIPH_NOTARY_KEY_ID}"
+      --issuer "${ARXIPH_NOTARY_ISSUER_ID}"
     )
   else
-    printf 'package-macos.sh: CIPHARX_NOTARIZE=1 requires CIPHARX_NOTARY_PROFILE or CIPHARX_NOTARY_KEY_PATH + CIPHARX_NOTARY_KEY_ID + CIPHARX_NOTARY_ISSUER_ID\n' >&2
+    printf 'package-macos.sh: ARXIPH_NOTARIZE=1 requires ARXIPH_NOTARY_PROFILE or ARXIPH_NOTARY_KEY_PATH + ARXIPH_NOTARY_KEY_ID + ARXIPH_NOTARY_ISSUER_ID\n' >&2
     exit 1
   fi
 

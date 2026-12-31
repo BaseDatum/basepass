@@ -1,21 +1,21 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 
-# CiphArx Android (`platforms/android`)
+# Arxiph Android (`platforms/android`)
 
-Native Android host application, Android 8.0+ (`API 26+`) `AutofillService`, and Android 14+ (`API 34+`) `CredentialProviderService` consuming CiphArx's Rune-free, MCP-free `cipharx-ffi` crate over UniFFI `0.31.0` and JNA.
+Native Android host application, Android 8.0+ (`API 26+`) `AutofillService`, and Android 14+ (`API 34+`) `CredentialProviderService` consuming Arxiph's Rune-free, MCP-free `arxiph-ffi` crate over UniFFI `0.31.0` and JNA.
 
 ## Architecture & Security Boundaries
 
 - **Zero Server Component:** All vault storage, sync, and cryptography run client-side over Private Base (`pb_pub_live_9d8f2bccd9bfd2dbf0d1155d3b82892e`, project `16b298ce987a15b1100107555f7a8ca2`).
-- **Rune-Free & MCP-Free Native Library:** Links only `libcipharx_ffi.so` (`crates/cipharx-ffi`), with zero `rune` or `rmcp` symbols. `MainActivity` exposes `RuneHostBridge` as a forward seam for embedding `dev.rune.RuneView` later.
+- **Rune-Free & MCP-Free Native Library:** Links only `libarxiph_ffi.so` (`crates/arxiph-ffi`), with zero `rune` or `rmcp` symbols. `MainActivity` exposes `RuneHostBridge` as a forward seam for embedding `dev.rune.RuneView` later.
 - **Privacy & Storage Hardening:**
   - `MainActivity`, `AutofillAuthActivity`, and `CredentialProviderActivity` set `WindowManager.LayoutParams.FLAG_SECURE` before `setContentView`.
-  - `CipharxApplication` and `MainActivity.onStop()` lock the vault immediately on backgrounding and `Intent.ACTION_SCREEN_OFF`, evicting decryption keys and RAM search indices.
+  - `ArxiphApplication` and `MainActivity.onStop()` lock the vault immediately on backgrounding and `Intent.ACTION_SCREEN_OFF`, evicting decryption keys and RAM search indices.
   - `AndroidManifest.xml` enforces `android:allowBackup="false"`, `res/xml/data_extraction_rules.xml`, and `res/xml/full_backup_content.xml` excluding all vault SQLite databases, `-wal`/`-shm`/`-journal` sidecars, and `.privatebase-lock` files from both cloud backup and device-to-device transfer.
   - `AutofillDomainResolver` only accepts `webDomain` values from explicitly allowlisted browsers (`TRUSTED_BROWSER_PACKAGES`); non-browser apps resolve strictly to `androidapp://<packageName>`.
-  - `CipharxAutofillService` and `CipharxCredentialProviderService` fail closed when the vault is locked and never log passwords, TOTP codes, or passkey secrets.
-- **Canonical Faience Design Tokens:** Imports read-only `platforms/android/tokens/CipharxTokens.kt` (`com.basedatum.cipharx.tokens.CipharxTokens`) directly via Gradle `sourceSets` without modifying generated files.
+  - `ArxiphAutofillService` and `ArxiphCredentialProviderService` fail closed when the vault is locked and never log passwords, TOTP codes, or passkey secrets.
+- **Canonical Faience Design Tokens:** Imports read-only `platforms/android/tokens/ArxiphTokens.kt` (`com.basedatum.arxiph.tokens.ArxiphTokens`) directly via Gradle `sourceSets` without modifying generated files.
 
 ## Prerequisites
 
@@ -45,8 +45,8 @@ CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=./target \
 ```
 
 `platforms/android/app/build.gradle.kts` automatically stages:
-- `target/bindings/kotlin/com/basedatum/cipharx/ffi/cipharx_ffi.kt` (applying the UniFFI `0.31` `u16` checksum mask workaround from `mozilla/uniffi-rs#2939`)
-- `target/android/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libcipharx_ffi.so`
+- `target/bindings/kotlin/com/basedatum/arxiph/ffi/arxiph_ffi.kt` (applying the UniFFI `0.31` `u16` checksum mask workaround from `mozilla/uniffi-rs#2939`)
+- `target/android/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libarxiph_ffi.so`
 
 ## Building & Testing the Android App
 
@@ -58,11 +58,11 @@ bash platforms/android/scripts/bootstrap-wrapper.sh
 cd platforms/android
 ./gradlew :app:assembleDebug
 
-# Run Robolectric 4.14.1 JVM unit tests (can run without native .so via -Pcipharx.allowMissingJniLibs=true)
-./gradlew :app:testDebugUnitTest -Pcipharx.allowMissingJniLibs=true
+# Run Robolectric 4.14.1 JVM unit tests (can run without native .so via -Parxiph.allowMissingJniLibs=true)
+./gradlew :app:testDebugUnitTest -Parxiph.allowMissingJniLibs=true
 
 # Run instrumented tests on API 26 / API 34 emulator
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-Release signing is intentionally left as environment-variable placeholders (`CIPHARX_ANDROID_KEYSTORE_PATH`, `CIPHARX_ANDROID_KEYSTORE_PASSWORD`, `CIPHARX_ANDROID_KEY_ALIAS`, `CIPHARX_ANDROID_KEY_PASSWORD`). Distribution and Play Store submission are out of scope for Wave 7.
+Release signing is intentionally left as environment-variable placeholders (`ARXIPH_ANDROID_KEYSTORE_PATH`, `ARXIPH_ANDROID_KEYSTORE_PASSWORD`, `ARXIPH_ANDROID_KEY_ALIAS`, `ARXIPH_ANDROID_KEY_PASSWORD`). Distribution and Play Store submission are out of scope for Wave 7.

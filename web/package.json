@@ -1,10 +1,10 @@
 {
-  "name": "cipharx-web-portals",
+  "name": "arxiph-web-portals",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0 OR MIT",
-  "description": "CiphArx Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero CiphArx server).",
+  "description": "Arxiph Private Base Branded Link Viewer theme release (served by Private Base), local offline WASM verification harnesses, and .well-known templates (zero Arxiph server).",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:wasm": "node scripts/build-wasm.mjs",

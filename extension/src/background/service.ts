@@ -10,7 +10,7 @@
  *   - `QUERY_MATCHES` returns strictly metadata-only `MatchCandidate[]`.
  *   - `REQUEST_FILL` requires `userGesture === true`, checks page/frame security policy
  *     (`classifyPageSecurity`), refuses insecure `http://` unless `allowInsecureHttp === true`,
- *     fetches secrets transiently from `cipharx-native-host`, and returns a single-use
+ *     fetches secrets transiently from `arxiph-native-host`, and returns a single-use
  *     fill instruction without retaining secrets in service-worker memory.
  *   - `PASSKEY_CREATE_REQUEST` / `PASSKEY_GET_REQUEST` validate `rpId` against `origin`
  *     via `WasmCryptoBridge.isValidRpId` BEFORE forwarding to desktop IPC and preserve
@@ -68,7 +68,7 @@ export interface FillActiveTabResult {
   readonly error?: string;
 }
 
-const DEFAULT_CLIENT_LABEL = "CiphArx Browser Extension";
+const DEFAULT_CLIENT_LABEL = "Arxiph Browser Extension";
 const DEFAULT_CLIPBOARD_CLEAR_SECS = 30;
 
 function toMatchCandidate(summary: ItemSummary): MatchCandidate {
@@ -242,7 +242,7 @@ export class BackgroundService {
   }
 
   /**
-   * Handle the explicit `cipharx-fill-active` keyboard shortcut (`Ctrl/Cmd+Shift+L`).
+   * Handle the explicit `arxiph-fill-active` keyboard shortcut (`Ctrl/Cmd+Shift+L`).
    *
    * Queries the active tab, enforces a strict `https://` (or loopback) URL check, and:
    *   - Opens the extension popup when unpaired, locked, zero matches, or multiple matches exist.
@@ -307,7 +307,7 @@ export class BackgroundService {
         return {
           ok: false,
           action: "opened_popup",
-          error: "Extension is not paired with CiphArx Desktop.",
+          error: "Extension is not paired with Arxiph Desktop.",
         };
       }
 
@@ -335,7 +335,7 @@ export class BackgroundService {
           error:
             matches.length === 0
               ? "No saved logins match the active tab."
-              : "Multiple saved logins match; opened CiphArx popup to choose.",
+              : "Multiple saved logins match; opened Arxiph popup to choose.",
         };
       }
 
@@ -375,7 +375,7 @@ export class BackgroundService {
       return {
         ok: false,
         action: "opened_popup",
-        error: err instanceof Error ? err.message : "Unable to reach CiphArx Desktop.",
+        error: err instanceof Error ? err.message : "Unable to reach Arxiph Desktop.",
       };
     }
   }
@@ -843,7 +843,7 @@ export class BackgroundService {
         error:
           err instanceof Error
             ? err.message
-            : "CiphArx desktop or native host is not reachable. Run `cx browser install` and open CiphArx.",
+            : "Arxiph desktop or native host is not reachable. Run `cx browser install` and open Arxiph.",
       };
     }
   }
@@ -855,7 +855,7 @@ export class BackgroundService {
       return {
         ok: true,
         code: challenge.code,
-        message: "Confirm the 6-digit code in CiphArx Desktop to finish pairing.",
+        message: "Confirm the 6-digit code in Arxiph Desktop to finish pairing.",
       };
     } catch (err) {
       this.pendingPairingCode = null;
@@ -873,12 +873,12 @@ export class BackgroundService {
       if (this.storage !== null) {
         // Store strictly non-secret UI metadata only (zero keys, zero secrets).
         await this.storage.set({
-          cipharx_paired_label: completed.label,
+          arxiph_paired_label: completed.label,
         });
       }
       return {
         ok: true,
-        message: `Paired with CiphArx Desktop as "${completed.label}".`,
+        message: `Paired with Arxiph Desktop as "${completed.label}".`,
       };
     } catch (err) {
       this.pendingPairingCode = null;
@@ -894,9 +894,9 @@ export class BackgroundService {
       await this.nativeHost.unpair();
       this.pendingPairingCode = null;
       if (this.storage !== null) {
-        await this.storage.remove(["cipharx_paired_label"]);
+        await this.storage.remove(["arxiph_paired_label"]);
       }
-      return { ok: true, message: "Extension unpaired from CiphArx Desktop." };
+      return { ok: true, message: "Extension unpaired from Arxiph Desktop." };
     } catch (err) {
       return {
         ok: false,
@@ -920,7 +920,7 @@ export class BackgroundService {
     try {
       const unlockMethod =
         method === "biometric"
-          ? ({ kind: "biometric", prompt: "Unlock CiphArx for browser autofill" } as const)
+          ? ({ kind: "biometric", prompt: "Unlock Arxiph for browser autofill" } as const)
           : ({ kind: "interactive" } as const);
       await this.nativeHost.unlock(unlockMethod);
       return { ok: true, message: "Vault unlocked." };
@@ -1061,7 +1061,7 @@ export class BackgroundService {
       return {
         ok: true,
         clearAfterSecs: copied.clear_after_secs ?? DEFAULT_CLIPBOARD_CLEAR_SECS,
-        message: `Copied ${field} via CiphArx Desktop (auto-clears in ${copied.clear_after_secs ?? DEFAULT_CLIPBOARD_CLEAR_SECS}s).`,
+        message: `Copied ${field} via Arxiph Desktop (auto-clears in ${copied.clear_after_secs ?? DEFAULT_CLIPBOARD_CLEAR_SECS}s).`,
       };
     } catch (err) {
       return {
@@ -1090,7 +1090,7 @@ export class BackgroundService {
       return {
         ok: true,
         clearAfterSecs: effectiveSecs,
-        message: `Copied generated secret via CiphArx Desktop (concealed, auto-clears in ${effectiveSecs}s).`,
+        message: `Copied generated secret via Arxiph Desktop (concealed, auto-clears in ${effectiveSecs}s).`,
       };
     } catch (err) {
       const desktopUnavailable =
@@ -1262,7 +1262,7 @@ export class BackgroundService {
     return {
       ok: false,
       error:
-        "Creating or editing logins in Paired Mode requires CiphArx Desktop IPC `item_upsert` (not available yet) — save in CiphArx Desktop or opt into Standalone Mode.",
+        "Creating or editing logins in Paired Mode requires Arxiph Desktop IPC `item_upsert` (not available yet) — save in Arxiph Desktop or opt into Standalone Mode.",
     };
   }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// Top-level Gradle build file for CiphArx Android (`platforms/android`).
+// Top-level Gradle build file for Arxiph Android (`platforms/android`).
 // Uses AGP 9.0.1 built-in Kotlin support (requires Gradle >= 9.1.0 and JDK 17+).
 
 plugins {

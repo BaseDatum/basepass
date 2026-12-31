@@ -1,9 +1,9 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 
-# CiphArx Parser Fuzzing Suite (`cipharx-fuzz`)
+# Arxiph Parser Fuzzing Suite (`arxiph-fuzz`)
 
-Standalone `cargo-fuzz` (`libfuzzer-sys 0.4.13`) crate exercising CiphArx's four highest-risk untrusted parser boundaries. Kept in its own `[workspace]` (excluded from the root workspace) so standard `cargo test --workspace` and mobile/WASM builds stay unaffected and 100% Rune-free.
+Standalone `cargo-fuzz` (`libfuzzer-sys 0.4.13`) crate exercising Arxiph's four highest-risk untrusted parser boundaries. Kept in its own `[workspace]` (excluded from the root workspace) so standard `cargo test --workspace` and mobile/WASM builds stay unaffected and 100% Rune-free.
 
 See [`docs/threat-model.md`](../docs/threat-model.md) for the complete trust-boundary analysis and fuzzing/parser-hardening findings register.
 
@@ -13,10 +13,10 @@ See [`docs/threat-model.md`](../docs/threat-model.md) for the complete trust-bou
 
 | Target | Entrypoints Fuzzed | Seed Corpus | Key Invariants |
 | :--- | :--- | :--- | :--- |
-| `import_parsers` | All 12 `cipharx-import` parsers (Bitwarden JSON / encrypted JSON / CSV / ZIP, KeePass KDBX, 1Password 1PUX, Proton Pass ZIP/JSON, Dashlane JSON / CSV, FIDO CXF JSON, browser CSV auto-detect, generic CSV) | `fuzz/corpus/import_parsers/` | Zero panics, deterministic error return, bounded in-memory ZIP/KDF handling, vault ID preservation |
-| `ipc_framing` | `cipharx-ipc::codec::{parse_length_prefix, decode_payload, decode_frame, FrameDecoder}` and `cipharx-native-host::framing::{read_native_frame, write_native_frame}` | `fuzz/corpus/ipc_framing/` | Zero panics, `MAX_FRAME_BYTES` (1 MiB) / `MAX_NATIVE_FRAME_BYTES` (1 MiB) enforced before allocation, `FrameDecoder::buffered_len()` bounded after rejection, round-trip stability |
-| `cbor_authdata` | `passkey_types::ctap2::AuthenticatorData::from_slice`, `ciborium::de::from_reader`, `passkey_crypto::coset::CoseKey::from_slice`, `cipharx_win_plugin::ctap::{extract_origin_from_ctap_make_credential, extract_origin_from_ctap_get_assertion, decode_ctap_make_credential_to_ipc, decode_ctap_get_assertion_to_ipc}` | `fuzz/corpus/cbor_authdata/` | Zero panics, zero infinite loops, strict rejection of `< 37`-byte `authenticatorData` and `> 64 KiB` CTAP CBOR payloads |
-| `share_link_decoding` | `cipharx_wasm::viewer::{parse_link_fragment_json, open_send_bundle_at_json, inspect_request_manifest_with_password_json, seal_request_submission_json}` and `link_core::{decode_link_url, decode_rows_document, validate_theme}` | `fuzz/corpus/share_link_decoding/` | Zero panics, zero bearer-secret leakage in metadata JSON or error strings, strict `LINK_MAX_URL_CHARS` and theme validation |
+| `import_parsers` | All 12 `arxiph-import` parsers (Bitwarden JSON / encrypted JSON / CSV / ZIP, KeePass KDBX, 1Password 1PUX, Proton Pass ZIP/JSON, Dashlane JSON / CSV, FIDO CXF JSON, browser CSV auto-detect, generic CSV) | `fuzz/corpus/import_parsers/` | Zero panics, deterministic error return, bounded in-memory ZIP/KDF handling, vault ID preservation |
+| `ipc_framing` | `arxiph-ipc::codec::{parse_length_prefix, decode_payload, decode_frame, FrameDecoder}` and `arxiph-native-host::framing::{read_native_frame, write_native_frame}` | `fuzz/corpus/ipc_framing/` | Zero panics, `MAX_FRAME_BYTES` (1 MiB) / `MAX_NATIVE_FRAME_BYTES` (1 MiB) enforced before allocation, `FrameDecoder::buffered_len()` bounded after rejection, round-trip stability |
+| `cbor_authdata` | `passkey_types::ctap2::AuthenticatorData::from_slice`, `ciborium::de::from_reader`, `passkey_crypto::coset::CoseKey::from_slice`, `arxiph_win_plugin::ctap::{extract_origin_from_ctap_make_credential, extract_origin_from_ctap_get_assertion, decode_ctap_make_credential_to_ipc, decode_ctap_get_assertion_to_ipc}` | `fuzz/corpus/cbor_authdata/` | Zero panics, zero infinite loops, strict rejection of `< 37`-byte `authenticatorData` and `> 64 KiB` CTAP CBOR payloads |
+| `share_link_decoding` | `arxiph_wasm::viewer::{parse_link_fragment_json, open_send_bundle_at_json, inspect_request_manifest_with_password_json, seal_request_submission_json}` and `link_core::{decode_link_url, decode_rows_document, validate_theme}` | `fuzz/corpus/share_link_decoding/` | Zero panics, zero bearer-secret leakage in metadata JSON or error strings, strict `LINK_MAX_URL_CHARS` and theme validation |
 
 ---
 

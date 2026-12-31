@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Compile `crates/cipharx-wasm` into `web/wasm/` via `wasm-pack` (`--target web`).
+ * Compile `crates/arxiph-wasm` into `web/wasm/` via `wasm-pack` (`--target web`).
  *
  * Respects `CARGO_BUILD_JOBS` (defaults to `4` on shared hosts) and `CARGO_TARGET_DIR`.
- * Produces `web/wasm/cipharx_wasm.js` and `web/wasm/cipharx_wasm_bg.wasm` consumed by
+ * Produces `web/wasm/arxiph_wasm.js` and `web/wasm/arxiph_wasm_bg.wasm` consumed by
  * `web/scripts/build.mjs`, `web/send/`, and `web/request/`.
  */
 
@@ -18,7 +18,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
-const CRATE_DIR = path.join(REPO_ROOT, "crates/cipharx-wasm");
+const CRATE_DIR = path.join(REPO_ROOT, "crates/arxiph-wasm");
 const OUT_DIR = path.join(WEB_ROOT, "wasm");
 
 function main() {
@@ -41,7 +41,7 @@ function main() {
     "--out-dir",
     OUT_DIR,
     "--out-name",
-    "cipharx_wasm",
+    "arxiph_wasm",
   ];
 
   const env = {
@@ -49,7 +49,7 @@ function main() {
     CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "4",
   };
 
-  console.log(`[cipharx-web] Running wasm-pack ${args.join(" ")}`);
+  console.log(`[arxiph-web] Running wasm-pack ${args.join(" ")}`);
   const result = spawnSync("wasm-pack", args, {
     cwd: REPO_ROOT,
     env,

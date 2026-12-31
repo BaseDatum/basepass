@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build an unsigned Debian (.deb) package for CiphArx from pre-built binaries.
+# Build an unsigned Debian (.deb) package for Arxiph from pre-built binaries.
 # Local packaging only: zero GPG signing and zero PPA/APT repository upload.
 
 set -euo pipefail
@@ -15,21 +15,21 @@ VERSION=""
 ARCH=""
 BIN_DIR=""
 OUT_DIR="${REPO_ROOT}/target/linux-packages/deb"
-CHROME_EXT_ID="${CIPHARX_CHROME_EXTENSION_ID:-}"
+CHROME_EXT_ID="${ARXIPH_CHROME_EXTENSION_ID:-}"
 
 usage() {
   cat <<'EOF'
 Usage: build-deb.sh --bin-dir <dir> [OPTIONS]
 
-Stage CiphArx Linux binaries and metadata and build an unsigned .deb archive.
+Stage Arxiph Linux binaries and metadata and build an unsigned .deb archive.
 
 Options:
   --version <ver>         Package version (default: workspace version from Cargo.toml)
   --arch <amd64|arm64>    Debian target architecture (default: host architecture)
-  --bin-dir <dir>         Directory containing cipharx-app, cx, cipharx, cipharx-native-host
+  --bin-dir <dir>         Directory containing arxiph-app, cx, arxiph, arxiph-native-host
   --out-dir <dir>         Output directory for .deb and .sha256 (default: target/linux-packages/deb)
   --chrome-ext-id <id>    32-char Chromium extension ID for native-messaging manifests
-                          (or set CIPHARX_CHROME_EXTENSION_ID in the environment)
+                          (or set ARXIPH_CHROME_EXTENSION_ID in the environment)
   -h, --help              Show this help text
 EOF
 }
@@ -113,12 +113,12 @@ if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9][A-Za-z0-9.+~:-]*$'; then
 fi
 
 if [ -z "${CHROME_EXT_ID}" ]; then
-  die "Chromium extension ID is required. Pass --chrome-ext-id <32-char-id> or set CIPHARX_CHROME_EXTENSION_ID (copy the ID from chrome://extensions or the Chrome Web Store listing)."
+  die "Chromium extension ID is required. Pass --chrome-ext-id <32-char-id> or set ARXIPH_CHROME_EXTENSION_ID (copy the ID from chrome://extensions or the Chrome Web Store listing)."
 fi
 
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build .deb packages"
 
-BINARIES=(cipharx-app cx cipharx cipharx-native-host)
+BINARIES=(arxiph-app cx arxiph arxiph-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done
@@ -126,10 +126,10 @@ done
 ICON_SIZES=(16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
 ICON_SRC_ROOT="${REPO_ROOT}/assets/brand/out/linux/hicolor"
 for size in "${ICON_SIZES[@]}"; do
-  [ -f "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/cipharx.png"
+  [ -f "${ICON_SRC_ROOT}/${size}/apps/arxiph.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/arxiph.png"
 done
-[ -f "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" ] || die "missing scalable icon"
-[ -f "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" ] || die "missing symbolic icon"
+[ -f "${ICON_SRC_ROOT}/scalable/apps/arxiph.svg" ] || die "missing scalable icon"
+[ -f "${ICON_SRC_ROOT}/symbolic/apps/arxiph-symbolic.svg" ] || die "missing symbolic icon"
 
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "${TMP_ROOT}"' EXIT
@@ -141,56 +141,56 @@ install -d -m 0755 \
   "${STAGE_DIR}/usr/share/applications" \
   "${STAGE_DIR}/usr/share/metainfo" \
   "${STAGE_DIR}/usr/lib/udev/rules.d" \
-  "${STAGE_DIR}/usr/share/doc/cipharx"
+  "${STAGE_DIR}/usr/share/doc/arxiph"
 
 for bin in "${BINARIES[@]}"; do
   install -m 0755 "${BIN_DIR}/${bin}" "${STAGE_DIR}/usr/bin/${bin}"
 done
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" \
-  "${STAGE_DIR}/usr/share/applications/com.cipharx.linux.desktop"
+  "${LINUX_DIR}/desktop/com.arxiph.linux.desktop" \
+  "${STAGE_DIR}/usr/share/applications/com.arxiph.linux.desktop"
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml" \
-  "${STAGE_DIR}/usr/share/metainfo/com.cipharx.linux.metainfo.xml"
+  "${LINUX_DIR}/desktop/com.arxiph.linux.metainfo.xml" \
+  "${STAGE_DIR}/usr/share/metainfo/com.arxiph.linux.metainfo.xml"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps"
   install -m 0644 \
-    "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" \
-    "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps/com.cipharx.linux.png"
+    "${ICON_SRC_ROOT}/${size}/apps/arxiph.png" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/${size}/apps/com.arxiph.linux.png"
 done
 
 install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
-  "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/com.cipharx.linux.svg"
+  "${ICON_SRC_ROOT}/scalable/apps/arxiph.svg" \
+  "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/com.arxiph.linux.svg"
 
 install -d -m 0755 "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" \
-  "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps/com.cipharx.linux-symbolic.svg"
+  "${ICON_SRC_ROOT}/symbolic/apps/arxiph-symbolic.svg" \
+  "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps/com.arxiph.linux-symbolic.svg"
 
 install -m 0644 \
-  "${LINUX_DIR}/udev/70-cipharx-fido2.rules" \
-  "${STAGE_DIR}/usr/lib/udev/rules.d/70-cipharx-fido2.rules"
+  "${LINUX_DIR}/udev/70-arxiph-fido2.rules" \
+  "${STAGE_DIR}/usr/lib/udev/rules.d/70-arxiph-fido2.rules"
 
-install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${STAGE_DIR}/usr/share/doc/cipharx/LICENSE-APACHE"
-install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${STAGE_DIR}/usr/share/doc/cipharx/LICENSE-MIT"
+install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${STAGE_DIR}/usr/share/doc/arxiph/LICENSE-APACHE"
+install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${STAGE_DIR}/usr/share/doc/arxiph/LICENSE-MIT"
 
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --system \
   --destdir "${STAGE_DIR}" \
-  --binary-path "/usr/bin/cipharx-native-host" \
+  --binary-path "/usr/bin/arxiph-native-host" \
   --chrome-ext-id "${CHROME_EXT_ID}" \
   --libdir lib
 
 cat > "${STAGE_DIR}/DEBIAN/conffiles" <<'EOF'
-/etc/opt/chrome/native-messaging-hosts/com.cipharx.native_host.json
-/etc/chromium/native-messaging-hosts/com.cipharx.native_host.json
-/etc/opt/edge/native-messaging-hosts/com.cipharx.native_host.json
-/etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.cipharx.native_host.json
+/etc/opt/chrome/native-messaging-hosts/com.arxiph.native_host.json
+/etc/chromium/native-messaging-hosts/com.arxiph.native_host.json
+/etc/opt/edge/native-messaging-hosts/com.arxiph.native_host.json
+/etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.arxiph.native_host.json
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/conffiles"
 
@@ -207,7 +207,7 @@ sed \
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
 
 mkdir -p "${OUT_DIR}"
-DEB_NAME="cipharx_${VERSION}_${ARCH}.deb"
+DEB_NAME="arxiph_${VERSION}_${ARCH}.deb"
 DEB_PATH="${OUT_DIR}/${DEB_NAME}"
 
 dpkg-deb --root-owner-group --build "${STAGE_DIR}" "${DEB_PATH}"

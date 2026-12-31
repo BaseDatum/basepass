@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Compile `crates/cipharx-wasm` into `extension/wasm/` via `wasm-pack` (`--target web`).
+ * Compile `crates/arxiph-wasm` into `extension/wasm/` via `wasm-pack` (`--target web`).
  *
  * Defaults to Paired Mode (zero `standalone-sync` weight, `< 1.5 MiB` gzipped budget).
  * Pass `--standalone` to enable `--features standalone-sync` for opt-in browser OPFS
@@ -18,7 +18,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const EXT_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(EXT_ROOT, "..");
-const CRATE_DIR = path.join(REPO_ROOT, "crates/cipharx-wasm");
+const CRATE_DIR = path.join(REPO_ROOT, "crates/arxiph-wasm");
 const OUT_DIR = path.join(EXT_ROOT, "wasm");
 
 function main() {
@@ -42,7 +42,7 @@ function main() {
     "--out-dir",
     OUT_DIR,
     "--out-name",
-    "cipharx_wasm",
+    "arxiph_wasm",
   ];
   if (standalone) {
     args.push("--", "--features", "standalone-sync");
@@ -54,7 +54,7 @@ function main() {
   };
 
   console.log(
-    `[cipharx-extension] Running wasm-pack (${standalone ? "standalone-sync" : "paired"}) ${args.join(" ")}`,
+    `[arxiph-extension] Running wasm-pack (${standalone ? "standalone-sync" : "paired"}) ${args.join(" ")}`,
   );
   const result = spawnSync("wasm-pack", args, {
     cwd: REPO_ROOT,

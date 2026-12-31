@@ -6,7 +6,7 @@
     ],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.cipharx.android",
+      "package_name": "com.arxiph.android",
       "sha256_cert_fingerprints": [
         "<SHA256_CERT_FINGERPRINT>"
       ]

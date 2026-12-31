@@ -9,8 +9,8 @@
  * Security invariants verified in real Chromium:
  *   - Built MV3 service worker registers cleanly and popup applies Faience dark/light tokens
  *     with zero CSP errors and zero secret storage.
- *   - Focusing a visible login input mounts CiphArx's Closed Shadow DOM overlay host
- *     (`div[data-cipharx-overlay="1"]`) whose `.shadowRoot` is strictly `null` to page scripts.
+ *   - Focusing a visible login input mounts Arxiph's Closed Shadow DOM overlay host
+ *     (`div[data-arxiph-overlay="1"]`) whose `.shadowRoot` is strictly `null` to page scripts.
  *   - Hidden, zero-size, aria-hidden, readOnly, and disabled honeypot fields remain untouched.
  *   - MAIN-world `passkey_hook.js` hooks `navigator.credentials` without storing secrets.
  *   - Cross-origin embedded iframes never receive automatic parent-origin credential fills.
@@ -59,8 +59,8 @@ async function launchExtensionContext(): Promise<{
     );
   }
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cipharx-pw-chrome-"));
-  const headless = process.env["CIPHARX_E2E_HEADED"] !== "1";
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "arxiph-pw-chrome-"));
+  const headless = process.env["ARXIPH_E2E_HEADED"] !== "1";
 
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: "chromium",
@@ -88,7 +88,7 @@ async function launchExtensionContext(): Promise<{
   };
 }
 
-test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
+test.describe("Arxiph MV3 Extension — Real Chromium E2E", () => {
   let server: PortalFixtureServerHandle;
 
   test.beforeAll(async () => {
@@ -105,7 +105,7 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
     expect(manifestRaw).not.toMatch(/<all_urls>/);
     const manifest = JSON.parse(manifestRaw) as ChromeBuiltManifest;
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.name).toBe("CiphArx");
+    expect(manifest.name).toBe("Arxiph");
     expect(manifest.host_permissions).toBeUndefined();
     for (const perm of ["nativeMessaging", "activeTab", "scripting", "storage", "alarms"]) {
       expect(manifest.permissions).toContain(perm);
@@ -142,7 +142,7 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
       await expect(page.locator("#cx-app")).toBeVisible();
-      await expect(page.locator(".cx-title")).toHaveText("CiphArx");
+      await expect(page.locator(".cx-title")).toHaveText("Arxiph");
 
       const darkBg = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--cx-bg").trim(),
@@ -173,17 +173,17 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
       const page = await ext.context.newPage();
       await page.goto(`${server.baseUrl}/fixtures/login.html`);
 
-      // Before focusing an input, no CiphArx overlay is mounted and all fields are empty.
-      await expect(page.locator("div[data-cipharx-overlay='1']")).toHaveCount(0);
+      // Before focusing an input, no Arxiph overlay is mounted and all fields are empty.
+      await expect(page.locator("div[data-arxiph-overlay='1']")).toHaveCount(0);
 
       // Focus the visible username field -> content.js queries background and mounts Closed Shadow DOM overlay.
       await page.locator("#username").click();
-      const overlayHost = page.locator("div[data-cipharx-overlay='1']");
+      const overlayHost = page.locator("div[data-arxiph-overlay='1']");
       await expect(overlayHost).toBeAttached({ timeout: 10_000 });
 
       // Page JavaScript MUST NOT be able to inspect the Closed Shadow DOM (`shadowRoot === null`).
       const shadowVisibility = await page.evaluate(() => {
-        const host = document.querySelector("div[data-cipharx-overlay='1']");
+        const host = document.querySelector("div[data-arxiph-overlay='1']");
         return {
           exists: host !== null,
           shadowRootIsNull: host !== null && host.shadowRoot === null,
@@ -199,7 +199,7 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
       // Verify Escape dismisses the overlay cleanly.
       await page.keyboard.press("Escape");
       const displayAfterEscape = await page.evaluate(() => {
-        const host = document.querySelector("div[data-cipharx-overlay='1']") as HTMLElement | null;
+        const host = document.querySelector("div[data-arxiph-overlay='1']") as HTMLElement | null;
         return host?.style.display ?? "";
       });
       expect(displayAfterEscape).toBe("none");
@@ -231,9 +231,9 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
       await page.goto(localhostUrl);
 
       const hookState = await page.evaluate(() => {
-        const container = navigator.credentials as unknown as { __cipharxHooked?: boolean };
+        const container = navigator.credentials as unknown as { __arxiphHooked?: boolean };
         return {
-          hooked: Boolean(container?.__cipharxHooked),
+          hooked: Boolean(container?.__arxiphHooked),
           origin: window.location.origin,
           localLen: window.localStorage.length,
           sessionLen: window.sessionStorage.length,
@@ -274,7 +274,7 @@ test.describe("CiphArx MV3 Extension — Real Chromium E2E", () => {
       await expect(iframeUser).toHaveValue("");
       await expect(iframePass).toHaveValue("");
 
-      // Even after focusing the embedded third-party iframe input, CiphArx NEVER auto-fills
+      // Even after focusing the embedded third-party iframe input, Arxiph NEVER auto-fills
       // without an explicit user selection inside that frame.
       await iframeUser.click();
       await expect(iframeUser).toHaveValue("");

@@ -2,9 +2,9 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <resources>
-    <string name="app_name">CiphArx</string>
-    <string name="autofill_service_label">CiphArx Autofill</string>
-    <string name="credential_provider_label">CiphArx Passkeys &amp; Passwords</string>
+    <string name="app_name">Arxiph</string>
+    <string name="autofill_service_label">Arxiph Autofill</string>
+    <string name="credential_provider_label">Arxiph Passkeys &amp; Passwords</string>
     <string name="credential_provider_subtitle">End-to-end encrypted passwords and post-quantum passkeys</string>
 
     <string name="status_locked">Vault Locked</string>
@@ -18,18 +18,18 @@
     <string name="action_unlock_passkey_prf">Unlock with Passkey PRF</string>
     <string name="action_lock_vault">Lock Vault Now</string>
     <string name="action_lookup_uri">Lookup Credentials</string>
-    <string name="action_open_autofill_settings">Enable CiphArx Autofill</string>
+    <string name="action_open_autofill_settings">Enable Arxiph Autofill</string>
     <string name="action_cancel">Cancel</string>
 
     <string name="hint_master_password">Master password</string>
     <string name="hint_lookup_uri">https://example.com</string>
 
-    <string name="autofill_unlock_title">Unlock CiphArx</string>
+    <string name="autofill_unlock_title">Unlock Arxiph</string>
     <string name="autofill_unlock_subtitle">Authenticate to autofill credentials</string>
-    <string name="credman_unlock_title">Unlock CiphArx Vault</string>
+    <string name="credman_unlock_title">Unlock Arxiph Vault</string>
     <string name="credman_create_account">Personal Vault</string>
-    <string name="credman_create_passkey_desc">Save passkey to CiphArx encrypted vault</string>
-    <string name="credman_create_password_desc">Save password to CiphArx encrypted vault</string>
-    <string name="biometric_prompt_title">Unlock CiphArx</string>
-    <string name="biometric_prompt_reason">Verify your identity to unlock your CiphArx vault</string>
+    <string name="credman_create_passkey_desc">Save passkey to Arxiph encrypted vault</string>
+    <string name="credman_create_password_desc">Save password to Arxiph encrypted vault</string>
+    <string name="biometric_prompt_title">Unlock Arxiph</string>
+    <string name="biometric_prompt_reason">Verify your identity to unlock your Arxiph vault</string>
 </resources>

@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+%global debug_package %{nil}
+%global _arxiph_payload %{_sourcedir}/arxiph-payload
+
+Name:           arxiph
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Post-quantum end-to-end encrypted password and passkey manager
+License:        Apache-2.0 OR MIT
+URL:            https://arxiph.com
+ExclusiveArch:  x86_64 aarch64
+
+Requires:       dbus-libs
+Requires:       systemd-libs
+Requires:       libxkbcommon
+Recommends:     (gnome-keyring or kwallet)
+
+%description
+Arxiph is a client-only, post-quantum end-to-end encrypted password,
+passkey, TOTP, and SSH key manager built on Private Base. Arxiph ships
+no custom backend server; all vault encryption, sync, and access control
+happen locally on user devices using X-Wing key exchange and ML-DSA-65 +
+Ed25519 composite signatures.
+
+This package installs the Arxiph desktop GUI (arxiph-app), CLI
+(cx and arxiph), WebExtension native messaging host
+(arxiph-native-host) with system browser manifests, freedesktop desktop
+integration, AppStream metadata, and FIDO2 CTAP2 udev rules.
+
+%prep
+cp -p "%{_arxiph_payload}/LICENSE-APACHE" "%{_builddir}/LICENSE-APACHE"
+cp -p "%{_arxiph_payload}/LICENSE-MIT" "%{_builddir}/LICENSE-MIT"
+
+%build
+# Pre-built Rust binaries are staged into %{_arxiph_payload}/bin by build-rpm.sh.
+
+%install
+install -d -m 0755 \
+  "%{buildroot}%{_bindir}" \
+  "%{buildroot}%{_datadir}/applications" \
+  "%{buildroot}%{_datadir}/metainfo" \
+  "%{buildroot}%{_udevrulesdir}"
+
+for bin in arxiph-app cx arxiph arxiph-native-host; do
+  install -m 0755 "%{_arxiph_payload}/bin/${bin}" "%{buildroot}%{_bindir}/${bin}"
+done
+
+install -m 0644 \
+  "%{_arxiph_payload}/desktop/com.arxiph.linux.desktop" \
+  "%{buildroot}%{_datadir}/applications/com.arxiph.linux.desktop"
+
+install -m 0644 \
+  "%{_arxiph_payload}/desktop/com.arxiph.linux.metainfo.xml" \
+  "%{buildroot}%{_datadir}/metainfo/com.arxiph.linux.metainfo.xml"
+
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+  install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/${size}/apps"
+  install -m 0644 \
+    "%{_arxiph_payload}/icons/${size}/apps/arxiph.png" \
+    "%{buildroot}%{_datadir}/icons/hicolor/${size}/apps/com.arxiph.linux.png"
+done
+
+install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps"
+install -m 0644 \
+  "%{_arxiph_payload}/icons/scalable/apps/arxiph.svg" \
+  "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/com.arxiph.linux.svg"
+
+install -d -m 0755 "%{buildroot}%{_datadir}/icons/hicolor/symbolic/apps"
+install -m 0644 \
+  "%{_arxiph_payload}/icons/symbolic/apps/arxiph-symbolic.svg" \
+  "%{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/com.arxiph.linux-symbolic.svg"
+
+install -m 0644 \
+  "%{_arxiph_payload}/udev/70-arxiph-fido2.rules" \
+  "%{buildroot}%{_udevrulesdir}/70-arxiph-fido2.rules"
+
+bash "%{_arxiph_payload}/native-messaging/install-native-messaging.sh" \
+  --system \
+  --destdir "%{buildroot}" \
+  --binary-path "%{_bindir}/arxiph-native-host" \
+  --chrome-ext-id "@CHROME_EXT_ID@" \
+  --libdir "%{_lib}"
+
+%post
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "%{_datadir}/icons/hicolor" ]; then
+  gtk-update-icon-cache -f -t "%{_datadir}/icons/hicolor" >/dev/null 2>&1 || :
+fi
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d "%{_datadir}/applications" ]; then
+  update-desktop-database -q "%{_datadir}/applications" >/dev/null 2>&1 || :
+fi
+if command -v udevadm >/dev/null 2>&1 && [ -S /run/udev/control ]; then
+  udevadm control --reload-rules >/dev/null 2>&1 || :
+  udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || :
+fi
+
+%postun
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "%{_datadir}/icons/hicolor" ]; then
+  gtk-update-icon-cache -f -t "%{_datadir}/icons/hicolor" >/dev/null 2>&1 || :
+fi
+if command -v update-desktop-database >/dev/null 2>&1 && [ -d "%{_datadir}/applications" ]; then
+  update-desktop-database -q "%{_datadir}/applications" >/dev/null 2>&1 || :
+fi
+
+%files
+%license LICENSE-APACHE
+%license LICENSE-MIT
+%{_bindir}/arxiph-app
+%{_bindir}/cx
+%{_bindir}/arxiph
+%{_bindir}/arxiph-native-host
+%{_datadir}/applications/com.arxiph.linux.desktop
+%{_datadir}/metainfo/com.arxiph.linux.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/com.arxiph.linux.png
+%{_datadir}/icons/hicolor/scalable/apps/com.arxiph.linux.svg
+%{_datadir}/icons/hicolor/symbolic/apps/com.arxiph.linux-symbolic.svg
+%{_udevrulesdir}/70-arxiph-fido2.rules
+%config(noreplace) /etc/opt/chrome/native-messaging-hosts/com.arxiph.native_host.json
+%config(noreplace) /etc/chromium/native-messaging-hosts/com.arxiph.native_host.json
+%config(noreplace) /etc/opt/edge/native-messaging-hosts/com.arxiph.native_host.json
+%config(noreplace) /etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.arxiph.native_host.json
+%{_libdir}/mozilla/native-messaging-hosts/com.arxiph.native_host.json
+%if "%{_lib}" != "lib"
+/usr/lib/mozilla/native-messaging-hosts/com.arxiph.native_host.json
+%endif
+
+%changelog
+* Thu Jan 01 2026 BaseDatum <security@arxiph.com> - @VERSION@-1
+- Initial Linux RPM packaging specification for Arxiph.

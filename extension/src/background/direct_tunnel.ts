@@ -7,8 +7,8 @@
  * Wave 3 Seam Review S2 & Wave 4 Contract §6.7.2:
  *   - Do NOT double-wrap `WasmIpcClient` inside `NativeHostBridge`.
  *   - `NativeHostClient` (`./native_host.ts`) speaks `NativeRequestEnvelope` JSON to
- *     `cipharx-native-host`, which terminates X-Wing IPC with `cipharx-app`.
- *   - This module cleanly isolates `WasmIpcClient` (`cipharx-wasm`) behind a dedicated
+ *     `arxiph-native-host`, which terminates X-Wing IPC with `arxiph-app`.
+ *   - This module cleanly isolates `WasmIpcClient` (`arxiph-wasm`) behind a dedicated
  *     `DirectTunnelTransport` interface for future raw-passthrough relays where the
  *     background service worker conducts X-Wing pairing, forward-secret handshakes,
  *     and XChaCha20-Poly1305 encrypted RPC framing end-to-end inside WASM.
@@ -19,7 +19,7 @@ import type { DirectIpcClientHandle } from "../wasm/loader.ts";
 
 /**
  * Raw byte/frame transport carrying unencrypted `WireFrame` JSON strings directly to
- * `cipharx-app`'s local IPC listener (without `NativeHostBridge` terminating X-Wing).
+ * `arxiph-app`'s local IPC listener (without `NativeHostBridge` terminating X-Wing).
  */
 export interface DirectTunnelTransport {
   sendWireFrameJson(frameJson: string): Promise<string>;

@@ -1,10 +1,10 @@
 {
-  "name": "cipharx-extension",
+  "name": "arxiph-extension",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0 OR MIT",
-  "description": "CiphArx MV3 cross-browser WebExtension (Chrome, Firefox, Edge, Safari) powered by cipharx-wasm and cipharx-native-host.",
+  "description": "Arxiph MV3 cross-browser WebExtension (Chrome, Firefox, Edge, Safari) powered by arxiph-wasm and arxiph-native-host.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:wasm": "node scripts/build-wasm.mjs",

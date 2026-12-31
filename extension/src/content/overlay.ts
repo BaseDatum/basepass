@@ -6,8 +6,8 @@
  *
  * Security & visual invariants:
  *   - Uses `attachShadow({ mode: "closed" })` so page scripts cannot inspect, click, or
- *     tamper with CiphArx autofill or save-login UI elements.
- *   - Imports `tokens/cipharx.css` via extension URL and uses canonical `--cx-*` CSS
+ *     tamper with Arxiph autofill or save-login UI elements.
+ *   - Imports `tokens/arxiph.css` via extension URL and uses canonical `--cx-*` CSS
  *     variables (Faience turquoise, Obsidian Ink, Bone; zero raw brand hex overrides).
  *   - Renders ONLY non-secret metadata (`MatchCandidate`: title, subtitle, badges).
  *   - Pairs every warning/status indicator with an inline SVG icon + visible text (WCAG 1.4.1).
@@ -267,7 +267,7 @@ export class InlineAutofillOverlay {
     brand.className = "cx-brand";
     brand.appendChild(createSvgIcon("M12 2L4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"));
     const brandLabel = document.createElement("span");
-    brandLabel.textContent = "Save Login to CiphArx?";
+    brandLabel.textContent = "Save Login to Arxiph?";
     brand.appendChild(brandLabel);
     header.appendChild(brand);
     root.appendChild(header);
@@ -348,7 +348,7 @@ export class InlineAutofillOverlay {
       return;
     }
     const host = document.createElement("div");
-    host.setAttribute("data-cipharx-overlay", "1");
+    host.setAttribute("data-arxiph-overlay", "1");
     const shadow = host.attachShadow({ mode: "closed" });
 
     if (this.tokensCssUrl !== null) {
@@ -365,7 +365,7 @@ export class InlineAutofillOverlay {
     const container = document.createElement("div");
     container.className = "cx-menu";
     container.setAttribute("role", "menu");
-    container.setAttribute("aria-label", "CiphArx Autofill");
+    container.setAttribute("aria-label", "Arxiph Autofill");
     shadow.appendChild(container);
 
     (document.documentElement ?? document.body).appendChild(host);
@@ -388,7 +388,7 @@ export class InlineAutofillOverlay {
     brand.className = "cx-brand";
     brand.appendChild(createSvgIcon("M12 2L4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3z"));
     const brandLabel = document.createElement("span");
-    brandLabel.textContent = "CiphArx";
+    brandLabel.textContent = "Arxiph";
     brand.appendChild(brandLabel);
     header.appendChild(brand);
 
@@ -436,17 +436,17 @@ export class InlineAutofillOverlay {
     }
 
     if (!state.hostAvailable) {
-      this.appendStatusRow(root, "Open CiphArx Desktop to enable autofill.");
+      this.appendStatusRow(root, "Open Arxiph Desktop to enable autofill.");
       return;
     }
 
     if (!state.paired) {
-      this.appendStatusRow(root, "Open the CiphArx toolbar popup to pair with Desktop.");
+      this.appendStatusRow(root, "Open the Arxiph toolbar popup to pair with Desktop.");
       return;
     }
 
     if (state.locked) {
-      this.appendStatusRow(root, "Vault is locked. Unlock CiphArx Desktop to autofill.");
+      this.appendStatusRow(root, "Vault is locked. Unlock Arxiph Desktop to autofill.");
       return;
     }
 

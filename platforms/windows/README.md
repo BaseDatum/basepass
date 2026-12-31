@@ -1,23 +1,23 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 
-# CiphArx Windows 11 Passkey Plugin & Dev MSIX
+# Arxiph Windows 11 Passkey Plugin & Dev MSIX
 
-CiphArx integrates with Windows 11's native third-party passkey manager architecture via
-`crates/cipharx-win-plugin` (`cipharx-win-plugin.exe`) packaged alongside the desktop GUI
-(`cipharx-app.exe`) inside an MSIX container.
+Arxiph integrates with Windows 11's native third-party passkey manager architecture via
+`crates/arxiph-win-plugin` (`arxiph-win-plugin.exe`) packaged alongside the desktop GUI
+(`arxiph-app.exe`) inside an MSIX container.
 
 ## Architecture
 
 - **Zero Server Component:** All sync, vault storage, and auth remain 100% client-side in
-  CiphArx desktop over Private Base. `cipharx-win-plugin` never reads vault SQLite files
+  Arxiph desktop over Private Base. `arxiph-win-plugin` never reads vault SQLite files
   directly.
 - **Post-Quantum Local IPC:** Every passkey registration (`MakeCredential`), assertion
-  (`GetAssertion`), and lock-status query is forwarded to `cipharx-app` over a user-SID
-  protected-DACL Windows named pipe (`\\.\pipe\cipharx-ipc-<CURRENT_USER_SID>`) using
-  `cipharx-ipc`'s **X-Wing (`X25519 + ML-KEM-768`)** mutual handshake and
+  (`GetAssertion`), and lock-status query is forwarded to `arxiph-app` over a user-SID
+  protected-DACL Windows named pipe (`\\.\pipe\arxiph-ipc-<CURRENT_USER_SID>`) using
+  `arxiph-ipc`'s **X-Wing (`X25519 + ML-KEM-768`)** mutual handshake and
   **XChaCha20-Poly1305** encrypted session framing. Pairing credentials persist in
-  `%APPDATA%\cipharx\win-plugin-ipc-pairing.json` with protected user-only ACLs.
+  `%APPDATA%\arxiph\win-plugin-ipc-pairing.json` with protected user-only ACLs.
 - **Dynamic `webauthn.dll` Loader (`windows = "0.62.2"`):** Loads `webauthn.dll` strictly
   from `System32` (`LOAD_LIBRARY_SEARCH_SYSTEM32`) and resolves all 8 Windows 11 24H2+
   `WebAuthNPlugin*` exports dynamically via `GetProcAddress`, degrading cleanly with
@@ -28,7 +28,7 @@ CiphArx integrates with Windows 11's native third-party passkey manager architec
   `{6e8b9c42-4f1a-4b7d-9a2e-3c5d7e9f1b04}` (declared verbatim in
   [AppxManifest.xml](AppxManifest.xml)).
 - **Hardened CTAP2 CBOR Parser (`FUZZ-12`):** Enforces strict WebAuthn RP ID syntax
-  validation via `cipharx_core::uri::is_valid_rp_id_syntax` (rejecting public suffixes,
+  validation via `arxiph_core::uri::is_valid_rp_id_syntax` (rejecting public suffixes,
   IPv4/IPv6 literals, ports, schemes, percent-encoding, whitespace, and malformed dots),
   recursive duplicate-key rejection across all nested CBOR maps, and a strict
   `MAX_CTAP_CBOR_DEPTH = 16` nesting cap.
@@ -51,38 +51,38 @@ CiphArx integrates with Windows 11's native third-party passkey manager architec
 
 ## Local Dev Packaging & Sideloading
 
-> **Dev-Only Identity:** `AppxManifest.xml` uses `Name="basedatum.cipharx"` and
+> **Dev-Only Identity:** `AppxManifest.xml` uses `Name="basedatum.arxiph"` and
 > `Publisher="CN=BaseDatum Dev"`. Production EV / Azure Trusted Signing and Microsoft Store
 > submission are intentionally out of scope (T37).
 
 1. Build and pack an **unsigned** dev MSIX (default CI / development flow; outputs
-   `target/windows/Cipharx-dev-<arch>.msix`):
+   `target/windows/Arxiph-dev-<arch>.msix`):
    ```powershell
    pwsh -File platforms/windows/scripts/build-dev-msix.ps1 -Configuration debug -Arch x64
    ```
    Supported parameters:
    - `-Configuration debug|release` (default: `debug`)
    - `-Arch x64|arm64` (default: `x64`)
-   - `-OutputPath <path>` (default: `target/windows/Cipharx-dev-<arch>.msix`)
-   - `-SkipBuild` (package prebuilt `cipharx-app.exe` and `cipharx-win-plugin.exe`)
+   - `-OutputPath <path>` (default: `target/windows/Arxiph-dev-<arch>.msix`)
+   - `-SkipBuild` (package prebuilt `arxiph-app.exe` and `arxiph-win-plugin.exe`)
    - `-Sign` (optional local self-signed dev certificate in `Cert:\CurrentUser\My`)
 2. For local Developer Mode sideloading, pass `-Sign`, trust the generated local dev
    certificate (elevated PowerShell), and install the MSIX using the exact commands printed
    by the script (`Export-Certificate`, `Import-Certificate`, `Add-AppxPackage`).
-3. Pair the Windows passkey plugin with the running CiphArx desktop app (confirm the
-   6-digit X-Wing SAS code in CiphArx desktop):
+3. Pair the Windows passkey plugin with the running Arxiph desktop app (confirm the
+   6-digit X-Wing SAS code in Arxiph desktop):
    ```powershell
-   cipharx-win-plugin.exe --pair
+   arxiph-win-plugin.exe --pair
    ```
-4. Register the authenticator with Windows 11 `webauthn.dll` and enable **CiphArx** under
+4. Register the authenticator with Windows 11 `webauthn.dll` and enable **Arxiph** under
    **Settings -> Accounts -> Passkeys -> Advanced options**:
    ```powershell
-   cipharx-win-plugin.exe --register
-   cipharx-win-plugin.exe --status
+   arxiph-win-plugin.exe --register
+   arxiph-win-plugin.exe --status
    ```
 5. To remove registration cleanly:
    ```powershell
-   cipharx-win-plugin.exe --unregister
+   arxiph-win-plugin.exe --unregister
    ```
 
 ## Cross-Platform Verification
@@ -92,5 +92,5 @@ bridge, and `AppxManifest.xml` CLSID/manifest parity tests compile with zero `un
 and run natively on macOS, Linux, and Windows:
 
 ```bash
-CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=$PWD/target cargo test -p cipharx-win-plugin
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=$PWD/target cargo test -p arxiph-win-plugin
 ```

@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# AppImage entrypoint for CiphArx.
-# Exposes bundled cx, cipharx, and cipharx-native-host on PATH and launches
-# cipharx-app by default (or dispatches to a bundled tool when invoked by name
-# or via CIPHARX_APPIMAGE_EXEC).
+# AppImage entrypoint for Arxiph.
+# Exposes bundled cx, arxiph, and arxiph-native-host on PATH and launches
+# arxiph-app by default (or dispatches to a bundled tool when invoked by name
+# or via ARXIPH_APPIMAGE_EXEC).
 
 set -eu
 
@@ -14,13 +14,13 @@ export PATH="${HERE}/usr/bin:${PATH}"
 export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
 INVOKED_NAME="$(basename "${ARGV0:-$0}")"
-TARGET="${CIPHARX_APPIMAGE_EXEC:-${INVOKED_NAME}}"
+TARGET="${ARXIPH_APPIMAGE_EXEC:-${INVOKED_NAME}}"
 
 case "${TARGET}" in
-  cx|cipharx|cipharx-native-host)
+  cx|arxiph|arxiph-native-host)
     exec "${HERE}/usr/bin/${TARGET}" "$@"
     ;;
   *)
-    exec "${HERE}/usr/bin/cipharx-app" "$@"
+    exec "${HERE}/usr/bin/arxiph-app" "$@"
     ;;
 esac

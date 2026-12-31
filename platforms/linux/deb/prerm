@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Debian pre-removal maintainer script for CiphArx.
+# Debian pre-removal maintainer script for Arxiph.
 # Performs local cache cleanup only; zero network calls.
 
 set -e

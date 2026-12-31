@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-name: CiphArx — Apple macOS & iOS Simulator CI, 30 MiB RSS Gate & Rune Launch
+name: Arxiph — Apple macOS & iOS Simulator CI, 30 MiB RSS Gate & Rune Launch
 
 on:
   push:
@@ -49,25 +49,25 @@ jobs:
             brew install xcodegen
           fi
           xcodegen --version
-      - name: Cross-check cipharx-ffi for iOS device & Simulator and enforce mobile isolation
+      - name: Cross-check arxiph-ffi for iOS device & Simulator and enforce mobile isolation
         run: |
           set -euo pipefail
-          cargo check -p cipharx-ffi --target aarch64-apple-ios
-          cargo check -p cipharx-ffi --target aarch64-apple-ios-sim
-          TREE="$(cargo tree -p cipharx-ffi --target aarch64-apple-ios)"
-          for forbidden in rune rune-kit-core rune-headless rmcp axum interprocess cipharx-ipc arboard inquire cipharx-agent cipharx-import cipharx-watchtower cipharx-mcp cipharx-ssh ssh-agent-lib ssh-key ctap-hid-fido2 cipharx-win-plugin; do
+          cargo check -p arxiph-ffi --target aarch64-apple-ios
+          cargo check -p arxiph-ffi --target aarch64-apple-ios-sim
+          TREE="$(cargo tree -p arxiph-ffi --target aarch64-apple-ios)"
+          for forbidden in rune rune-kit-core rune-headless rmcp axum interprocess arxiph-ipc arboard inquire arxiph-agent arxiph-import arxiph-watchtower arxiph-mcp arxiph-ssh ssh-agent-lib ssh-key ctap-hid-fido2 arxiph-win-plugin; do
             if printf '%s\n' "$TREE" | grep -Eq "(^|[[:space:]])${forbidden}[[:space:]]v"; then
-              echo "Forbidden desktop/MCP crate '${forbidden}' detected in cipharx-ffi iOS dependency tree!" >&2
+              echo "Forbidden desktop/MCP crate '${forbidden}' detected in arxiph-ffi iOS dependency tree!" >&2
               exit 1
             fi
           done
-          echo "Verified zero forbidden desktop/Rune/MCP crates in cipharx-ffi (aarch64-apple-ios)."
-      - name: Build multi-slice CipharxFFI.xcframework & regenerate Cipharx.xcodeproj
+          echo "Verified zero forbidden desktop/Rune/MCP crates in arxiph-ffi (aarch64-apple-ios)."
+      - name: Build multi-slice ArxiphFFI.xcframework & regenerate Arxiph.xcodeproj
         run: |
           set -euo pipefail
           bash platforms/apple/Scripts/build-xcframework.sh --profile debug
           xcodegen generate --spec platforms/apple/project.yml --project platforms/apple
-      - name: Run CipharxUnitTests (incl. AutoFillMemoryBudgetTests) on iOS Simulator
+      - name: Run ArxiphUnitTests (incl. AutoFillMemoryBudgetTests) on iOS Simulator
         run: |
           set -euo pipefail
           SIM_UDID="$(python3 -c '
@@ -87,18 +87,18 @@ jobs:
           ')"
           echo "Selected iOS Simulator UDID: ${SIM_UDID}"
           xcodebuild \
-            -project platforms/apple/Cipharx.xcodeproj \
-            -scheme CipharxApp \
+            -project platforms/apple/Arxiph.xcodeproj \
+            -scheme ArxiphApp \
             -destination "platform=iOS Simulator,id=${SIM_UDID}" \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
-            -only-testing:CipharxUnitTests \
+            -only-testing:ArxiphUnitTests \
             test
       - name: Verify macOS arm64 Xcode build
         run: |
           xcodebuild \
-            -project platforms/apple/Cipharx.xcodeproj \
-            -scheme CipharxApp \
+            -project platforms/apple/Arxiph.xcodeproj \
+            -scheme ArxiphApp \
             -destination "platform=macOS,arch=arm64" \
             CODE_SIGNING_ALLOWED=NO \
             build

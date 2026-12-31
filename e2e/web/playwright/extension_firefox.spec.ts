@@ -11,7 +11,7 @@
  *   Unlike Chromium's `--load-extension`, Playwright's stock Firefox driver does not expose a
  *   stable unsigned temporary-addon CLI flag across releases. Therefore this spec:
  *     1. Validates the real built `extension/dist/firefox/` MV3 bundle (`manifest.json` Gecko ID
- *        `cipharx@cipharx.com`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
+ *        `arxiph@arxiph.com`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
  *        size budget, and zero-secret `content.js`/`passkey_hook.js` isolation).
  *     2. Launches real Playwright Desktop Firefox against `e2e/web/fixtures/` and injects the
  *        compiled `extension/dist/firefox/content.js` and `extension/dist/firefox/passkey_hook.js`
@@ -116,11 +116,11 @@ function buildFirefoxRuntimeShimScript(tokensCssUrl: string): string {
           return capturedResponse;
         },
       };
-      globalThis.__cipharxFirefoxBridge = bridgeState;
+      globalThis.__arxiphFirefoxBridge = bridgeState;
       globalThis.browser = {
         runtime: {
           getURL(resourcePath) {
-            if (resourcePath === "tokens/cipharx.css") {
+            if (resourcePath === "tokens/arxiph.css") {
               return ${JSON.stringify(tokensCssUrl)};
             }
             return resourcePath;
@@ -202,7 +202,7 @@ function buildFirefoxRuntimeShimScript(tokensCssUrl: string): string {
   `;
 }
 
-test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefox E2E", () => {
+test.describe("Arxiph MV3 Extension — Firefox Bundle & Live Playwright Firefox E2E", () => {
   let server: PortalFixtureServerHandle;
 
   test.beforeAll(async () => {
@@ -220,11 +220,11 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
 
     const manifest = JSON.parse(manifestRaw) as FirefoxBuiltManifest;
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.name).toBe("CiphArx");
+    expect(manifest.name).toBe("Arxiph");
     expect(manifest.action?.default_popup).toBe("popup.html");
     expect(manifest.background?.scripts).toEqual(["background.js"]);
     expect(manifest.background?.type).toBe("module");
-    expect(manifest.browser_specific_settings?.gecko?.id).toBe("cipharx@cipharx.com");
+    expect(manifest.browser_specific_settings?.gecko?.id).toBe("arxiph@arxiph.com");
     expect(manifest.browser_specific_settings?.gecko?.strict_min_version).toBe("128.0");
     expect(manifest.host_permissions).toBeUndefined();
 
@@ -250,7 +250,7 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
     const passkeyJs = readBuiltFirefoxAsset("passkey_hook.js");
     const forbiddenPatterns = [
       /WasmIpcClient/,
-      /cipharx-wasm/,
+      /arxiph-wasm/,
       /\blocalStorage\b/,
       /\bsessionStorage\b/,
       /\bchrome\.storage\b/,
@@ -265,7 +265,7 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
       expect(passkeyJs).not.toMatch(pattern);
     }
     expect(contentJs).toMatch(/attachShadow\(\s*\{\s*mode:\s*["']closed["']\s*\}\s*\)/);
-    expect(passkeyJs).toContain("com.basedatum.cipharx.webauthn.bridge.v1");
+    expect(passkeyJs).toContain("com.basedatum.arxiph.webauthn.bridge.v1");
 
     const bundleFiles = walkFiles(FIREFOX_EXTENSION_DIR);
     let totalGzipBytes = 0;
@@ -288,20 +288,20 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
 
       await page.goto(`${server.baseUrl}/fixtures/login.html`, { waitUntil: "networkidle" });
       await page.addScriptTag({
-        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
+        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/arxiph.css`),
       });
       await page.addScriptTag({ content: contentJs });
 
       // Before focusing an input, no overlay host is mounted and all fields remain empty.
-      await expect(page.locator("div[data-cipharx-overlay='1']")).toHaveCount(0);
+      await expect(page.locator("div[data-arxiph-overlay='1']")).toHaveCount(0);
 
       // Focus the visible email input -> content.js queries background and mounts Closed Shadow DOM.
       await page.locator("#username").click();
-      const overlayHost = page.locator("div[data-cipharx-overlay='1']");
+      const overlayHost = page.locator("div[data-arxiph-overlay='1']");
       await expect(overlayHost).toBeAttached({ timeout: 10_000 });
 
       const shadowState = await page.evaluate(() => {
-        const host = document.querySelector("div[data-cipharx-overlay='1']");
+        const host = document.querySelector("div[data-arxiph-overlay='1']");
         return {
           exists: host !== null,
           shadowRootIsNull: host !== null && host.shadowRoot === null,
@@ -317,8 +317,8 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
       // Dispatch explicit single-use fill via Firefox browser.runtime.onMessage and verify
       // visible fields fill while every hidden/disabled/readOnly/zero-size honeypot stays empty.
       const fillResult = await page.evaluate(() => {
-        const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
-          .__cipharxFirefoxBridge;
+        const bridge = (window as unknown as { __arxiphFirefoxBridge?: FirefoxBridgeCapture })
+          .__arxiphFirefoxBridge;
         if (bridge === undefined) {
           return { ok: false, error: "missing_bridge" };
         }
@@ -353,7 +353,7 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
       // Verify Escape keeps the Closed Shadow DOM hidden and zero web storage is touched.
       await page.keyboard.press("Escape");
       const postState = await page.evaluate(() => {
-        const host = document.querySelector("div[data-cipharx-overlay='1']") as HTMLElement | null;
+        const host = document.querySelector("div[data-arxiph-overlay='1']") as HTMLElement | null;
         return {
           display: host?.style.display ?? "",
           localLen: window.localStorage.length,
@@ -385,14 +385,14 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
       const localhostUrl = `${server.baseUrl.replace("127.0.0.1", "localhost")}/fixtures/passkey.html`;
       await page.goto(localhostUrl, { waitUntil: "networkidle" });
       await page.addScriptTag({
-        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
+        content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/arxiph.css`),
       });
       await page.addScriptTag({ content: passkeyJs });
       await page.addScriptTag({ content: contentJs });
 
       const hooked = await page.evaluate(() => {
-        const container = navigator.credentials as unknown as { __cipharxHooked?: boolean };
-        return Boolean(container?.__cipharxHooked);
+        const container = navigator.credentials as unknown as { __arxiphHooked?: boolean };
+        return Boolean(container?.__arxiphHooked);
       });
       expect(hooked).toBe(true);
 
@@ -406,8 +406,8 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
       await expect(page.locator("#passkey-status")).toContainText('"ok": true');
 
       const forwarded = await page.evaluate(() => {
-        const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
-          .__cipharxFirefoxBridge;
+        const bridge = (window as unknown as { __arxiphFirefoxBridge?: FirefoxBridgeCapture })
+          .__arxiphFirefoxBridge;
         return {
           messages: bridge?.sentMessages ?? [],
           localLen: window.localStorage.length,
@@ -469,7 +469,7 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
 
       if (childFrame !== undefined) {
         await childFrame.addScriptTag({
-          content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/cipharx.css`),
+          content: buildFirefoxRuntimeShimScript(`${server.baseUrl}/tokens/arxiph.css`),
         });
         await childFrame.addScriptTag({ content: contentJs });
 
@@ -480,8 +480,8 @@ test.describe("CiphArx MV3 Extension — Firefox Bundle & Live Playwright Firefo
 
         // Attempting APPLY_FILL_FROM_POPUP inside a cross-origin iframe MUST be refused by content.js.
         const refusal = await childFrame.evaluate(() => {
-          const bridge = (window as unknown as { __cipharxFirefoxBridge?: FirefoxBridgeCapture })
-            .__cipharxFirefoxBridge;
+          const bridge = (window as unknown as { __arxiphFirefoxBridge?: FirefoxBridgeCapture })
+            .__arxiphFirefoxBridge;
           if (bridge === undefined) {
             return {
               isTopFrameReported: undefined as unknown,

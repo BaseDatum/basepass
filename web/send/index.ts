@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Browser entrypoint for CiphArx Static Send Portal (`web/send/index.html`).
+ * Browser entrypoint for Arxiph Static Send Portal (`web/send/index.html`).
  *
  * Security invariants:
  * - Uses `textContent` and `document.createElement` exclusively (zero raw HTML injection).
@@ -24,17 +24,17 @@ import {
   type SendWasmBridge,
 } from "./portal.ts";
 
-interface CipharxWindowGlobals extends Window {
-  __CIPHARX_VIEWER_BRIDGE__?: SendWasmBridge;
-  __CIPHARX_SEND_FETCHER__?: SendBundleFetcher;
+interface ArxiphWindowGlobals extends Window {
+  __ARXIPH_VIEWER_BRIDGE__?: SendWasmBridge;
+  __ARXIPH_SEND_FETCHER__?: SendBundleFetcher;
 }
 
 async function loadSendWasmBridge(): Promise<SendWasmBridge> {
-  const win = window as CipharxWindowGlobals;
-  if (win.__CIPHARX_VIEWER_BRIDGE__) {
-    return win.__CIPHARX_VIEWER_BRIDGE__;
+  const win = window as ArxiphWindowGlobals;
+  if (win.__ARXIPH_VIEWER_BRIDGE__) {
+    return win.__ARXIPH_VIEWER_BRIDGE__;
   }
-  const wasmUrl = "./wasm/cipharx_wasm.js";
+  const wasmUrl = "./wasm/arxiph_wasm.js";
   const mod = (await import(/* @vite-ignore */ wasmUrl)) as {
     default?: () => Promise<unknown>;
     parse_link_fragment_json: SendWasmBridge["parse_link_fragment_json"];
@@ -67,7 +67,7 @@ function triggerBlobDownload(bytes: Uint8Array, fileName: string, mimeType: stri
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
-  anchor.download = fileName || "cipharx-send.bin";
+  anchor.download = fileName || "arxiph-send.bin";
   anchor.rel = "noopener noreferrer";
   anchor.style.display = "none";
   document.body.appendChild(anchor);
@@ -377,13 +377,13 @@ async function boot(): Promise<void> {
     wasm = await loadSendWasmBridge();
   } catch {
     setError(
-      "WebAssembly decryption module (./wasm/cipharx_wasm.js) is not staged. Run `npm run build:wasm` in web/.",
+      "WebAssembly decryption module (./wasm/arxiph_wasm.js) is not staged. Run `npm run build:wasm` in web/.",
     );
     return;
   }
 
-  const win = window as CipharxWindowGlobals;
-  const fetcher = win.__CIPHARX_SEND_FETCHER__ ?? new HttpSendBundleFetcher();
+  const win = window as ArxiphWindowGlobals;
+  const fetcher = win.__ARXIPH_SEND_FETCHER__ ?? new HttpSendBundleFetcher();
   const sameOriginLan = window.location.protocol === "http:";
   const controller = new SendPortalController(wasm, fetcher, () => Date.now(), sameOriginLan);
 

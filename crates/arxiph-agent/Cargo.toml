@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Scoped, expiring, revocable AI agent access to Arxiph built on Private Base agent-seat"
+
+[features]
+default = []
+# Desktop/CLI MCP server surface (`SeatBackend`, `SeatMcpHandler`, `serve_stdio`, `serve_http`,
+# `rmcp`). Off by default so mobile `arxiph-app` (iOS/Android) never links `rmcp` or `axum`.
+mcp = ["agent-seat/mcp", "privatebase/mcp", "dep:rmcp"]
+
+[[test]]
+name = "seat_lifecycle"
+path = "tests/seat_lifecycle.rs"
+required-features = ["mcp"]
+
+[lints]
+workspace = true
+
+[dependencies]
+agent-seat.workspace = true
+arxiph-core.workspace = true
+arxiph-crypto.workspace = true
+arxiph-store.workspace = true
+device-keys.workspace = true
+hex = "0.4.3"
+privatebase = { workspace = true, features = ["bundled", "agents"] }
+rmcp = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio.workspace = true

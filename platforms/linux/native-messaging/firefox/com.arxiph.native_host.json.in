@@ -1,0 +1,9 @@
+{
+  "name": "com.arxiph.native_host",
+  "description": "Arxiph native messaging host",
+  "path": "@BINARY_PATH@",
+  "type": "stdio",
+  "allowed_extensions": [
+    "extension@arxiph.com"
+  ]
+}

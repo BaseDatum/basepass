@@ -3,10 +3,10 @@
 
 /**
  * Exact wire-protocol types matching:
- *   - `crates/cipharx-native-host/src/lib.rs` (`NATIVE_HOST_NAME`, `MAX_NATIVE_FRAME_BYTES`)
- *   - `crates/cipharx-native-host/src/bridge.rs` (`NativeRequestEnvelope`, `NativeResponseEnvelope`,
+ *   - `crates/arxiph-native-host/src/lib.rs` (`NATIVE_HOST_NAME`, `MAX_NATIVE_FRAME_BYTES`)
+ *   - `crates/arxiph-native-host/src/bridge.rs` (`NativeRequestEnvelope`, `NativeResponseEnvelope`,
  *     `HostControlRequest`, `HostControlResponse`)
- *   - `crates/cipharx-ipc/src/{lib,messages,error}.rs` (`IpcRequest`, `IpcResponse`,
+ *   - `crates/arxiph-ipc/src/{lib,messages,error}.rs` (`IpcRequest`, `IpcResponse`,
  *     `IpcErrorCode`, `ItemSummary`, `ItemPayload`, `PROTOCOL_VERSION`, `KEM_ALG_XWING_V1`,
  *     `AEAD_ALG_XCHACHA20_POLY1305_V1`)
  *
@@ -15,15 +15,15 @@
  */
 
 /** Canonical WebExtension Native Messaging host identifier. */
-export const NATIVE_HOST_NAME = "com.cipharx.native_host" as const;
+export const NATIVE_HOST_NAME = "com.arxiph.native_host" as const;
 
-/** CiphArx local IPC protocol version (`cipharx_ipc::PROTOCOL_VERSION`). */
+/** Arxiph local IPC protocol version (`arxiph_ipc::PROTOCOL_VERSION`). */
 export const IPC_PROTOCOL_VERSION = 1 as const;
 
-/** Post-quantum X-Wing KEM algorithm ID (`X25519 + ML-KEM-768`, `cipharx_ipc::KEM_ALG_XWING_V1`). */
+/** Post-quantum X-Wing KEM algorithm ID (`X25519 + ML-KEM-768`, `arxiph_ipc::KEM_ALG_XWING_V1`). */
 export const KEM_ALG_XWING_V1 = 0x01 as const;
 
-/** XChaCha20-Poly1305 AEAD algorithm ID (`cipharx_ipc::AEAD_ALG_XCHACHA20_POLY1305_V1`). */
+/** XChaCha20-Poly1305 AEAD algorithm ID (`arxiph_ipc::AEAD_ALG_XCHACHA20_POLY1305_V1`). */
 export const AEAD_ALG_XCHACHA20_POLY1305_V1 = 0x01 as const;
 
 /** Maximum WebExtension native messaging frame size (1 MiB). */
@@ -37,7 +37,7 @@ export const COSE_ALG_EDDSA = -8 as const;
 export const COSE_ALG_ED25519 = -19 as const;
 export const COSE_ALG_RS256 = -257 as const;
 
-/** All 18 wire error codes from `cipharx_ipc::IpcErrorCode` (`snake_case`). */
+/** All 18 wire error codes from `arxiph_ipc::IpcErrorCode` (`snake_case`). */
 export type IpcErrorCode =
   | "unsupported_version"
   | "invalid_frame"
@@ -58,7 +58,7 @@ export type IpcErrorCode =
   | "rate_limited"
   | "internal";
 
-/** All 7 canonical item categories from `cipharx_crypto::ItemType` (`snake_case`). */
+/** All 7 canonical item categories from `arxiph_crypto::ItemType` (`snake_case`). */
 export type IpcItemType =
   | "login"
   | "secure_note"
@@ -68,10 +68,10 @@ export type IpcItemType =
   | "api_credential"
   | "passkey";
 
-/** WebAuthn user verification requirement (`cipharx_ipc::UserVerificationRequirement`). */
+/** WebAuthn user verification requirement (`arxiph_ipc::UserVerificationRequirement`). */
 export type UserVerificationRequirement = "required" | "preferred" | "discouraged";
 
-/** Unlock method (`cipharx_ipc::UnlockMethod`). */
+/** Unlock method (`arxiph_ipc::UnlockMethod`). */
 export type UnlockMethod =
   | { readonly kind: "biometric"; readonly prompt?: string }
   | { readonly kind: "passphrase"; readonly passphrase: string }
@@ -117,7 +117,7 @@ export interface ItemPayload {
   readonly ssh_public_key?: string;
 }
 
-/** Control ops handled directly by `cipharx-native-host` (`HostControlRequest`). */
+/** Control ops handled directly by `arxiph-native-host` (`HostControlRequest`). */
 export type HostControlRequest =
   | { readonly op: "host_info" }
   | { readonly op: "pair"; readonly client_label?: string }
@@ -125,7 +125,7 @@ export type HostControlRequest =
   | { readonly op: "pair_finish" }
   | { readonly op: "unpair" };
 
-/** Control responses emitted by `cipharx-native-host` (`HostControlResponse`). */
+/** Control responses emitted by `arxiph-native-host` (`HostControlResponse`). */
 export type HostControlResponse =
   | {
       readonly op: "host_info";
@@ -151,7 +151,7 @@ export type HostControlResponse =
       readonly op: "unpaired";
     };
 
-/** Vault IPC requests forwarded over X-Wing encrypted IPC (`cipharx_ipc::IpcRequest`). */
+/** Vault IPC requests forwarded over X-Wing encrypted IPC (`arxiph_ipc::IpcRequest`). */
 export type IpcRequest =
   | { readonly op: "ping" }
   | { readonly op: "status" }
@@ -212,7 +212,7 @@ export type IpcRequest =
       readonly clear_after_secs?: number;
     };
 
-/** Vault IPC responses (`cipharx_ipc::IpcResponse`). */
+/** Vault IPC responses (`arxiph_ipc::IpcResponse`). */
 export type IpcResponse =
   | { readonly op: "pong"; readonly protocol_version: number }
   | {
@@ -266,12 +266,12 @@ export type IpcResponse =
 export type NativeHostRequest = HostControlRequest | IpcRequest;
 export type NativeHostResponse = HostControlResponse | IpcResponse;
 
-/** Exact `NativeRequestEnvelope` schema from `crates/cipharx-native-host/src/bridge.rs`. */
+/** Exact `NativeRequestEnvelope` schema from `crates/arxiph-native-host/src/bridge.rs`. */
 export type NativeRequestEnvelope = NativeHostRequest & {
   readonly id?: number;
 };
 
-/** Exact `NativeResponseEnvelope` schema from `crates/cipharx-native-host/src/bridge.rs`. */
+/** Exact `NativeResponseEnvelope` schema from `crates/arxiph-native-host/src/bridge.rs`. */
 export type NativeResponseEnvelope = NativeHostResponse & {
   readonly id?: number;
 };

@@ -1,6 +1,6 @@
 {
-  "name": "CiphArx",
-  "short_name": "CiphArx",
+  "name": "Arxiph",
+  "short_name": "Arxiph",
   "description": "End-to-end encrypted password manager",
   "start_url": "/",
   "display": "standalone",

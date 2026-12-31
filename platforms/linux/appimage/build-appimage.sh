@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build an unsigned AppImage for CiphArx from pre-built Linux binaries.
+# Build an unsigned AppImage for Arxiph from pre-built Linux binaries.
 # Local packaging only: zero GPG signing and zero release upload.
 
 set -euo pipefail
@@ -21,12 +21,12 @@ usage() {
   cat <<'EOF'
 Usage: build-appimage.sh --bin-dir <dir> [OPTIONS]
 
-Assemble CiphArx.AppDir and build an unsigned AppImage via appimagetool.
+Assemble Arxiph.AppDir and build an unsigned AppImage via appimagetool.
 
 Options:
   --version <ver>           Release version string (default: workspace version from Cargo.toml)
   --arch <x86_64|aarch64>   Target CPU architecture (default: host architecture)
-  --bin-dir <dir>           Directory containing cipharx-app, cx, cipharx, cipharx-native-host
+  --bin-dir <dir>           Directory containing arxiph-app, cx, arxiph, arxiph-native-host
   --out-dir <dir>           Output directory for .AppImage and .sha256
                             (default: target/linux-packages/appimage)
   --appimagetool <path>     Path to appimagetool binary (default: appimagetool on PATH)
@@ -115,7 +115,7 @@ fi
 command -v "${APPIMAGETOOL}" >/dev/null 2>&1 || [ -x "${APPIMAGETOOL}" ] || \
   die "appimagetool not found (install appimagetool or pass --appimagetool <path>)"
 
-BINARIES=(cipharx-app cx cipharx cipharx-native-host)
+BINARIES=(arxiph-app cx arxiph arxiph-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done
@@ -123,23 +123,23 @@ done
 ICON_SIZES=(16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512)
 ICON_SRC_ROOT="${REPO_ROOT}/assets/brand/out/linux/hicolor"
 for size in "${ICON_SIZES[@]}"; do
-  [ -f "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/cipharx.png"
+  [ -f "${ICON_SRC_ROOT}/${size}/apps/arxiph.png" ] || die "missing icon: ${ICON_SRC_ROOT}/${size}/apps/arxiph.png"
 done
-[ -f "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" ] || die "missing scalable icon"
-[ -f "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" ] || die "missing symbolic icon"
+[ -f "${ICON_SRC_ROOT}/scalable/apps/arxiph.svg" ] || die "missing scalable icon"
+[ -f "${ICON_SRC_ROOT}/symbolic/apps/arxiph-symbolic.svg" ] || die "missing symbolic icon"
 
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "${TMP_ROOT}"' EXIT
-APPDIR="${TMP_ROOT}/CiphArx.AppDir"
+APPDIR="${TMP_ROOT}/Arxiph.AppDir"
 
 install -d -m 0755 \
   "${APPDIR}/usr/bin" \
   "${APPDIR}/usr/share/applications" \
   "${APPDIR}/usr/share/metainfo" \
-  "${APPDIR}/usr/share/cipharx/udev" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/chromium" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/firefox" \
-  "${APPDIR}/usr/share/licenses/cipharx"
+  "${APPDIR}/usr/share/arxiph/udev" \
+  "${APPDIR}/usr/share/arxiph/native-messaging/chromium" \
+  "${APPDIR}/usr/share/arxiph/native-messaging/firefox" \
+  "${APPDIR}/usr/share/licenses/arxiph"
 
 install -m 0755 "${SCRIPT_DIR}/AppRun" "${APPDIR}/AppRun"
 
@@ -148,61 +148,61 @@ for bin in "${BINARIES[@]}"; do
 done
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" \
-  "${APPDIR}/com.cipharx.linux.desktop"
+  "${LINUX_DIR}/desktop/com.arxiph.linux.desktop" \
+  "${APPDIR}/com.arxiph.linux.desktop"
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" \
-  "${APPDIR}/usr/share/applications/com.cipharx.linux.desktop"
+  "${LINUX_DIR}/desktop/com.arxiph.linux.desktop" \
+  "${APPDIR}/usr/share/applications/com.arxiph.linux.desktop"
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml" \
-  "${APPDIR}/usr/share/metainfo/com.cipharx.linux.metainfo.xml"
+  "${LINUX_DIR}/desktop/com.arxiph.linux.metainfo.xml" \
+  "${APPDIR}/usr/share/metainfo/com.arxiph.linux.metainfo.xml"
 
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
-  "${APPDIR}/com.cipharx.linux.svg"
-ln -s "com.cipharx.linux.svg" "${APPDIR}/.DirIcon"
+  "${ICON_SRC_ROOT}/scalable/apps/arxiph.svg" \
+  "${APPDIR}/com.arxiph.linux.svg"
+ln -s "com.arxiph.linux.svg" "${APPDIR}/.DirIcon"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/${size}/apps"
   install -m 0644 \
-    "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" \
-    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/com.cipharx.linux.png"
+    "${ICON_SRC_ROOT}/${size}/apps/arxiph.png" \
+    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/com.arxiph.linux.png"
 done
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/com.cipharx.linux.svg"
+  "${ICON_SRC_ROOT}/scalable/apps/arxiph.svg" \
+  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/com.arxiph.linux.svg"
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/symbolic/apps"
 install -m 0644 \
-  "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/com.cipharx.linux-symbolic.svg"
+  "${ICON_SRC_ROOT}/symbolic/apps/arxiph-symbolic.svg" \
+  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/com.arxiph.linux-symbolic.svg"
 
 install -m 0644 \
-  "${LINUX_DIR}/udev/70-cipharx-fido2.rules" \
-  "${APPDIR}/usr/share/cipharx/udev/70-cipharx-fido2.rules"
+  "${LINUX_DIR}/udev/70-arxiph-fido2.rules" \
+  "${APPDIR}/usr/share/arxiph/udev/70-arxiph-fido2.rules"
 
 install -m 0755 \
   "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/install-native-messaging.sh"
+  "${APPDIR}/usr/share/arxiph/native-messaging/install-native-messaging.sh"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/chromium/com.cipharx.native_host.json.in" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/chromium/com.cipharx.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/chromium/com.arxiph.native_host.json.in" \
+  "${APPDIR}/usr/share/arxiph/native-messaging/chromium/com.arxiph.native_host.json.in"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/firefox/com.cipharx.native_host.json.in" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/firefox/com.cipharx.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/firefox/com.arxiph.native_host.json.in" \
+  "${APPDIR}/usr/share/arxiph/native-messaging/firefox/com.arxiph.native_host.json.in"
 
-install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-APACHE"
-install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-MIT"
+install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${APPDIR}/usr/share/licenses/arxiph/LICENSE-APACHE"
+install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${APPDIR}/usr/share/licenses/arxiph/LICENSE-MIT"
 
 if command -v appstreamcli >/dev/null 2>&1; then
-  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/com.cipharx.linux.metainfo.xml"
+  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/com.arxiph.linux.metainfo.xml"
 fi
 
 mkdir -p "${OUT_DIR}"
-APPIMAGE_NAME="CiphArx-${VERSION}-${ARCH}.AppImage"
+APPIMAGE_NAME="Arxiph-${VERSION}-${ARCH}.AppImage"
 APPIMAGE_PATH="${OUT_DIR}/${APPIMAGE_NAME}"
 
 ARCH="${ARCH}" "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE_PATH}"

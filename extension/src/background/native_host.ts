@@ -3,12 +3,12 @@
 
 /**
  * WebExtension Native Messaging client speaking the exact `NativeRequestEnvelope` /
- * `NativeResponseEnvelope` JSON schema of `crates/cipharx-native-host/src/bridge.rs`
- * over `"com.basedatum.cipharx.native_host"`.
+ * `NativeResponseEnvelope` JSON schema of `crates/arxiph-native-host/src/bridge.rs`
+ * over `"com.basedatum.arxiph.native_host"`.
  *
  * S2 Topology Compliance (Wave 3 Seam Review S2 & Wave 4 Contract §6.7.2):
- *   - `cipharx-native-host` terminates the post-quantum X-Wing (`X25519 + ML-KEM-768`)
- *     + XChaCha20-Poly1305 session with `cipharx-app` over OS-authenticated local IPC.
+ *   - `arxiph-native-host` terminates the post-quantum X-Wing (`X25519 + ML-KEM-768`)
+ *     + XChaCha20-Poly1305 session with `arxiph-app` over OS-authenticated local IPC.
  *   - This client NEVER double-wraps `WasmIpcClient` inside `NativeHostBridge`.
  *   - For future raw-passthrough tunnels where the extension terminates X-Wing inside
  *     WASM directly, use the separate `DirectTunnelTransport` in `./direct_tunnel.ts`.
@@ -66,11 +66,11 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const INTERACTIVE_TIMEOUT_MS = 90_000;
 
 /**
- * Stateful WebExtension Native Messaging client for `com.basedatum.cipharx.native_host`.
+ * Stateful WebExtension Native Messaging client for `com.basedatum.arxiph.native_host`.
  *
  * Supports:
- *   - Persistent `runtime.connectNative("com.basedatum.cipharx.native_host")` ports (Chrome, Edge, Firefox)
- *   - One-shot `runtime.sendNativeMessage("com.basedatum.cipharx.native_host", ...)` fallback (Safari Web Extension)
+ *   - Persistent `runtime.connectNative("com.basedatum.arxiph.native_host")` ports (Chrome, Edge, Firefox)
+ *   - One-shot `runtime.sendNativeMessage("com.basedatum.arxiph.native_host", ...)` fallback (Safari Web Extension)
  */
 export class NativeHostClient {
   private readonly hostName: string;
@@ -137,7 +137,7 @@ export class NativeHostClient {
       }
     }
     this.rejectAllPending(
-      new NativeHostError("host_unavailable", "CiphArx native messaging host disconnected"),
+      new NativeHostError("host_unavailable", "Arxiph native messaging host disconnected"),
     );
   }
 
@@ -162,7 +162,7 @@ export class NativeHostClient {
           reject(
             new NativeHostError(
               "timeout",
-              `Timed out waiting for CiphArx native host response to "${request.op}"`,
+              `Timed out waiting for Arxiph native host response to "${request.op}"`,
             ),
           );
         }, timeoutMs);
@@ -190,7 +190,7 @@ export class NativeHostClient {
       if (!isNativeResponseEnvelope(raw)) {
         throw new NativeHostError(
           "protocol_error",
-          "Malformed response envelope from CiphArx native host",
+          "Malformed response envelope from Arxiph native host",
         );
       }
       if (raw.id !== undefined && raw.id !== id) {
@@ -447,7 +447,7 @@ export class NativeHostClient {
     } catch (err) {
       throw new NativeHostError(
         "host_unavailable",
-        err instanceof Error ? err.message : "Unable to connect to com.basedatum.cipharx.native_host",
+        err instanceof Error ? err.message : "Unable to connect to com.basedatum.arxiph.native_host",
       );
     }
   }
@@ -479,7 +479,7 @@ export class NativeHostClient {
 
   private handlePortDisconnect(): void {
     const reason =
-      this.getLastErrorFn?.() ?? "CiphArx native messaging host disconnected unexpectedly";
+      this.getLastErrorFn?.() ?? "Arxiph native messaging host disconnected unexpectedly";
     this.port = null;
     this.rejectAllPending(new NativeHostError("host_unavailable", reason));
   }

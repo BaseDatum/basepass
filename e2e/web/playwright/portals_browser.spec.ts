@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Real-browser Chromium & WebKit Playwright E2E spec for CiphArx Send and Request
+ * Real-browser Chromium & WebKit Playwright E2E spec for Arxiph Send and Request
  * portals served over an ephemeral loopback `127.0.0.1` HTTP server with Private Base
  * `/s/*` & `/s/r/*` security headers.
  *
@@ -29,7 +29,7 @@ import {
 } from "../fixtures/portal_server.ts";
 import type { PortalFixtureServerHandle } from "../fixtures/portal_server.ts";
 
-test.describe("CiphArx Send & Request Portals — Real Browser E2E", () => {
+test.describe("Arxiph Send & Request Portals — Real Browser E2E", () => {
   let server: PortalFixtureServerHandle;
 
   test.beforeAll(async () => {

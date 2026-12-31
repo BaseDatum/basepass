@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Pure, DOM-independent Request portal controller built directly over `cipharx-wasm`'s
+ * Pure, DOM-independent Request portal controller built directly over `arxiph-wasm`'s
  * `viewer.rs` exports (`parse_link_fragment_json`, `open_request_link_json`,
  * `submit_request_link_json`, `inspect_request_manifest_with_password_json`,
  * `seal_request_submission_json`).
@@ -156,7 +156,7 @@ export function decodeBase64Url(input: string): Uint8Array {
 }
 
 /**
- * Encode raw bytes to base64url (no padding) for `cipharx-wasm`'s `FriendlyAnswerInput::File`.
+ * Encode raw bytes to base64url (no padding) for `arxiph-wasm`'s `FriendlyAnswerInput::File`.
  */
 export function encodeBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -186,21 +186,21 @@ export function describeRequestError(err: unknown): {
       return {
         code,
         gone: true,
-        title: "This CiphArx Request has expired",
+        title: "This Arxiph Request has expired",
         message: "The request link passed its signed expiry and can no longer accept responses.",
       };
     case "E7801":
       return {
         code,
         gone: true,
-        title: "This CiphArx Request was revoked",
+        title: "This Arxiph Request was revoked",
         message: "The requester closed this request link.",
       };
     case "E7821":
       return {
         code,
         gone: true,
-        title: "This CiphArx Request is full",
+        title: "This Arxiph Request is full",
         message: "This request has already received all the responses it accepts.",
       };
     case "E7803":
@@ -237,7 +237,7 @@ export function describeRequestError(err: unknown): {
         code,
         gone: false,
         title: "Wrong portal for this link",
-        message: "This link is a CiphArx Send link, not a Request. Open it in the Send portal.",
+        message: "This link is a Arxiph Send link, not a Request. Open it in the Send portal.",
       };
     case "E7823":
       return {
@@ -402,7 +402,7 @@ export class RequestPortalController {
   private lastPassword: string | undefined = undefined;
   private state: RequestPortalState = {
     phase: "missing_fragment",
-    message: "Open a CiphArx Request link containing a #1 encrypted fragment.",
+    message: "Open a Arxiph Request link containing a #1 encrypted fragment.",
   };
 
   constructor(
@@ -500,7 +500,7 @@ export class RequestPortalController {
   }
 
   /**
-   * Fetch and verify the `CollectManifestV1` ML-DSA-65 + Ed25519 signature via `cipharx-wasm`.
+   * Fetch and verify the `CollectManifestV1` ML-DSA-65 + Ed25519 signature via `arxiph-wasm`.
    *
    * Prefers `open_request_link_json` (`link_core::CollectClient<WebLinkFetch>`) when exported
    * by the loaded WASM module so Device (LAN / Relay) and Store hints work seamlessly.

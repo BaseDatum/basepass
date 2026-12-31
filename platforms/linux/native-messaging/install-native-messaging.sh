@@ -2,15 +2,15 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Install or uninstall CiphArx Linux WebExtension native messaging manifests
-# (`com.cipharx.native_host.json`) for Chromium-family browsers and Firefox.
+# Install or uninstall Arxiph Linux WebExtension native messaging manifests
+# (`com.arxiph.native_host.json`) for Chromium-family browsers and Firefox.
 #
 # Supports:
 #   --system                Install to system-wide browser host directories
 #   --user                  Install to per-user ($HOME) browser host directories
 #   --destdir <root>        Staging root prefix (implies --system unless --user is passed)
-#   --binary-path <path>    Absolute path to `cipharx-native-host`
-#   --chrome-ext-id <id>    32-char Chrome extension ID (or set CIPHARX_CHROME_EXTENSION_ID)
+#   --binary-path <path>    Absolute path to `arxiph-native-host`
+#   --chrome-ext-id <id>    32-char Chrome extension ID (or set ARXIPH_CHROME_EXTENSION_ID)
 #   --libdir <lib|lib64>    System Mozilla libdir (`lib` default; `lib64` also installs /usr/lib64/mozilla/...)
 #   --uninstall             Remove installed manifests for the selected scope
 #   -h, --help              Show usage information
@@ -18,14 +18,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MANIFEST_NAME="com.cipharx.native_host.json"
+MANIFEST_NAME="com.arxiph.native_host.json"
 CHROMIUM_TEMPLATE="${SCRIPT_DIR}/chromium/${MANIFEST_NAME}.in"
 FIREFOX_TEMPLATE="${SCRIPT_DIR}/firefox/${MANIFEST_NAME}.in"
 
 MODE=""
 DESTDIR=""
 BINARY_PATH=""
-CHROME_EXT_ID="${CIPHARX_CHROME_EXTENSION_ID:-}"
+CHROME_EXT_ID="${ARXIPH_CHROME_EXTENSION_ID:-}"
 LIBDIR="lib"
 UNINSTALL=0
 
@@ -33,17 +33,17 @@ usage() {
   cat <<'EOF'
 Usage: install-native-messaging.sh [OPTIONS]
 
-Install CiphArx WebExtension native messaging host manifests on Linux.
+Install Arxiph WebExtension native messaging host manifests on Linux.
 
 Options:
   --system                Install system-wide (/etc/... and /usr/lib*/mozilla/...)
   --user                  Install for the current user ($HOME/.config/... and $HOME/.mozilla/...)
   --destdir <root>        Stage files under <root> (defaults to --system if no mode given)
-  --binary-path <path>    Absolute path to cipharx-native-host binary
-                          (default: /usr/bin/cipharx-native-host for --system,
-                           or PATH lookup / /usr/bin/cipharx-native-host for --user)
+  --binary-path <path>    Absolute path to arxiph-native-host binary
+                          (default: /usr/bin/arxiph-native-host for --system,
+                           or PATH lookup / /usr/bin/arxiph-native-host for --user)
   --chrome-ext-id <id>    32-char Chromium extension ID [a-p] (or chrome-extension://<id>/)
-                          Reads CIPHARX_CHROME_EXTENSION_ID if omitted; if unset, installs
+                          Reads ARXIPH_CHROME_EXTENSION_ID if omitted; if unset, installs
                           Firefox manifests only and prints Chromium setup guidance.
   --libdir <lib|lib64>    Mozilla system lib directory for --system installs (default: lib;
                           `lib64` installs both /usr/lib/mozilla/... and /usr/lib64/mozilla/...)
@@ -134,9 +134,9 @@ fi
 if [ "${UNINSTALL}" -eq 0 ]; then
   if [ -z "${BINARY_PATH}" ]; then
     if [ "${MODE}" = "system" ]; then
-      BINARY_PATH="/usr/bin/cipharx-native-host"
+      BINARY_PATH="/usr/bin/arxiph-native-host"
     else
-      BINARY_PATH="$(command -v cipharx-native-host 2>/dev/null || printf '/usr/bin/cipharx-native-host')"
+      BINARY_PATH="$(command -v arxiph-native-host 2>/dev/null || printf '/usr/bin/arxiph-native-host')"
     fi
   fi
 
@@ -240,7 +240,7 @@ if [ -n "${CHROME_EXT_ID}" ]; then
 else
   cat >&2 <<'EOF'
 install-native-messaging.sh: notice: skipping Chromium/Chrome/Edge/Brave manifests because no extension ID was provided.
-To register Chromium-family browsers, set CIPHARX_CHROME_EXTENSION_ID or pass --chrome-ext-id <32-char-id>
+To register Chromium-family browsers, set ARXIPH_CHROME_EXTENSION_ID or pass --chrome-ext-id <32-char-id>
 (copy the extension ID from chrome://extensions or the Chrome Web Store listing, or run `cx browser install`).
 EOF
 fi

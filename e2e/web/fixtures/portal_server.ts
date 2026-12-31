@@ -5,7 +5,7 @@
  * Ephemeral loopback `127.0.0.1` HTTP portal and extension fixture server for
  * Wave 5 Web E2E tests (`e2e/web/fixtures/portal_server.ts`).
  *
- * Strictly test-only harness (NEVER shipped as product code — CiphArx has zero
+ * Strictly test-only harness (NEVER shipped as product code — Arxiph has zero
  * backend server component). Emulates Private Base `/s/*`, `/s/b/*`, and `/s/r/*`
  * response headers verbatim from `privatebase@f51b6f8f:docs/contracts/branded-link-viewer.md`
  * (Invariant I2) and Wave 5 Contract Section 6.4.3 / Section 6.8.
@@ -33,7 +33,7 @@ export const WEB_ROOT = path.join(REPO_ROOT, "web");
 export const EXTENSION_ROOT = path.join(REPO_ROOT, "extension");
 export const FIXTURES_DIR = __dirname;
 
-/** Canonical CiphArx Private Base public project ID (Wave 5 Contract §2.2). */
+/** Canonical Arxiph Private Base public project ID (Wave 5 Contract §2.2). */
 export const DEFAULT_APP_ID_HEX = "16b298ce987a15b1100107555f7a8ca2" as const;
 
 /** Exact `link_core::LINK_COLLECT_MAX_SUBMISSION_BYTES` v1 cap (`32_764` bytes). */
@@ -286,9 +286,9 @@ function closeServer(server: Server): Promise<void> {
 }
 
 /**
- * Start an ephemeral loopback `127.0.0.1` HTTP server serving CiphArx Send/Request
+ * Start an ephemeral loopback `127.0.0.1` HTTP server serving Arxiph Send/Request
  * portals (`web/dist/{send,request}/` or `web/{send,request}/` fallback),
- * `web/branded-viewer/`, `web/tokens/cipharx.css`, `e2e/web/fixtures/*.html`, and
+ * `web/branded-viewer/`, `web/tokens/arxiph.css`, `e2e/web/fixtures/*.html`, and
  * `/s/r/*` sealed fixture endpoints.
  */
 export async function startPortalFixtureServer(
@@ -297,7 +297,7 @@ export async function startPortalFixtureServer(
   const sendResolved = resolvePortalDirectory("send");
   const requestResolved = resolvePortalDirectory("request");
   const brandedViewerDir = path.join(WEB_ROOT, "branded-viewer");
-  const tokensCssPath = path.join(WEB_ROOT, "tokens", "cipharx.css");
+  const tokensCssPath = path.join(WEB_ROOT, "tokens", "arxiph.css");
   const wellKnownDir = path.join(WEB_ROOT, "well-known");
   const nowMs = options.nowMs ?? (() => Date.now());
 
@@ -340,9 +340,9 @@ export async function startPortalFixtureServer(
       serveFileWithHeaders(res, resolved, PRIVATEBASE_VIEWER_HEADERS);
       return true;
     }
-    // Fallback for read-only `web/tokens/cipharx.css` when serving unbuilt source portals.
+    // Fallback for read-only `web/tokens/arxiph.css` when serving unbuilt source portals.
     if (
-      (rel === "tokens/cipharx.css" || rel === "/tokens/cipharx.css" || rel === "cipharx.css") &&
+      (rel === "tokens/arxiph.css" || rel === "/tokens/arxiph.css" || rel === "arxiph.css") &&
       fs.existsSync(tokensCssPath)
     ) {
       serveFileWithHeaders(res, tokensCssPath, PRIVATEBASE_VIEWER_HEADERS);
@@ -381,7 +381,7 @@ export async function startPortalFixtureServer(
 
     // 1. Canonical read-only Faience CSS tokens
     if (
-      (pathname === "/tokens/cipharx.css" || pathname === "/s/tokens/cipharx.css") &&
+      (pathname === "/tokens/arxiph.css" || pathname === "/s/tokens/arxiph.css") &&
       fs.existsSync(tokensCssPath)
     ) {
       serveFileWithHeaders(res, tokensCssPath, PRIVATEBASE_VIEWER_HEADERS);
@@ -614,7 +614,7 @@ export async function startPortalFixtureServer(
 // Test-Only Sealed Wire Fixture Helpers (audited `node:crypto` primitives)
 //
 // NOTE: Production Send/Request cryptography lives exclusively in Rust
-// `link-core` + `cipharx-wasm` (X-Wing KEM + ML-DSA-65/Ed25519 + AEAD).
+// `link-core` + `arxiph-wasm` (X-Wing KEM + ML-DSA-65/Ed25519 + AEAD).
 // These helpers provide opaque authenticated test envelopes for loopback HTTP
 // wire-privacy, password-gating, burn-after-read, and byte-cap E2E tests.
 // ---------------------------------------------------------------------------
@@ -623,7 +623,7 @@ const SEND_FIXTURE_MAGIC = Buffer.from("BPW5SND1", "utf8");
 const REQUEST_FIXTURE_MAGIC = Buffer.from("BPW5REQ1", "utf8");
 
 function deriveSendFixtureKey(bearerSecret: Uint8Array, locator: string, password?: string): Buffer {
-  const salt = Buffer.from(`cipharx-e2e-send:${locator}`, "utf8");
+  const salt = Buffer.from(`arxiph-e2e-send:${locator}`, "utf8");
   const ikm =
     password !== undefined && password.length > 0
       ? Buffer.concat([bearerSecret, scryptSync(password, salt, 32)])

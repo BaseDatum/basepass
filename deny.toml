@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# cargo-deny configuration for CiphArx
+# cargo-deny configuration for Arxiph
 # https://embarkstudios.github.io/cargo-deny/
 
 [graph]
@@ -12,12 +12,12 @@ no-default-features = false
 version = 2
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-# CiphArx-owned advisories RUSTSEC-2026-0387 (crypto-bigint 0.5.5) and RUSTSEC-2023-0071
-# (rsa 0.9.10) are remediated locally in crates/cipharx-ssh, and upstream Linux D-Bus
+# Arxiph-owned advisories RUSTSEC-2026-0387 (crypto-bigint 0.5.5) and RUSTSEC-2023-0071
+# (rsa 0.9.10) are remediated locally in crates/arxiph-ssh, and upstream Linux D-Bus
 # advisories RUSTSEC-2026-0740 / RUSTSEC-2026-0724 / RUSTSEC-2026-0741 (zbus 4 / zvariant 4)
 # were eliminated by BaseDatum/privatebase@9ad18789. Zero vulnerability ignores remain.
 ignore = [
-    { id = "RUSTSEC-2026-0206", reason = "Informational unmaintained notice on rustybuzz 0.20.1, used strictly by offline developer build-tool xtask (publish = false) to outline SVG brand masters; never compiled or linked into any shipping CiphArx binary. Remove once xtask migrates to harfrust." },
+    { id = "RUSTSEC-2026-0206", reason = "Informational unmaintained notice on rustybuzz 0.20.1, used strictly by offline developer build-tool xtask (publish = false) to outline SVG brand masters; never compiled or linked into any shipping Arxiph binary. Remove once xtask migrates to harfrust." },
 ]
 
 [licenses]

@@ -1,25 +1,25 @@
 {
   "webcredentials": {
     "apps": [
-      "8H548FVL95.com.cipharx.ios",
-      "8H548FVL95.com.cipharx.macos"
+      "8H548FVL95.com.arxiph.ios",
+      "8H548FVL95.com.arxiph.macos"
     ]
   },
   "applinks": {
     "details": [
       {
         "appIDs": [
-          "8H548FVL95.com.cipharx.ios",
-          "8H548FVL95.com.cipharx.macos"
+          "8H548FVL95.com.arxiph.ios",
+          "8H548FVL95.com.arxiph.macos"
         ],
         "components": [
           {
             "/": "/s/b/*",
-            "comment": "Open CiphArx branded Send and Request links natively in CiphArx on iOS and macOS"
+            "comment": "Open Arxiph branded Send and Request links natively in Arxiph on iOS and macOS"
           },
           {
             "/": "/s/*",
-            "comment": "Open CiphArx hosted Send and Request links natively in CiphArx on iOS and macOS"
+            "comment": "Open Arxiph hosted Send and Request links natively in Arxiph on iOS and macOS"
           }
         ]
       }

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Build a local unsigned Flatpak single-file bundle (.flatpak) for CiphArx.
+# Build a local unsigned Flatpak single-file bundle (.flatpak) for Arxiph.
 # Local packaging only: zero GPG signing and zero Flathub publishing.
 
 set -euo pipefail
@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LINUX_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${LINUX_DIR}/../.." && pwd)"
-MANIFEST="${SCRIPT_DIR}/com.cipharx.linux.yml"
+MANIFEST="${SCRIPT_DIR}/com.arxiph.linux.yml"
 
 OUT_DIR="${REPO_ROOT}/target/linux-packages/flatpak"
 REPO_DIR="${REPO_ROOT}/target/linux-packages/flatpak-repo"
@@ -102,14 +102,14 @@ flatpak-builder \
   "${BUILD_DIR}" \
   "${MANIFEST}"
 
-BUNDLE_NAME="com.cipharx.linux-${ARCH}.flatpak"
+BUNDLE_NAME="com.arxiph.linux-${ARCH}.flatpak"
 BUNDLE_PATH="${OUT_DIR}/${BUNDLE_NAME}"
 
 flatpak build-bundle \
   --arch="${ARCH}" \
   "${REPO_DIR}" \
   "${BUNDLE_PATH}" \
-  com.cipharx.linux
+  com.arxiph.linux
 
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "${OUT_DIR}" && sha256sum "${BUNDLE_NAME}" > "${BUNDLE_NAME}.sha256")

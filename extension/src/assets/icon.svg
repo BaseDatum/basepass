@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <title>CiphArx</title>
+  <title>Arxiph</title>
   <rect width="64" height="64" rx="14" fill="#12100e"/>
   <path fill="#44c4c0" d="M54.486 23.611A24 24 0 1 1 40.389 9.514A10 10 0 0 0 38.44 13.065A20 20 0 1 0 50.935 25.56A10 10 0 0 0 54.486 23.611Z"/>
   <path fill="#e8dcc8" d="M46.803 25.928A16 16 0 1 1 38.072 17.197A10 10 0 0 0 46.803 25.928Z"/>

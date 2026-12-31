@@ -2,5 +2,5 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="com.basedatum.cipharx.MainActivity"
+    android:settingsActivity="com.basedatum.arxiph.MainActivity"
     android:supportsInlineSuggestions="true" />

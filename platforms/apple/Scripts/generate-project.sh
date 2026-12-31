@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# Generate platforms/apple/Cipharx.xcodeproj reproducibly from project.yml via XcodeGen.
+# Generate platforms/apple/Arxiph.xcodeproj reproducibly from project.yml via XcodeGen.
 #
 # Usage:
 #   platforms/apple/Scripts/generate-project.sh
@@ -30,6 +30,6 @@ if [ ! -f "$SPEC_PATH" ]; then
     die "missing XcodeGen spec: ${SPEC_PATH}"
 fi
 
-log "generating ${APPLE_DIR}/Cipharx.xcodeproj from ${SPEC_PATH}..."
+log "generating ${APPLE_DIR}/Arxiph.xcodeproj from ${SPEC_PATH}..."
 xcodegen generate --spec "$SPEC_PATH" --project "$APPLE_DIR"
-log "PASS: generated ${APPLE_DIR}/Cipharx.xcodeproj"
+log "PASS: generated ${APPLE_DIR}/Arxiph.xcodeproj"

@@ -17,7 +17,7 @@ extension/dist/
 extension/wasm/
 
 # Apple (XcodeGen, UniFFI XCFramework, local signing)
-platforms/apple/Cipharx.xcodeproj/
+platforms/apple/Arxiph.xcodeproj/
 platforms/apple/Generated/
 platforms/apple/Config/Signing.local.xcconfig
 

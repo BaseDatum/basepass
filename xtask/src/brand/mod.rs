@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cargo xtask brand`: CiphArx brand masters, platform icon generation and checks.
+//! `cargo xtask brand`: Arxiph brand masters, platform icon generation and checks.
 
 mod geom;
 mod masters;
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
-/// Brand palette (see design/ui-mock/cipharx-ui-mock.html).
+/// Brand palette (see design/ui-mock/arxiph-ui-mock.html).
 pub mod pal {
     /// Dark Ink: dark-theme background and every icon tile.
     pub const INK: &str = "#12100e";

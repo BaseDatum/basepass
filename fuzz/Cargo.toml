@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
 [package]
-name = "cipharx-fuzz"
+name = "arxiph-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -15,12 +15,12 @@ members = ["."]
 
 [dependencies]
 arbitrary = { version = "1.4.2", features = ["derive"] }
-cipharx-core = { path = "../crates/cipharx-core" }
-cipharx-import = { path = "../crates/cipharx-import" }
-cipharx-ipc = { path = "../crates/cipharx-ipc" }
-cipharx-native-host = { path = "../crates/cipharx-native-host" }
-cipharx-wasm = { path = "../crates/cipharx-wasm" }
-cipharx-win-plugin = { path = "../crates/cipharx-win-plugin" }
+arxiph-core = { path = "../crates/arxiph-core" }
+arxiph-import = { path = "../crates/arxiph-import" }
+arxiph-ipc = { path = "../crates/arxiph-ipc" }
+arxiph-native-host = { path = "../crates/arxiph-native-host" }
+arxiph-wasm = { path = "../crates/arxiph-wasm" }
+arxiph-win-plugin = { path = "../crates/arxiph-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
 link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ca2c17ea88770b0407b1c2e7233dbadd23a595bb" }

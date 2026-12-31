@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!--
+  macOS entitlements for Arxiph.app (com.arxiph.macos, Apple Team 8H548FVL95).
+  Required for:
+    - Touch ID Secure Enclave Data Protection Keychain (`keychain-access-groups`)
+    - Shared App Group container (`group.com.arxiph`)
+    - Localhost-only MCP / outbound proxy / protocol listeners (`network.server`)
+    - Private Base peer/relay sync (`network.client`)
+    - Associated Domains (`applinks:link.arxiph.com`, `webcredentials:arxiph.com`)
+    - Hardened Runtime (`codesign --options runtime`)
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.arxiph</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)com.arxiph.shared</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:link.arxiph.com</string>
+		<string>webcredentials:arxiph.com</string>
+	</array>
+</dict>
+</plist>

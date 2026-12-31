@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# udev rules for USB FIDO2 / CTAP2 hardware security keys used by Arxiph
+# (`arxiph-app --features fido2` / `ctap-hid-fido2`).
+#
+# Grants seat-local active-session user access via systemd-logind (`TAG+="uaccess"`)
+# on `/dev/hidraw*` devices without opening world-writable permissions.
+#
+# Manual installation:
+#   sudo install -m 0644 platforms/linux/udev/70-arxiph-fido2.rules /etc/udev/rules.d/70-arxiph-fido2.rules
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=hidraw
+#
+# Note: Modern systemd (>= 244) already tags many FIDO2 devices with
+# `ID_SECURITY_TOKEN=1`. These rules provide explicit `TAG+="uaccess"` coverage
+# for common CTAP2 / hmac-secret USB security keys across distributions.
+
+ACTION!="add|change", GOTO="arxiph_fido2_end"
+SUBSYSTEM!="hidraw", GOTO="arxiph_fido2_end"
+
+# Generic systemd-tagged FIDO2 / security token HID devices
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ENV{ID_SECURITY_TOKEN}=="1", TAG+="uaccess"
+
+# Yubico YubiKey 4, 5, NEO, Bio, and Security Key series
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1050", ATTRS{idProduct}=="0113|0114|0115|0116|0120|0121|0200|0402|0403|0405|0406|0407|0410", TAG+="uaccess"
+
+# Google Titan Security Key / OpenSK
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="5026", TAG+="uaccess"
+
+# SoloKeys Solo v1 and Solo v2
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="a2ca", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="5070|50b0|beee", TAG+="uaccess"
+
+# Nitrokey FIDO U2F, FIDO2, and Nitrokey 3
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="4287|42b1|42b2|42d4|42f3", TAG+="uaccess"
+
+# Feitian ePass FIDO, BioPass, and AllinPass series
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="096e", ATTRS{idProduct}=="0850|0852|0853|0854|0856|0858|085a|085b|085d|0866|0867|0880", TAG+="uaccess"
+
+# OnlyKey
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="60fc", TAG+="uaccess"
+
+# Token2 FIDO2 security keys
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="349e", ATTRS{idProduct}=="0010|0011|0012|0013|0020|0021|0022|0200|0201|0202", TAG+="uaccess"
+
+# GoTrust Idem Key
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="32a3", ATTRS{idProduct}=="3201", TAG+="uaccess"
+
+LABEL="arxiph_fido2_end"

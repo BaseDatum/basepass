@@ -6,35 +6,35 @@ import Foundation
 import SafariServices
 import os.log
 
-#if canImport(CipharxSafariBridge)
-import CipharxSafariBridge
+#if canImport(ArxiphSafariBridge)
+import ArxiphSafariBridge
 #endif
 
-/// Safari Web Extension native messaging bridge for CiphArx (`com.basedatum.cipharx.native_host`).
+/// Safari Web Extension native messaging bridge for Arxiph (`com.basedatum.arxiph.native_host`).
 ///
-/// Translates `browser.runtime.sendNativeMessage("com.basedatum.cipharx.native_host", envelope)` calls
-/// from the Safari Web Extension background service worker toward the local CiphArx desktop
-/// IPC socket inside App Group `group.com.basedatum.cipharx.vault` (`ipc.sock`).
+/// Translates `browser.runtime.sendNativeMessage("com.basedatum.arxiph.native_host", envelope)` calls
+/// from the Safari Web Extension background service worker toward the local Arxiph desktop
+/// IPC socket inside App Group `group.com.basedatum.arxiph.vault` (`ipc.sock`).
 ///
 /// Security invariants:
 /// - Never logs passwords, passphrases, TOTP codes, pairing keys, or raw message payloads.
-/// - Enforces CiphArx's 1 MiB native messaging frame bound (`maxNativeFrameBytes`).
+/// - Enforces Arxiph's 1 MiB native messaging frame bound (`maxNativeFrameBytes`).
 /// - Enforces the browser extension IPC allowlist (rejects `ssh_sign` and
 ///   `approve_agent_disclosure` with `permission_denied`).
 /// - Reads App Group pairing metadata (`native-host-pairing.json`) with POSIX `0600`
 ///   permission verification so `host_info` reports real pairing state instead of a stub.
 /// - Routes X-Wing (`X25519 + ML-KEM-768`) + XChaCha20-Poly1305 IPC sessions through the
-///   linked `CipharxSafariBridge` XCFramework (or `cipharx-native-host` helper bundled inside
+///   linked `ArxiphSafariBridge` XCFramework (or `arxiph-native-host` helper bundled inside
 ///   the signed macOS app) over the App Group Unix domain socket; never sends unauthenticated
 ///   plaintext vault RPCs over `ipc.sock`.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let logger = Logger(
-        subsystem: "com.cipharx.macos.safari-extension",
+        subsystem: "com.arxiph.macos.safari-extension",
         category: "NativeBridge"
     )
 
-    static let nativeHostName = "com.cipharx.native_host"
-    static let appGroupIdentifier = "group.com.cipharx"
+    static let nativeHostName = "com.arxiph.native_host"
+    static let appGroupIdentifier = "group.com.arxiph"
     static let defaultSocketFilename = "ipc.sock"
     static let pairingCredentialsFilename = "native-host-pairing.json"
     static let protocolVersion = 1
@@ -42,7 +42,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     static let aeadAlgXChaCha20Poly1305V1 = 0x01
     static let maxNativeFrameBytes = 1024 * 1024
 
-    /// Operations strictly forbidden from browser extensions (`cipharx-native-host` allowlist).
+    /// Operations strictly forbidden from browser extensions (`arxiph-native-host` allowlist).
     private static let forbiddenBrowserOps: Set<String> = [
         "ssh_sign",
         "approve_agent_disclosure",
@@ -89,7 +89,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: nil,
                 code: "invalid_frame",
-                message: "Malformed CiphArx native messaging request envelope"
+                message: "Malformed Arxiph native messaging request envelope"
             )
         }
 
@@ -130,10 +130,10 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let pairingURL = containerURL.appendingPathComponent(Self.pairingCredentialsFilename)
         let socketReachable = probeUnixSocket(at: socketURL)
 
-        // 1. If the Rust X-Wing IPC XCFramework (`CipharxSafariBridge`) is linked into this
+        // 1. If the Rust X-Wing IPC XCFramework (`ArxiphSafariBridge`) is linked into this
         //    signed Safari extension target, delegate every op (host_info, pair_start,
         //    pair_finish, unpair, and X-Wing encrypted vault RPCs) directly to it.
-        #if canImport(CipharxSafariBridge)
+        #if canImport(ArxiphSafariBridge)
         if let bridgedResponse = invokeLinkedRustBridge(
             requestData: encoded,
             socketPath: socketURL.path,
@@ -144,9 +144,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         }
         #endif
 
-        // 2. On macOS, when the signed host app embeds `cipharx-native-host` inside its
+        // 2. On macOS, when the signed host app embeds `arxiph-native-host` inside its
         //    MacOS/Helpers bundle directory, exchange one 4-byte little-endian length-prefixed
-        //    Native Messaging JSON frame directly with `cipharx-native-host` configured to use
+        //    Native Messaging JSON frame directly with `arxiph-native-host` configured to use
         //    the App Group socket and pairing file (full X-Wing + XChaCha20-Poly1305 session).
         #if os(macOS)
         if let helperURL = resolveEmbeddedNativeHostHelperURL() {
@@ -200,17 +200,17 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "CiphArx Desktop IPC socket is not reachable at \(socketURL.lastPathComponent). Open CiphArx Desktop first."
+                message: "Arxiph Desktop IPC socket is not reachable at \(socketURL.lastPathComponent). Open Arxiph Desktop first."
             )
         }
 
-        // Fail closed when neither `CipharxSafariBridge` nor the embedded `cipharx-native-host`
+        // Fail closed when neither `ArxiphSafariBridge` nor the embedded `arxiph-native-host`
         // helper is bundled in this target — never send unauthenticated plaintext vault RPCs
         // directly over `ipc.sock`.
         return makeErrorEnvelope(
             id: requestId,
             code: pairingMeta == nil ? "pairing_required" : "handshake_failed",
-            message: "CiphArx Safari X-Wing IPC helper is not embedded in this app bundle. Build via the signed CiphArx macOS/iOS host bundle."
+            message: "Arxiph Safari X-Wing IPC helper is not embedded in this app bundle. Build via the signed Arxiph macOS/iOS host bundle."
         )
     }
 
@@ -246,14 +246,14 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return nil
         }
 
-        let label = (json["label"] as? String) ?? "CiphArx Safari Extension"
+        let label = (json["label"] as? String) ?? "Arxiph Safari Extension"
         return PairingMetadata(clientId: clientId, label: label)
     }
 
     // MARK: - App Group Unix Socket Reachability Probe
 
     /// Non-destructively verify that `ipc.sock` exists and accepts a local Unix domain socket
-    /// connection (`AF_UNIX`) inside `group.com.basedatum.cipharx.vault`.
+    /// connection (`AF_UNIX`) inside `group.com.basedatum.arxiph.vault`.
     private func probeUnixSocket(at socketURL: URL) -> Bool {
         let path = socketURL.path
         guard FileManager.default.fileExists(atPath: path) else {
@@ -288,9 +288,9 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         return rc == 0
     }
 
-    // MARK: - Linked Rust XCFramework Bridge (`CipharxSafariBridge`)
+    // MARK: - Linked Rust XCFramework Bridge (`ArxiphSafariBridge`)
 
-    #if canImport(CipharxSafariBridge)
+    #if canImport(ArxiphSafariBridge)
     private func invokeLinkedRustBridge(
         requestData: Data,
         socketPath: String,
@@ -304,7 +304,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 message: "Safari native message is not valid UTF-8 JSON"
             )
         }
-        let responseJson = CipharxSafariBridge.handleNativeMessage(
+        let responseJson = ArxiphSafariBridge.handleNativeMessage(
             requestJson: requestJson,
             socketPath: socketPath,
             pairingPath: pairingPath
@@ -314,28 +314,28 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "Malformed JSON returned by CipharxSafariBridge"
+                message: "Malformed JSON returned by ArxiphSafariBridge"
             )
         }
         return parsed
     }
     #endif
 
-    // MARK: - macOS Embedded `cipharx-native-host` Helper (4-byte LE Native Messaging Framing)
+    // MARK: - macOS Embedded `arxiph-native-host` Helper (4-byte LE Native Messaging Framing)
 
     #if os(macOS)
     private func resolveEmbeddedNativeHostHelperURL() -> URL? {
         let fm = FileManager.default
         let bundleURL = Bundle.main.bundleURL
-        // Typical layout: CiphArx.app/Contents/PlugIns/CiphArxSafari.appex ->
-        // CiphArx.app/Contents/MacOS/cipharx-native-host or Contents/Helpers/cipharx-native-host
+        // Typical layout: Arxiph.app/Contents/PlugIns/ArxiphSafari.appex ->
+        // Arxiph.app/Contents/MacOS/arxiph-native-host or Contents/Helpers/arxiph-native-host
         let appContentsURL = bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let candidates = [
-            appContentsURL.appendingPathComponent("Helpers/cipharx-native-host"),
-            appContentsURL.appendingPathComponent("MacOS/cipharx-native-host"),
-            Bundle.main.url(forAuxiliaryExecutable: "cipharx-native-host"),
+            appContentsURL.appendingPathComponent("Helpers/arxiph-native-host"),
+            appContentsURL.appendingPathComponent("MacOS/arxiph-native-host"),
+            Bundle.main.url(forAuxiliaryExecutable: "arxiph-native-host"),
         ].compactMap { $0 }
 
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
@@ -352,8 +352,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         proc.executableURL = helperURL
         proc.arguments = ["safari"]
         var env = ProcessInfo.processInfo.environment
-        env["CIPHARX_IPC_ENDPOINT"] = socketURL.path
-        env["CIPHARX_NATIVE_HOST_CREDENTIALS"] = pairingURL.path
+        env["ARXIPH_IPC_ENDPOINT"] = socketURL.path
+        env["ARXIPH_NATIVE_HOST_CREDENTIALS"] = pairingURL.path
         proc.environment = env
 
         let stdinPipe = Pipe()
@@ -375,11 +375,11 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         do {
             try proc.run()
         } catch {
-            Self.logger.error("Failed to launch embedded cipharx-native-host helper")
+            Self.logger.error("Failed to launch embedded arxiph-native-host helper")
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "Failed to launch embedded CiphArx native messaging helper"
+                message: "Failed to launch embedded Arxiph native messaging helper"
             )
         }
 
@@ -396,7 +396,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "Failed to write request frame to embedded CiphArx native messaging helper"
+                message: "Failed to write request frame to embedded Arxiph native messaging helper"
             )
         }
 
@@ -407,7 +407,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "internal",
-                message: "CiphArx native messaging helper returned an empty response"
+                message: "Arxiph native messaging helper returned an empty response"
             )
         }
 
@@ -420,7 +420,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "invalid_frame",
-                message: "CiphArx native messaging helper returned a truncated frame"
+                message: "Arxiph native messaging helper returned a truncated frame"
             )
         }
 
@@ -429,7 +429,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return makeErrorEnvelope(
                 id: requestId,
                 code: "invalid_frame",
-                message: "CiphArx native messaging helper returned malformed JSON"
+                message: "Arxiph native messaging helper returned malformed JSON"
             )
         }
         return parsed

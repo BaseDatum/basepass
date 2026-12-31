@@ -82,7 +82,7 @@ function createHarness() {
             aead_alg_id: AEAD_ALG_XCHACHA20_POLY1305_V1,
             paired: true,
             client_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-            client_label: "CiphArx Firefox",
+            client_label: "Arxiph Firefox",
           });
         case "status":
           return withId(env.id, {

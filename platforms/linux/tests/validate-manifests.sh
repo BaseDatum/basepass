@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
-# Cross-platform static & hermetic validation suite for CiphArx Linux packaging
+# Cross-platform static & hermetic validation suite for Arxiph Linux packaging
 # manifests, desktop integration files, udev rules, and native-messaging scripts.
 #
 # Designed to run cleanly on both macOS (Integrator Gate) and Linux CI
@@ -30,7 +30,7 @@ fail() {
   exit 1
 }
 
-printf 'Validating CiphArx Linux manifests under %s\n' "${LINUX_DIR}"
+printf 'Validating Arxiph Linux manifests under %s\n' "${LINUX_DIR}"
 
 # 1. Shell script syntax checks
 BASH_SCRIPTS=(
@@ -59,7 +59,7 @@ done
 pass "All POSIX maintainer/entrypoint scripts pass sh -n (${#SH_SCRIPTS[@]} files)"
 
 # 2. Desktop Entry validation
-DESKTOP_FILE="${LINUX_DIR}/desktop/com.cipharx.linux.desktop"
+DESKTOP_FILE="${LINUX_DIR}/desktop/com.arxiph.linux.desktop"
 python3 - "${DESKTOP_FILE}" <<'PY'
 import sys
 from pathlib import Path
@@ -87,13 +87,13 @@ for raw in text.splitlines():
 expected = {
     "Version": "1.5",
     "Type": "Application",
-    "Name": "CiphArx",
-    "Exec": "cipharx-app %u",
-    "Icon": "com.cipharx.linux",
+    "Name": "Arxiph",
+    "Exec": "arxiph-app %u",
+    "Icon": "com.arxiph.linux",
     "Terminal": "false",
     "Categories": "Utility;Security;",
-    "StartupWMClass": "cipharx-app",
-    "MimeType": "x-scheme-handler/cipharx;",
+    "StartupWMClass": "arxiph-app",
+    "MimeType": "x-scheme-handler/arxiph;",
     "SingleMainWindow": "true",
     "PrefersNonDefaultGPU": "false",
 }
@@ -105,20 +105,20 @@ for list_key in ("Categories", "Keywords", "MimeType"):
     if list_key in keys:
         assert keys[list_key].endswith(";"), f"{list_key} must end with ';'"
 PY
-pass "com.cipharx.linux.desktop required Desktop Entry v1.5 keys verified"
+pass "com.arxiph.linux.desktop required Desktop Entry v1.5 keys verified"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "${DESKTOP_FILE}"
-  pass "desktop-file-validate passed on com.cipharx.linux.desktop"
+  pass "desktop-file-validate passed on com.arxiph.linux.desktop"
 else
   printf '  [SKIP] desktop-file-validate not installed on host\n'
 fi
 
 # 3. AppStream metainfo XML validation
-METAINFO_FILE="${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml"
+METAINFO_FILE="${LINUX_DIR}/desktop/com.arxiph.linux.metainfo.xml"
 if command -v xmllint >/dev/null 2>&1; then
   xmllint --noout "${METAINFO_FILE}"
-  pass "xmllint --noout passed on com.cipharx.linux.metainfo.xml"
+  pass "xmllint --noout passed on com.arxiph.linux.metainfo.xml"
 fi
 
 python3 - "${METAINFO_FILE}" <<'PY'
@@ -135,17 +135,17 @@ root = ET.fromstring(raw)
 assert root.tag == "component", f"unexpected root tag: {root.tag}"
 assert root.attrib.get("type") == "desktop-application", "component type must be desktop-application"
 
-assert root.findtext("id") == "com.cipharx.linux"
-assert root.findtext("name") == "CiphArx"
+assert root.findtext("id") == "com.arxiph.linux"
+assert root.findtext("name") == "Arxiph"
 assert root.findtext("metadata_license") == "CC0-1.0"
 assert root.findtext("project_license") == "Apache-2.0 OR MIT"
 
 launchable = root.find("launchable")
 assert launchable is not None and launchable.attrib.get("type") == "desktop-id"
-assert launchable.text == "com.cipharx.linux.desktop"
+assert launchable.text == "com.arxiph.linux.desktop"
 
 binaries = {el.text for el in root.findall("provides/binary")}
-expected_bins = {"cipharx-app", "cx", "cipharx", "cipharx-native-host"}
+expected_bins = {"arxiph-app", "cx", "arxiph", "arxiph-native-host"}
 assert expected_bins.issubset(binaries), f"missing provides/binary entries: {expected_bins - binaries}"
 
 rating = root.find("content_rating")
@@ -160,17 +160,17 @@ assert disp is not None and disp.attrib.get("compare") == "ge" and disp.text == 
 colors = {(el.attrib.get("scheme_preference"), el.text) for el in root.findall("branding/color")}
 assert ("light", "#0b5d63") in colors and ("dark", "#44c4c0") in colors, f"unexpected branding colors: {colors}"
 PY
-pass "com.cipharx.linux.metainfo.xml structure and AppStream fields verified"
+pass "com.arxiph.linux.metainfo.xml structure and AppStream fields verified"
 
 if command -v appstreamcli >/dev/null 2>&1; then
   appstreamcli validate --no-net "${METAINFO_FILE}"
-  pass "appstreamcli validate --no-net passed on com.cipharx.linux.metainfo.xml"
+  pass "appstreamcli validate --no-net passed on com.arxiph.linux.metainfo.xml"
 else
   printf '  [SKIP] appstreamcli not installed on host\n'
 fi
 
 # 4. udev FIDO2 rules validation
-UDEV_FILE="${LINUX_DIR}/udev/70-cipharx-fido2.rules"
+UDEV_FILE="${LINUX_DIR}/udev/70-arxiph-fido2.rules"
 python3 - "${UDEV_FILE}" <<'PY'
 import sys
 from pathlib import Path
@@ -182,21 +182,21 @@ assert 'SUBSYSTEM=="hidraw"' in text
 assert 'TAG+="uaccess"' in text
 assert 'MODE="0666"' not in text and 'MODE="0777"' not in text, "udev rules must not grant world-writable access"
 PY
-pass "udev/70-cipharx-fido2.rules verified (hidraw + uaccess, zero world-writable mode)"
+pass "udev/70-arxiph-fido2.rules verified (hidraw + uaccess, zero world-writable mode)"
 
 # 5. Native-messaging templates & hermetic installer validation
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 sed \
-  -e "s|@BINARY_PATH@|/usr/bin/cipharx-native-host|g" \
+  -e "s|@BINARY_PATH@|/usr/bin/arxiph-native-host|g" \
   -e "s|@CHROME_EXT_ID@|abcdefghijklmnopabcdefghijklmnop|g" \
-  "${LINUX_DIR}/native-messaging/chromium/com.cipharx.native_host.json.in" \
+  "${LINUX_DIR}/native-messaging/chromium/com.arxiph.native_host.json.in" \
   > "${TMP_DIR}/chromium.json"
 
 sed \
-  -e "s|@BINARY_PATH@|/usr/bin/cipharx-native-host|g" \
-  "${LINUX_DIR}/native-messaging/firefox/com.cipharx.native_host.json.in" \
+  -e "s|@BINARY_PATH@|/usr/bin/arxiph-native-host|g" \
+  "${LINUX_DIR}/native-messaging/firefox/com.arxiph.native_host.json.in" \
   > "${TMP_DIR}/firefox.json"
 
 python3 -m json.tool "${TMP_DIR}/chromium.json" >/dev/null
@@ -208,33 +208,33 @@ import sys
 from pathlib import Path
 
 c = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert c["name"] == "com.cipharx.native_host"
+assert c["name"] == "com.arxiph.native_host"
 assert c["type"] == "stdio"
-assert c["path"] == "/usr/bin/cipharx-native-host"
+assert c["path"] == "/usr/bin/arxiph-native-host"
 assert c["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
 assert "allowed_extensions" not in c
 
 f = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-assert f["name"] == "com.cipharx.native_host"
+assert f["name"] == "com.arxiph.native_host"
 assert f["type"] == "stdio"
-assert f["path"] == "/usr/bin/cipharx-native-host"
-assert f["allowed_extensions"] == ["extension@cipharx.com"]
+assert f["path"] == "/usr/bin/arxiph-native-host"
+assert f["allowed_extensions"] == ["extension@arxiph.com"]
 assert "allowed_origins" not in f
 PY
 pass "Native-messaging JSON templates render to valid JSON with canonical IDs"
 
 # Hermetic system staging test WITHOUT --chrome-ext-id (must install Firefox only, omitting Chromium)
-CIPHARX_CHROME_EXTENSION_ID="" bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
+ARXIPH_CHROME_EXTENSION_ID="" bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --system \
   --destdir "${TMP_DIR}/sysroot-default" \
-  --binary-path "/usr/bin/cipharx-native-host" \
+  --binary-path "/usr/bin/arxiph-native-host" \
   --libdir lib64 >/dev/null
 
 # Hermetic system staging test WITH explicit --chrome-ext-id (with --libdir lib64 for RPM coverage)
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --system \
   --destdir "${TMP_DIR}/sysroot" \
-  --binary-path "/usr/bin/cipharx-native-host" \
+  --binary-path "/usr/bin/arxiph-native-host" \
   --chrome-ext-id "ponmlkjihgfedcbaponmlkjihgfedcba" \
   --libdir lib64 >/dev/null
 
@@ -242,7 +242,7 @@ bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --user \
   --destdir "${TMP_DIR}/userhome" \
-  --binary-path "/opt/cipharx/cipharx-native-host" \
+  --binary-path "/opt/arxiph/arxiph-native-host" \
   --chrome-ext-id "abcdefghijklmnopabcdefghijklmnop" >/dev/null
 
 python3 - "${TMP_DIR}/sysroot-default" "${TMP_DIR}/sysroot" "${TMP_DIR}/userhome" <<'PY'
@@ -255,14 +255,14 @@ sysroot = Path(sys.argv[2])
 userhome = Path(sys.argv[3])
 
 sys_chromium = [
-    "etc/opt/chrome/native-messaging-hosts/com.cipharx.native_host.json",
-    "etc/chromium/native-messaging-hosts/com.cipharx.native_host.json",
-    "etc/opt/edge/native-messaging-hosts/com.cipharx.native_host.json",
-    "etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.cipharx.native_host.json",
+    "etc/opt/chrome/native-messaging-hosts/com.arxiph.native_host.json",
+    "etc/chromium/native-messaging-hosts/com.arxiph.native_host.json",
+    "etc/opt/edge/native-messaging-hosts/com.arxiph.native_host.json",
+    "etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.arxiph.native_host.json",
 ]
 sys_firefox = [
-    "usr/lib/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
-    "usr/lib64/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
+    "usr/lib/mozilla/native-messaging-hosts/com.arxiph.native_host.json",
+    "usr/lib64/mozilla/native-messaging-hosts/com.arxiph.native_host.json",
 ]
 
 # Default install without Chrome extension ID omits Chromium manifests and installs Firefox.
@@ -270,42 +270,42 @@ for rel in sys_chromium:
     assert not (sysroot_default / rel).exists(), f"unexpected Chromium manifest without ID: {rel}"
 for rel in sys_firefox:
     data = json.loads((sysroot_default / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.cipharx.native_host"
-    assert data["path"] == "/usr/bin/cipharx-native-host"
-    assert data["allowed_extensions"] == ["extension@cipharx.com"]
+    assert data["name"] == "com.arxiph.native_host"
+    assert data["path"] == "/usr/bin/arxiph-native-host"
+    assert data["allowed_extensions"] == ["extension@arxiph.com"]
 
 for rel in sys_chromium:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.cipharx.native_host"
+    assert data["name"] == "com.arxiph.native_host"
     assert data["type"] == "stdio"
-    assert data["path"] == "/usr/bin/cipharx-native-host"
+    assert data["path"] == "/usr/bin/arxiph-native-host"
     assert data["allowed_origins"] == ["chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/"]
 
 for rel in sys_firefox:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.cipharx.native_host"
+    assert data["name"] == "com.arxiph.native_host"
     assert data["type"] == "stdio"
-    assert data["path"] == "/usr/bin/cipharx-native-host"
-    assert data["allowed_extensions"] == ["extension@cipharx.com"]
+    assert data["path"] == "/usr/bin/arxiph-native-host"
+    assert data["allowed_extensions"] == ["extension@arxiph.com"]
 
 usr_chromium = [
-    ".config/google-chrome/NativeMessagingHosts/com.cipharx.native_host.json",
-    ".config/chromium/NativeMessagingHosts/com.cipharx.native_host.json",
-    ".config/microsoft-edge/NativeMessagingHosts/com.cipharx.native_host.json",
-    ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
+    ".config/google-chrome/NativeMessagingHosts/com.arxiph.native_host.json",
+    ".config/chromium/NativeMessagingHosts/com.arxiph.native_host.json",
+    ".config/microsoft-edge/NativeMessagingHosts/com.arxiph.native_host.json",
+    ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.arxiph.native_host.json",
 ]
 usr_firefox = [
-    ".mozilla/native-messaging-hosts/com.cipharx.native_host.json",
+    ".mozilla/native-messaging-hosts/com.arxiph.native_host.json",
 ]
 for rel in usr_chromium:
     data = json.loads((userhome / rel).read_text(encoding="utf-8"))
-    assert data["path"] == "/opt/cipharx/cipharx-native-host"
+    assert data["path"] == "/opt/arxiph/arxiph-native-host"
     assert data["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
 
 for rel in usr_firefox:
     data = json.loads((userhome / rel).read_text(encoding="utf-8"))
-    assert data["path"] == "/opt/cipharx/cipharx-native-host"
-    assert data["allowed_extensions"] == ["extension@cipharx.com"]
+    assert data["path"] == "/opt/arxiph/arxiph-native-host"
+    assert data["allowed_extensions"] == ["extension@arxiph.com"]
 PY
 
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
@@ -313,12 +313,12 @@ bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --destdir "${TMP_DIR}/userhome" \
   --uninstall >/dev/null
 
-[ ! -e "${TMP_DIR}/userhome/.mozilla/native-messaging-hosts/com.cipharx.native_host.json" ] || \
+[ ! -e "${TMP_DIR}/userhome/.mozilla/native-messaging-hosts/com.arxiph.native_host.json" ] || \
   fail "uninstall did not remove user Firefox manifest"
 pass "install-native-messaging.sh hermetic --system (--libdir lib64), --user, and --uninstall verified"
 
 # 6. Flatpak YAML manifest & sandbox check
-FLATPAK_FILE="${LINUX_DIR}/flatpak/com.cipharx.linux.yml"
+FLATPAK_FILE="${LINUX_DIR}/flatpak/com.arxiph.linux.yml"
 python3 - "${FLATPAK_FILE}" <<'PY'
 import sys
 from pathlib import Path
@@ -361,12 +361,12 @@ try:
 except ModuleNotFoundError:
     doc = parse_minimal_yaml(raw)
 
-assert doc["id"] == "com.cipharx.linux"
+assert doc["id"] == "com.arxiph.linux"
 assert doc["runtime"] == "org.freedesktop.Platform"
 assert str(doc["runtime-version"]) == "24.08"
 assert doc["sdk"] == "org.freedesktop.Sdk"
 assert "org.freedesktop.Sdk.Extension.rust-stable" in doc["sdk-extensions"]
-assert doc["command"] == "cipharx-app"
+assert doc["command"] == "arxiph-app"
 
 finish_args = doc["finish-args"]
 required_args = [
@@ -397,10 +397,10 @@ for line in raw.splitlines():
     for bad in ("--filesystem=host", "--device=all"):
         assert bad not in stripped, f"forbidden Flatpak flag in manifest body: {bad}"
 PY
-pass "flatpak/com.cipharx.linux.yml verified (minimal sandbox, zero host/all-device escapes)"
+pass "flatpak/com.arxiph.linux.yml verified (minimal sandbox, zero host/all-device escapes)"
 
-# 7. Debian control.in & RPM cipharx.spec.in checks
-python3 - "${LINUX_DIR}/deb/control.in" "${LINUX_DIR}/rpm/cipharx.spec.in" "${REPO_ROOT}" <<'PY'
+# 7. Debian control.in & RPM arxiph.spec.in checks
+python3 - "${LINUX_DIR}/deb/control.in" "${LINUX_DIR}/rpm/arxiph.spec.in" "${REPO_ROOT}" <<'PY'
 import sys
 from pathlib import Path
 
@@ -412,14 +412,14 @@ for line in deb_control.splitlines():
     assert not line.lstrip().startswith("#"), "deb/control.in must not contain '#' comments (rejected by dpkg-deb)"
 
 for req in (
-    "Package: cipharx",
+    "Package: arxiph",
     "Version: @VERSION@",
     "Architecture: @ARCH@",
     "Section: utils",
     "Priority: optional",
     "Depends: libc6, libdbus-1-3, libudev1, libxkbcommon0, libwayland-client0 | libx11-6",
     "Recommends: gnome-keyring | kwallet6",
-    "Homepage: https://cipharx.com",
+    "Homepage: https://arxiph.com",
     "Description:",
 ):
     assert req in deb_control, f"deb/control.in missing required field: {req}"
@@ -428,29 +428,29 @@ assert "SPDX-FileCopyrightText: 2026 BaseDatum" in rpm_spec
 assert "SPDX-License-Identifier: Apache-2.0 OR MIT" in rpm_spec
 for req in (
     "Name:",
-    "cipharx",
+    "arxiph",
     "Version:",
     "@VERSION@",
     "License:",
     "Apache-2.0 OR MIT",
     "URL:",
-    "https://cipharx.com",
+    "https://arxiph.com",
     "%description",
     "%install",
     "%files",
-    "%{_libdir}/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
-    "%{_udevrulesdir}/70-cipharx-fido2.rules",
+    "%{_libdir}/mozilla/native-messaging-hosts/com.arxiph.native_host.json",
+    "%{_udevrulesdir}/70-arxiph-fido2.rules",
 ):
-    assert req in rpm_spec, f"rpm/cipharx.spec.in missing required entry: {req}"
+    assert req in rpm_spec, f"rpm/arxiph.spec.in missing required entry: {req}"
 
 icon_root = repo_root / "assets/brand/out/linux/hicolor"
 for size in ("16x16", "22x22", "24x24", "32x32", "48x48", "64x64", "128x128", "256x256", "512x512"):
-    p = icon_root / size / "apps/cipharx.png"
+    p = icon_root / size / "apps/arxiph.png"
     assert p.is_file(), f"missing read-only brand icon: {p}"
-assert (icon_root / "scalable/apps/cipharx.svg").is_file()
-assert (icon_root / "symbolic/apps/cipharx-symbolic.svg").is_file()
+assert (icon_root / "scalable/apps/arxiph.svg").is_file()
+assert (icon_root / "symbolic/apps/arxiph-symbolic.svg").is_file()
 PY
-pass "deb/control.in, rpm/cipharx.spec.in, and all read-only brand icons verified"
+pass "deb/control.in, rpm/arxiph.spec.in, and all read-only brand icons verified"
 
 # 8. Hygiene & no-publishing checks across platforms/linux/
 python3 - "${LINUX_DIR}" <<'PY'

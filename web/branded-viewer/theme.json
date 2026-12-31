@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "app_name": "CiphArx",
+  "app_name": "Arxiph",
   "font": "system",
   "tokens": {
     "light": {
@@ -47,24 +47,24 @@
     }
   },
   "logo": {
-    "alt": "CiphArx"
+    "alt": "Arxiph"
   },
   "links": {
-    "home": "https://cipharx.com",
-    "help": "https://cipharx.com/help"
+    "home": "https://arxiph.com",
+    "help": "https://arxiph.com/help"
   },
   "copy": {
     "en": {
-      "send.title": "Shared securely with CiphArx",
+      "send.title": "Shared securely with Arxiph",
       "send.subtitle": "End-to-end encrypted in your browser. The key stays in the link fragment and is never sent to any server.",
       "send.open_button": "Decrypt and view",
-      "send.gone_title": "This CiphArx Send is no longer available",
+      "send.gone_title": "This Arxiph Send is no longer available",
       "request.title": "Securely share requested details",
       "request.subtitle": "Your response is encrypted in your browser to the requester's post-quantum X-Wing key before anything is sent.",
       "request.submit_button": "Encrypt and send",
       "request.success_title": "Encrypted response sent",
-      "request.success_message": "Only the requester's CiphArx vault can decrypt what you submitted. You may safely close this tab.",
-      "footer.text": "CiphArx: End-to-end encrypted sharing over Private Base. Zero CiphArx servers."
+      "request.success_message": "Only the requester's Arxiph vault can decrypt what you submitted. You may safely close this tab.",
+      "footer.text": "Arxiph: End-to-end encrypted sharing over Private Base. Zero Arxiph servers."
     }
   }
 }

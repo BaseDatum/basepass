@@ -4,7 +4,7 @@
 /**
  * Opt-in Browser Standalone Mode Vault Controller (`extension/src/background/standalone.ts`).
  *
- * Uses Private Base's `privatebase-wasm` browser exports re-exported from `cipharx-wasm`
+ * Uses Private Base's `privatebase-wasm` browser exports re-exported from `arxiph-wasm`
  * (`--features standalone-sync`):
  *   - `init_opfs_pool`, `BrowserDatabase`, `BrowserBlobs`, `BrowserLiveConnection`,
  *     `sync_browser_with_relay_peer`
@@ -15,8 +15,8 @@
  *     `BrowserLiveConnection` / `sync_browser_with_relay_peer` via WebSocket relay.
  *   - NEVER persists decrypted item secrets in `chrome.storage` / `browser.storage`.
  *   - All vault item payloads are encrypted via `standalone_seal_item_json` (per-item 256-bit
- *     `ItemKey` wrapped under `VaultItemKey` + XChaCha20-Poly1305 AEAD with canonical CiphArx AAD).
- *   - Fails honestly when `cipharx-wasm` was compiled in Paired Mode (without `standalone-sync`).
+ *     `ItemKey` wrapped under `VaultItemKey` + XChaCha20-Poly1305 AEAD with canonical Arxiph AAD).
+ *   - Fails honestly when `arxiph-wasm` was compiled in Paired Mode (without `standalone-sync`).
  */
 
 import type { MatchCandidate, PopupLoginDraft } from "../shared/messages.ts";
@@ -137,7 +137,7 @@ function randomUuidV4(): string {
 }
 
 /**
- * Browser Standalone Mode controller wrapping `privatebase-wasm` OPFS database + CiphArx
+ * Browser Standalone Mode controller wrapping `privatebase-wasm` OPFS database + Arxiph
  * per-item AEAD sealing.
  */
 export class StandaloneVaultController {
@@ -145,7 +145,7 @@ export class StandaloneVaultController {
   private enabled = false;
   private locked = true;
   private vaultId: string = randomUuidV4();
-  private vaultName = "CiphArx Browser Vault";
+  private vaultName = "Arxiph Browser Vault";
   private relayUrl: string | null = null;
   private syncStatus = "Local OPFS (relay not configured)";
 
@@ -171,7 +171,7 @@ export class StandaloneVaultController {
     this.wasm = wasm;
   }
 
-  /** Returns true iff the loaded `cipharx-wasm` artifact was compiled with `standalone-sync`. */
+  /** Returns true iff the loaded `arxiph-wasm` artifact was compiled with `standalone-sync`. */
   isAvailable(): boolean {
     return this.wasm.standaloneExports() !== null;
   }
@@ -195,7 +195,7 @@ export class StandaloneVaultController {
   }
 
   /**
-   * Enable Standalone Mode, initialize the OPFS SQLite pool and CiphArx 14-table CRDT schema
+   * Enable Standalone Mode, initialize the OPFS SQLite pool and Arxiph 14-table CRDT schema
    * via `privatebase-wasm`, and unlock the standalone vault session in worker RAM.
    */
   async enable(
@@ -238,8 +238,8 @@ export class StandaloneVaultController {
             : "";
       if (credentialsJson.length > 0) {
         const db = await exports.Database.open(credentialsJson, {
-          path: "cipharx-standalone.db",
-          databaseName: "cipharx-standalone",
+          path: "arxiph-standalone.db",
+          databaseName: "arxiph-standalone",
           encryptionMode: "Encrypted",
         });
         if (typeof db.execute === "function") {
@@ -606,7 +606,7 @@ export class StandaloneVaultController {
     const exports = this.wasm.standaloneExports();
     if (exports === null) {
       throw new Error(
-        "Standalone Mode requires cipharx-wasm built with `--features standalone-sync` (`npm run build:wasm:standalone`).",
+        "Standalone Mode requires arxiph-wasm built with `--features standalone-sync` (`npm run build:wasm:standalone`).",
       );
     }
     return exports;

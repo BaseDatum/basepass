@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// Root Gradle settings for the CiphArx Android host application, AutofillService,
+// Root Gradle settings for the Arxiph Android host application, AutofillService,
 // and API 34+ CredentialProviderService (`platforms/android`).
 
 pluginManagement {
@@ -26,5 +26,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "cipharx-android"
+rootProject.name = "arxiph-android"
 include(":app")

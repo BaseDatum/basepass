@@ -4,12 +4,12 @@
 <#
 .SYNOPSIS
     Build an unsigned (or optional locally self-signed) development MSIX package for
-    CiphArx on Windows 11 24H2+.
+    Arxiph on Windows 11 24H2+.
 
 .DESCRIPTION
     DEV-ONLY PACKAGING SCRIPT. DO NOT USE FOR PRODUCTION DISTRIBUTION.
-    Compiles `cipharx-app.exe`, `cipharx-win-plugin.exe`, `cx.exe`, `cipharx.exe`,
-    `cipharx-native-host.exe`, and `cipharx-mcp.exe` (unless `-SkipBuild` is
+    Compiles `arxiph-app.exe`, `arxiph-win-plugin.exe`, `cx.exe`, `arxiph.exe`,
+    `arxiph-native-host.exe`, and `arxiph-mcp.exe` (unless `-SkipBuild` is
     passed), stages `platforms/windows/AppxManifest.xml` and canonical Faience PNG logo
     assets (copying from `assets/brand/out/windows/` when present or synthesizing valid
     minimal Faience PNGs in the staging directory without ever modifying `assets/`),
@@ -25,12 +25,12 @@
 
 .PARAMETER OutputPath
     Optional explicit output path for the `.msix` archive. Defaults to
-    `<target_dir>\windows\Cipharx-dev-<Arch>.msix`.
+    `<target_dir>\windows\Arxiph-dev-<Arch>.msix`.
 
 .PARAMETER SkipBuild
-    Skip `cargo build` and package already-built `cipharx-app.exe`,
-    `cipharx-win-plugin.exe`, `cx.exe`, `cipharx.exe`, `cipharx-native-host.exe`,
-    and `cipharx-mcp.exe` binaries.
+    Skip `cargo build` and package already-built `arxiph-app.exe`,
+    `arxiph-win-plugin.exe`, `cx.exe`, `arxiph.exe`, `arxiph-native-host.exe`,
+    and `arxiph-mcp.exe` binaries.
 
 .PARAMETER Sign
     Generate (or reuse) a local self-signed dev certificate in `Cert:\CurrentUser\My`
@@ -66,7 +66,7 @@ $ManifestSrc = Join-Path $PlatformDir "AppxManifest.xml"
 $BrandWinDir = Join-Path $RepoRoot "assets\brand\out\windows"
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $MsixPath = Join-Path $WinOutDir "Cipharx-dev-$Arch.msix"
+    $MsixPath = Join-Path $WinOutDir "Arxiph-dev-$Arch.msix"
 } elseif ([System.IO.Path]::IsPathRooted($OutputPath)) {
     $MsixPath = $OutputPath
 } else {
@@ -173,7 +173,7 @@ function Write-FaiencePng {
         [Parameter(Mandatory = $true)][int]$Height
     )
 
-    # Synthesize a valid RFC 2083 24-bit RGB PNG using canonical CiphArx Faience tokens:
+    # Synthesize a valid RFC 2083 24-bit RGB PNG using canonical Arxiph Faience tokens:
     # Dark Ink background (#12100e) with Faience turquoise (#44c4c0) centered emblem.
     $stride = 1 + ($Width * 3)
     $raw = New-Object byte[] ($Height * $stride)
@@ -284,7 +284,7 @@ function Stage-LogoAsset {
     }
 }
 
-Write-Host "=== CiphArx Windows 11 Dev MSIX Packager (DEV-ONLY) ===" -ForegroundColor Cyan
+Write-Host "=== Arxiph Windows 11 Dev MSIX Packager (DEV-ONLY) ===" -ForegroundColor Cyan
 Write-Host "RepoRoot      : $RepoRoot"
 Write-Host "Configuration : $Configuration"
 Write-Host "Architecture  : $Arch"
@@ -300,11 +300,11 @@ if (-not $SkipBuild) {
 
     $cargoArgs = @(
         "build",
-        "-p", "cipharx-app", "--bin", "cipharx-app",
-        "-p", "cipharx-win-plugin", "--bin", "cipharx-win-plugin",
-        "-p", "cipharx-cli", "--bin", "cx", "--bin", "cipharx",
-        "-p", "cipharx-native-host", "--bin", "cipharx-native-host",
-        "-p", "cipharx-mcp", "--bin", "cipharx-mcp"
+        "-p", "arxiph-app", "--bin", "arxiph-app",
+        "-p", "arxiph-win-plugin", "--bin", "arxiph-win-plugin",
+        "-p", "arxiph-cli", "--bin", "cx", "--bin", "arxiph",
+        "-p", "arxiph-native-host", "--bin", "arxiph-native-host",
+        "-p", "arxiph-mcp", "--bin", "arxiph-mcp"
     )
     if ($Configuration -eq "release") {
         $cargoArgs += "--release"
@@ -323,12 +323,12 @@ if (-not $SkipBuild) {
 }
 
 $StagedBinaries = @(
-    "cipharx-app.exe",
-    "cipharx-win-plugin.exe",
+    "arxiph-app.exe",
+    "arxiph-win-plugin.exe",
     "cx.exe",
-    "cipharx.exe",
-    "cipharx-native-host.exe",
-    "cipharx-mcp.exe"
+    "arxiph.exe",
+    "arxiph-native-host.exe",
+    "arxiph-mcp.exe"
 )
 foreach ($binName in $StagedBinaries) {
     $exe = Join-Path $TargetDir "$Configuration\$binName"
@@ -353,8 +353,8 @@ foreach ($binName in $StagedBinaries) {
 
 [xml]$manifestXml = Get-Content -Path $ManifestSrc -Raw -Encoding UTF8
 $manifestXml.Package.Identity.ProcessorArchitecture = $Arch
-if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_PUBLISHER)) {
-    $manifestXml.Package.Identity.Publisher = $env:CIPHARX_WIN_PUBLISHER
+if (-not [string]::IsNullOrWhiteSpace($env:ARXIPH_WIN_PUBLISHER)) {
+    $manifestXml.Package.Identity.Publisher = $env:ARXIPH_WIN_PUBLISHER
 }
 $manifestXml.Save((Join-Path $StageDir "AppxManifest.xml"))
 
@@ -387,12 +387,12 @@ try {
     $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/').ToLowerInvariant() })
     $requiredEntries = @(
         "appxmanifest.xml",
-        "cipharx-app.exe",
-        "cipharx-win-plugin.exe",
+        "arxiph-app.exe",
+        "arxiph-win-plugin.exe",
         "cx.exe",
-        "cipharx.exe",
-        "cipharx-native-host.exe",
-        "cipharx-mcp.exe",
+        "arxiph.exe",
+        "arxiph-native-host.exe",
+        "arxiph-mcp.exe",
         "assets/square44x44logo.png",
         "assets/square44x44logo.light.png",
         "assets/square44x44logo.dark.png",
@@ -409,20 +409,20 @@ try {
 }
 
 if ($Sign) {
-    $Publisher = if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_PUBLISHER)) {
-        $env:CIPHARX_WIN_PUBLISHER
+    $Publisher = if (-not [string]::IsNullOrWhiteSpace($env:ARXIPH_WIN_PUBLISHER)) {
+        $env:ARXIPH_WIN_PUBLISHER
     } else {
-        "CN=CiphArx Dev"
+        "CN=Arxiph Dev"
     }
     $SignTool = Find-WindowsSdkTool -ToolName "signtool.exe"
 
-    if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_CERT_THUMBPRINT)) {
-        $signArgs = @("sign", "/fd", "SHA256", "/sha1", $env:CIPHARX_WIN_CERT_THUMBPRINT, "/s", "My")
-        if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_TIMESTAMP_URL)) {
-            $signArgs += @("/tr", $env:CIPHARX_WIN_TIMESTAMP_URL, "/td", "SHA256")
+    if (-not [string]::IsNullOrWhiteSpace($env:ARXIPH_WIN_CERT_THUMBPRINT)) {
+        $signArgs = @("sign", "/fd", "SHA256", "/sha1", $env:ARXIPH_WIN_CERT_THUMBPRINT, "/s", "My")
+        if (-not [string]::IsNullOrWhiteSpace($env:ARXIPH_WIN_TIMESTAMP_URL)) {
+            $signArgs += @("/tr", $env:ARXIPH_WIN_TIMESTAMP_URL, "/td", "SHA256")
         }
         $signArgs += $MsixPath
-        Write-Host "Signing $MsixPath with CIPHARX_WIN_CERT_THUMBPRINT..."
+        Write-Host "Signing $MsixPath with ARXIPH_WIN_CERT_THUMBPRINT..."
         & $SignTool @signArgs
         if ($LASTEXITCODE -ne 0) {
             throw "signtool.exe failed with exit code $LASTEXITCODE"
@@ -439,7 +439,7 @@ if ($Sign) {
                 -Type Custom `
                 -Subject $Publisher `
                 -KeyUsage DigitalSignature `
-                -FriendlyName "CiphArx Dev MSIX Signing (Local Only)" `
+                -FriendlyName "Arxiph Dev MSIX Signing (Local Only)" `
                 -CertStoreLocation "Cert:\CurrentUser\My" `
                 -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
         }
@@ -453,8 +453,8 @@ if ($Sign) {
         $CertDir = Split-Path -Parent $MsixPath
         Write-Host ""
         Write-Host "To trust this dev cert locally (elevated PowerShell):" -ForegroundColor Yellow
-        Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\Cipharx-Dev.cer`""
-        Write-Host "  Import-Certificate -FilePath `"$CertDir\Cipharx-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
+        Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\Arxiph-Dev.cer`""
+        Write-Host "  Import-Certificate -FilePath `"$CertDir\Arxiph-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
         Write-Host "  Add-AppxPackage -Path `"$MsixPath`""
     }
 }

@@ -29,7 +29,7 @@ import type { DetectedCredentialGroup, InputElementLike } from "./detector.ts";
 import { applySingleUseFill } from "./fill.ts";
 import { InlineAutofillOverlay } from "./overlay.ts";
 
-const PASSKEY_BRIDGE_CHANNEL = "com.basedatum.cipharx.webauthn.bridge.v1" as const;
+const PASSKEY_BRIDGE_CHANNEL = "com.basedatum.arxiph.webauthn.bridge.v1" as const;
 
 export interface NavigatorActivationLike {
   readonly userActivation?: {
@@ -242,7 +242,7 @@ function bootstrapContentScript(): void {
   }
 
   let activeGroup: DetectedCredentialGroup | null = null;
-  const tokensCssUrl = ext.runtime.getURL("tokens/cipharx.css");
+  const tokensCssUrl = ext.runtime.getURL("tokens/arxiph.css");
 
   const overlay = new InlineAutofillOverlay({
     tokensCssUrl,
@@ -413,7 +413,7 @@ function bootstrapContentScript(): void {
   });
   document.addEventListener("click", (ev) => {
     const target = ev.target as Node | null;
-    if (target instanceof HTMLElement && target.hasAttribute("data-cipharx-overlay")) {
+    if (target instanceof HTMLElement && target.hasAttribute("data-arxiph-overlay")) {
       return;
     }
     if (target instanceof HTMLInputElement) {

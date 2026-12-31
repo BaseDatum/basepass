@@ -28,17 +28,17 @@
   },
   "strings": {
     "en": {
-      "brand.lockup-alt": "CiphArx post-quantum password vault lockup",
-      "brand.mark-alt": "CiphArx solar eclipse emblem",
-      "footer.note": "Zero CiphArx servers. Keys remain strictly inside your browser and the sender's encrypted vault.",
+      "brand.lockup-alt": "Arxiph post-quantum password vault lockup",
+      "brand.mark-alt": "Arxiph solar eclipse emblem",
+      "footer.note": "Zero Arxiph servers. Keys remain strictly inside your browser and the sender's encrypted vault.",
       "hero.request-body": "Fill out only what you intend to share. Your browser encrypts every answer to the requester's ephemeral X-Wing key before upload.",
-      "hero.request-eyebrow": "CIPHARX REQUEST",
+      "hero.request-eyebrow": "ARXIPH REQUEST",
       "hero.request-title": "Protected intake for sensitive details",
       "hero.send-body": "Open this link to verify its hybrid signature and decrypt the shared secret locally in your browser.",
-      "hero.send-eyebrow": "CIPHARX SEND",
+      "hero.send-eyebrow": "ARXIPH SEND",
       "hero.send-title": "Sealed vault item shared with you",
       "links.help": "Security & help",
-      "links.home": "About CiphArx",
+      "links.home": "About Arxiph",
       "pillar.pq-body": "Signed with ML-DSA-65 + Ed25519 and sealed with hybrid X-Wing (X25519 + ML-KEM-768).",
       "pillar.pq-eyebrow": "POST-QUANTUM CRYPTO",
       "pillar.zk-body": "The bearer key lives only in the URL fragment and is scrubbed before interaction.",
@@ -329,13 +329,13 @@
           "children": [
             {
               "type": "link",
-              "href": "https://cipharx.com",
+              "href": "https://arxiph.com",
               "text": "links.home",
               "variant": "button"
             },
             {
               "type": "link",
-              "href": "https://cipharx.com/help",
+              "href": "https://arxiph.com/help",
               "text": "links.help",
               "variant": "text",
               "style": {

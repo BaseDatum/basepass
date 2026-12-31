@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "CiphArx",
-  "short_name": "CiphArx",
+  "name": "Arxiph",
+  "short_name": "Arxiph",
   "version": "0.1.0",
-  "description": "Post-quantum password, TOTP, and passkey manager paired with CiphArx Desktop via Private Base.",
+  "description": "Post-quantum password, TOTP, and passkey manager paired with Arxiph Desktop via Private Base.",
   "permissions": [
     "nativeMessaging",
     "activeTab",
@@ -16,7 +16,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "CiphArx",
+    "default_title": "Arxiph",
     "default_popup": "popup.html"
   },
   "icons": {
@@ -42,29 +42,29 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["tokens/cipharx.css"],
+      "resources": ["tokens/arxiph.css"],
       "matches": ["https://*/*", "http://*/*"]
     }
   ],
   "commands": {
-    "cipharx-fill-active": {
+    "arxiph-fill-active": {
       "suggested_key": {
         "default": "Ctrl+Shift+L",
         "mac": "Command+Shift+L"
       },
-      "description": "Autofill matching CiphArx login in the active tab"
+      "description": "Autofill matching Arxiph login in the active tab"
     },
-    "cipharx-lock-vault": {
+    "arxiph-lock-vault": {
       "suggested_key": {
         "default": "Alt+Shift+L",
         "mac": "Alt+Shift+L"
       },
-      "description": "Lock connected CiphArx vaults"
+      "description": "Lock connected Arxiph vaults"
     }
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "extension@cipharx.com",
+      "id": "extension@arxiph.com",
       "strict_min_version": "128.0"
     }
   },

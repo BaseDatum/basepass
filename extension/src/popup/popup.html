@@ -5,8 +5,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CiphArx</title>
-    <link rel="stylesheet" href="tokens/cipharx.css" />
+    <title>Arxiph</title>
+    <link rel="stylesheet" href="tokens/arxiph.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -15,7 +15,7 @@
         <div class="cx-brand">
           <img class="cx-mark" src="icons/icon.svg" alt="" width="24" height="24" />
           <div class="cx-brand-copy">
-            <h1 class="cx-title">CiphArx</h1>
+            <h1 class="cx-title">Arxiph</h1>
             <span class="cx-subtitle" id="cx-status-label">Connecting…</span>
           </div>
         </div>
@@ -24,7 +24,7 @@
         </div>
       </header>
 
-      <nav class="cx-tabs" aria-label="CiphArx sections" id="cx-nav-tabs" hidden>
+      <nav class="cx-tabs" aria-label="Arxiph sections" id="cx-nav-tabs" hidden>
         <button type="button" class="cx-tab cx-tab-active" data-tab="vault">Vault</button>
         <button type="button" class="cx-tab" data-tab="generator">Generator</button>
         <button type="button" class="cx-tab" data-tab="security">Security</button>
@@ -46,13 +46,13 @@
 
       <!-- Unpaired View -->
       <section class="cx-panel" id="cx-view-unpaired" hidden>
-        <h2 class="cx-heading">Pair with CiphArx Desktop</h2>
+        <h2 class="cx-heading">Pair with Arxiph Desktop</h2>
         <p class="cx-copy">
-          CiphArx pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
+          Arxiph pairs over local IPC using post-quantum X-Wing (X25519 + ML-KEM-768) and
           XChaCha20-Poly1305. No secrets are stored in browser storage.
         </p>
         <div class="cx-sas-box" id="cx-sas-box" hidden>
-          <span class="cx-sas-caption">Confirm this 6-digit code in CiphArx Desktop</span>
+          <span class="cx-sas-caption">Confirm this 6-digit code in Arxiph Desktop</span>
           <strong class="cx-sas-code" id="cx-sas-code">000-000</strong>
           <button type="button" class="cx-btn cx-btn-primary" id="cx-pair-finish-btn">
             I confirmed in Desktop
@@ -67,7 +67,7 @@
           <h3 class="cx-subheading">Or use Browser Standalone Mode</h3>
           <p class="cx-copy" id="cx-standalone-unpaired-copy">
             Run an encrypted OPFS vault directly in your browser using Private Base WASM when
-            CiphArx Desktop is not installed.
+            Arxiph Desktop is not installed.
           </p>
           <button type="button" class="cx-btn cx-btn-secondary" id="cx-enable-standalone-btn">
             Enable Standalone Mode
@@ -79,7 +79,7 @@
       <section class="cx-panel" id="cx-view-locked" hidden>
         <h2 class="cx-heading">Vault Locked</h2>
         <p class="cx-copy" id="cx-locked-copy">
-          Unlock CiphArx Desktop with biometrics or your master passphrase to autofill logins and
+          Unlock Arxiph Desktop with biometrics or your master passphrase to autofill logins and
           passkeys.
         </p>
         <div class="cx-stack">
@@ -231,7 +231,7 @@
           <dt>Session Cipher</dt>
           <dd id="cx-meta-aead">XChaCha20-Poly1305</dd>
           <dt>WASM Core</dt>
-          <dd id="cx-meta-wasm">cipharx-wasm</dd>
+          <dd id="cx-meta-wasm">arxiph-wasm</dd>
           <dt>Desktop App</dt>
           <dd id="cx-meta-app">—</dd>
           <dt>Standalone Sync</dt>

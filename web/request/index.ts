@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Browser entrypoint for CiphArx Static Request Portal (`web/request/index.html`).
+ * Browser entrypoint for Arxiph Static Request Portal (`web/request/index.html`).
  *
  * Security invariants:
  * - Scrubs `window.location.hash` immediately on boot before any async WASM load or fetch.
@@ -23,17 +23,17 @@ import {
   type ResponderAnswerDraft,
 } from "./portal.ts";
 
-interface CipharxRequestWindowGlobals extends Window {
-  __CIPHARX_VIEWER_BRIDGE__?: RequestWasmBridge;
-  __CIPHARX_REQUEST_TRANSPORT__?: RequestTransport;
+interface ArxiphRequestWindowGlobals extends Window {
+  __ARXIPH_VIEWER_BRIDGE__?: RequestWasmBridge;
+  __ARXIPH_REQUEST_TRANSPORT__?: RequestTransport;
 }
 
 async function loadRequestWasmBridge(): Promise<RequestWasmBridge> {
-  const win = window as CipharxRequestWindowGlobals;
-  if (win.__CIPHARX_VIEWER_BRIDGE__) {
-    return win.__CIPHARX_VIEWER_BRIDGE__;
+  const win = window as ArxiphRequestWindowGlobals;
+  if (win.__ARXIPH_VIEWER_BRIDGE__) {
+    return win.__ARXIPH_VIEWER_BRIDGE__;
   }
-  const wasmUrl = "./wasm/cipharx_wasm.js";
+  const wasmUrl = "./wasm/arxiph_wasm.js";
   const mod = (await import(/* @vite-ignore */ wasmUrl)) as {
     default?: () => Promise<unknown>;
     parse_link_fragment_json: RequestWasmBridge["parse_link_fragment_json"];
@@ -364,13 +364,13 @@ async function boot(): Promise<void> {
     wasm = await loadRequestWasmBridge();
   } catch {
     setError(
-      "WebAssembly encryption module (./wasm/cipharx_wasm.js) is not staged. Run `npm run build:wasm` in web/.",
+      "WebAssembly encryption module (./wasm/arxiph_wasm.js) is not staged. Run `npm run build:wasm` in web/.",
     );
     return;
   }
 
-  const win = window as CipharxRequestWindowGlobals;
-  const transport = win.__CIPHARX_REQUEST_TRANSPORT__ ?? new HttpRequestTransport();
+  const win = window as ArxiphRequestWindowGlobals;
+  const transport = win.__ARXIPH_REQUEST_TRANSPORT__ ?? new HttpRequestTransport();
   const sameOriginLan = window.location.protocol === "http:";
   const controller = new RequestPortalController(wasm, transport, () => Date.now(), sameOriginLan);
 

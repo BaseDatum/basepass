@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-# Cross-compile `cipharx-ffi` (Rune-free, MCP-free) for Android ABIs via `cargo-ndk`,
+# Cross-compile `arxiph-ffi` (Rune-free, MCP-free) for Android ABIs via `cargo-ndk`,
 # verify required JNI/UniFFI symbols and absence of `rmcp`/`rune` symbols, and generate
-# UniFFI 0.31 Kotlin bindings via `cipharx-bindgen`.
+# UniFFI 0.31 Kotlin bindings via `arxiph-bindgen`.
 #
 # Usage:
 #   platforms/android/scripts/build-rust-android.sh [OPTIONS]
@@ -14,7 +14,7 @@
 #   --abi <abi>                              Android ABI to build; repeatable
 #                                            (arm64-v8a, armeabi-v7a, x86_64; default: all three)
 #   --bindings-only                          Skip cargo-ndk cross-compilation and generate Kotlin bindings
-#                                            from the host `cipharx-ffi` cdylib (works without Android NDK)
+#                                            from the host `arxiph-ffi` cdylib (works without Android NDK)
 #   --target-dir <dir>                       Override CARGO_TARGET_DIR (default: $CARGO_TARGET_DIR or target)
 #   --out-dir <dir>                          jniLibs output root (default: <target-dir>/android/jniLibs)
 #   --bindings-dir <dir>                     Kotlin bindings output root (default: <target-dir>/bindings/kotlin)
@@ -117,10 +117,10 @@ profile_cargo_flags() {
 host_cdylib_path() {
     local profile_dir="${CARGO_TARGET_DIR}/${PROFILE}"
     case "$(uname -s)" in
-        Darwin) echo "${profile_dir}/libcipharx_ffi.dylib" ;;
-        Linux) echo "${profile_dir}/libcipharx_ffi.so" ;;
-        MINGW*|MSYS*|CYGWIN*) echo "${profile_dir}/cipharx_ffi.dll" ;;
-        *) echo "${profile_dir}/libcipharx_ffi.so" ;;
+        Darwin) echo "${profile_dir}/libarxiph_ffi.dylib" ;;
+        Linux) echo "${profile_dir}/libarxiph_ffi.so" ;;
+        MINGW*|MSYS*|CYGWIN*) echo "${profile_dir}/arxiph_ffi.dll" ;;
+        *) echo "${profile_dir}/libarxiph_ffi.so" ;;
     esac
 }
 
@@ -154,21 +154,21 @@ if [ "$BINDINGS_ONLY" = "false" ]; then
 
     REQUIRED_SYMBOLS=(
         JNI_OnLoad
-        Java_com_basedatum_cipharx_ffi_AndroidKeystoreInit_nativeInit
-        cipharx_android_init_keystore
-        uniffi_cipharx_ffi_fn_func_cipharx_ffi_version
+        Java_com_basedatum_arxiph_ffi_AndroidKeystoreInit_nativeInit
+        arxiph_android_init_keystore
+        uniffi_arxiph_ffi_fn_func_arxiph_ffi_version
     )
 
     for abi in "${ABIS[@]}"; do
         rust_target="$(rust_target_for_abi "$abi")"
-        log "building cipharx-ffi for ${abi} (${rust_target}, API ${ANDROID_MIN_SDK}, ${PROFILE}, sync enabled, MCP disabled)..."
-        build_cmd=(cargo ndk -t "$abi" -P "$ANDROID_MIN_SDK" build -p cipharx-ffi --lib --features sync)
+        log "building arxiph-ffi for ${abi} (${rust_target}, API ${ANDROID_MIN_SDK}, ${PROFILE}, sync enabled, MCP disabled)..."
+        build_cmd=(cargo ndk -t "$abi" -P "$ANDROID_MIN_SDK" build -p arxiph-ffi --lib --features sync)
         while IFS= read -r flag; do
             [ -n "$flag" ] && build_cmd+=("$flag")
         done < <(profile_cargo_flags)
         (cd "$REPO_ROOT" && "${build_cmd[@]}")
 
-        so="${CARGO_TARGET_DIR}/${rust_target}/${PROFILE}/libcipharx_ffi.so"
+        so="${CARGO_TARGET_DIR}/${rust_target}/${PROFILE}/libarxiph_ffi.so"
         [ -s "$so" ] || die "missing build output ${so}"
 
         exported="$("$NM" -D --defined-only "$so")"
@@ -177,15 +177,15 @@ if [ "$BINDINGS_ONLY" = "false" ]; then
                 || die "${so} does not export required symbol ${sym}"
         done
 
-        # Enforce mobile isolation invariant: zero `rmcp`, `axum`, or `rune` symbols in libcipharx_ffi.so.
+        # Enforce mobile isolation invariant: zero `rmcp`, `axum`, or `rune` symbols in libarxiph_ffi.so.
         if grep -Eiq '(^|[^A-Za-z0-9_])(rmcp|axum|rune_kit_core|rune_headless)([^A-Za-z0-9_]|$)' <<<"$exported"; then
             die "${so} unexpectedly exported forbidden desktop/MCP symbols"
         fi
 
         mkdir -p "${OUT_DIR}/${abi}"
-        cp "$so" "${OUT_DIR}/${abi}/libcipharx_ffi.so"
-        [ -n "$FIRST_ANDROID_SO" ] || FIRST_ANDROID_SO="${OUT_DIR}/${abi}/libcipharx_ffi.so"
-        log "  ${abi}: verified symbols -> ${OUT_DIR}/${abi}/libcipharx_ffi.so"
+        cp "$so" "${OUT_DIR}/${abi}/libarxiph_ffi.so"
+        [ -n "$FIRST_ANDROID_SO" ] || FIRST_ANDROID_SO="${OUT_DIR}/${abi}/libarxiph_ffi.so"
+        log "  ${abi}: verified symbols -> ${OUT_DIR}/${abi}/libarxiph_ffi.so"
     done
 fi
 
@@ -197,8 +197,8 @@ if [ -z "$BINDGEN_LIB" ] || [ "$PROFILE" = "release-small" ]; then
     if [ "$BINDGEN_PROFILE" = "release-small" ]; then
         BINDGEN_PROFILE="debug"
     fi
-    log "building host cipharx-ffi cdylib for UniFFI Kotlin codegen (${BINDGEN_PROFILE})..."
-    host_build=(cargo build -p cipharx-ffi --lib)
+    log "building host arxiph-ffi cdylib for UniFFI Kotlin codegen (${BINDGEN_PROFILE})..."
+    host_build=(cargo build -p arxiph-ffi --lib)
     if [ "$BINDGEN_PROFILE" = "release" ]; then
         host_build+=(--release)
     fi
@@ -211,15 +211,15 @@ log "generating UniFFI 0.31 Kotlin bindings into ${BINDINGS_DIR}..."
 mkdir -p "$BINDINGS_DIR"
 (
     cd "$REPO_ROOT"
-    cargo run -p cipharx-ffi --features bindgen-cli --bin cipharx-bindgen -- \
+    cargo run -p arxiph-ffi --features bindgen-cli --bin arxiph-bindgen -- \
         generate \
         --library "$BINDGEN_LIB" \
-        --crate cipharx_ffi \
+        --crate arxiph_ffi \
         --language kotlin \
-        --config crates/cipharx-ffi/uniffi.toml \
+        --config crates/arxiph-ffi/uniffi.toml \
         --out-dir "$BINDINGS_DIR"
 )
 
-GENERATED_KT="${BINDINGS_DIR}/com/basedatum/cipharx/ffi/cipharx_ffi.kt"
+GENERATED_KT="${BINDINGS_DIR}/com/basedatum/arxiph/ffi/arxiph_ffi.kt"
 [ -s "$GENERATED_KT" ] || die "expected generated Kotlin binding file missing: ${GENERATED_KT}"
 log "PASS: staged Kotlin bindings at ${GENERATED_KT}"

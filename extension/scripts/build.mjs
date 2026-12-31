@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * CiphArx MV3 Cross-Browser Extension Build Script.
+ * Arxiph MV3 Cross-Browser Extension Build Script.
  *
  * Produces ready-to-load MV3 extension directories:
  *   - extension/dist/chrome/
@@ -15,7 +15,7 @@
  *   2. Falls back transparently to `bun build` when `esbuild` is absent.
  *
  * Security invariants enforced at build time:
- *   - Never modifies `extension/tokens/cipharx.css` (copied read-only).
+ *   - Never modifies `extension/tokens/arxiph.css` (copied read-only).
  *   - Checks total gzipped bundle size per browser target against the
  *     `< 1.5 MiB` Paired Mode budget (Wave 4 Ruling #2).
  */
@@ -179,8 +179,8 @@ function copyStaticAssets(target, outDir) {
   const tokensDir = path.join(outDir, "tokens");
   fs.mkdirSync(tokensDir, { recursive: true });
   fs.copyFileSync(
-    path.join(EXT_ROOT, "tokens/cipharx.css"),
-    path.join(tokensDir, "cipharx.css"),
+    path.join(EXT_ROOT, "tokens/arxiph.css"),
+    path.join(tokensDir, "arxiph.css"),
   );
 
   const iconsDir = path.join(outDir, "icons");
@@ -195,12 +195,12 @@ function copyStaticAssets(target, outDir) {
     }
   }
 
-  // Copy prebuilt Paired Mode `cipharx-wasm` artifacts when present under extension/wasm/.
+  // Copy prebuilt Paired Mode `arxiph-wasm` artifacts when present under extension/wasm/.
   const wasmSrcDir = path.join(EXT_ROOT, "wasm");
   if (fs.existsSync(wasmSrcDir) && fs.statSync(wasmSrcDir).isDirectory()) {
     const wasmOutDir = path.join(outDir, "wasm");
     fs.mkdirSync(wasmOutDir, { recursive: true });
-    for (const fileName of ["cipharx_wasm.js", "cipharx_wasm_bg.wasm"]) {
+    for (const fileName of ["arxiph_wasm.js", "arxiph_wasm_bg.wasm"]) {
       const candidate = path.join(wasmSrcDir, fileName);
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
         fs.copyFileSync(candidate, path.join(wasmOutDir, fileName));
@@ -255,7 +255,7 @@ async function main() {
   }
 
   const bundlerName = useEsbuild ? "esbuild" : "bun build";
-  console.log(`[cipharx-extension] Bundling targets (${targets.join(", ")}) via ${bundlerName}`);
+  console.log(`[arxiph-extension] Bundling targets (${targets.join(", ")}) via ${bundlerName}`);
 
   for (const target of targets) {
     const outDir = path.join(DIST_ROOT, target);
@@ -275,7 +275,7 @@ async function main() {
     const gzipKiB = (gzipBytes / 1024).toFixed(1);
     const rawKiB = (rawBytes / 1024).toFixed(1);
     console.log(
-      `[cipharx-extension] Built dist/${target}/ (${rawKiB} KiB raw, ${gzipKiB} KiB gzipped)`,
+      `[arxiph-extension] Built dist/${target}/ (${rawKiB} KiB raw, ${gzipKiB} KiB gzipped)`,
     );
 
     if (gzipBytes > PAIRED_MODE_GZIP_BUDGET_BYTES) {

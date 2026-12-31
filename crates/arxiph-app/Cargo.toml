@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Cross-platform GPU GUI application for Arxiph built on anomalyco/rune"
+
+[lib]
+name = "arxiph_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arxiph-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "arxiph-ios-sim"
+path = "src/bin/arxiph-ios-sim.rs"
+required-features = ["ios-sim"]
+
+[features]
+default = []
+# Enable Rune CLI headless tooling (`--scene`, `--tree`, `--snap`, `--help`) for audits.
+tooling = ["rune/tooling", "rune/cpu-boot", "rune/png"]
+# Opt-in USB FIDO2 CTAP2 hardware security key unlock (requires libudev on Linux).
+fido2 = ["arxiph-platform/fido2", "dep:privatebase-native", "privatebase-native/fido2"]
+# Standalone iOS Simulator Rune launch binary (BP-42 / Seam W6-S4).
+ios-sim = []
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+arxiph-core.workspace = true
+arxiph-crypto.workspace = true
+arxiph-theme.workspace = true
+rune.workspace = true
+rune-kit-core = { workspace = true, features = [
+    "extra-widgets",
+    "markdown",
+    "menu",
+    "number-pad",
+    "shell-layout",
+    "swipe-row",
+    "table",
+] }
+serde.workspace = true
+serde_json.workspace = true
+url = "2.5.9"
+uuid.workspace = true
+zeroize.workspace = true
+
+# Enable native OS file dialogs (NSOpenPanel/NSSavePanel, Win32 IFileDialog, XDG portal)
+# for desktop targets only — never iOS or Android.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+rune = { workspace = true, features = ["native-file-dialog"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+agent-seat = { workspace = true, features = ["mcp"] }
+async-trait = "0.1.92"
+arxiph-agent = { workspace = true, features = ["mcp"] }
+arxiph-import.workspace = true
+arxiph-ipc.workspace = true
+arxiph-mcp.workspace = true
+arxiph-platform.workspace = true
+arxiph-proxy.workspace = true
+arxiph-ssh.workspace = true
+arxiph-store.workspace = true
+arxiph-watchtower.workspace = true
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+privatebase = { workspace = true, features = ["bundled", "full", "mcp"] }
+privatebase-native = { workspace = true, optional = true }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# Wave 4 Ruling #4: FIDO2 CTAP2 is enabled by default on macOS and Windows desktop builds,
+# while staying opt-in (`--features fido2`) on Linux so headless Linux CI needs no libudev.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+arxiph-platform = { workspace = true, features = ["fido2"] }
+privatebase-native = { workspace = true, features = ["fido2"] }
+
+[dev-dependencies]
+getrandom = { version = "0.4.4", features = ["sys_rng"] }
+rune = { workspace = true, features = ["cpu-boot", "headless"] }
+rune-headless.workspace = true
+tempfile = "3.27.0"

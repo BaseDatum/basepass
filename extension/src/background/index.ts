@@ -4,9 +4,9 @@
 /**
  * MV3 Background Service Worker entrypoint (`extension/src/background/index.ts`).
  *
- * Instantiates the compiled `cipharx-wasm` bridge inside the service worker (failing closed
+ * Instantiates the compiled `arxiph-wasm` bridge inside the service worker (failing closed
  * without silent TS-double fallback in production builds), connects lazily to
- * `com.basedatum.cipharx.native_host` via `NativeHostClient`, optionally attaches Standalone
+ * `com.basedatum.arxiph.native_host` via `NativeHostClient`, optionally attaches Standalone
  * Mode (`privatebase-wasm` OPFS backend when compiled with `--features standalone-sync`), and
  * registers runtime message, alarm, and keyboard command listeners.
  */
@@ -19,10 +19,10 @@ import { BackgroundService } from "./service.ts";
 import type { FillActiveTabResult } from "./service.ts";
 import { StandaloneVaultController } from "./standalone.ts";
 
-const HEALTH_ALARM_NAME = "cipharx-health-check";
+const HEALTH_ALARM_NAME = "arxiph-health-check";
 
-export const COMMAND_FILL_ACTIVE = "cipharx-fill-active" as const;
-export const COMMAND_LOCK_VAULT = "cipharx-lock-vault" as const;
+export const COMMAND_FILL_ACTIVE = "arxiph-fill-active" as const;
+export const COMMAND_LOCK_VAULT = "arxiph-lock-vault" as const;
 
 interface RawActionGlobal {
   readonly browser?: { readonly action?: { openPopup?: () => Promise<void> } };
@@ -38,8 +38,8 @@ async function tryOpenActionPopup(): Promise<void> {
 }
 
 /**
- * Dispatch a registered MV3 keyboard shortcut command (`cipharx-lock-vault` or
- * `cipharx-fill-active`). Exported for unit testing.
+ * Dispatch a registered MV3 keyboard shortcut command (`arxiph-lock-vault` or
+ * `arxiph-fill-active`). Exported for unit testing.
  */
 export async function dispatchBackgroundCommand(
   command: string,
@@ -67,9 +67,9 @@ async function getService(): Promise<BackgroundService> {
     if (ext === null) {
       throw new Error("WebExtension runtime API is unavailable.");
     }
-    const wasmModuleUrl = ext.runtime.getURL("wasm/cipharx_wasm.js");
-    const wasmBinaryUrl = ext.runtime.getURL("wasm/cipharx_wasm_bg.wasm");
-    // Production extension builds must load real compiled `cipharx-wasm` — never silently
+    const wasmModuleUrl = ext.runtime.getURL("wasm/arxiph_wasm.js");
+    const wasmBinaryUrl = ext.runtime.getURL("wasm/arxiph_wasm_bg.wasm");
+    // Production extension builds must load real compiled `arxiph-wasm` — never silently
     // fall back to the Node unit-test double.
     const wasm = await loadPairedModeWasm({
       moduleUrl: wasmModuleUrl,
@@ -125,7 +125,7 @@ function bootstrapBackground(): void {
           error:
             err instanceof Error
               ? err.message
-              : "CiphArx WASM core failed to load. Run `npm run build:wasm` in extension/.",
+              : "Arxiph WASM core failed to load. Run `npm run build:wasm` in extension/.",
         });
       });
 

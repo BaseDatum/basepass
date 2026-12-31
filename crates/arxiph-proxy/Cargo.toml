@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Local loopback outbound HTTP(S) proxy, per-vault local CA, non-HTTP protocol endpoints (Redis/Postgres/mTLS), AI tool Connect engine, and shell hook support for Arxiph"
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-credential-types = "1.4.0"
+aws-sigv4 = "1.7.2"
+base64.workspace = true
+blake3.workspace = true
+arxiph-crypto.workspace = true
+getrandom.workspace = true
+hmac = "0.12.1"
+pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac", "sha2"] }
+privatebase = { workspace = true, features = ["bundled"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "crypto", "aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["logging", "aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "1.16.0", features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10.9"
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["logging", "aws_lc_rs", "tls12"] }
+tracing.workspace = true
+url = "2.5.9"
+uuid.workspace = true
+webpki-roots = "1.0.12"
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

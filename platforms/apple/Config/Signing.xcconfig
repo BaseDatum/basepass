@@ -3,11 +3,11 @@
 
 // Canonical Apple signing & identity configuration matching packaging/identity.toml.
 // Never commit private signing certificates or provisioning profiles here — override
-// signing identity locally via Signing.local.xcconfig or $CIPHARX_SIGN_IDENTITY.
+// signing identity locally via Signing.local.xcconfig or $ARXIPH_SIGN_IDENTITY.
 
 DEVELOPMENT_TEAM = 8H548FVL95
 CODE_SIGN_STYLE = Automatic
-CIPHARX_BUNDLE_ID_PREFIX = com.cipharx
-CIPHARX_APP_GROUP = group.com.cipharx
-CIPHARX_KEYCHAIN_ACCESS_GROUP_SUFFIX = com.cipharx.shared
-CIPHARX_ASSOCIATED_DOMAIN = applinks:link.cipharx.com
+ARXIPH_BUNDLE_ID_PREFIX = com.arxiph
+ARXIPH_APP_GROUP = group.com.arxiph
+ARXIPH_KEYCHAIN_ACCESS_GROUP_SUFFIX = com.arxiph.shared
+ARXIPH_ASSOCIATED_DOMAIN = applinks:link.arxiph.com

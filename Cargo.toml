@@ -14,8 +14,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/BaseDatum/cipharx"
-homepage = "https://cipharx.com"
+repository = "https://github.com/BaseDatum/arxiph"
+homepage = "https://arxiph.com"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -27,20 +27,20 @@ todo = "warn"
 undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]
-# Internal CiphArx workspace crates
-cipharx-core = { path = "crates/cipharx-core" }
-cipharx-crypto = { path = "crates/cipharx-crypto" }
-cipharx-ipc = { path = "crates/cipharx-ipc" }
-cipharx-theme = { path = "crates/cipharx-theme" }
-cipharx-store = { path = "crates/cipharx-store" }
-cipharx-platform = { path = "crates/cipharx-platform" }
-cipharx-watchtower = { path = "crates/cipharx-watchtower" }
-cipharx-agent = { path = "crates/cipharx-agent" }
-cipharx-mcp = { path = "crates/cipharx-mcp" }
-cipharx-native-host = { path = "crates/cipharx-native-host" }
-cipharx-import = { path = "crates/cipharx-import" }
-cipharx-ssh = { path = "crates/cipharx-ssh" }
-cipharx-proxy = { path = "crates/cipharx-proxy" }
+# Internal Arxiph workspace crates
+arxiph-core = { path = "crates/arxiph-core" }
+arxiph-crypto = { path = "crates/arxiph-crypto" }
+arxiph-ipc = { path = "crates/arxiph-ipc" }
+arxiph-theme = { path = "crates/arxiph-theme" }
+arxiph-store = { path = "crates/arxiph-store" }
+arxiph-platform = { path = "crates/arxiph-platform" }
+arxiph-watchtower = { path = "crates/arxiph-watchtower" }
+arxiph-agent = { path = "crates/arxiph-agent" }
+arxiph-mcp = { path = "crates/arxiph-mcp" }
+arxiph-native-host = { path = "crates/arxiph-native-host" }
+arxiph-import = { path = "crates/arxiph-import" }
+arxiph-ssh = { path = "crates/arxiph-ssh" }
+arxiph-proxy = { path = "crates/arxiph-proxy" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
 privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ca2c17ea88770b0407b1c2e7233dbadd23a595bb", default-features = false }

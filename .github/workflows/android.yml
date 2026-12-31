@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BaseDatum
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
-name: CiphArx — Android NDK, Gradle, Robolectric & Emulator Matrix
+name: Arxiph — Android NDK, Gradle, Robolectric & Emulator Matrix
 
 on:
   push:
@@ -75,7 +75,7 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "${GITHUB_ENV}"
           echo "Using ANDROID_NDK_HOME=${NDK_PATH}"
-      - name: Cross-compile cipharx-ffi for Android ABIs & generate Kotlin bindings
+      - name: Cross-compile arxiph-ffi for Android ABIs & generate Kotlin bindings
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: bash platforms/android/scripts/build-rust-android.sh --profile debug

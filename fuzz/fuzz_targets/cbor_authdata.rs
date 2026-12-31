@@ -5,7 +5,7 @@
 //! - `passkey_types::ctap2::AuthenticatorData::from_slice`
 //! - `ciborium::de::from_reader::<ciborium::Value, _>` attestation object extraction
 //! - `passkey_crypto::coset::CoseKey::from_slice`
-//! - `cipharx_win_plugin::ctap::{extract_origin_from_ctap_make_credential,
+//! - `arxiph_win_plugin::ctap::{extract_origin_from_ctap_make_credential,
 //!   extract_origin_from_ctap_get_assertion, decode_ctap_make_credential_to_ipc,
 //!   decode_ctap_get_assertion_to_ipc}`
 //!
@@ -16,7 +16,7 @@
 
 use std::io::Cursor;
 
-use cipharx_win_plugin::ctap::{
+use arxiph_win_plugin::ctap::{
     decode_ctap_get_assertion_to_ipc, decode_ctap_make_credential_to_ipc,
     extract_origin_from_ctap_get_assertion, extract_origin_from_ctap_make_credential,
 };
@@ -29,7 +29,7 @@ use passkey_types::ctap2::AuthenticatorData;
 const MIN_AUTH_DATA_LEN: usize = 37;
 
 /// Cap fuzz inputs at 128 KiB (above `MAX_CTAP_CBOR_BYTES = 64 KiB` so oversized-payload
-/// rejection in `cipharx-win-plugin` is exercised without slowing down fuzz iterations).
+/// rejection in `arxiph-win-plugin` is exercised without slowing down fuzz iterations).
 const MAX_FUZZ_CBOR_BYTES: usize = 128 * 1024;
 
 fuzz_target!(|data: &[u8]| {
@@ -74,7 +74,7 @@ fuzz_target!(|data: &[u8]| {
     // 3. Direct COSE_Key CBOR decoding.
     let _ = CoseKey::from_slice(data);
 
-    // 4. Windows 11 CTAP2 CBOR -> `cipharx-ipc` translation paths.
+    // 4. Windows 11 CTAP2 CBOR -> `arxiph-ipc` translation paths.
     if let Ok(origin) = extract_origin_from_ctap_make_credential(data) {
         let _ = decode_ctap_make_credential_to_ipc(&origin, data);
     }

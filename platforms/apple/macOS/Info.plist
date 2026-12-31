@@ -7,23 +7,23 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>CiphArx</string>
+	<string>Arxiph</string>
 	<key>CFBundleExecutable</key>
-	<string>cipharx-app</string>
+	<string>arxiph-app</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.cipharx.macos</string>
+	<string>com.arxiph.macos</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>CiphArx</string>
+	<string>Arxiph</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>@CIPHARX_VERSION@</string>
+	<string>@ARXIPH_VERSION@</string>
 	<key>CFBundleVersion</key>
-	<string>@CIPHARX_BUILD_NUMBER@</string>
+	<string>@ARXIPH_BUILD_NUMBER@</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -34,13 +34,13 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>CiphArx uses the camera to scan QR codes when linking devices or adding two-factor authenticator secrets.</string>
+	<string>Arxiph uses the camera to scan QR codes when linking devices or adding two-factor authenticator secrets.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>CiphArx uses Touch ID to unlock your encrypted vault and authorize local secrets access.</string>
-	<key>CipharxAppGroup</key>
-	<string>group.com.cipharx</string>
-	<key>CipharxKeychainAccessGroup</key>
-	<string>8H548FVL95.com.cipharx.shared</string>
+	<string>Arxiph uses Touch ID to unlock your encrypted vault and authorize local secrets access.</string>
+	<key>ArxiphAppGroup</key>
+	<string>group.com.arxiph</string>
+	<key>ArxiphKeychainAccessGroup</key>
+	<string>8H548FVL95.com.arxiph.shared</string>
 	<!-- Non-exempt end-to-end vault cryptography (ML-KEM-768 / ChaCha20-Poly1305); see packaging/PUBLISHING.md. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
@@ -50,10 +50,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.cipharx.macos.url</string>
+			<string>com.arxiph.macos.url</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>cipharx</string>
+				<string>arxiph</string>
 			</array>
 		</dict>
 	</array>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 /**
- * Pure, DOM-independent Send portal controller built directly over `cipharx-wasm`'s
+ * Pure, DOM-independent Send portal controller built directly over `arxiph-wasm`'s
  * `viewer.rs` exports (`parse_link_fragment_json`, `open_send_link_json`,
  * `download_send_entry_bytes`, `open_send_bundle_at_json`).
  *
@@ -178,21 +178,21 @@ export function describeSendError(err: unknown): {
       return {
         code,
         gone: true,
-        title: "This CiphArx Send has expired",
+        title: "This Arxiph Send has expired",
         message: "The link passed its signed expiry timestamp and can no longer be decrypted.",
       };
     case "E7801":
       return {
         code,
         gone: true,
-        title: "This CiphArx Send was revoked",
+        title: "This Arxiph Send was revoked",
         message: "The sender revoked this link before it was opened.",
       };
     case "E7806":
       return {
         code,
         gone: true,
-        title: "This CiphArx Send has reached its view limit",
+        title: "This Arxiph Send has reached its view limit",
         message: "All allowed views have been used (burn-after-read).",
       };
     case "E7803":
@@ -236,7 +236,7 @@ export function describeSendError(err: unknown): {
         code,
         gone: false,
         title: "Wrong portal for this link",
-        message: "This link is a CiphArx Request link, not a Send. Open it in the Request portal.",
+        message: "This link is a Arxiph Request link, not a Send. Open it in the Request portal.",
       };
     default:
       return {
@@ -290,7 +290,7 @@ export class HttpSendBundleFetcher implements SendBundleFetcher {
   /**
    * Local offline fixture fetcher over Private Base `link-core` `/m` and `/c/<chunk>` paths.
    *
-   * When `cipharx-wasm` exports `open_send_link_json` (built over `link_core::LinkClient<WebLinkFetch>`),
+   * When `arxiph-wasm` exports `open_send_link_json` (built over `link_core::LinkClient<WebLinkFetch>`),
    * `SendPortalController` prefers the native WASM `LinkClient` transport automatically so
    * Relay, LAN, CountedStore, Store, and multi-chunk attachments work end-to-end.
    */
@@ -368,7 +368,7 @@ export class SendPortalController {
   private lastPassword: string | undefined = undefined;
   private state: SendPortalState = {
     phase: "missing_fragment",
-    message: "Open a CiphArx Send link containing a #1 encrypted fragment.",
+    message: "Open a Arxiph Send link containing a #1 encrypted fragment.",
   };
 
   constructor(
@@ -389,7 +389,7 @@ export class SendPortalController {
 
   /**
    * Capture `#1...` from `location`, immediately scrub the URL bar via `history.replaceState`,
-   * and parse non-secret link metadata through `cipharx-wasm`.
+   * and parse non-secret link metadata through `arxiph-wasm`.
    */
   initializeFromLocation(loc: LocationHistoryAdapter): SendPortalState {
     const raw = captureAndScrubFragment(loc);
@@ -466,7 +466,7 @@ export class SendPortalController {
   }
 
   /**
-   * Open and verify the Send link through `cipharx-wasm`.
+   * Open and verify the Send link through `arxiph-wasm`.
    *
    * Prefers `open_send_link_json` (`link_core::LinkClient<WebLinkFetch>`) when exported by
    * the loaded WASM module; falls back to `fetcher.fetchBundle` + `open_send_bundle_at_json`
@@ -545,7 +545,7 @@ export class SendPortalController {
    * Download and BLAKE3-verify a Send file entry (`attachment_path` or multi-chunk file entry).
    *
    * Uses in-memory bytes if already fetched during `open()`, otherwise calls
-   * `cipharx-wasm`'s `download_send_entry_bytes` (`LinkClient<WebLinkFetch>::read_entry`).
+   * `arxiph-wasm`'s `download_send_entry_bytes` (`LinkClient<WebLinkFetch>::read_entry`).
    */
   async downloadEntry(entryPath: string): Promise<Uint8Array> {
     if (this.state.phase === "opened") {
@@ -577,7 +577,7 @@ export class SendPortalController {
     }
     if (typeof this.wasm.download_send_entry_bytes !== "function") {
       throw new Error(
-        "E7802: multi-chunk attachment download requires cipharx-wasm download_send_entry_bytes",
+        "E7802: multi-chunk attachment download requires arxiph-wasm download_send_entry_bytes",
       );
     }
     return this.wasm.download_send_entry_bytes(

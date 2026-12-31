@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Portable, I/O-free domain model for Arxiph vaults, items, passkeys, TOTP, SSH keys, and notes"
+
+[lints]
+workspace = true
+
+[features]
+default = ["pq-passkeys", "generator", "strength", "qr"]
+# Enables post-quantum ML-DSA-44 (-48) and ML-DSA-65 (-49) algorithms in `passkey` (W1-PASSKEY).
+pq-passkeys = []
+# Password/passphrase/PIN generator (pulls EFF diceware static wordlists).
+generator = ["dep:diceware_wordlists"]
+# Offline zxcvbn password strength estimator (pulls large static frequency tables).
+strength = ["dep:zxcvbn"]
+# QR code matrix generator (pulls `fast_qr`).
+qr = ["dep:fast_qr"]
+
+[dependencies]
+arxiph-crypto.workspace = true
+getrandom.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+async-trait = "0.1.92"
+diceware_wordlists = { version = "1.2.3", optional = true }
+fast_qr = { version = "0.15.0", optional = true }
+passkey-authenticator = { version = "0.6.1", default-features = false }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+psl = "2.1.280"
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf-literal", "perf-cache", "perf-dfa", "perf-onepass", "unicode-perl"] }
+totp-rs = { version = "6.0.0", default-features = false, features = ["zeroize", "otpauth", "steam"] }
+url = "2.5.9"
+zxcvbn = { version = "3.1.2", default-features = false, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto", "js"] }
+uuid = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+proptest.workspace = true

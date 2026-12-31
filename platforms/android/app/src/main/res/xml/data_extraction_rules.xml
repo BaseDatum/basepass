@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
     Android 12+ (API 31+) data extraction policy.
-    Explicitly excludes all CiphArx vault SQLite databases (*.db, *.sqlite, *.sqlite3),
+    Explicitly excludes all Arxiph vault SQLite databases (*.db, *.sqlite, *.sqlite3),
     WAL/SHM/journal sidecars (*.db-wal, *.db-shm, *.db-journal), Private Base lock files
     (*.privatebase-lock), account sidecars (*.privatebase-account), and key material from
     BOTH Google Cloud Backup and local Device-to-Device (D2D) transfer.

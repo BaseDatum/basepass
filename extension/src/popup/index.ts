@@ -34,7 +34,7 @@ export interface CopyGeneratedOutcome {
 }
 
 /**
- * Copy a freshly generated secret using CiphArx Desktop's concealed auto-clearing clipboard
+ * Copy a freshly generated secret using Arxiph Desktop's concealed auto-clearing clipboard
  * (`POPUP_COPY_GENERATED` -> `clipboard_copy` with `concealed: true`). Falls back to
  * `navigator.clipboard.writeText` ONLY when desktop IPC is unavailable, reporting an honest
  * status message (never bypassing explicit user denial).
@@ -64,7 +64,7 @@ export async function copyGeneratedSecret(
         via: "desktop_ipc",
         message:
           reply.message ??
-          `Copied generated secret via CiphArx Desktop (concealed, auto-clears in ${secs}s).`,
+          `Copied generated secret via Arxiph Desktop (concealed, auto-clears in ${secs}s).`,
         tone: "success",
       };
     }
@@ -461,8 +461,8 @@ async function bootstrapPopup(): Promise<void> {
       metaWasm.textContent =
         state.wasmBackend === "wasm"
           ? state.standaloneAvailable
-            ? "cipharx-wasm (standalone-sync)"
-            : "cipharx-wasm (Paired Mode)"
+            ? "arxiph-wasm (standalone-sync)"
+            : "arxiph-wasm (Paired Mode)"
           : "TS fallback";
     }
     if (metaApp !== null) {
@@ -579,7 +579,7 @@ async function bootstrapPopup(): Promise<void> {
             sasBox.hidden = false;
             sasCode.textContent = reply.code;
           }
-          setBanner(reply.message ?? "Verify the code in CiphArx Desktop.", "info");
+          setBanner(reply.message ?? "Verify the code in Arxiph Desktop.", "info");
         } else {
           setBanner(reply.error ?? "Pairing failed.", "error");
         }

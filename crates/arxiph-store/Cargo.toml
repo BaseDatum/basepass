@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Encrypted local-first persistence and CRDT sync layer backed by Private Base"
+
+[lints]
+workspace = true
+
+[features]
+default = ["full"]
+# Peer-to-peer / virtual-device sync and encrypted push wake (disabled in local-vault AutoFill builds).
+sync = ["privatebase/sync", "privatebase/push"]
+# Full desktop/CLI vault features (Sends, Data Requests, Shared Vaults, Travel Mode, Emergency Access).
+# Disabled by mobile AutoFill extensions (`arxiph-ffi`) to reduce binary size and dirty memory footprint.
+full = ["sync", "dep:link-core", "dep:evidence-verify", "privatebase/full"]
+
+[dependencies]
+arxiph-core = { workspace = true, default-features = false, features = ["pq-passkeys"] }
+arxiph-crypto.workspace = true
+
+# Pinned Private Base workspace crates (single rev in root Cargo.toml)
+privatebase = { workspace = true, default-features = false, features = ["bundled"] }
+privatebase-crdt-merge.workspace = true
+sqlite-change-capture.workspace = true
+link-core = { workspace = true, optional = true }
+evidence-verify = { workspace = true, optional = true }
+
+# Runtime, serialization, crypto & utilities (exact Wave 3 contract versions)
+async-trait = "0.1.92"
+getrandom.workspace = true
+hex = "0.4.3"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

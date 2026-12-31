@@ -86,7 +86,7 @@ function withId(id: number | undefined, body: NativeHostResponse): NativeRespons
 }
 
 describe("NativeHostClient & Protocol Envelopes", () => {
-  it("speaks exact cipharx-native-host control and vault IPC envelopes without double-wrapping", async () => {
+  it("speaks exact arxiph-native-host control and vault IPC envelopes without double-wrapping", async () => {
     let connectedHost = "";
     const port = new MockNativePort((env, p) => {
       if (env.op === "host_info") {
@@ -133,7 +133,7 @@ describe("NativeHostClient & Protocol Envelopes", () => {
     });
 
     const info = await client.hostInfo();
-    assert.equal(connectedHost, "com.cipharx.native_host");
+    assert.equal(connectedHost, "com.arxiph.native_host");
     assert.equal(info.kem_alg_id, 0x01);
     assert.equal(info.aead_alg_id, 0x01);
     assert.equal(info.paired, false);
@@ -189,7 +189,7 @@ describe("NativeHostClient & Protocol Envelopes", () => {
           withId(env.id, {
             op: "error",
             code: "pairing_required",
-            message: "browser extension is not paired with CiphArx desktop",
+            message: "browser extension is not paired with Arxiph desktop",
           }),
         );
       } else if (env.op === "ping") {

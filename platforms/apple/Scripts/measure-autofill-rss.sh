@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 
 # Measure iOS Simulator peak memory footprint (`lifetime_max_phys_footprint_bytes`,
-# `phys_footprint_bytes`, and informational `resident_size_bytes`) of CiphArx's AutoFill & Passkey
-# Credential Provider hot path (`cipharx-autofill-rss-bench`) against the hard 30.00 MiB
+# `phys_footprint_bytes`, and informational `resident_size_bytes`) of Arxiph's AutoFill & Passkey
+# Credential Provider hot path (`arxiph-autofill-rss-bench`) against the hard 30.00 MiB
 # (31,457,280 bytes) iOS extension Jetsam budget.
 #
 # Jetsam Accounting Policy (Wave 7 Contract §2.1 #2 & §6 Seam W7-S2):
@@ -94,7 +94,7 @@ usage() {
     cat <<'EOF'
 Usage: platforms/apple/Scripts/measure-autofill-rss.sh [OPTIONS]
 
-Builds `cipharx-autofill-rss-bench` (`--features rss-bench`) for `aarch64-apple-ios-sim`,
+Builds `arxiph-autofill-rss-bench` (`--features rss-bench`) for `aarch64-apple-ios-sim`,
 runs both `seed` and `autofill` scenarios inside an iOS Simulator via `xcrun simctl spawn`,
 samples Mach `proc_pid_rusage(RUSAGE_INFO_V4)` via `phys_footprint.py`, writes a JSON report,
 prints a summary table, and exits non-zero if `autofill` exceeds the memory budget.
@@ -104,7 +104,7 @@ Options:
   --budget-bytes <int>                      Hard peak RSS ceiling in bytes (default: 31457280 = 30 MiB)
   --out <json-path>                         Output JSON report path (default: target/apple/autofill-rss-report.json)
   --items <N>                               Number of login items to seed (default: 250)
-  --skip-build                              Reuse an already-built `cipharx-autofill-rss-bench` binary
+  --skip-build                              Reuse an already-built `arxiph-autofill-rss-bench` binary
   --keep-device                             Keep an ephemeral simulator device on exit
   -h, --help                                Show this help text
 EOF
@@ -272,7 +272,7 @@ PY
 
 extract_ready_fields() {
     local stdout_file="$1" scenario="$2" line
-    local ready_re="^CIPHARX_RSS_READY pid=([0-9]+) scenario=${scenario} matched=([0-9]+) pq_alg=(-?[0-9]+) classical_alg=(-?[0-9]+)$"
+    local ready_re="^ARXIPH_RSS_READY pid=([0-9]+) scenario=${scenario} matched=([0-9]+) pq_alg=(-?[0-9]+) classical_alg=(-?[0-9]+)$"
     [ -f "$stdout_file" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
@@ -299,7 +299,7 @@ run_scenario() {
     fi
 
     log "running scenario '${scenario}' in simulator ${SIM_UDID}..."
-    SIMCTL_CHILD_CIPHARX_RSS_BENCH_PASSWORD="$password" \
+    SIMCTL_CHILD_ARXIPH_RSS_BENCH_PASSWORD="$password" \
         xcrun simctl spawn "$SIM_UDID" "$bin_path" "${cmd_args[@]}" \
         >"$stdout_file" 2>"$stderr_file" &
     local spawn_pid=$!
@@ -322,12 +322,12 @@ run_scenario() {
     if [ -z "$ready_fields" ]; then
         rm -f "$hold_file" 2>/dev/null || true
         if kill -0 "$spawn_pid" 2>/dev/null; then
-            log "error: scenario '${scenario}' timed out waiting for CIPHARX_RSS_READY"
+            log "error: scenario '${scenario}' timed out waiting for ARXIPH_RSS_READY"
         else
             local fail_rc=0
             wait "$spawn_pid" || fail_rc=$?
             ACTIVE_SPAWN_PID=""
-            log "error: scenario '${scenario}' exited (${fail_rc}) before CIPHARX_RSS_READY"
+            log "error: scenario '${scenario}' exited (${fail_rc}) before ARXIPH_RSS_READY"
         fi
         if [ -s "$stderr_file" ]; then
             cat "$stderr_file" >&2
@@ -399,7 +399,7 @@ main() {
     target_dir="${target_dir%/}"
 
     local profile_dir="$PROFILE"
-    local bin_path="${target_dir}/${sim_target}/${profile_dir}/cipharx-autofill-rss-bench"
+    local bin_path="${target_dir}/${sim_target}/${profile_dir}/arxiph-autofill-rss-bench"
 
     if [ "$SKIP_BUILD" = "0" ]; then
         if ! rustup target list --installed | grep -Fxq "$sim_target"; then
@@ -407,9 +407,9 @@ main() {
         fi
         local build_cmd=(
             cargo build
-            -p cipharx-ffi
+            -p arxiph-ffi
             --features rss-bench
-            --bin cipharx-autofill-rss-bench
+            --bin arxiph-autofill-rss-bench
             --target "$sim_target"
         )
         case "$PROFILE" in
@@ -418,7 +418,7 @@ main() {
             release-small) build_cmd+=(--profile release-small) ;;
         esac
 
-        log "building cipharx-autofill-rss-bench for ${sim_target} (profile=${PROFILE}, iOS >= ${IOS_MIN_VERSION}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
+        log "building arxiph-autofill-rss-bench for ${sim_target} (profile=${PROFILE}, iOS >= ${IOS_MIN_VERSION}, CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS})..."
         (
             cd "$REPO_ROOT"
             unset SDKROOT
@@ -429,7 +429,7 @@ main() {
     [ -s "$bin_path" ] || die "expected bench binary missing or empty: ${bin_path}"
 
     # Verify strict Rune-free, axum-free, and mcp-free isolation inside the AutoFill RSS bench binary.
-    if has_any_symbol "$bin_path" '(^|[^A-Za-z0-9_])(_?rmcp|4rmcp|_?axum|4axum|rune_kit|rune_headless|cipharx_app|cipharx_mcp)'; then
+    if has_any_symbol "$bin_path" '(^|[^A-Za-z0-9_])(_?rmcp|4rmcp|_?axum|4axum|rune_kit|rune_headless|arxiph_app|arxiph_mcp)'; then
         die "forbidden rmcp/axum/rune/desktop symbol detected in ${bin_path}"
     fi
 
@@ -455,8 +455,8 @@ main() {
             xcrun simctl bootstatus "$SIM_UDID" -b >/dev/null 2>&1 || die "simulator ${SIM_UDID} failed to boot"
             ;;
         CREATE)
-            log "creating ephemeral simulator cipharx-rss-${rand_suffix} (${sim_arg}, ${SIM_RUNTIME})..."
-            SIM_UDID="$(xcrun simctl create "cipharx-rss-${rand_suffix}" "$sim_arg" "$SIM_RUNTIME")"
+            log "creating ephemeral simulator arxiph-rss-${rand_suffix} (${sim_arg}, ${SIM_RUNTIME})..."
+            SIM_UDID="$(xcrun simctl create "arxiph-rss-${rand_suffix}" "$sim_arg" "$SIM_RUNTIME")"
             [ -n "$SIM_UDID" ] || die "xcrun simctl create returned empty UDID"
             SIM_CREATED=1
             xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true
@@ -467,7 +467,7 @@ main() {
             ;;
     esac
 
-    RUN_DIR="${HOME}/Library/Developer/CoreSimulator/Devices/${SIM_UDID}/data/tmp/cipharx-rss-${rand_suffix}"
+    RUN_DIR="${HOME}/Library/Developer/CoreSimulator/Devices/${SIM_UDID}/data/tmp/arxiph-rss-${rand_suffix}"
     mkdir -p "$RUN_DIR"
     chmod 700 "$RUN_DIR"
 
@@ -596,7 +596,7 @@ with open(out_path, "w", encoding="utf-8") as fp:
     fp.write("\n")
 
 print("")
-print("CiphArx iOS AutoFill Extension Memory Budget Report")
+print("Arxiph iOS AutoFill Extension Memory Budget Report")
 print("====================================================")
 print(f"Profile:         {profile}")
 print(f"Budget Ceiling:  {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB) [enforced: phys_footprint / Jetsam]")

@@ -1,6 +1,6 @@
-# CiphArx Share Page Kit (`share-kit/`)
+# Arxiph Share Page Kit (`share-kit/`)
 
-Declarative branded viewer kit for CiphArx Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
+Declarative branded viewer kit for Arxiph Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
 
 > **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). Do not publish to production until the `share-page-kit` engine and platform branches are deployed.
 
@@ -43,7 +43,7 @@ pb viewer publish \
   --logo-dark share-kit/images/logo-dark.png \
   --favicon share-kit/images/favicon.png \
   --kit-dir share-kit \
-  --key "$CIPHARX_VIEWER_SIGNING_KEY" \
+  --key "$ARXIPH_VIEWER_SIGNING_KEY" \
   --dry-run
 ```
 
@@ -56,12 +56,12 @@ pb viewer publish \
   --logo-dark share-kit/images/logo-dark.png \
   --favicon share-kit/images/favicon.png \
   --kit-dir share-kit \
-  --key "$CIPHARX_VIEWER_SIGNING_KEY" \
-  --app-id "$CIPHARX_PB_APP_ID"
+  --key "$ARXIPH_VIEWER_SIGNING_KEY" \
+  --app-id "$ARXIPH_PB_APP_ID"
 ```
 
 ### 4. Verify live served release & CSP headers
 
 ```bash
-pb viewer verify "https://privatebase.io/s/b/${CIPHARX_PB_APP_ID}/${CIPHARX_VIEWER_KEY_ID}/"
+pb viewer verify "https://privatebase.io/s/b/${ARXIPH_PB_APP_ID}/${ARXIPH_VIEWER_KEY_ID}/"
 ```

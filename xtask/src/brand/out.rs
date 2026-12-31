@@ -417,15 +417,15 @@ const ADAPTIVE_ICON: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>
 
 const DESKTOP: &str = "[Desktop Entry]
 Type=Application
-Name=CiphArx
+Name=Arxiph
 GenericName=Password Manager
 Comment=End-to-end encrypted password manager
-Exec=cipharx %U
-Icon=cipharx
+Exec=arxiph %U
+Icon=arxiph
 Terminal=false
 Categories=Utility;Security;
 Keywords=password;passkey;vault;2fa;
-StartupWMClass=cipharx
+StartupWMClass=arxiph
 ";
 
 const IOS_CONTENTS: &str = r#"{
@@ -471,8 +471,8 @@ const IOS_CONTENTS: &str = r#"{
 fn webmanifest() -> String {
     format!(
         r#"{{
-  "name": "CiphArx",
-  "short_name": "CiphArx",
+  "name": "Arxiph",
+  "short_name": "Arxiph",
   "description": "End-to-end encrypted password manager",
   "start_url": "/",
   "display": "standalone",
@@ -550,7 +550,7 @@ pub fn plan() -> Vec<Job> {
 
     // Windows
     jobs.push(job(
-        "windows/cipharx.ico",
+        "windows/arxiph.ico",
         Spec::Ico(ICO_SIZES.to_vec()),
         |c| ico_bytes(c, TILE, &ICO_SIZES),
     ));
@@ -560,21 +560,21 @@ pub fn plan() -> Vec<Job> {
     // Linux
     for px in LINUX_SIZES {
         jobs.push(png_job(
-            format!("linux/hicolor/{px}x{px}/apps/cipharx.png"),
+            format!("linux/hicolor/{px}x{px}/apps/arxiph.png"),
             TILE,
             px,
         ));
     }
     jobs.push(job(
-        "linux/hicolor/scalable/apps/cipharx.svg",
+        "linux/hicolor/scalable/apps/arxiph.svg",
         Spec::Svg,
         |c| Ok(icon_svg(c, TILE, 256).into_bytes()),
     ));
-    jobs.push(job("linux/hicolor/symbolic/apps/cipharx-symbolic.svg", Spec::Svg, |c| {
+    jobs.push(job("linux/hicolor/symbolic/apps/arxiph-symbolic.svg", Spec::Svg, |c| {
         let body = tone_body(c.asset("mark-XS-mono"), Tone::Mono("#2e3436"));
         Ok(format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"16\" height=\"16\">{body}</svg>\n").into_bytes())
     }));
-    jobs.push(text_job("linux/cipharx.desktop", DESKTOP.into()));
+    jobs.push(text_job("linux/arxiph.desktop", DESKTOP.into()));
 
     // iOS
     let ios = "ios/AppIcon.appiconset";

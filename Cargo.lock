@@ -252,6 +252,468 @@ dependencies = [
 ]
 
 [[package]]
+name = "arxiph-agent"
+version = "0.1.0"
+dependencies = [
+ "agent-seat",
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-store",
+ "device-keys",
+ "hex",
+ "privatebase",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+]
+
+[[package]]
+name = "arxiph-app"
+version = "0.1.0"
+dependencies = [
+ "agent-seat",
+ "arxiph-agent",
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-import",
+ "arxiph-ipc",
+ "arxiph-mcp",
+ "arxiph-platform",
+ "arxiph-proxy",
+ "arxiph-ssh",
+ "arxiph-store",
+ "arxiph-theme",
+ "arxiph-watchtower",
+ "async-trait",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "passkey-crypto",
+ "passkey-types",
+ "privatebase",
+ "privatebase-native",
+ "rune",
+ "rune-headless",
+ "rune-kit-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-cli"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "arxiph-agent",
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-import",
+ "arxiph-ipc",
+ "arxiph-native-host",
+ "arxiph-platform",
+ "arxiph-proxy",
+ "arxiph-ssh",
+ "arxiph-store",
+ "arxiph-watchtower",
+ "async-trait",
+ "base64 0.23.1",
+ "clap",
+ "clap_complete",
+ "dirs",
+ "getrandom 0.4.4",
+ "hex",
+ "inquire",
+ "owo-colors",
+ "privatebase",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-core"
+version = "0.1.0"
+dependencies = [
+ "arxiph-crypto",
+ "async-trait",
+ "diceware_wordlists",
+ "fast_qr",
+ "getrandom 0.4.4",
+ "passkey-authenticator",
+ "passkey-crypto",
+ "passkey-types",
+ "proptest",
+ "psl",
+ "regex",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "totp-rs",
+ "url",
+ "uuid",
+ "zeroize",
+ "zxcvbn",
+]
+
+[[package]]
+name = "arxiph-crypto"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "proptest",
+ "sealed-envelope",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.27",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-ffi"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-platform",
+ "arxiph-store",
+ "async-trait",
+ "base64 0.23.1",
+ "device-keys",
+ "encrypted-sqlite",
+ "getrandom 0.4.4",
+ "jni 0.21.1",
+ "passkey-crypto",
+ "passkey-types",
+ "privatebase",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uniffi",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-import"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "argon2",
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-store",
+ "async-trait",
+ "base64 0.23.1",
+ "cbc 0.2.1",
+ "chacha20",
+ "csv",
+ "flate2",
+ "getrandom 0.4.4",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "keepass",
+ "passkey-crypto",
+ "pbkdf2",
+ "privatebase",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "twofish",
+ "uuid",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
+name = "arxiph-ipc"
+version = "0.1.0"
+dependencies = [
+ "arxiph-crypto",
+ "base64 0.23.1",
+ "blake3",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "proptest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.27",
+ "uuid",
+ "x-wing",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-mcp"
+version = "0.1.0"
+dependencies = [
+ "agent-seat",
+ "arxiph-agent",
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-ipc",
+ "arxiph-platform",
+ "arxiph-store",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "clap",
+ "hex",
+ "privatebase",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-native-host"
+version = "0.1.0"
+dependencies = [
+ "arxiph-crypto",
+ "arxiph-ipc",
+ "arxiph-platform",
+ "base64 0.23.1",
+ "dirs",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-platform"
+version = "0.1.0"
+dependencies = [
+ "arxiph-crypto",
+ "arxiph-ipc",
+ "base64 0.23.1",
+ "blake3",
+ "chacha20poly1305",
+ "device-keys",
+ "dirs",
+ "encrypted-sqlite",
+ "getrandom 0.4.4",
+ "interprocess",
+ "libc",
+ "nix",
+ "privatebase",
+ "privatebase-native",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "widestring",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-proxy"
+version = "0.1.0"
+dependencies = [
+ "arxiph-crypto",
+ "aws-credential-types",
+ "aws-sigv4",
+ "base64 0.23.1",
+ "blake3",
+ "getrandom 0.4.4",
+ "hmac 0.12.1",
+ "pbkdf2",
+ "privatebase",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "url",
+ "uuid",
+ "webpki-roots 1.0.12",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-ssh"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-platform",
+ "arxiph-store",
+ "async-trait",
+ "futures",
+ "getrandom 0.4.4",
+ "hex",
+ "interprocess",
+ "nix",
+ "privatebase",
+ "rsa",
+ "serde",
+ "sha2 0.11.3",
+ "ssh-agent-lib",
+ "ssh-key",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "widestring",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-store"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "async-trait",
+ "evidence-verify",
+ "getrandom 0.4.4",
+ "hex",
+ "link-core",
+ "privatebase",
+ "privatebase-crdt-merge",
+ "serde",
+ "serde_json",
+ "sqlite-change-capture",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-theme"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-headless",
+ "rune-kit-core",
+ "serde",
+]
+
+[[package]]
+name = "arxiph-wasm"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-ipc",
+ "arxiph-watchtower",
+ "base64 0.23.1",
+ "blake3",
+ "getrandom 0.4.4",
+ "hex",
+ "js-sys",
+ "link-core",
+ "link-web",
+ "passkey-crypto",
+ "passkey-types",
+ "postcard",
+ "privatebase-wasm",
+ "serde",
+ "serde_json",
+ "subtle",
+ "url",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-watchtower"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "blake3",
+ "getrandom 0.4.4",
+ "hex",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "subtle",
+ "thiserror 2.0.27",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "arxiph-win-plugin"
+version = "0.1.0"
+dependencies = [
+ "arxiph-core",
+ "arxiph-crypto",
+ "arxiph-ipc",
+ "arxiph-platform",
+ "async-trait",
+ "base64 0.23.1",
+ "ciborium",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.27",
+ "tokio",
+ "uuid",
+ "windows 0.62.2",
+ "windows-core",
+ "zeroize",
+]
+
+[[package]]
 name = "askama"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1177,468 +1639,6 @@ checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
 dependencies = [
  "ciborium-io",
  "half",
-]
-
-[[package]]
-name = "cipharx-agent"
-version = "0.1.0"
-dependencies = [
- "agent-seat",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-store",
- "device-keys",
- "hex",
- "privatebase",
- "rmcp",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
-]
-
-[[package]]
-name = "cipharx-app"
-version = "0.1.0"
-dependencies = [
- "agent-seat",
- "async-trait",
- "base64 0.23.1",
- "cipharx-agent",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-import",
- "cipharx-ipc",
- "cipharx-mcp",
- "cipharx-platform",
- "cipharx-proxy",
- "cipharx-ssh",
- "cipharx-store",
- "cipharx-theme",
- "cipharx-watchtower",
- "getrandom 0.4.4",
- "passkey-crypto",
- "passkey-types",
- "privatebase",
- "privatebase-native",
- "rune",
- "rune-headless",
- "rune-kit-core",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-cli"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "async-trait",
- "base64 0.23.1",
- "cipharx-agent",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-import",
- "cipharx-ipc",
- "cipharx-native-host",
- "cipharx-platform",
- "cipharx-proxy",
- "cipharx-ssh",
- "cipharx-store",
- "cipharx-watchtower",
- "clap",
- "clap_complete",
- "dirs",
- "getrandom 0.4.4",
- "hex",
- "inquire",
- "owo-colors",
- "privatebase",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cipharx-crypto",
- "diceware_wordlists",
- "fast_qr",
- "getrandom 0.4.4",
- "passkey-authenticator",
- "passkey-crypto",
- "passkey-types",
- "proptest",
- "psl",
- "regex",
- "secrecy",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "totp-rs",
- "url",
- "uuid",
- "zeroize",
- "zxcvbn",
-]
-
-[[package]]
-name = "cipharx-crypto"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "chacha20poly1305",
- "getrandom 0.4.4",
- "proptest",
- "sealed-envelope",
- "secrecy",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.27",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-ffi"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-platform",
- "cipharx-store",
- "device-keys",
- "encrypted-sqlite",
- "getrandom 0.4.4",
- "jni 0.21.1",
- "passkey-crypto",
- "passkey-types",
- "privatebase",
- "serde_json",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uniffi",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-import"
-version = "0.1.0"
-dependencies = [
- "aes 0.9.4",
- "argon2",
- "async-trait",
- "base64 0.23.1",
- "cbc 0.2.1",
- "chacha20",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-store",
- "csv",
- "flate2",
- "getrandom 0.4.4",
- "hkdf 0.13.0",
- "hmac 0.13.0",
- "keepass",
- "passkey-crypto",
- "pbkdf2",
- "privatebase",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "subtle",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "twofish",
- "uuid",
- "zeroize",
- "zip",
-]
-
-[[package]]
-name = "cipharx-ipc"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "blake3",
- "chacha20poly1305",
- "cipharx-crypto",
- "getrandom 0.4.4",
- "proptest",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.27",
- "uuid",
- "x-wing",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-mcp"
-version = "0.1.0"
-dependencies = [
- "agent-seat",
- "async-trait",
- "axum",
- "base64 0.23.1",
- "cipharx-agent",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-ipc",
- "cipharx-platform",
- "cipharx-store",
- "clap",
- "hex",
- "privatebase",
- "rmcp",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "tokio-util",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-native-host"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "cipharx-crypto",
- "cipharx-ipc",
- "cipharx-platform",
- "dirs",
- "proptest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-platform"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "blake3",
- "chacha20poly1305",
- "cipharx-crypto",
- "cipharx-ipc",
- "device-keys",
- "dirs",
- "encrypted-sqlite",
- "getrandom 0.4.4",
- "interprocess",
- "libc",
- "nix",
- "privatebase",
- "privatebase-native",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "widestring",
- "windows-sys 0.61.2",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-proxy"
-version = "0.1.0"
-dependencies = [
- "aws-credential-types",
- "aws-sigv4",
- "base64 0.23.1",
- "blake3",
- "cipharx-crypto",
- "getrandom 0.4.4",
- "hmac 0.12.1",
- "pbkdf2",
- "privatebase",
- "rcgen",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "tokio-rustls",
- "tracing",
- "url",
- "uuid",
- "webpki-roots 1.0.12",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-platform",
- "cipharx-store",
- "futures",
- "getrandom 0.4.4",
- "hex",
- "interprocess",
- "nix",
- "privatebase",
- "rsa",
- "serde",
- "sha2 0.11.3",
- "ssh-agent-lib",
- "ssh-key",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "tokio-util",
- "uuid",
- "widestring",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-store"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cipharx-core",
- "cipharx-crypto",
- "evidence-verify",
- "getrandom 0.4.4",
- "hex",
- "link-core",
- "privatebase",
- "privatebase-crdt-merge",
- "serde",
- "serde_json",
- "sqlite-change-capture",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-theme"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-headless",
- "rune-kit-core",
- "serde",
-]
-
-[[package]]
-name = "cipharx-wasm"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "blake3",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-ipc",
- "cipharx-watchtower",
- "getrandom 0.4.4",
- "hex",
- "js-sys",
- "link-core",
- "link-web",
- "passkey-crypto",
- "passkey-types",
- "postcard",
- "privatebase-wasm",
- "serde",
- "serde_json",
- "subtle",
- "url",
- "uuid",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-watchtower"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "cipharx-core",
- "cipharx-crypto",
- "getrandom 0.4.4",
- "hex",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha1",
- "subtle",
- "thiserror 2.0.27",
- "tokio",
- "url",
- "zeroize",
-]
-
-[[package]]
-name = "cipharx-win-plugin"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "ciborium",
- "cipharx-core",
- "cipharx-crypto",
- "cipharx-ipc",
- "cipharx-platform",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.27",
- "tokio",
- "uuid",
- "windows 0.62.2",
- "windows-core",
- "zeroize",
 ]
 
 [[package]]

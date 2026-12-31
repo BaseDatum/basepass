@@ -106,11 +106,11 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
 
     const theme = JSON.parse(raw) as ThemeJson;
     assert.equal(theme.schema, 1);
-    assert.equal(theme.app_name, "CiphArx");
+    assert.equal(theme.app_name, "Arxiph");
     assert.equal(theme.font, "system");
-    assert.equal(theme.logo?.alt, "CiphArx");
-    assert.equal(theme.links?.home, "https://cipharx.com");
-    assert.equal(theme.links?.help, "https://cipharx.com/help");
+    assert.equal(theme.logo?.alt, "Arxiph");
+    assert.equal(theme.links?.home, "https://arxiph.com");
+    assert.equal(theme.links?.help, "https://arxiph.com/help");
 
     for (const schemeName of ["light", "dark"] as const) {
       const scheme = theme.tokens[schemeName];
@@ -195,11 +195,11 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
     assert.match(script, /viewer preview/);
     assert.match(script, /viewer publish/);
     assert.match(script, /viewer verify/);
-    assert.match(script, /CIPHARX_PRIVATEBASE_VIEWER_KEY_ID/);
+    assert.match(script, /ARXIPH_PRIVATEBASE_VIEWER_KEY_ID/);
     assert.doesNotMatch(script, /pb_sec_|BEGIN PRIVATE KEY/i);
   });
 
-  it("validates .well-known files and templates against canonical CiphArx identity", () => {
+  it("validates .well-known files and templates against canonical Arxiph identity", () => {
     for (const rel of [
       "well-known/apple-app-site-association",
       "well-known/apple-app-site-association.template.json",
@@ -210,12 +210,12 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
         applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
       };
       assert.deepEqual(aasa.webcredentials.apps, [
-        "8H548FVL95.com.cipharx.ios",
-        "8H548FVL95.com.cipharx.macos",
+        "8H548FVL95.com.arxiph.ios",
+        "8H548FVL95.com.arxiph.macos",
       ]);
       assert.deepEqual(aasa.applinks.details[0]?.appIDs, [
-        "8H548FVL95.com.cipharx.ios",
-        "8H548FVL95.com.cipharx.macos",
+        "8H548FVL95.com.arxiph.ios",
+        "8H548FVL95.com.arxiph.macos",
       ]);
       assert.ok(
         aasa.applinks.details[0]?.components.some((c) => c["/"] === "/s/b/*"),
@@ -235,7 +235,7 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
         "delegate_permission/common.get_login_creds",
       ]);
       assert.equal(assetLinks[0]?.target.namespace, "android_app");
-      assert.equal(assetLinks[0]?.target.package_name, "com.cipharx.android");
+      assert.equal(assetLinks[0]?.target.package_name, "com.arxiph.android");
       assert.deepEqual(assetLinks[0]?.target.sha256_cert_fingerprints, [
         "<SHA256_CERT_FINGERPRINT>",
       ]);
