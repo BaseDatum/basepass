@@ -234,12 +234,7 @@ impl Drop for OutboundProxyHandle {
 fn default_upstream_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let cfg = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS client config error: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let cfg = crate::tls::pq_client_config(arxiph_crypto::SecurityLevel::Standard, roots, None)?;
     Ok(Arc::new(cfg))
 }
 

@@ -5,8 +5,10 @@
 //!
 //! Keeps AI agents strictly separated from raw secret values while remaining 100% Rune-free
 //! (`#![forbid(unsafe_code)]`) and strictly local/loopback-only:
-//! - [`ca`]: Per-vault local ECDSA P-256 CA backed by the OS keystore (or in-memory test keystore).
+//! - [`ca`]: Per-vault local ECDSA P-384 CA backed by the OS keystore (or in-memory test keystore).
 //!   **Never installed in any system trust store** — exposed solely via per-tool env variables.
+//! - [`tls`]: Strict hybrid / post-quantum-only TLS 1.3 transport builders (`Standard` and
+//!   `CNSA 2.0`) with zero silent fallback to classical-only key exchange.
 //! - [`policy`]: Host-bound secret injection rules, seat grants (`Always`, `AskEachTime`,
 //!   `AskOncePerSession`, optional expiry), interactive approval gate, and metadata-only audit log.
 //! - [`http_proxy`]: Loopback-only HTTP(S) proxy (`127.0.0.1:7461` default) with per-seat Basic
@@ -30,6 +32,7 @@ pub mod http_proxy;
 pub mod policy;
 pub mod scrub;
 pub mod sigv4;
+pub mod tls;
 
 /// Default loopback bind host for the local outbound HTTP(S) proxy.
 pub const DEFAULT_PROXY_HOST: &str = "127.0.0.1";

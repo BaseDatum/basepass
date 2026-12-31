@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use arxiph_core::ids::ItemId;
 use arxiph_core::item::{ItemContent, VaultItem};
+use arxiph_crypto::SecurityLevel;
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use sha1::{Digest, Sha1};
 use subtle::ConstantTimeEq;
@@ -58,6 +59,12 @@ pub struct HibpConfig {
     pub user_agent: String,
     /// Total request timeout in seconds (default: `15`).
     pub timeout_secs: u64,
+    /// Post-quantum TLS 1.3 security level enforced for HTTPS connections (never falls back
+    /// silently to classical-only key exchange).
+    pub security_level: SecurityLevel,
+    /// Optional custom DER-encoded root CA certificates (for hermetic loopback HTTPS tests;
+    /// never touches any OS trust store).
+    pub extra_root_certs_der: Vec<Vec<u8>>,
 }
 
 impl Default for HibpConfig {
@@ -66,6 +73,8 @@ impl Default for HibpConfig {
             base_url: HIBP_DEFAULT_BASE_URL.to_owned(),
             user_agent: HIBP_USER_AGENT.to_owned(),
             timeout_secs: 15,
+            security_level: SecurityLevel::Standard,
+            extra_root_certs_der: Vec::new(),
         }
     }
 }
@@ -87,6 +96,56 @@ pub fn pq_tls_key_exchange_preferred() -> bool {
     rustls::crypto::aws_lc_rs::DEFAULT_KX_GROUPS
         .first()
         .is_some_and(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+}
+
+/// Build a strict hybrid / post-quantum-only TLS 1.3 `rustls::ClientConfig` for HIBP range
+/// requests that refuses classical-only peers (zero silent fallback to bare X25519/P-256/P-384).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_strict_pq_tls_config(
+    level: SecurityLevel,
+    extra_root_certs_der: &[Vec<u8>],
+) -> Result<rustls::ClientConfig, WatchtowerError> {
+    use std::sync::Arc;
+
+    use rustls::crypto::aws_lc_rs::{cipher_suite, kx_group};
+    use rustls_pki_types::CertificateDer;
+
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    match level {
+        SecurityLevel::Standard => {
+            provider.kx_groups = vec![
+                kx_group::SECP384R1MLKEM1024,
+                kx_group::X25519MLKEM768,
+                kx_group::SECP256R1MLKEM768,
+                kx_group::MLKEM1024,
+                kx_group::MLKEM768,
+            ];
+            provider.cipher_suites = vec![
+                cipher_suite::TLS13_AES_256_GCM_SHA384,
+                cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+            ];
+        }
+        SecurityLevel::Cnsa2 => {
+            provider.kx_groups = vec![kx_group::SECP384R1MLKEM1024, kx_group::MLKEM1024];
+            provider.cipher_suites = vec![cipher_suite::TLS13_AES_256_GCM_SHA384];
+        }
+    }
+
+    let mut roots = rustls::RootCertStore::empty();
+    if extra_root_certs_der.is_empty() {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    } else {
+        for der in extra_root_certs_der {
+            roots
+                .add(CertificateDer::from(der.clone()))
+                .map_err(|err| WatchtowerError::Http(format!("invalid custom root cert: {err}")))?;
+        }
+    }
+
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| WatchtowerError::Http(format!("PQ TLS 1.3 client config error: {err}")))
+        .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
 }
 
 /// Async client for opt-in Have I Been Pwned k-anonymity range queries.
@@ -136,12 +195,15 @@ impl HibpClient {
         let builder = reqwest::Client::builder().user_agent(config.user_agent.as_str());
 
         #[cfg(not(target_arch = "wasm32"))]
-        let builder = builder
-            .tls_backend_rustls()
-            .tls_version_min(reqwest::tls::Version::TLS_1_2)
-            .https_only(require_https)
-            .timeout(Duration::from_secs(config.timeout_secs.max(1)))
-            .redirect(reqwest::redirect::Policy::none());
+        let builder = {
+            let tls_cfg =
+                build_strict_pq_tls_config(config.security_level, &config.extra_root_certs_der)?;
+            builder
+                .tls_backend_preconfigured(tls_cfg)
+                .https_only(require_https)
+                .timeout(Duration::from_secs(config.timeout_secs.max(1)))
+                .redirect(reqwest::redirect::Policy::none())
+        };
 
         #[cfg(target_arch = "wasm32")]
         let _ = require_https;

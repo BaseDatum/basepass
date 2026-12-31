@@ -4,8 +4,8 @@
 //! Per-vault local Certificate Authority (`LocalCa`) for selective HTTPS proxy MITM.
 //!
 //! Security invariants:
-//! - Generated per vault with an ECDSA P-256 keypair stored via Private Base's `Keystore`
-//!   (or `InMemoryKeystore` under `ARXIPH_KEYSTORE=memory` in tests).
+//! - Generated per vault with an ECDSA P-384 (SHA-384) keypair stored via Private Base's `Keystore`
+//!   (or `InMemoryKeystore` under `ARXIPH_KEYSTORE=memory` in tests), avoiding P-256.
 //! - **NEVER installed into any OS/system trust store** (no macOS `security add-trusted-cert`,
 //!   no Linux `update-ca-certificates`, no Windows `certutil`, no system keychain trust mutations).
 //! - Only the public CA certificate PEM is exported to `<data_dir>/ca/<vault_hash>-ca.pem` so
@@ -18,10 +18,11 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use arxiph_crypto::SecurityLevel;
 use privatebase::sync_engine::Keystore;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, SanType,
+    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P384_SHA384, SanType,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -89,8 +90,8 @@ impl LocalCa {
 
         let ca_pem_path = ca_dir.join(format!("arxiph-local-ca-{vault_hash}.pem"));
 
-        // Generate a fresh per-vault ECDSA P-256 CA keypair & self-signed certificate.
-        let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+        // Generate a fresh per-vault ECDSA P-384 CA keypair & self-signed certificate.
+        let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| CaError::Rcgen(e.to_string()))?;
 
         let mut params = CertificateParams::default();
@@ -174,7 +175,7 @@ impl LocalCa {
             KeyPair::from_pem(&self.ca_key_pem).map_err(|e| CaError::Rcgen(e.to_string()))?;
         let issuer = Issuer::from_params(&self.ca_params, ca_key);
 
-        let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+        let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
             .map_err(|e| CaError::Rcgen(e.to_string()))?;
 
         let mut leaf_params = CertificateParams::default();
@@ -203,13 +204,12 @@ impl LocalCa {
         let leaf_key_der = PrivateKeyDer::from_pem_slice(leaf_key_pem.as_bytes())
             .map_err(|e| CaError::Tls(format!("leaf key PEM parse: {e}")))?;
 
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let mut server_cfg = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| CaError::Tls(e.to_string()))?
-            .with_no_client_auth()
-            .with_single_cert(vec![leaf_der, self.ca_cert_der.clone()], leaf_key_der)
-            .map_err(|e| CaError::Tls(e.to_string()))?;
+        let mut server_cfg = crate::tls::pq_server_config(
+            SecurityLevel::Standard,
+            vec![leaf_der, self.ca_cert_der.clone()],
+            leaf_key_der,
+        )
+        .map_err(CaError::Tls)?;
         server_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
 
         let arc = Arc::new(server_cfg);
@@ -219,19 +219,76 @@ impl LocalCa {
         Ok(arc)
     }
 
-    /// Build a `rustls::ClientConfig` trusting this local CA (useful in hermetic loopback tests
-    /// and local TLS clients).
+    /// Mint a `rustls::ServerConfig` enforcing the specified [`SecurityLevel`] (`Standard`
+    /// hybrid-only PQ TLS 1.3 or `Cnsa2` ML-KEM-1024-only TLS 1.3) for `host`.
+    pub fn server_config_for_host_with_level(
+        &self,
+        host: &str,
+        level: SecurityLevel,
+    ) -> Result<Arc<ServerConfig>, CaError> {
+        let normalized = host
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        let ca_key =
+            KeyPair::from_pem(&self.ca_key_pem).map_err(|e| CaError::Rcgen(e.to_string()))?;
+        let issuer = Issuer::from_params(&self.ca_params, ca_key);
+
+        let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)
+            .map_err(|e| CaError::Rcgen(e.to_string()))?;
+
+        let mut leaf_params = CertificateParams::default();
+        leaf_params.is_ca = IsCa::NoCa;
+        leaf_params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
+        leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        let mut dn = DistinguishedName::new();
+        dn.push(DnType::CommonName, normalized.clone());
+        leaf_params.distinguished_name = dn;
+        if let Ok(ip) = normalized.parse::<IpAddr>() {
+            leaf_params.subject_alt_names = vec![SanType::IpAddress(ip)];
+        } else {
+            let ia5 = rcgen::string::Ia5String::try_from(normalized)
+                .map_err(|e| CaError::Rcgen(e.to_string()))?;
+            leaf_params.subject_alt_names = vec![SanType::DnsName(ia5)];
+        }
+
+        let leaf_cert = leaf_params
+            .signed_by(&leaf_key, &issuer)
+            .map_err(|e| CaError::Rcgen(e.to_string()))?;
+        let leaf_der = leaf_cert.der().clone();
+        let leaf_key_pem = Zeroizing::new(leaf_key.serialize_pem());
+        let leaf_key_der = PrivateKeyDer::from_pem_slice(leaf_key_pem.as_bytes())
+            .map_err(|e| CaError::Tls(format!("leaf key PEM parse: {e}")))?;
+
+        let mut server_cfg = crate::tls::pq_server_config(
+            level,
+            vec![leaf_der, self.ca_cert_der.clone()],
+            leaf_key_der,
+        )
+        .map_err(CaError::Tls)?;
+        server_cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Ok(Arc::new(server_cfg))
+    }
+
+    /// Build a strict hybrid-only PQ TLS 1.3 `rustls::ClientConfig` trusting this local CA.
     pub fn test_client_config(&self) -> Result<Arc<rustls::ClientConfig>, CaError> {
+        self.test_client_config_with_level(SecurityLevel::Standard)
+    }
+
+    /// Build a `rustls::ClientConfig` trusting this local CA and enforcing `level`.
+    pub fn test_client_config_with_level(
+        &self,
+        level: SecurityLevel,
+    ) -> Result<Arc<rustls::ClientConfig>, CaError> {
         let mut roots = rustls::RootCertStore::empty();
         roots
             .add(self.ca_cert_der.clone())
             .map_err(|e| CaError::Tls(e.to_string()))?;
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let cfg = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| CaError::Tls(e.to_string()))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let cfg = crate::tls::pq_client_config(level, roots, None).map_err(CaError::Tls)?;
         Ok(Arc::new(cfg))
     }
 }

@@ -167,13 +167,27 @@ impl ProtocolEndpointStore {
     }
 }
 
-/// Optional TLS overrides for hermetic loopback tests (custom upstream server root CAs).
-#[derive(Clone, Default)]
+/// Optional TLS overrides for hermetic loopback tests (custom upstream server root CAs and
+/// post-quantum TLS security level).
+#[derive(Clone)]
 pub struct EndpointTlsOverrides {
     /// Custom root CA DER certificates trusted when opening upstream TLS/mTLS connections.
     pub extra_root_certs_der: Vec<CertificateDer<'static>>,
     /// Optional SNI override per endpoint id.
     pub server_name_overrides: BTreeMap<String, String>,
+    /// Post-quantum TLS 1.3 security level enforced on upstream connections (never falls back to
+    /// classical-only key exchange).
+    pub security_level: arxiph_crypto::SecurityLevel,
+}
+
+impl Default for EndpointTlsOverrides {
+    fn default() -> Self {
+        Self {
+            extra_root_certs_der: Vec::new(),
+            server_name_overrides: BTreeMap::new(),
+            security_level: arxiph_crypto::SecurityLevel::Standard,
+        }
+    }
 }
 
 /// Manages the lifecycle of all fixed-port protocol endpoints for an unlocked vault.
@@ -609,7 +623,7 @@ async fn handle_postgres_client(
         if reply[0] != b'S' {
             return Err("Postgres upstream declined TLS".to_owned());
         }
-        let tls_cfg = build_client_tls_config(&tls.extra_root_certs_der, None)?;
+        let tls_cfg = build_client_tls_config(tls.security_level, &tls.extra_root_certs_der, None)?;
         let sni_host = tls
             .server_name_overrides
             .get(&cfg.id)
@@ -1042,7 +1056,11 @@ async fn connect_upstream_tls(
     tls: &EndpointTlsOverrides,
     client_identity: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
-    let tls_cfg = build_client_tls_config(&tls.extra_root_certs_der, client_identity)?;
+    let tls_cfg = build_client_tls_config(
+        tls.security_level,
+        &tls.extra_root_certs_der,
+        client_identity,
+    )?;
     let tcp = TcpStream::connect((cfg.upstream_host.as_str(), cfg.upstream_port))
         .await
         .map_err(|e| format!("upstream TCP connect error: {e}"))?;
@@ -1060,6 +1078,7 @@ async fn connect_upstream_tls(
 }
 
 fn build_client_tls_config(
+    security_level: arxiph_crypto::SecurityLevel,
     extra_roots: &[CertificateDer<'static>],
     client_identity: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
 ) -> Result<Arc<rustls::ClientConfig>, String> {
@@ -1073,16 +1092,6 @@ fn build_client_tls_config(
                 .map_err(|e| format!("failed to add root cert: {e}"))?;
         }
     }
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS protocol version error: {e}"))?
-        .with_root_certificates(roots);
-    let cfg = match client_identity {
-        Some((certs, key)) => builder
-            .with_client_auth_cert(certs, key)
-            .map_err(|e| format!("mTLS client cert config error: {e}"))?,
-        None => builder.with_no_client_auth(),
-    };
+    let cfg = crate::tls::pq_client_config(security_level, roots, client_identity)?;
     Ok(Arc::new(cfg))
 }

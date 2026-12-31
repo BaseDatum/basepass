@@ -25,7 +25,7 @@ hmac = "0.12.1"
 pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac", "sha2"] }
 privatebase = { workspace = true, features = ["bundled"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "crypto", "aws_lc_rs"] }
-rustls = { version = "0.23.49", default-features = false, features = ["logging", "aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["logging", "aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
