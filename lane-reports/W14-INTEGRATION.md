@@ -152,3 +152,83 @@ Single source of truth created at `packaging/identity.toml` (Apple Team `8H548FV
 - **Upstream Private Base asks:** (1) Remove unconditional `peer-transport` trait crate dependency in `privatebase-sync-engine/Cargo.toml:626` for slim local-vault builds; (2) Give `DeviceKeys` gate-enrollment failures dedicated error codes instead of catch-all `E3000` and preserve `PasskeyError` details through `PasskeyPrfKeyGate::run_ceremony`.
 - **Owner hardware verification:** Run `CIPHARX_SIGN_IDENTITY="Apple Development: ... (8H548FVL95)" CIPHARX_PROVISIONING_PROFILE=... bash scripts/package-macos.sh --profile debug` to test physical Touch ID and YubiKey 5 enrollment end-to-end on signed hardware.
 - **iOS AutoFill memory (`31.50 MiB` on iOS 26 Simulator vs `30.00 MiB` Jetsam limit):** Needs physical iPhone measurement / upstream SQLite & Argon2id scratch-buffer optimization without weakening Argon2id parameters.
+
+---
+
+## Phase 3 — Agent Secrets Data Plane (Local Outbound Proxy, Local CA, Protocol Endpoints, Connect Engine, Shell Hooks, Approvals & Audit)
+
+### 3.1 Components Implemented
+
+1. **New Rune-Free Data-Plane Crate (`crates/cipharx-proxy`, `#![forbid(unsafe_code)]`):**
+   - **Per-Vault Local CA (`src/ca.rs`):** Generates an ECDSA P-256 CA per vault anchored to the keystore (`InMemoryKeystore` under `CIPHARX_KEYSTORE=memory` in tests), writes **only** the public CA certificate PEM to `<data_dir>/ca/cipharx-local-ca-<vault_hash>.pem`, mints/caches leaf TLS `ServerConfig`s using `rustls` with `aws_lc_rs` (post-quantum hybrid TLS 1.3 `X25519MLKEM768` enabled), and **never touches any OS system trust store**. Exports canonical per-tool env vars (`HTTPS_PROXY`, `HTTP_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `NODE_USE_ENV_PROXY=1`). Verified by runtime + static source guard test `local_ca_is_never_added_to_any_system_trust_store`.
+   - **Host-Bound Policy, Grants, Interactive Approvals & Metadata-Only Audit (`src/policy.rs`):** Ties `SeatGrant` × `SecretRule` (`exact` or `*.suffix` host pattern + optional path prefix + `Header`/`Basic`/`QueryParam`/`ReplaceRef`/`AwsSigV4` injection) × `ApprovalMode` (`Always`, `AskEachTime`, `AskOncePerSession`) × optional `expires_at_unix_secs`, backed by `InteractiveApprovalBridge` and `ProxyAuditLog` (zero raw secret values ever recorded).
+   - **Loopback-Only Local Outbound HTTP(S) Proxy (`src/http_proxy.rs`, `src/scrub.rs`, `src/sigv4.rs`):**
+     - Defaults to `127.0.0.1:7461` (`validate_proxy_bind_input` rejects non-loopback addresses).
+     - Authenticates every connection via constant-time `Proxy-Authorization: Basic` (`seat:<token>`), returning `407 Proxy Authentication Required` on missing/invalid credentials.
+     - Blind TCP `CONNECT` tunneling for hosts without a matching rule (zero TLS interception; verified that the client sees the upstream's own certificate, never `LocalCa`).
+     - Selective TLS MITM via `LocalCa` strictly for hosts with a rule.
+     - Any `cx://...` reference sent to an unbound host is **never replaced**: blocked with HTTP `403 Forbidden`, upstream never contacted, and `BlockedHostMismatch` audited.
+     - Defense-in-depth response scrubbing (`src/scrub.rs`) replaces raw, standard/URL-safe Base64, and upper/lower percent-encoded forms of injected secrets back to their `cx://` reference.
+     - AWS SigV4 (`AWS4-HMAC-SHA256`) detection and full request re-signing via the audited `aws-sigv4` crate (`src/sigv4.rs`).
+   - **Fixed-Port Non-HTTP Protocol Endpoints (`src/endpoints.rs`):**
+     - Persisted per vault (`ProtocolEndpointStore`) on stable localhost addresses (`127.0.0.1:15432` Postgres, `127.0.0.1:16379` Redis, `127.0.0.1:18443` mTLS) that survive restarts.
+     - **Redis:** authenticates upstream with RESP `AUTH` (with optional ACL username) using the vault secret, then relays bytes transparently.
+     - **Postgres (`pgwire`):** answers loopback `SSLRequest` with `'N'`, performs full RFC 5802 `SCRAM-SHA-256` (or cleartext fallback) authentication upstream using `pbkdf2` + `hmac` + `sha2`, verifies `ServerSignature` in constant time, forwards `AuthenticationOk` + `ReadyForQuery`, and relays bytes transparently.
+     - **mTLS:** resolves client certificate + private key PEM from the vault, opens an upstream `rustls` (`aws_lc_rs`) mTLS connection, and relays bytes transparently.
+     - Refuses connections while the vault is locked with clear protocol-native errors (`-ERR CiphArx vault is locked\r\n`, Postgres SQLSTATE `28000` `ErrorResponse`, immediate close for mTLS) + `BlockedLocked` audit entries, and reports duplicate/OS port collisions inline (`EndpointRuntimeState::PortCollision`).
+   - **One-Click Connect Engine (`src/connect.rs`):**
+     - Supports all 6 AI tools: **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, VS Code** with injectable `ConnectPaths` (tests and snaps always use temp dirs and never touch owner home configs).
+     - Computes a redacted unified diff preview (`plan_connect`, masking MCP/proxy tokens as `<cipharx-mcp-token>` / `<seat-token>`) BEFORE writing.
+     - Stores exact byte-for-byte backups + BLAKE3 hash of written config (`apply_connect`), detects external edits (`ToolConnectStatus::ConfigChangedExternally`), and restores original files **byte-for-byte** (or removes newly created files) on `disconnect`.
+   - **`.cipharx` Manifest, `.env` Reference Checker & Shell Hooks (`src/env_hook.rs`):**
+     - `CipharxProjectManifest` parser (`seat`, `proxy`, `ca`, `[endpoints]`, `[env]`), `check_env_contents` (never exposes values), and direnv-style hooks for `zsh`, `bash`, `fish`, and `powershell` that export on enter, unset on leave, and emit empty output in directories without `.cipharx`.
+
+2. **CLI Extensions (`crates/cipharx-cli`):**
+   - `cx env check [file] [--vault <path>] [--seat <seat>] [--json]`: resolves `cx://` references against the unlocked vault and checks seat grants without ever printing or serializing raw secret values; also recognizes passwordless local loopback protocol endpoints (`postgres://127.0.0.1:...`, `redis://127.0.0.1:...`).
+   - `cx hook zsh|bash|fish|powershell` and `cx hook eval --shell <shell> [--dir <path>]`: direnv-style `.cipharx` directory hook.
+   - `cx agent launch <seat> [--proxy <url>] [--ca <path>] [--manifest <path>] -- <command>...`: all-in-one wrapper exporting `CIPHARX_SEAT`, proxy/CA variables, and non-secret `.cipharx` references/endpoints inherited by child MCP servers.
+   - `cx run` docs and `--help` updated with the explicit security caveat that shell-capable AI agents given raw values via `cx run` can read or exfiltrate them — prefer `cx://` references through the local outbound proxy and protocol endpoints.
+
+3. **Desktop UI & Worker Integration (`crates/cipharx-app`):**
+   - Expanded `Settings › Agents` with clean 3-tab sub-navigation (`Local MCP` | `Proxy & Endpoints` | `Connect Tools`):
+     - **Local Outbound Proxy** card (`views/agent_secrets.rs`, persisted per vault in `settings_store.rs`): on/off toggle, loopback host/port (`127.0.0.1:7461`), status pill, per-vault Local CA PEM path + explicit `"Per-Vault Local CA · Never in System Trust Store"` badge, inline error callout.
+     - **Local Protocol Endpoints** card: stable localhost addresses for Postgres/Redis/mTLS, Listening / Stopped / Port Collision badges, inline collision callouts, enable/disable toggle.
+     - **Connect AI Tools** card: all 6 tools (Claude Code, Codex, Cursor, Gemini CLI, OpenCode, VS Code) with status pills (`Connected` / `Changed Outside CiphArx` / `Not Connected`), target path, per-tool cert/pinning notes, `Connect` / `Review Diff` (opens **Connect Diff Preview Modal** before writing), and `Disconnect` undo.
+   - **Desktop Agent Secret Approval Prompt modal (`agent_approval_dialog_view`):** displays seat label, approval mode badge, secret name, destination host, HTTP method & path, and `Deny` / `Approve Once` / `Approve Session` actions (connected to `InteractiveApprovalBridge` in `desktop/agent_proxy.rs`).
+   - **Security › Audit (`views/audit.rs`, `views/workspace.rs`):** displays live metadata-only proxy injections (`proxy_inject`), 403 host-mismatch blocks (`proxy_blocked_403`), owner approvals (`approval_granted` / `approval_denied`), and protocol endpoint authentications (`endpoint_auth`); widened desktop Audit table columns and wrapped `Signature` (`ML-DSA-65 + Ed25519`) for zero truncation.
+
+### 3.2 Phase 3 Headless Snaps (`lane-reports/w14-snaps/`) — All 15/15 Visual QA PASS
+- `lane-reports/w14-snaps/settings-agents-proxy-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/settings-agents-connect-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/settings-agents-diff-preview-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/agent-secret-approval-{desktop,tablet,phone}.png`
+- `lane-reports/w14-snaps/workspace-audit-proxy-{desktop,tablet,phone}.png`
+- **Visual QA defects caught and fixed before push:**
+  1. Removed `.standard()` on the active Outbound Proxy `Switch` so the visual ON state matches green `Running (Loopback)`.
+  2. Added `Local MCP` / `Proxy & Endpoints` / `Connect Tools` sub-tabs inside `Settings › Agents` so every card sits cleanly above the fold at desktop, tablet, and phone widths.
+  3. Wrapped the `agent-secret-approval` modal footer buttons with `ControlSize::Small` + `w_full().flex_wrap().justify_end()` so `× Deny` never overflows the left edge on `390px` phone width.
+  4. Widened desktop `AuditTrail` main pane (`268pt` right `Audit Integrity` inspector with stacked wrapping `ML-DSA-65 + Ed25519` signature) and tuned Audit table column widths (`Time 76`, `Actor 152`, `Action 160`, `Target flex 1.0`) so `proxy_blocked_403`, `proxy_inject`, `approval_granted`, `endpoint_auth`, and destination hosts render completely unclipped.
+
+### 3.3 Phase 3 Verification Gate
+| Gate | Command | Result |
+|---|---|---|
+| Formatting | `cargo fmt --all -- --check` | **PASS** |
+| Workspace Compile | `CARGO_BUILD_JOBS=4 cargo check --workspace --all-targets` | **PASS** (0 errors) |
+| Clippy | `cargo clippy -p cipharx-app -p cipharx-core -p cipharx-store -p cipharx-ffi -p cipharx-mcp -p cipharx-platform -p cipharx-native-host -p cipharx-proxy -p cipharx-cli --all-targets -- -D warnings` | **PASS** (0 warnings) |
+| Rust Workspace Tests | `CIPHARX_KEYSTORE=memory PRIVATEBASE_NOTIFY=off cargo test --workspace < /dev/null` | **677 passed, 0 failed, 1 pre-existing ignored** (105 suites; includes 11 new `cipharx-proxy` tests + 3 new `cipharx-cli` tests + 53 headless Rune scenes across 4 theme modes) |
+| Extension | `cd extension && npm run typecheck && npm test && npm run build` | **25 passed, 0 failed** |
+| Web | `cd web && npm run typecheck && npm test && npm run build` | **11 passed, 0 failed** |
+| Linux Manifests | `bash platforms/linux/tests/validate-manifests.sh` | **11/11 PASS** |
+| **Phase 3 Combined** | Rust + Extension + Web | **713 passed, 0 failed, 1 pre-existing ignored** |
+
+### 3.4 Remaining Open Items (End of Wave 14)
+1. **iOS AutoFill Extension Memory (`31.50 MiB` on iOS 26 Simulator vs `30.00 MiB` Jetsam ceiling):** Slimming `cipharx-ffi` cut post-close `phys_footprint` by `1.09 MiB` (`16.58 → 15.49 MiB`), but peak `phys_footprint` during Argon2id `MobileLowMemory` (`19 MiB`) remains `31.50 MiB` on Simulator; requires physical iPhone device profiling or further upstream `privatebase-sync-engine` / SQLite scratch-buffer reduction (Argon2id was NOT weakened).
+2. **Upstream Private Base asks (reported, zero Private Base files touched):**
+   - Drop unconditional `peer-transport` trait crate in `privatebase-sync-engine/Cargo.toml:626` for slim local-vault builds.
+   - Give `DeviceKeys` gate-enrollment failures dedicated error codes instead of catch-all `E3000` and preserve underlying `PasskeyError` details through `PasskeyPrfKeyGate::run_ceremony`.
+3. **Owner signed-hardware & store release credentials:**
+   - Run `CIPHARX_SIGN_IDENTITY="Apple Development: ... (8H548FVL95)" CIPHARX_PROVISIONING_PROFILE=... bash scripts/package-macos.sh --profile debug` to verify physical Touch ID and YubiKey 5 enrollment on signed hardware.
+   - Supply real store signing credentials / provisioning profiles / Play App Signing SHA-256 fingerprint (`web/well-known/assetlinks.json`) / EV Windows signing cert when publishing releases (per `packaging/PUBLISHING.md`).
+4. **Stretch / later-wave agent secret items:**
+   - GCP service-account token minting in `cipharx-proxy` (stretch goal in spec) and additional non-HTTP protocol adapters (MySQL/MariaDB, MongoDB, SMTP/IMAP — explicitly deferred to a later wave).
+   - Cross-device mobile push approval delivery for `AgentSecretApprovalPrompt` via Private Base sync (desktop `InteractiveApprovalBridge` + UI modal + audit sync are wired; mobile companion UI surface is deferred with mobile UI work).
