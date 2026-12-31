@@ -263,6 +263,28 @@ fn platform_exceptions_are_driven_by_probed_private_base_capabilities() {
             .iter()
             .any(|e| e.id == "platform/pb-iroh-transport")
     );
+
+    // Wave 16 posture (`privatebase@054458ec`): relay v6/PQ-TLS and iroh PQ-only transport are
+    // both active while share message ratchet per-frame signatures stay Ed25519 (named exception).
+    let w16_caps = PrivateBasePqCapabilities {
+        ratchet_frame_pq: false,
+        relay_strict_pq_handshake: true,
+        iroh_strict_pq_transport: true,
+    };
+    let w16_report = audit_quantum_exposure_with_capabilities(&[], &[], &w16_caps);
+    assert_eq!(w16_report.platform_exceptions.len(), 1);
+    assert_eq!(
+        w16_report.platform_exceptions[0].id,
+        "platform/pb-ratchet-frame-ed25519"
+    );
+    assert!(
+        !w16_report
+            .platform_exceptions
+            .iter()
+            .any(|e| e.id == "platform/pb-relay-vd-transport"
+                || e.id == "platform/pb-iroh-transport"),
+        "both pending transport rows must clear automatically once relay + iroh report strict PQ"
+    );
 }
 
 #[test]

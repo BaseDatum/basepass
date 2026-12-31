@@ -327,9 +327,93 @@ fn probe_private_base_pq_posture_reflects_pinned_sdk_capabilities() {
         arxiph_crypto::sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN
             > arxiph_crypto::ED25519_SIGNATURE_LEN
     );
-    // At Private Base pin a823511f, ratchet per-frame signatures are 64-byte Ed25519 and strict
-    // hybrid-only relay/iroh handshake toggles have not landed yet.
+    // At Private Base pin 054458ec:
+    // - Share message ratchet per-frame signatures remain 64-byte Ed25519 (approved named exception).
+    // - Relay wire v6 (HelloV6 hybrid peer proofs) + PQ-only X25519MLKEM768 TLS 1.3 on relay,
+    //   Virtual Device, and first-party HTTP are active and probed live from the SDK.
+    // - Peer-to-peer iroh transport enforces PQ-only X25519MLKEM768 QUIC TLS 1.3.
     assert!(!posture.ratchet_frame_pq);
-    assert!(!posture.relay_strict_pq_handshake);
-    assert!(!posture.iroh_strict_pq_transport);
+    assert!(posture.relay_strict_pq_handshake);
+    assert!(posture.iroh_strict_pq_transport);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cnsa2_and_require_pq_transport_refuse_plaintext_sync_endpoints() {
+    use arxiph_store::validate_sync_transport_policy;
+
+    // 1. CNSA 2.0 refuses non-loopback plaintext relay & Virtual Device URLs.
+    let remote_plain_relay = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .network_enabled(true)
+        .relay("tcp://relay.example.com:7443");
+    assert!(
+        validate_sync_transport_policy(SecurityLevel::Cnsa2, false, &remote_plain_relay).is_err(),
+        "CNSA 2.0 must refuse non-loopback plaintext relay URLs"
+    );
+
+    let remote_plain_vd = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .network_enabled(true)
+        .virtual_device("tcp://vd.example.com:7444");
+    assert!(
+        validate_sync_transport_policy(SecurityLevel::Cnsa2, false, &remote_plain_vd).is_err(),
+        "CNSA 2.0 must refuse non-loopback plaintext Virtual Device URLs"
+    );
+
+    // 2. CNSA 2.0 accepts TLS relay & Virtual Device endpoints (and loopback dev plaintext unless
+    //    `require_pq_transport` is enabled).
+    let tls_opts = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .network_enabled(true)
+        .relay("tls://relay.example.com:7443")
+        .virtual_device("tls://vd.example.com:7444");
+    validate_sync_transport_policy(SecurityLevel::Cnsa2, true, &tls_opts)
+        .expect("tls:// relay and VD endpoints satisfy strict PQ transport policy");
+
+    let loopback_plain_relay = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .network_enabled(true)
+        .relay("tcp://127.0.0.1:7443");
+    validate_sync_transport_policy(SecurityLevel::Cnsa2, false, &loopback_plain_relay)
+        .expect("loopback dev relay remains permitted when require_pq_transport is false");
+
+    // 3. Explicit `require_pq_transport = true` refuses plaintext even on loopback, both directly
+    //    and via `ArxiphVault::open` before any socket is dialed.
+    assert!(
+        validate_sync_transport_policy(SecurityLevel::Cnsa2, true, &loopback_plain_relay).is_err(),
+        "require_pq_transport must refuse loopback plaintext relay URLs"
+    );
+
+    let loopback_plain_vd = Options::new()
+        .keystore(QuickstartKeystore::InMemoryTest)
+        .network_enabled(true)
+        .virtual_device("tcp://127.0.0.1:7444");
+    assert!(
+        validate_sync_transport_policy(SecurityLevel::Standard, true, &loopback_plain_vd).is_err(),
+        "require_pq_transport must refuse loopback plaintext Virtual Device URLs"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("strict-pq-refuse.db");
+    let opts = VaultOpenOptions::new("Strict PQ Vault")
+        .with_profile(VaultProfile::Desktop)
+        .with_security_level(SecurityLevel::Cnsa2)
+        .with_require_pq_transport(true)
+        .with_lock_config(LockConfig::off())
+        .with_privatebase_options(
+            Options::new()
+                .keystore(QuickstartKeystore::InMemoryTest)
+                .key_slot("strict-pq-refuse")
+                .network_enabled(true)
+                .lan_discovery(false)
+                .ephemeral(true)
+                .relay("tcp://127.0.0.1:17443"),
+        );
+    let open_err = ArxiphVault::open(&db_path, opts).await.expect_err(
+        "ArxiphVault::open must fail closed on plaintext relay under require_pq_transport",
+    );
+    assert!(
+        matches!(open_err, StoreError::Validation(_)),
+        "expected StoreError::Validation, got {open_err:?}"
+    );
 }
