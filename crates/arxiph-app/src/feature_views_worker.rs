@@ -237,6 +237,36 @@ pub async fn handle_feature_views_command(
                     now_unix_ms(),
                     &WatchtowerConfig::default(),
                 );
+                let hw_keys: Vec<arxiph_watchtower::HardwareUnlockKeyInfo> =
+                    arxiph_platform::recovery::list_recovery_factors(vault.privatebase())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|factor| match factor.kind {
+                            privatebase::sync_engine::FactorKind::Fido2HmacSecret {
+                                rp_id, ..
+                            }
+                            | privatebase::sync_engine::FactorKind::PasskeyPrf { rp_id, .. } => {
+                                Some(arxiph_watchtower::HardwareUnlockKeyInfo {
+                                    id: format!("{:?}", factor.factor_id),
+                                    label: format!("Security Key ({rp_id})"),
+                                    rp_id,
+                                })
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                let pb_posture = arxiph_store::probe_private_base_pq_posture();
+                let pb_caps = arxiph_watchtower::PrivateBasePqCapabilities {
+                    ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+                    relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+                    iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+                };
+                let q_report = arxiph_watchtower::audit_quantum_exposure_with_capabilities(
+                    &items, &hw_keys, &pb_caps,
+                );
+                inbox.push(WorkerEvent::FeatureViews(
+                    FeatureViewsEvent::QuantumExposureUpdated(Box::new(q_report)),
+                ));
                 inbox.push(WorkerEvent::FeatureViews(
                     FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),
                 ));

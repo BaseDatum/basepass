@@ -70,6 +70,8 @@ pub struct UnlockedVaultSnapshot {
     pub audit_entries: Vec<AgentAuditEntry>,
     pub activity_events: Vec<ActivityEvent>,
     pub watchtower_summary: Option<WatchtowerSummary>,
+    pub quantum_exposure: arxiph_watchtower::QuantumExposureReport,
+    pub security_level: arxiph_crypto::SecurityLevel,
     pub sync_summary: Option<VaultSyncSummary>,
     pub now_unix_secs: u64,
 }
@@ -86,6 +88,7 @@ impl fmt::Debug for UnlockedVaultSnapshot {
             .field("audit_entries", &self.audit_entries.len())
             .field("activity_events", &self.activity_events.len())
             .field("watchtower_summary", &self.watchtower_summary)
+            .field("security_level", &self.security_level)
             .field("sync_summary", &self.sync_summary)
             .finish()
     }
@@ -226,6 +229,9 @@ pub enum WorkerCommand {
         enabled: bool,
         lock_on_sleep: bool,
         lock_on_screen_lock: bool,
+    },
+    SetVaultSecurityLevel {
+        target_level: arxiph_crypto::SecurityLevel,
     },
     NotifyPlatformLockSignal {
         signal: PlatformLockSignal,
@@ -467,6 +473,10 @@ impl fmt::Debug for WorkerCommand {
                 .field("lock_on_sleep", lock_on_sleep)
                 .field("lock_on_screen_lock", lock_on_screen_lock)
                 .finish(),
+            Self::SetVaultSecurityLevel { target_level } => f
+                .debug_struct("SetVaultSecurityLevel")
+                .field("target_level", target_level)
+                .finish(),
             Self::NotifyPlatformLockSignal { signal } => f
                 .debug_struct("NotifyPlatformLockSignal")
                 .field("signal", signal)
@@ -588,6 +598,16 @@ pub enum WorkerEvent {
     Unlocked(Box<UnlockedVaultSnapshot>),
     /// Vault snapshot refreshed after a write or live Private Base `watch()` update.
     VaultRefreshed(Box<UnlockedVaultSnapshot>),
+    /// Vault cryptographic security level updated and item keys re-wrapped.
+    VaultSecurityLevelUpdated {
+        security_level: arxiph_crypto::SecurityLevel,
+        items_rewrapped: usize,
+    },
+    /// Vault security level change refused until listed seats/devices are re-enrolled.
+    VaultSecurityLevelBlocked {
+        target_level: arxiph_crypto::SecurityLevel,
+        participants: Vec<String>,
+    },
     /// Vault transitioned to locked (user action, power signal, or live watch `WatchEvent::Locked`).
     VaultLocked { reason: String },
     /// Unlock attempt failed (wrong master password, biometric failure, or rate limit).
@@ -706,6 +726,22 @@ impl fmt::Debug for WorkerEvent {
                 .finish(),
             Self::Unlocked(snap) => f.debug_tuple("Unlocked").field(snap).finish(),
             Self::VaultRefreshed(snap) => f.debug_tuple("VaultRefreshed").field(snap).finish(),
+            Self::VaultSecurityLevelUpdated {
+                security_level,
+                items_rewrapped,
+            } => f
+                .debug_struct("VaultSecurityLevelUpdated")
+                .field("security_level", security_level)
+                .field("items_rewrapped", items_rewrapped)
+                .finish(),
+            Self::VaultSecurityLevelBlocked {
+                target_level,
+                participants,
+            } => f
+                .debug_struct("VaultSecurityLevelBlocked")
+                .field("target_level", target_level)
+                .field("participants", &participants.len())
+                .finish(),
             Self::VaultLocked { reason } => f
                 .debug_struct("VaultLocked")
                 .field("reason", reason)
@@ -1795,6 +1831,67 @@ async fn run_worker_loop(
                         inbox.push(WorkerEvent::Error {
                             message: format!("failed to apply lock configuration: {err}"),
                         });
+                    }
+                }
+            }
+            WorkerCommand::SetVaultSecurityLevel { target_level } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let agent_mgr = ArxiphAgentManager::new(vault)
+                        .with_project_config(state.client_config.clone());
+                    let seats = agent_mgr.list_seats().unwrap_or_default();
+                    let participants: Vec<arxiph_store::EnrolledParticipant> = seats
+                        .iter()
+                        .filter(|s| s.status == "active")
+                        .map(|seat| {
+                            let legacy_pk =
+                                arxiph_crypto::RecipientSecretKey::from_seed_deterministic(
+                                    &[0x01; 32],
+                                )
+                                .public_key();
+                            arxiph_store::EnrolledParticipant::new(
+                                seat.grant_id.clone(),
+                                seat.label.clone(),
+                                arxiph_store::ParticipantKind::AgentSeat,
+                                legacy_pk,
+                            )
+                        })
+                        .collect();
+
+                    match arxiph_crypto::VaultSigningKey::generate(target_level) {
+                        Ok(signer) => {
+                            match vault.set_security_level(
+                                target_level,
+                                &participants,
+                                &signer,
+                                now_unix_ms(),
+                            ) {
+                                Ok(report) => {
+                                    inbox.push(WorkerEvent::VaultSecurityLevelUpdated {
+                                        security_level: report.new_level,
+                                        items_rewrapped: report.items_rewrapped,
+                                    });
+                                }
+                                Err(StoreError::IncompatibleParticipants {
+                                    target_level,
+                                    participants,
+                                }) => {
+                                    inbox.push(WorkerEvent::VaultSecurityLevelBlocked {
+                                        target_level,
+                                        participants,
+                                    });
+                                }
+                                Err(err) => {
+                                    inbox.push(WorkerEvent::Error {
+                                        message: format!("failed to update security level: {err}"),
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            inbox.push(WorkerEvent::Error {
+                                message: format!("failed to generate signing key: {err}"),
+                            });
+                        }
                     }
                 }
             }
@@ -3788,6 +3885,35 @@ async fn load_snapshot(
         )
     };
 
+    let hardware_keys: Vec<arxiph_watchtower::HardwareUnlockKeyInfo> =
+        list_recovery_factors(vault.privatebase())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|factor| match factor.kind {
+                privatebase::sync_engine::FactorKind::Fido2HmacSecret { rp_id, .. }
+                | privatebase::sync_engine::FactorKind::PasskeyPrf { rp_id, .. } => {
+                    Some(arxiph_watchtower::HardwareUnlockKeyInfo {
+                        id: format!("{:?}", factor.factor_id),
+                        label: format!("Security Key ({rp_id})"),
+                        rp_id,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+    let pb_posture = arxiph_store::probe_private_base_pq_posture();
+    let pb_caps = arxiph_watchtower::PrivateBasePqCapabilities {
+        ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+        relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+        iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+    };
+    let quantum_exposure = arxiph_watchtower::audit_quantum_exposure_with_capabilities(
+        &decrypted_sample,
+        &hardware_keys,
+        &pb_caps,
+    );
+    let security_level = vault.security_level().unwrap_or_default();
+
     let sync_summary = vault.sync_summary().ok();
 
     Ok(UnlockedVaultSnapshot {
@@ -3800,6 +3926,8 @@ async fn load_snapshot(
         audit_entries,
         activity_events,
         watchtower_summary,
+        quantum_exposure,
+        security_level,
         sync_summary,
         now_unix_secs: now_ms / 1_000,
     })

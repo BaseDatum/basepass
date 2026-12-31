@@ -165,10 +165,11 @@ impl WatchtowerFilter {
     }
 }
 
-/// Watchtower dashboard state (offline audit + explicit opt-in padded HIBP scan).
-#[derive(Default, Debug)]
+/// Watchtower dashboard state (offline audit + quantum exposure + opt-in padded HIBP scan).
+#[derive(Debug)]
 pub struct WatchtowerViewState {
     pub report: Option<WatchtowerReport>,
+    pub quantum_exposure: arxiph_watchtower::QuantumExposureReport,
     pub filter: WatchtowerFilter,
     pub selected_finding_index: Option<usize>,
     pub hibp_opt_in: bool,
@@ -176,10 +177,31 @@ pub struct WatchtowerViewState {
     pub last_hibp_error: Option<String>,
 }
 
+impl Default for WatchtowerViewState {
+    fn default() -> Self {
+        Self {
+            report: None,
+            quantum_exposure: arxiph_watchtower::QuantumExposureReport {
+                vault_items: Vec::new(),
+                platform_exceptions: arxiph_watchtower::private_base_platform_exceptions(),
+            },
+            filter: WatchtowerFilter::All,
+            selected_finding_index: None,
+            hibp_opt_in: false,
+            hibp_scanning: false,
+            last_hibp_error: None,
+        }
+    }
+}
+
 impl WatchtowerViewState {
     /// Reset transient Watchtower view state on vault lock.
     pub fn clear_and_zeroize(&mut self) {
         self.report = None;
+        self.quantum_exposure = arxiph_watchtower::QuantumExposureReport {
+            vault_items: Vec::new(),
+            platform_exceptions: arxiph_watchtower::private_base_platform_exceptions(),
+        };
         self.filter = WatchtowerFilter::All;
         self.selected_finding_index = None;
         self.hibp_opt_in = false;
@@ -991,6 +1013,7 @@ impl fmt::Debug for FeatureViewsCommand {
 /// Off-UI-thread events delivered back to `AppState` for T22 + Wave 10 secondary views.
 pub enum FeatureViewsEvent {
     WatchtowerUpdated(Box<WatchtowerReport>),
+    QuantumExposureUpdated(Box<arxiph_watchtower::QuantumExposureReport>),
     HibpScanFailed {
         message: String,
     },
@@ -1086,6 +1109,11 @@ impl fmt::Debug for FeatureViewsEvent {
                 .debug_struct("WatchtowerUpdated")
                 .field("health_score", &report.summary.health_score)
                 .field("findings_len", &report.findings.len())
+                .finish(),
+            Self::QuantumExposureUpdated(report) => f
+                .debug_struct("QuantumExposureUpdated")
+                .field("vault_items", &report.vault_items.len())
+                .field("platform_exceptions", &report.platform_exceptions.len())
                 .finish(),
             Self::HibpScanFailed { message } => f
                 .debug_struct("HibpScanFailed")
@@ -1449,6 +1477,9 @@ pub fn apply_feature_views_event(
             let score = report.summary.health_score;
             wt.report = Some(*report);
             unlocked.set_toast(format!("Watchtower score updated ({score}/100)"), now, tx);
+        }
+        FeatureViewsEvent::QuantumExposureUpdated(report) => {
+            unlocked.feature_views.watchtower.quantum_exposure = *report;
         }
         FeatureViewsEvent::HibpScanFailed { message } => {
             unlocked.feature_views.watchtower.hibp_scanning = false;
@@ -1890,8 +1921,44 @@ pub fn dispatch_feature_views_command(state: &mut AppState, cmd: FeatureViewsCom
                 .unlocked()
                 .map(|u| u.item_cache.values().cloned().collect())
                 .unwrap_or_default();
+            let hw_keys: Vec<arxiph_watchtower::HardwareUnlockKeyInfo> = state
+                .unlocked()
+                .map(|u| {
+                    u.recovery_factors
+                        .iter()
+                        .filter_map(|factor| match &factor.kind {
+                            privatebase::sync_engine::FactorKind::Fido2HmacSecret {
+                                rp_id, ..
+                            }
+                            | privatebase::sync_engine::FactorKind::PasskeyPrf { rp_id, .. } => {
+                                Some(arxiph_watchtower::HardwareUnlockKeyInfo {
+                                    id: format!("{:?}", factor.factor_id),
+                                    label: format!("Security Key ({rp_id})"),
+                                    rp_id: rp_id.clone(),
+                                })
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let report =
                 WatchtowerEngine::new().audit_offline(&items, now_ms, &WatchtowerConfig::default());
+            let pb_posture = arxiph_store::probe_private_base_pq_posture();
+            let pb_caps = arxiph_watchtower::PrivateBasePqCapabilities {
+                ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+                relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+                iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+            };
+            let q_report = arxiph_watchtower::audit_quantum_exposure_with_capabilities(
+                &items, &hw_keys, &pb_caps,
+            );
+            apply_feature_views_event(
+                state,
+                FeatureViewsEvent::QuantumExposureUpdated(Box::new(q_report)),
+                now,
+                tx,
+            );
             apply_feature_views_event(
                 state,
                 FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),
@@ -2879,6 +2946,32 @@ pub const FEATURE_VIEWS_SCENES: &[SceneEntry] = &[
     ("views-emergency-access", scene_views_emergency_access),
 ];
 
+/// Post-quantum security level and Quantum exposure headless scenes.
+pub const QUANTUM_SECURITY_SCENES: &[SceneEntry] = &[
+    ("quantum-exposure-dark", scene_quantum_exposure_dark),
+    ("quantum-exposure-light", scene_quantum_exposure_light),
+    (
+        "quantum-exposure-empty-dark",
+        scene_quantum_exposure_empty_dark,
+    ),
+    (
+        "quantum-exposure-empty-light",
+        scene_quantum_exposure_empty_light,
+    ),
+    (
+        "settings-security-cnsa-dark",
+        scene_settings_security_cnsa_dark,
+    ),
+    (
+        "settings-security-cnsa-light",
+        scene_settings_security_cnsa_light,
+    ),
+    (
+        "settings-security-blocked-dark",
+        scene_settings_security_blocked_dark,
+    ),
+];
+
 /// Scene `views-watchtower`: Unlocked dark workspace on `NavSection::Watchtower` showing overall
 /// health score gauge, category counts (weak, reused, aged, insecure HTTP, expiring card, missing
 /// 2FA), opt-in HIBP privacy notice, and selected finding inspector.
@@ -2945,13 +3038,266 @@ pub fn scene_views_watchtower(state: &mut AppState) {
         SCENE_UNIX_MS,
         &WatchtowerConfig::default(),
     );
+    let q_report = arxiph_watchtower::audit_quantum_exposure(&all_items, &[]);
     unlocked.watchtower_summary = Some(report.summary.clone());
     unlocked.feature_views.watchtower.selected_finding_index =
         (!report.findings.is_empty()).then_some(0);
     unlocked.feature_views.watchtower.report = Some(report);
+    unlocked.feature_views.watchtower.quantum_exposure = q_report;
     unlocked.nav = NavSection::Watchtower;
     unlocked.recompute_filtered();
     state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+fn build_quantum_exposure_populated_scene(state: &mut AppState, dark: bool) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark,
+        increased_contrast: false,
+    }));
+    let mut unlocked = demo_vault_state("Personal Vault");
+    let vault_id = unlocked.items.first().map_or_else(
+        || VaultId::new_v7(SCENE_UNIX_MS, [0x10; 10]),
+        |e| e.metadata.vault_id,
+    );
+
+    let legacy_pk = build_scene_passkey(
+        vault_id,
+        ItemId::new_v7(SCENE_UNIX_MS + 61, [0xa1; 10]),
+        "GitHub Enterprise Passkey",
+        "github.com",
+        arxiph_core::passkey::PasskeyAlgorithm::Es256,
+    );
+    let rotatable_pk = build_scene_passkey(
+        vault_id,
+        ItemId::new_v7(SCENE_UNIX_MS + 62, [0xa2; 10]),
+        "Arxiph Console Passkey",
+        "arxiph.com",
+        arxiph_core::passkey::PasskeyAlgorithm::Es256,
+    );
+    let pq_pk = build_scene_passkey(
+        vault_id,
+        ItemId::new_v7(SCENE_UNIX_MS + 63, [0xa3; 10]),
+        "Post-Quantum Vault Passkey",
+        "pq.arxiph.com",
+        arxiph_core::passkey::PasskeyAlgorithm::MlDsa65,
+    );
+    let ssh_key = VaultItem::new(
+        ItemMetadata::new(
+            ItemId::new_v7(SCENE_UNIX_MS + 64, [0xa4; 10]),
+            vault_id,
+            arxiph_crypto::ItemType::SshKey,
+            "Production Bastion Key",
+            SCENE_UNIX_MS,
+        ),
+        arxiph_core::item::ItemPayload::new(arxiph_core::item::ItemContent::SshKey(
+            arxiph_core::item::SshKeyItem {
+                private_key: arxiph_crypto::secret::SecretString::from(
+                    "-----BEGIN OPENSSH PRIVATE KEY-----".to_owned(),
+                ),
+                public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISceneDemo ops@arxiph".to_owned(),
+                fingerprint: "SHA256:sceneDemoFingerprint".to_owned(),
+                key_type: Some(arxiph_core::item::SshKeyType::Ed25519),
+                passphrase: None,
+                comment: Some("ops@arxiph".to_owned()),
+            },
+        )),
+    )
+    .ok();
+
+    for item in [legacy_pk, rotatable_pk, pq_pk, ssh_key]
+        .into_iter()
+        .flatten()
+    {
+        unlocked
+            .items
+            .push(VaultListEntry::from_metadata(item.metadata.clone()));
+        unlocked.item_cache.insert(item.metadata.id, item);
+    }
+
+    let hw_keys = vec![arxiph_watchtower::HardwareUnlockKeyInfo {
+        id: "yubikey-5c-demo".to_owned(),
+        label: "YubiKey 5C NFC".to_owned(),
+        rp_id: "unlock.arxiph.com".to_owned(),
+    }];
+    let all_items: Vec<VaultItem> = unlocked.item_cache.values().cloned().collect();
+    let report = WatchtowerEngine::new().audit_offline(
+        &all_items,
+        SCENE_UNIX_MS,
+        &WatchtowerConfig::default(),
+    );
+    let pb_posture = arxiph_store::probe_private_base_pq_posture();
+    let pb_caps = arxiph_watchtower::PrivateBasePqCapabilities {
+        ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+        relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+        iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+    };
+    let q_report =
+        arxiph_watchtower::audit_quantum_exposure_with_capabilities(&all_items, &hw_keys, &pb_caps);
+    unlocked.watchtower_summary = Some(report.summary.clone());
+    unlocked.feature_views.watchtower.report = Some(report);
+    unlocked.feature_views.watchtower.quantum_exposure = q_report;
+    unlocked.nav = NavSection::Watchtower;
+    unlocked.recompute_filtered();
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+fn build_quantum_exposure_empty_scene(state: &mut AppState, dark: bool) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark,
+        increased_contrast: false,
+    }));
+    let mut unlocked = ZeroizingVaultState::new("CNSA 2.0 Vault");
+    unlocked.security_level = arxiph_crypto::SecurityLevel::Cnsa2;
+    let vault_id = VaultId::new_v7(SCENE_UNIX_MS, [0x20; 10]);
+
+    let pq_pk = build_scene_passkey(
+        vault_id,
+        ItemId::new_v7(SCENE_UNIX_MS + 71, [0xb1; 10]),
+        "Arxiph ML-DSA-65 Passkey",
+        "arxiph.com",
+        arxiph_core::passkey::PasskeyAlgorithm::MlDsa65,
+    );
+    let totp = arxiph_core::totp::TotpSecret::new(
+        arxiph_crypto::secret::secret_bytes(b"12345678901234567890".to_vec()),
+        arxiph_core::totp::TotpAlgorithm::Sha1,
+        6,
+        30,
+        Some("Arxiph".to_owned()),
+        Some("owner@arxiph.com".to_owned()),
+    )
+    .ok();
+    let login = VaultItem::new(
+        ItemMetadata::new(
+            ItemId::new_v7(SCENE_UNIX_MS + 72, [0xb2; 10]),
+            vault_id,
+            arxiph_crypto::ItemType::Login,
+            "Symmetric Login with TOTP",
+            SCENE_UNIX_MS,
+        ),
+        arxiph_core::item::ItemPayload::new(arxiph_core::item::ItemContent::Login(Box::new(
+            arxiph_core::item::LoginItem {
+                username: Some("owner@arxiph.com".to_owned()),
+                password: Some(arxiph_crypto::secret::SecretString::from(
+                    "V7!qR9#mK2$pL8@xW4^zN6".to_owned(),
+                )),
+                totp,
+                ..arxiph_core::item::LoginItem::default()
+            },
+        ))),
+    )
+    .ok();
+
+    for item in [pq_pk, login].into_iter().flatten() {
+        unlocked
+            .items
+            .push(VaultListEntry::from_metadata(item.metadata.clone()));
+        unlocked.item_cache.insert(item.metadata.id, item);
+    }
+
+    let all_items: Vec<VaultItem> = unlocked.item_cache.values().cloned().collect();
+    let report = WatchtowerEngine::new().audit_offline(
+        &all_items,
+        SCENE_UNIX_MS,
+        &WatchtowerConfig::default(),
+    );
+    let q_report = arxiph_watchtower::audit_quantum_exposure(&all_items, &[]);
+    unlocked.watchtower_summary = Some(report.summary.clone());
+    unlocked.feature_views.watchtower.report = Some(report);
+    unlocked.feature_views.watchtower.quantum_exposure = q_report;
+    unlocked.nav = NavSection::Watchtower;
+    unlocked.recompute_filtered();
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+fn build_scene_passkey(
+    vault_id: VaultId,
+    item_id: ItemId,
+    title: &str,
+    rp_id: &str,
+    algorithm: arxiph_core::passkey::PasskeyAlgorithm,
+) -> Option<VaultItem> {
+    let stored = arxiph_core::passkey::StoredPasskey {
+        credential_id: vec![0x42; 16],
+        rp_id: rp_id.to_owned(),
+        rp_name: Some(title.to_owned()),
+        user_handle: Some(vec![1, 2, 3, 4]),
+        user_name: Some("owner@arxiph.com".to_owned()),
+        display_name: Some("Owner".to_owned()),
+        algorithm,
+        private_key: arxiph_crypto::secret::secret_bytes(vec![0u8; 32]),
+        sign_count: 3,
+        backup_flags: arxiph_core::passkey::BackupFlags::SYNCED_DEFAULT,
+        created_at_ms: i64::try_from(SCENE_UNIX_MS).unwrap_or(0),
+        prf_seeds: None,
+    };
+    VaultItem::new(
+        ItemMetadata::new(
+            item_id,
+            vault_id,
+            arxiph_crypto::ItemType::Passkey,
+            title,
+            SCENE_UNIX_MS,
+        ),
+        arxiph_core::item::ItemPayload::new(arxiph_core::item::ItemContent::Passkey(Box::new(
+            arxiph_core::item::PasskeyItem {
+                passkey: stored,
+                uris: Vec::new(),
+            },
+        ))),
+    )
+    .ok()
+}
+
+pub fn scene_quantum_exposure_dark(state: &mut AppState) {
+    build_quantum_exposure_populated_scene(state, true);
+}
+
+pub fn scene_quantum_exposure_light(state: &mut AppState) {
+    build_quantum_exposure_populated_scene(state, false);
+}
+
+pub fn scene_quantum_exposure_empty_dark(state: &mut AppState) {
+    build_quantum_exposure_empty_scene(state, true);
+}
+
+pub fn scene_quantum_exposure_empty_light(state: &mut AppState) {
+    build_quantum_exposure_empty_scene(state, false);
+}
+
+pub fn scene_settings_security_cnsa_dark(state: &mut AppState) {
+    build_quantum_exposure_populated_scene(state, true);
+    state.set_settings_section(crate::state::SettingsSection::Security);
+    if let Some(u) = state.unlocked_mut() {
+        u.security_level = arxiph_crypto::SecurityLevel::Cnsa2;
+        u.security_level_blocked = None;
+        u.nav = NavSection::Settings;
+    }
+}
+
+pub fn scene_settings_security_cnsa_light(state: &mut AppState) {
+    build_quantum_exposure_populated_scene(state, false);
+    state.set_settings_section(crate::state::SettingsSection::Security);
+    if let Some(u) = state.unlocked_mut() {
+        u.security_level = arxiph_crypto::SecurityLevel::Cnsa2;
+        u.security_level_blocked = None;
+        u.nav = NavSection::Settings;
+    }
+}
+
+pub fn scene_settings_security_blocked_dark(state: &mut AppState) {
+    build_quantum_exposure_populated_scene(state, true);
+    state.set_settings_section(crate::state::SettingsSection::Security);
+    if let Some(u) = state.unlocked_mut() {
+        u.security_level = arxiph_crypto::SecurityLevel::Standard;
+        u.security_level_blocked = Some((
+            arxiph_crypto::SecurityLevel::Cnsa2,
+            vec![
+                "agent seat 'Claude Code Seat' (seat-claude-01) is enrolled at Standard (alg 0x01) and must be re-enrolled for CNSA 2.0 (alg 0x02)".to_owned(),
+                "device 'Owner iPad' (dev-ipad-02) is enrolled at Standard (alg 0x01) and must be re-enrolled for CNSA 2.0 (alg 0x02)".to_owned(),
+            ],
+        ));
+        u.nav = NavSection::Settings;
+    }
 }
 
 /// Scene `views-shared-vaults`: Unlocked dark workspace on `NavSection::SharedVaults` showing

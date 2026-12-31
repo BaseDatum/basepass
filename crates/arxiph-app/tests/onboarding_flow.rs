@@ -1324,6 +1324,10 @@ async fn unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words(
         find_el(&rt, "recovery-center/prepare-kit-btn").is_some(),
         "Settings -> Security must show recovery-center/prepare-kit-btn"
     );
+    rt.update(|_, tx| {
+        tx.scroll_into_view("recovery-center/prepare-kit-btn");
+    });
+    settle(&mut rt);
     rt.click("recovery-center/prepare-kit-btn");
 
     // Shared `RecoveryKitReady` handler must store the artifact on the unlocked vault and open
@@ -1401,6 +1405,10 @@ fn security_key_enrollment_prompts_for_master_password_and_sends_some_password()
     // Clicking "Enroll Security Key (PRF)" must open the password confirmation modal and MUST NOT
     // immediately send `EnrollPasskeyPrf { current_password: None }`.
     assert!(find_el(&rt, "settings/prf-enroll-btn").is_some());
+    rt.update(|_, tx| {
+        tx.scroll_into_view("settings/prf-enroll-btn");
+    });
+    settle(&mut rt);
     rt.click("settings/prf-enroll-btn");
     settle(&mut rt);
 

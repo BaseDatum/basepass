@@ -318,3 +318,18 @@ fn shared_vault_resolves_to_stricter_security_level_and_crdt_rank_prefers_cnsa2(
         "expected Ranked security_level rule in vault_meta: {debug_rules}"
     );
 }
+
+#[test]
+fn probe_private_base_pq_posture_reflects_pinned_sdk_capabilities() {
+    let posture = arxiph_store::probe_private_base_pq_posture();
+    assert_eq!(
+        posture.ratchet_frame_pq,
+        arxiph_crypto::sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN
+            > arxiph_crypto::ED25519_SIGNATURE_LEN
+    );
+    // At Private Base pin a823511f, ratchet per-frame signatures are 64-byte Ed25519 and strict
+    // hybrid-only relay/iroh handshake toggles have not landed yet.
+    assert!(!posture.ratchet_frame_pq);
+    assert!(!posture.relay_strict_pq_handshake);
+    assert!(!posture.iroh_strict_pq_transport);
+}

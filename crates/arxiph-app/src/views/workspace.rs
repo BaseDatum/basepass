@@ -114,8 +114,10 @@ pub fn view(
         NavSection::Watchtower => {
             if is_expanded {
                 watchtower::main_view(unlocked, k, ext)
-            } else {
+            } else if is_compact {
                 watchtower::compact_main_view(unlocked, k, ext)
+            } else {
+                watchtower::tablet_main_view(unlocked, k, ext)
             }
         }
         NavSection::SharedVaults => {

@@ -43,6 +43,46 @@ pub const LEVEL_HANDOFF_SIG_CONTEXT: &str = "arxiph.v2.security-level.handoff";
 /// Signature context for [`SignedVaultExport`] manifests.
 pub const VAULT_EXPORT_SIG_CONTEXT: &str = "arxiph.v2.vault-export.manifest";
 
+/// Probed post-quantum capability posture reported by the currently pinned Private Base SDK.
+///
+/// Rather than hard-coding pending items in UI code, Arxiph derives each status from what the
+/// pinned `privatebase` / `sealed-envelope` crates expose so re-pinning Private Base once
+/// upstream PQ transport / ratchet features land updates the Quantum exposure view cleanly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivateBasePqPosture {
+    /// `true` when `sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN` exceeds 64-byte
+    /// classical Ed25519 (indicating PQ/hybrid per-frame ratchet signatures).
+    pub ratchet_frame_pq: bool,
+    /// `true` when the pinned `privatebase` SDK exposes and enforces relay wire v6+ hybrid/PQ
+    /// handshakes with zero classical TLS fallback.
+    pub relay_strict_pq_handshake: bool,
+    /// `true` when the pinned `privatebase` SDK exposes a strict hybrid/PQ-only `iroh` P2P
+    /// transport policy and PQ peer identity.
+    pub iroh_strict_pq_transport: bool,
+}
+
+/// Probe the currently pinned Private Base SDK crates for post-quantum transport and ratchet
+/// capabilities.
+///
+/// Re-pin wiring points:
+/// - `ratchet_frame_pq`: driven directly by `sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN > 64`.
+/// - `relay_strict_pq_handshake`: wire to Private Base's relay wire v6 / strict hybrid TLS capability
+///   accessor as soon as the pinned `privatebase` exposes it.
+/// - `iroh_strict_pq_transport`: wire to Private Base's strict hybrid-only `iroh` transport policy
+///   accessor as soon as the pinned `privatebase` exposes it.
+#[must_use]
+pub const fn probe_private_base_pq_posture() -> PrivateBasePqPosture {
+    let ratchet_frame_pq = arxiph_crypto::sealed_envelope::message_frame::MESSAGE_FRAME_SIG_LEN
+        > arxiph_crypto::ED25519_SIGNATURE_LEN;
+    PrivateBasePqPosture {
+        ratchet_frame_pq,
+        // At pin a823511f, `privatebase` does not yet expose relay wire v6 or a strict hybrid-only
+        // refusal toggle on relay/Virtual Device or iroh transports; warn rather than fake PQ-only.
+        relay_strict_pq_handshake: false,
+        iroh_strict_pq_transport: false,
+    }
+}
+
 /// Current format version for [`SignedVaultExport`].
 pub const SIGNED_VAULT_EXPORT_FORMAT_V1: u32 = 1;
 

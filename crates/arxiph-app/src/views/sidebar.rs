@@ -980,7 +980,7 @@ fn sync_indicator_visuals(unlocked: &ZeroizingVaultState, k: &Kit) -> (Color, St
     }
 }
 
-fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
+fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, _ext: &ArxiphExt) -> El {
     let settings_active = matches!(unlocked.nav, NavSection::Settings);
     let (sync_dot_color, sync_label) = sync_indicator_visuals(unlocked, k);
 
@@ -988,9 +988,9 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt
         .key("sidebar/footer")
         .w_full()
         .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_muted)
-        .px(10.0)
+        .px(8.0)
         .py(8.0)
-        .gap(6.0)
+        .gap(4.0)
         .items_center()
         .child(
             row()
@@ -1001,9 +1001,9 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt
                 .press_on_return()
                 .grow(1.0)
                 .min_w(0.0)
-                .px(4.0)
+                .px(3.0)
                 .py(2.0)
-                .gap(6.0)
+                .gap(5.0)
                 .radius(k.radius.sm)
                 .hover_fill(k.c.hover)
                 .press_fill(k.c.pressed)
@@ -1024,7 +1024,7 @@ fn build_desktop_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt
                 .child(
                     text(sync_label)
                         .key("sidebar/sync-text")
-                        .font(ext.item_subtitle)
+                        .font(k.ty.text_xsmall)
                         .color(k.c.text_faint)
                         .truncate()
                         .grow(1.0)

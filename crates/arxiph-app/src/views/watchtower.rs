@@ -12,7 +12,11 @@
 //! finding rows that open the inspector and jump directly to the affected vault item.
 
 use arxiph_theme::{ArxiphExt, Kit, icons, metrics};
-use arxiph_watchtower::{IssueSeverity, WatchtowerFinding, WatchtowerIssueKind, WatchtowerReport};
+use arxiph_watchtower::{
+    IssueSeverity, QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE,
+    QUANTUM_EXPOSURE_SECTION_TITLE, QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureEntry,
+    QuantumExposureReport, WatchtowerFinding, WatchtowerIssueKind, WatchtowerReport,
+};
 use rune::{Color, El, Icon, LiveRegion, ScrollSpec, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, ProgressCircle, Switch};
 
@@ -181,6 +185,22 @@ pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El
 /// `"responsive/open-inspector-btn"`.
 #[must_use]
 pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
+    compact_main_view_inner(unlocked, true, k, ext)
+}
+
+/// Render the Medium tablet Watchtower left pane (paired side-by-side with [`inspector_view`],
+/// which hosts the Quantum exposure section in the right column without duplicate Rune keys).
+#[must_use]
+pub(crate) fn tablet_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
+    compact_main_view_inner(unlocked, false, k, ext)
+}
+
+fn compact_main_view_inner(
+    unlocked: &ZeroizingVaultState,
+    include_quantum_exposure: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
     let wt = &unlocked.feature_views.watchtower;
 
     let header = col()
@@ -198,7 +218,7 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphEx
                 .w_full(),
         )
         .child(
-            text("Offline vault hygiene checks plus opt-in padded HIBP breach screening.")
+            text("Offline vault hygiene and opt-in HIBP breach screening.")
                 .key("watchtower/subtitle")
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)
@@ -245,8 +265,11 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphEx
         .gap(12.0);
 
     if let Some(report) = &wt.report {
+        content = content.child(compact_hero_score_card(report, k, ext));
+        if include_quantum_exposure {
+            content = content.child(quantum_exposure_card(&wt.quantum_exposure, true, k, ext));
+        }
         content = content
-            .child(compact_hero_score_card(report, k, ext))
             .child(compact_filter_pills_row(report, wt.filter, k))
             .child(compact_hibp_privacy_card(
                 wt.hibp_opt_in,
@@ -263,6 +286,9 @@ pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphEx
                 ext,
             ));
     } else {
+        if include_quantum_exposure {
+            content = content.child(quantum_exposure_card(&wt.quantum_exposure, true, k, ext));
+        }
         content = content
             .child(
                 field_card("watchtower/empty-report")
@@ -1010,18 +1036,34 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
             .w_full(),
         );
 
-        body = body.child(detail_card.build(k, ext));
+        body = body
+            .child(detail_card.build(k, ext))
+            .child(quantum_exposure_card(&wt.quantum_exposure, false, k, ext));
     } else {
-        body = body.child(
-            Callout::success()
-                .title("All Checked Items Look Healthy")
-                .description(
-                    "No findings match the current filter. Run an offline audit or opt-in HIBP scan anytime to re-check your vault.",
-                )
-                .icon(&icons::raw::CIRCLE_CHECK)
-                .build(k)
-                .key("watchtower/inspector-empty"),
-        );
+        if wt.quantum_exposure.is_vault_clear() {
+            body = body.child(
+                Callout::success()
+                    .title("All Checked Items Look Healthy")
+                    .description(
+                        "No findings match the current filter. Run an offline audit or opt-in HIBP scan anytime to re-check your vault.",
+                    )
+                    .icon(&icons::raw::CIRCLE_CHECK)
+                    .build(k)
+                    .key("watchtower/inspector-empty"),
+            );
+        } else {
+            body = body.child(
+                Callout::info()
+                    .title("Password Hygiene Clear · Review Quantum Exposure")
+                    .description(
+                        "No weak, reused, or breached passwords match the current filter. Review classical public-key items below.",
+                    )
+                    .icon(&icons::raw::SHIELD_ALERT)
+                    .build(k)
+                    .key("watchtower/inspector-empty"),
+            );
+        }
+        body = body.child(quantum_exposure_card(&wt.quantum_exposure, false, k, ext));
     }
 
     if let Some(report) = &wt.report {
@@ -1698,4 +1740,235 @@ fn finding_copy(finding: &WatchtowerFinding) -> (&'static str, String, String, O
             None,
         ),
     }
+}
+
+/// Reusable **Quantum exposure** section rendered in both Watchtower and Settings › Security.
+///
+/// Flags classical passkeys, SSH keys, and FIDO2 hardware keys (never TOTP or symmetric items),
+/// shows the exact canonical empty state when no vault credentials depend on classical public-key
+/// cryptography, and honestly lists Private Base's named ratchet exception and pending transport
+/// paths (`"classical (pending Private Base)"`).
+#[must_use]
+pub(crate) fn quantum_exposure_card(
+    report: &QuantumExposureReport,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let vault_count = report.vault_exposure_count();
+    let header_badge = if report.is_vault_clear() {
+        status_pill(
+            "quantum-exposure/summary-badge",
+            "No vault exposure",
+            Some(&icons::raw::SHIELD_CHECK),
+            PillTone::Success,
+            k,
+            ext,
+        )
+    } else {
+        status_pill(
+            "quantum-exposure/summary-badge",
+            format!("{vault_count} {QUANTUM_EXPOSURE_CLASSICAL_BADGE}"),
+            Some(&icons::raw::TRIANGLE_ALERT),
+            PillTone::Warning,
+            k,
+            ext,
+        )
+        .help(QUANTUM_EXPOSURE_TOOLTIP)
+    };
+
+    let header = row()
+        .key("quantum-exposure/header")
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .child(
+            text(QUANTUM_EXPOSURE_SECTION_TITLE)
+                .key("quantum-exposure/title")
+                .font(ext.item_title)
+                .color(k.c.text_strong),
+        )
+        .child(header_badge);
+
+    let mut card = field_card("watchtower/quantum-exposure-card")
+        .gap(8.0)
+        .child(header)
+        .child(
+            text("Credentials, keys, and transport paths that still rely on classical public-key algorithms. Symmetric items and TOTP secrets are post-quantum safe.")
+                .key("quantum-exposure/subtitle")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+
+    if report.vault_items.is_empty() {
+        card = card.child(
+            row()
+                .key("quantum-exposure/empty-row")
+                .role("status")
+                .live_region(LiveRegion::Polite)
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .gap(8.0)
+                .items_center()
+                .radius(8.0)
+                .fill(k.c.layer_01)
+                .border(1.0, card_border(k))
+                .child(
+                    icons::circle_check(16.0, k.c.success.icon)
+                        .key("quantum-exposure/empty-icon")
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(QUANTUM_EXPOSURE_EMPTY_STATE)
+                        .key("quantum-exposure/empty-state")
+                        .font(k.ty.ui)
+                        .color(k.c.text_strong)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
+    } else {
+        let mut vault_list = col().key("quantum-exposure/vault-list").w_full().gap(6.0);
+        for entry in &report.vault_items {
+            vault_list = vault_list.child(quantum_exposure_row(entry, compact, k, ext));
+        }
+        card = card.child(vault_list);
+    }
+
+    if !report.platform_exceptions.is_empty() {
+        card = card
+            .child(
+                Divider::horizontal()
+                    .build(k)
+                    .key("quantum-exposure/platform-divider"),
+            )
+            .child(
+                text("Sync & transport exceptions (Private Base)")
+                    .key("quantum-exposure/platform-heading")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            );
+        let mut platform_list = col()
+            .key("quantum-exposure/platform-list")
+            .w_full()
+            .gap(6.0);
+        for entry in &report.platform_exceptions {
+            platform_list = platform_list.child(quantum_exposure_row(entry, compact, k, ext));
+        }
+        card = card.child(platform_list);
+    }
+
+    card.build(k, ext)
+}
+
+fn quantum_exposure_row(
+    entry: &QuantumExposureEntry,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let badge = status_pill(
+        format!("quantum-exposure/badge/{}", entry.id),
+        QUANTUM_EXPOSURE_CLASSICAL_BADGE,
+        Some(&icons::raw::TRIANGLE_ALERT),
+        PillTone::Warning,
+        k,
+        ext,
+    )
+    .help(QUANTUM_EXPOSURE_TOOLTIP);
+
+    let mut actions = row()
+        .key(format!("quantum-exposure/actions/{}", entry.id))
+        .gap(6.0)
+        .flex_wrap()
+        .items_center()
+        .child(badge);
+    if compact {
+        actions = actions.w_full().justify_between();
+    }
+
+    if entry.can_rotate
+        && let Some(item_id) = entry.item_id
+    {
+        let label = entry.rotate_label.as_deref().unwrap_or("Rotate");
+        let rotate_btn = Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::REFRESH_CW)
+            .press_on_return(true)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                s.select_nav(NavSection::All);
+                s.select_item(item_id, tx);
+                tx.announce("Opened item to rotate classical key", LiveRegion::Polite);
+            })
+            .build(k)
+            .key(format!("quantum-exposure/rotate/{}", entry.id));
+        actions = actions.child(rotate_btn);
+    }
+
+    let copy = col()
+        .key(format!("quantum-exposure/copy/{}", entry.id))
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            text(entry.title.as_str())
+                .key("title")
+                .font(ext.item_title)
+                .color(k.c.text_strong)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text(entry.algorithm_label.as_str())
+                .key("algorithm")
+                .font(ext.secret_mono)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text(entry.reason.as_str())
+                .key("reason")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+
+    let inner = if compact {
+        col()
+            .key(format!("quantum-exposure/row-inner/{}", entry.id))
+            .w_full()
+            .gap(6.0)
+            .child(copy)
+            .child(actions)
+    } else {
+        row()
+            .key(format!("quantum-exposure/row-inner/{}", entry.id))
+            .w_full()
+            .gap(10.0)
+            .items_start()
+            .justify_between()
+            .child(copy)
+            .child(actions)
+    };
+
+    col()
+        .key(format!("quantum-exposure/row/{}", entry.id))
+        .w_full()
+        .px(10.0)
+        .py(7.0)
+        .radius(8.0)
+        .fill(k.c.layer_01)
+        .border(1.0, card_border(k))
+        .child(inner)
 }

@@ -13,8 +13,16 @@
 //! 6. Missing 2FA on logins whose domains are in the bundled [`TwoFactorDirectory`]
 
 pub mod passkeys;
+pub mod quantum;
 
 pub use passkeys::{check_passkey_adoption, collect_passkey_domains};
+pub use quantum::{
+    HardwareUnlockKeyInfo, PENDING_PRIVATE_BASE_LABEL, PrivateBasePqCapabilities,
+    QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE, QUANTUM_EXPOSURE_SECTION_TITLE,
+    QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureEntry, QuantumExposureKind, QuantumExposureReport,
+    audit_quantum_exposure, audit_quantum_exposure_with_capabilities,
+    private_base_platform_exceptions, private_base_platform_exceptions_for,
+};
 
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;

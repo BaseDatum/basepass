@@ -1194,6 +1194,8 @@ pub struct ZeroizingVaultState {
     pub audit_rows: Vec<AuditRow>,
     pub audit_table: TableState,
     pub watchtower_summary: Option<WatchtowerSummary>,
+    pub security_level: arxiph_crypto::SecurityLevel,
+    pub security_level_blocked: Option<(arxiph_crypto::SecurityLevel, Vec<String>)>,
     pub totp_now_unix_secs: u64,
     pub toast_message: Option<String>,
     pub toast_until: Option<f64>,
@@ -1254,6 +1256,8 @@ impl ZeroizingVaultState {
             audit_rows: Vec::new(),
             audit_table: TableState::new().key("audit/table"),
             watchtower_summary: None,
+            security_level: arxiph_crypto::SecurityLevel::default(),
+            security_level_blocked: None,
             totp_now_unix_secs: SCENE_UNIX_SECS,
             toast_message: None,
             toast_until: None,
@@ -1311,6 +1315,8 @@ impl ZeroizingVaultState {
         self.audit_entries = snapshot.audit_entries;
         self.activity_events = snapshot.activity_events;
         self.watchtower_summary = snapshot.watchtower_summary;
+        self.security_level = snapshot.security_level;
+        self.feature_views.watchtower.quantum_exposure = snapshot.quantum_exposure;
         if snapshot.sync_summary.is_some() {
             self.sync_summary = snapshot.sync_summary;
         }
@@ -3517,6 +3523,38 @@ impl AppState {
                     }
                 }
             }
+            WorkerEvent::VaultSecurityLevelUpdated {
+                security_level,
+                items_rewrapped,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.security_level = security_level;
+                    unlocked.security_level_blocked = None;
+                    unlocked.set_toast(
+                        format!(
+                            "Vault security level set to {} ({items_rewrapped} item(s) re-wrapped)",
+                            security_level.display_label()
+                        ),
+                        now,
+                        tx,
+                    );
+                }
+            }
+            WorkerEvent::VaultSecurityLevelBlocked {
+                target_level,
+                participants,
+            } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.security_level_blocked = Some((target_level, participants));
+                    tx.announce(
+                        format!(
+                            "Cannot switch to {} until incompatible seats or devices are re-enrolled",
+                            target_level.display_label()
+                        ),
+                        LiveRegion::Assertive,
+                    );
+                }
+            }
             WorkerEvent::VaultLocked { .. } => {
                 if self.session.is_unlocked() {
                     self.lock(tx);
@@ -4008,6 +4046,34 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "views-watchtower",
         crate::feature_views_state::scene_views_watchtower,
+    ),
+    (
+        "quantum-exposure-dark",
+        crate::feature_views_state::scene_quantum_exposure_dark,
+    ),
+    (
+        "quantum-exposure-light",
+        crate::feature_views_state::scene_quantum_exposure_light,
+    ),
+    (
+        "quantum-exposure-empty-dark",
+        crate::feature_views_state::scene_quantum_exposure_empty_dark,
+    ),
+    (
+        "quantum-exposure-empty-light",
+        crate::feature_views_state::scene_quantum_exposure_empty_light,
+    ),
+    (
+        "settings-security-cnsa-dark",
+        crate::feature_views_state::scene_settings_security_cnsa_dark,
+    ),
+    (
+        "settings-security-cnsa-light",
+        crate::feature_views_state::scene_settings_security_cnsa_light,
+    ),
+    (
+        "settings-security-blocked-dark",
+        crate::feature_views_state::scene_settings_security_blocked_dark,
     ),
     (
         "views-shared-vaults",

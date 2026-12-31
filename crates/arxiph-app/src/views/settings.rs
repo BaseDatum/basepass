@@ -65,9 +65,9 @@ const SETTINGS_TAB_LABELS: [&str; 6] = [
     "About",
 ];
 
-/// Compact phone tab labels sized to fit `320..390 pt` viewports cleanly without truncation.
+/// Compact phone/tablet tab labels sized to fit `320..834 pt` viewports cleanly without truncation.
 const SETTINGS_TAB_LABELS_COMPACT: [&str; 6] =
-    ["Theme", "Lock", "Agents", "Sync", "Import", "About"];
+    ["Theme", "Security", "Agents", "Sync", "Import", "About"];
 
 /// Ordered theme segmented-control labels matching [`ThemePreference::ALL`].
 const THEME_LABELS: [&str; 3] = ["System", "Dark", "Light"];
@@ -422,6 +422,17 @@ fn security_section(
     let sc = &state.desktop.shortcuts;
     let has_worker = state.worker.is_some();
 
+    // 0. Post-Quantum Security Level (`Standard` vs `CNSA 2.0`, default ON for new vaults)
+    //    plus Quantum exposure section.
+    let security_level_card =
+        build_security_level_card(unlocked, has_worker, compact, label_w, k, ext);
+    let quantum_card = crate::views::watchtower::quantum_exposure_card(
+        &unlocked.feature_views.watchtower.quantum_exposure,
+        compact,
+        k,
+        ext,
+    );
+
     // 1. Auto-lock & editable clipboard timeout card
     let mut presets_row = row()
         .key("settings/idle-presets")
@@ -652,6 +663,8 @@ fn security_section(
     mount_security_prompt_dialog(unlocked, has_worker, k, layer);
 
     vec![
+        security_level_card,
+        quantum_card,
         security_card,
         unlock_card,
         recovery_panel,
@@ -659,6 +672,130 @@ fn security_section(
         integrations_card,
         privacy_card,
     ]
+}
+
+fn build_security_level_card(
+    unlocked: &ZeroizingVaultState,
+    has_worker: bool,
+    compact: bool,
+    label_w: f32,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let active_level = unlocked.security_level;
+    let active_idx = if active_level.is_cnsa2() { 1 } else { 0 };
+    let labels = ["Standard", "CNSA 2.0"];
+
+    let level_picker = SegmentedControl::new(&labels, Some(active_idx))
+        .key("settings/security-level-segmented")
+        .label("Vault cryptographic security level")
+        .width(Some(232.0))
+        .on_pick(move |s: &mut AppState, idx: usize, tx: &mut Tx| {
+            let target = if idx == 1 {
+                arxiph_crypto::SecurityLevel::Cnsa2
+            } else {
+                arxiph_crypto::SecurityLevel::Standard
+            };
+            if let Some(worker) = &s.worker {
+                let _ = worker.send(WorkerCommand::SetVaultSecurityLevel {
+                    target_level: target,
+                });
+            } else if let Some(u) = s.unlocked_mut() {
+                u.security_level = target;
+                u.security_level_blocked = None;
+            }
+            tx.announce(
+                format!("Requested {} vault security level", target.display_label()),
+                LiveRegion::Polite,
+            );
+        })
+        .build(k);
+
+    let profile_badge = status_pill(
+        "settings/security-level-badge",
+        active_level.display_label(),
+        Some(&icons::raw::SHIELD_CHECK),
+        if active_level.is_cnsa2() {
+            PillTone::Success
+        } else {
+            PillTone::Accent
+        },
+        k,
+        ext,
+    );
+
+    let alg_detail = if active_level.is_cnsa2() {
+        "ML-KEM-1024 (0x02) · ML-DSA-87 (0x12) · TLS 1.3 ML-KEM-1024"
+    } else {
+        "X-Wing (0x01) · ML-DSA-65 + Ed25519 (0x01) · TLS 1.3 Hybrid PQ"
+    };
+
+    let mut card = field_card("settings/security-level-card")
+        .title("Post-Quantum Security Level")
+        .gap(8.0)
+        .child(
+            field_row("settings/security-level-row", "Vault level", level_picker)
+                .label_width(label_w)
+                .stacked(compact)
+                .trailing(profile_badge)
+                .build(k),
+        )
+        .child(
+            field_row(
+                "settings/security-level-algs",
+                "Active suite",
+                text(alg_detail)
+                    .key("settings/security-level-algs-text")
+                    .font(ext.secret_mono)
+                    .color(k.c.text_strong)
+                    .wrap()
+                    .w_full(),
+            )
+            .label_width(label_w)
+            .stacked(compact)
+            .build(k),
+        )
+        .child(
+            text(if has_worker {
+                "New vaults default to CNSA 2.0. Shared vaults enforce the strictest member level. Switching re-wraps item keys and requires all enrolled devices and agent seats to support the target level."
+            } else {
+                "New vaults default to CNSA 2.0. Shared vaults enforce the strictest member level. Switching re-wraps item keys and refuses incompatible devices or seats until re-enrolled."
+            })
+            .key("settings/security-level-help")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+        );
+
+    if let Some((blocked_target, participants)) = &unlocked.security_level_blocked
+        && !participants.is_empty()
+    {
+        let formatted = participants
+            .iter()
+            .map(|entry| {
+                let mut chars = entry.chars();
+                match chars.next() {
+                    Some(first) => format!("• {}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        card = card.child(
+            Callout::warning()
+                .title(format!(
+                    "Re-enrollment required for {}",
+                    blocked_target.display_label()
+                ))
+                .description(formatted)
+                .icon(&icons::raw::TRIANGLE_ALERT)
+                .build(k)
+                .key("settings/security-level-blocked-callout"),
+        );
+    }
+
+    card.build(k, ext)
 }
 
 fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &ArxiphExt) -> Vec<El> {
@@ -2489,8 +2626,8 @@ fn about_section(
         .child(pq_row(
             "settings/pq-kex",
             "Key Exchange",
-            "X-Wing (X25519 + ML-KEM-768)",
-            "Hybrid post-quantum key encapsulation for sharing, sends, requests, and local IPC.",
+            "ML-KEM-1024 (CNSA 2.0 default) · X-Wing (ML-KEM-768)",
+            "Post-quantum key encapsulation for vaults, sharing, agent seats, sends, requests, and local IPC.",
             label_w,
             compact,
             k,
@@ -2499,8 +2636,8 @@ fn about_section(
         .child(pq_row(
             "settings/pq-sig",
             "Signatures",
-            "ML-DSA-65",
-            "Post-quantum signatures for passkeys, vault rotation, and signed audit evidence (with classical WebAuthn compatibility).",
+            "ML-DSA-87 (CNSA 2.0) · ML-DSA-65 + Ed25519 · ML-DSA-65 Passkeys",
+            "Post-quantum signatures for vault exports, key handoffs, passkeys (default on), and audit evidence.",
             label_w,
             compact,
             k,
