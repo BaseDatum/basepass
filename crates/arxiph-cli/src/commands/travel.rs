@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx travel <status|enable|disable|mark-safe>` command wrapping
+//! `arx travel <status|enable|disable|mark-safe>` command wrapping
 //! `arxiph_store::travel::TravelModeManager` (`§4.8`).
 //!
 //! Travel Mode removes non-travel-safe local SQLite files and sidecars **without** issuing SQL
@@ -24,14 +24,14 @@ use crate::session::{
 /// Default filename beside `personal.db` storing the secret-free device-local Travel Mode manifest.
 pub const TRAVEL_STATE_FILENAME: &str = "travel-mode-state.json";
 
-/// Top-level arguments for `cx travel <subcommand>`.
+/// Top-level arguments for `arx travel <subcommand>`.
 #[derive(Debug, Args)]
 pub struct TravelArgs {
     #[command(subcommand)]
     pub command: TravelCommand,
 }
 
-/// Supported `cx travel` subcommands (`§4.8`).
+/// Supported `arx travel` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum TravelCommand {
     /// Show Travel Mode active state, purged vaults awaiting re-sync, and per-vault policies.
@@ -107,7 +107,7 @@ pub enum TravelCommand {
     },
 }
 
-/// Execute `cx travel <subcommand>`.
+/// Execute `arx travel <subcommand>`.
 pub async fn run_travel(args: TravelArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let state_path = resolve_travel_state_path(&vault_path, state_file_of(&args.command));
@@ -125,7 +125,7 @@ pub async fn run_travel(args: TravelArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx travel` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx travel` against an already-open [`ArxiphVault`].
 pub async fn execute_travel(
     vault: &ArxiphVault,
     vault_path: &Path,
@@ -349,10 +349,10 @@ mod tests {
     #[test]
     fn clap_parses_all_travel_subcommands() {
         for argv in [
-            vec!["cx", "status", "--json"],
-            vec!["cx", "enable", "--yes"],
-            vec!["cx", "disable"],
-            vec!["cx", "mark-safe", "--safe", "--name", "Personal"],
+            vec!["arx", "status", "--json"],
+            vec!["arx", "enable", "--yes"],
+            vec!["arx", "disable"],
+            vec!["arx", "mark-safe", "--safe", "--name", "Personal"],
         ] {
             TestCli::try_parse_from(argv).expect("parse travel subcommand");
         }

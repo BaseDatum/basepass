@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! CLI command handlers for `cx` (`unlock`, `lock`, `status`, `list`, `get`, `add`, `edit`,
+//! CLI command handlers for `arx` (`unlock`, `lock`, `status`, `list`, `get`, `add`, `edit`,
 //! `read`, `inject`, `run`, `health`, `import`, `export`, `sends`, `requests`, and `completions`).
 
 pub mod completions;

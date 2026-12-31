@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Integration tests for `cx env check`, `cx hook <shell|eval>`, `cx agent launch`, and the
-//! `cx run` security caveat documentation.
+//! Integration tests for `arx env check`, `arx hook <shell|eval>`, `arx agent launch`, and the
+//! `arx run` security caveat documentation.
 
 use std::fs;
 
@@ -65,7 +65,7 @@ async fn cx_env_check_resolves_references_and_never_prints_secret_values() {
     assert!(table.stdout.contains("no"));
     assert!(
         !table.stdout.contains(secret_value),
-        "cx env check must NEVER print secret values"
+        "arx env check must NEVER print secret values"
     );
 
     let json_out = execute_env_check(&vault, &env_path, None, true, 1_767_052_800)
@@ -73,7 +73,7 @@ async fn cx_env_check_resolves_references_and_never_prints_secret_values() {
         .expect("env check json");
     assert!(
         !json_out.stdout.contains(secret_value),
-        "cx env check --json must NEVER serialize secret values"
+        "arx env check --json must NEVER serialize secret values"
     );
     let parsed: serde_json::Value = serde_json::from_str(&json_out.stdout).expect("valid JSON");
     let arr = parsed.as_array().expect("JSON array");
@@ -97,7 +97,7 @@ fn cx_hook_supports_all_shells_and_eval_directory_scoping() {
         HookCommand::Powershell,
     ] {
         let out = run_hook_command(HookArgs { command: shell_cmd }).expect("hook init");
-        assert!(out.stdout.contains("cx hook eval"));
+        assert!(out.stdout.contains("arx hook eval"));
     }
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
@@ -141,7 +141,7 @@ async fn cx_agent_launch_inherits_seat_proxy_ca_and_references_and_run_documents
     .unwrap();
 
     let cli = Cli::try_parse_from([
-        "cx",
+        "arx",
         "agent",
         "launch",
         "claude-code",
@@ -156,20 +156,20 @@ async fn cx_agent_launch_inherits_seat_proxy_ca_and_references_and_run_documents
         "-c",
         "printf '%s|%s|%s|%s|%s' \"$ARXIPH_SEAT\" \"$HTTPS_PROXY\" \"$NODE_USE_ENV_PROXY\" \"$OPENAI_API_KEY\" \"$REDIS_URL\"",
     ])
-    .expect("parse cx agent launch");
+    .expect("parse arx agent launch");
     assert!(matches!(cli.command, Some(Command::Seats(_))));
-    let out = dispatch_cli(cli).await.expect("run cx agent launch");
+    let out = dispatch_cli(cli).await.expect("run arx agent launch");
     assert_eq!(
         out.stdout,
         "claude-code|http://seat:tok@127.0.0.1:7461|1|cx://Work/OpenAI/api-key|redis://127.0.0.1:16379"
     );
 
-    // Verify `cx run --help` explicitly documents the shell-capable agent caveat.
+    // Verify `arx run --help` explicitly documents the shell-capable agent caveat.
     let mut cmd = Cli::command();
     let run_sub = cmd.find_subcommand_mut("run").expect("run subcommand");
     let help = run_sub.render_long_help().to_string();
     assert!(
         help.contains("shell-capable") && help.contains("proxy"),
-        "cx run help must document the shell-capable agent caveat: {help}"
+        "arx run help must document the shell-capable agent caveat: {help}"
     );
 }

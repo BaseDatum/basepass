@@ -8,7 +8,7 @@
 
 .DESCRIPTION
     DEV-ONLY PACKAGING SCRIPT. DO NOT USE FOR PRODUCTION DISTRIBUTION.
-    Compiles `arxiph-app.exe`, `arxiph-win-plugin.exe`, `cx.exe`, `arxiph.exe`,
+    Compiles `arxiph-app.exe`, `arxiph-win-plugin.exe`, `arx.exe`, `arxiph.exe`,
     `arxiph-native-host.exe`, and `arxiph-mcp.exe` (unless `-SkipBuild` is
     passed), stages `platforms/windows/AppxManifest.xml` and canonical Faience PNG logo
     assets (copying from `assets/brand/out/windows/` when present or synthesizing valid
@@ -29,7 +29,7 @@
 
 .PARAMETER SkipBuild
     Skip `cargo build` and package already-built `arxiph-app.exe`,
-    `arxiph-win-plugin.exe`, `cx.exe`, `arxiph.exe`, `arxiph-native-host.exe`,
+    `arxiph-win-plugin.exe`, `arx.exe`, `arxiph.exe`, `arxiph-native-host.exe`,
     and `arxiph-mcp.exe` binaries.
 
 .PARAMETER Sign
@@ -302,7 +302,7 @@ if (-not $SkipBuild) {
         "build",
         "-p", "arxiph-app", "--bin", "arxiph-app",
         "-p", "arxiph-win-plugin", "--bin", "arxiph-win-plugin",
-        "-p", "arxiph-cli", "--bin", "cx", "--bin", "arxiph",
+        "-p", "arxiph-cli", "--bin", "arx", "--bin", "arxiph",
         "-p", "arxiph-native-host", "--bin", "arxiph-native-host",
         "-p", "arxiph-mcp", "--bin", "arxiph-mcp"
     )
@@ -325,7 +325,7 @@ if (-not $SkipBuild) {
 $StagedBinaries = @(
     "arxiph-app.exe",
     "arxiph-win-plugin.exe",
-    "cx.exe",
+    "arx.exe",
     "arxiph.exe",
     "arxiph-native-host.exe",
     "arxiph-mcp.exe"
@@ -389,7 +389,7 @@ try {
         "appxmanifest.xml",
         "arxiph-app.exe",
         "arxiph-win-plugin.exe",
-        "cx.exe",
+        "arx.exe",
         "arxiph.exe",
         "arxiph-native-host.exe",
         "arxiph-mcp.exe",

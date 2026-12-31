@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx completions <bash|zsh|fish|powershell|elvish>` shell completion generator.
+//! `arx completions <bash|zsh|fish|powershell|elvish>` shell completion generator.
 
 use std::io;
 
@@ -10,7 +10,7 @@ use clap_complete::{Shell, generate};
 
 use crate::exit::{CliError, CommandOutput};
 
-/// Arguments for `cx completions <SHELL>`.
+/// Arguments for `arx completions <SHELL>`.
 #[derive(Debug, Args)]
 pub struct CompletionsArgs {
     /// Target shell (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
@@ -21,12 +21,12 @@ pub struct CompletionsArgs {
 /// Generate a completion script for `args.shell` into a UTF-8 string.
 pub fn render_completions(shell: Shell, cmd: &mut Command) -> Result<String, CliError> {
     let mut buf = Vec::new();
-    generate(shell, cmd, "cx", &mut buf);
+    generate(shell, cmd, "arx", &mut buf);
     String::from_utf8(buf)
         .map_err(|err| CliError::general(format!("completion script was not valid UTF-8: {err}")))
 }
 
-/// Execute `cx completions <SHELL>` and return the generated script on stdout.
+/// Execute `arx completions <SHELL>` and return the generated script on stdout.
 pub fn run_completions(
     args: CompletionsArgs,
     cmd: &mut Command,
@@ -37,5 +37,5 @@ pub fn run_completions(
 
 /// Write completions directly to an arbitrary [`io::Write`] sink.
 pub fn write_completions(shell: Shell, cmd: &mut Command, out: &mut dyn io::Write) {
-    generate(shell, cmd, "cx", out);
+    generate(shell, cmd, "arx", out);
 }

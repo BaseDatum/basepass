@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Frozen CLI exit codes and structured, secret-free error types for `cx` (Seam W3-S2).
+//! Frozen CLI exit codes and structured, secret-free error types for `arx` (Seam W3-S2).
 
 use std::fmt;
 use std::process::ExitCode;
@@ -12,7 +12,7 @@ use arxiph_store::StoreError;
 
 use crate::clipboard::ClipboardError;
 
-/// Frozen numeric exit codes for the `cx` / `arxiph` CLI (Wave 3 Seam W3-S2).
+/// Frozen numeric exit codes for the `arx` / `arxiph` CLI (Wave 3 Seam W3-S2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CliExitCode {
@@ -150,7 +150,7 @@ impl CliError {
     pub fn from_store(err: StoreError) -> Self {
         match err {
             StoreError::Locked | StoreError::SecretHandleInvalidated => {
-                Self::auth(format!("{err}; unlock the vault with `cx unlock` first"))
+                Self::auth(format!("{err}; unlock the vault with `arx unlock` first"))
             }
             StoreError::NotFound { kind, id } => {
                 Self::not_found(format!("{kind} '{id}' was not found"))

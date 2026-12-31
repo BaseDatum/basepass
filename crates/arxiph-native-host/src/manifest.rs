@@ -35,7 +35,7 @@ pub const DEV_CHROME_EXTENSION_ID: &str = "bapebapebapebapebapebapebapebape";
 /// Canonical Firefox WebExtension add-on identifier.
 ///
 /// Overridable via [`ManifestInstallConfig::firefox_extension_ids`] or the
-/// `ARXIPH_FIREFOX_EXTENSION_IDS` environment variable in `cx browser install`.
+/// `ARXIPH_FIREFOX_EXTENSION_IDS` environment variable in `arx browser install`.
 pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "extension@arxiph.com";
 
 /// Supported desktop browser targets for WebExtension native messaging registration.

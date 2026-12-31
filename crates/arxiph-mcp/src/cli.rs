@@ -421,7 +421,7 @@ fn build_cli_handler(
                 eprintln!(
                     "{ARXIPH_MCP_SERVER_NAME}: desktop IPC is not paired (expected {}); \
                      secret disclosure is fail-closed. Run `arxiph-mcp --pair-ipc` or \
-                     `cx seats pair-mcp` while Arxiph desktop is running.",
+                     `arx seats pair-mcp` while Arxiph desktop is running.",
                     canonical.display()
                 );
                 None

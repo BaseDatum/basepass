@@ -32,7 +32,7 @@ pub enum UnlockMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    /// Unlock using a master passphrase supplied by the client (e.g., `cx` CLI).
+    /// Unlock using a master passphrase supplied by the client (e.g., `arx` CLI).
     Passphrase {
         /// Master passphrase (redacted in `Debug`, zeroized on drop).
         #[serde(with = "crypto_secret_serde::secret_string")]

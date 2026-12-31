@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! End-to-end integration tests for per-seat `SeatAccessMode` (`UseOnly` default vs `Reveal`):
-//! - `cx seats grant` defaults to `UseOnly` (no `--acknowledge-cloud` needed even with cloud models).
-//! - `UseOnly` seats are refused raw secret values over CLI (`cx read`, `cx get --reveal`,
-//!   `cx get --field`, `cx get --totp`, `cx inject`, `cx run`) with clear proxy/SSH instructions,
-//!   while non-secret masked `cx get` metadata still works.
+//! - `arx seats grant` defaults to `UseOnly` (no `--acknowledge-cloud` needed even with cloud models).
+//! - `UseOnly` seats are refused raw secret values over CLI (`arx read`, `arx get --reveal`,
+//!   `arx get --field`, `arx get --totp`, `arx inject`, `arx run`) with clear proxy/SSH instructions,
+//!   while non-secret masked `arx get` metadata still works.
 //! - `Reveal` seats are allowed to read raw secret values over CLI.
 //! - Every refusal and every reveal is recorded in the vault audit log with zero leaked secrets.
 //! - Outbound HTTP proxy injection (`arxiph-proxy`) + response scrubbing works for a `UseOnly` seat.
@@ -141,8 +141,8 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
     assert_eq!(use_only_seat.access_mode, SeatAccessMode::UseOnly);
     assert_eq!(reveal_seat.access_mode, SeatAccessMode::Reveal);
 
-    // 3. UseOnly seat is REFUSED on `cx read`, `cx get --reveal`, `cx get --field`, `cx get --totp`,
-    //    `cx inject`, and `cx run` with proxy/SSH guidance.
+    // 3. UseOnly seat is REFUSED on `arx read`, `arx get --reveal`, `arx get --field`, `arx get --totp`,
+    //    `arx inject`, and `arx run` with proxy/SSH guidance.
     let read_err = execute_read(
         &vault,
         &ReadArgs {
@@ -156,7 +156,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx read");
+    .expect_err("UseOnly seat must be refused arx read");
     assert_eq!(read_err.exit_code, CliExitCode::PlanOrPolicyDenied);
     assert!(
         read_err.message.contains("proxy") && read_err.message.contains("SSH"),
@@ -181,7 +181,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx get --reveal");
+    .expect_err("UseOnly seat must be refused arx get --reveal");
     assert_eq!(get_reveal_err.exit_code, CliExitCode::PlanOrPolicyDenied);
 
     let get_field_err = execute_get(
@@ -200,7 +200,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx get --field");
+    .expect_err("UseOnly seat must be refused arx get --field");
     assert_eq!(get_field_err.exit_code, CliExitCode::PlanOrPolicyDenied);
 
     let get_totp_err = execute_get(
@@ -219,7 +219,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         59,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx get --totp");
+    .expect_err("UseOnly seat must be refused arx get --totp");
     assert_eq!(get_totp_err.exit_code, CliExitCode::PlanOrPolicyDenied);
 
     let inject_err = execute_inject(
@@ -235,7 +235,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx inject");
+    .expect_err("UseOnly seat must be refused arx inject");
     assert_eq!(inject_err.exit_code, CliExitCode::PlanOrPolicyDenied);
 
     let run_err = execute_run_captured(
@@ -251,10 +251,10 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect_err("UseOnly seat must be refused cx run with secret refs");
+    .expect_err("UseOnly seat must be refused arx run with secret refs");
     assert_eq!(run_err.exit_code, CliExitCode::PlanOrPolicyDenied);
 
-    // Non-secret masked `cx get` still works for UseOnly seats without leaking secrets.
+    // Non-secret masked `arx get` still works for UseOnly seats without leaking secrets.
     let masked_ok = execute_get(
         &vault,
         &GetArgs {
@@ -271,7 +271,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect("masked cx get succeeds for UseOnly seat");
+    .expect("masked arx get succeeds for UseOnly seat");
     assert!(masked_ok.stdout.contains(MASKED_SECRET));
     assert!(!masked_ok.stdout.contains(SECRET_LOGIN_PW));
 
@@ -289,7 +289,7 @@ async fn cli_enforces_use_only_default_refuses_reads_logs_audit_and_allows_revea
         TEST_NOW_SECS,
     )
     .await
-    .expect("Reveal seat allowed cx read");
+    .expect("Reveal seat allowed arx read");
     assert_eq!(reveal_read.stdout, SECRET_LOGIN_PW);
 
     // 5. Vault audit trail records both refusals and reveals with ZERO leaked secrets.

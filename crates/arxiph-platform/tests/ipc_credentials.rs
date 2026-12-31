@@ -301,7 +301,7 @@ fn persistent_server_store_preserves_xwing_identity_and_clients_across_reload() 
     let initial_fp = initial_identity.public_key().fingerprint();
     assert!(store.list_clients().is_empty());
 
-    let rec_cli = sample_record("cx CLI", 1_750_000_001, initial_fp);
+    let rec_cli = sample_record("arx CLI", 1_750_000_001, initial_fp);
     let rec_mcp = sample_record("Arxiph MCP", 1_750_000_002, initial_fp);
     store.insert_and_persist(rec_cli.clone()).unwrap();
     store.insert_and_persist(rec_mcp.clone()).unwrap();
@@ -324,7 +324,7 @@ fn persistent_server_store_preserves_xwing_identity_and_clients_across_reload() 
         "store ciphertext must not contain plaintext client labels"
     );
     assert!(
-        !raw.windows(b"cx CLI".len()).any(|w| w == b"cx CLI"),
+        !raw.windows(b"arx CLI".len()).any(|w| w == b"arx CLI"),
         "store ciphertext must not contain plaintext client labels"
     );
 
@@ -353,7 +353,7 @@ fn persistent_server_store_preserves_xwing_identity_and_clients_across_reload() 
     let loaded_cli = reloaded
         .get_paired_client(rec_cli.client_id)
         .expect("CLI client must survive restart");
-    assert_eq!(loaded_cli.label, "cx CLI");
+    assert_eq!(loaded_cli.label, "arx CLI");
     assert_eq!(
         loaded_cli.pairing_key.expose_bytes(),
         rec_cli.pairing_key.expose_bytes()
@@ -366,7 +366,7 @@ fn persistent_server_store_preserves_xwing_identity_and_clients_across_reload() 
         vec![
             PairedClientSummary {
                 client_id: rec_cli.client_id,
-                label: "cx CLI".into(),
+                label: "arx CLI".into(),
                 paired_at_unix_secs: 1_750_000_001,
             },
             PairedClientSummary {

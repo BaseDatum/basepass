@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx health` Watchtower offline vault hygiene audit and opt-in padded HIBP scan (Wave 4 Seam W4-S2).
+//! `arx health` Watchtower offline vault hygiene audit and opt-in padded HIBP scan (Wave 4 Seam W4-S2).
 //!
 //! ## Privacy & Security Invariants
 //! - Runs 100% offline by default (`WatchtowerEngine::audit_offline` — zero network calls).
@@ -26,7 +26,7 @@ use crate::session::{
     now_unix_ms, open_and_unlock_vault, resolve_vault_path, style_dim, style_heading, style_warn,
 };
 
-/// Arguments for `cx health`.
+/// Arguments for `arx health`.
 #[derive(Debug, Args)]
 pub struct HealthArgs {
     /// Path to a local Arxiph vault database.
@@ -43,7 +43,7 @@ pub struct HealthArgs {
     pub json: bool,
 }
 
-/// Execute `cx health`.
+/// Execute `arx health`.
 pub async fn run_health(args: HealthArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -52,7 +52,7 @@ pub async fn run_health(args: HealthArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx health` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx health` against an already-open [`ArxiphVault`].
 pub async fn execute_health(
     vault: &ArxiphVault,
     args: &HealthArgs,
@@ -61,7 +61,7 @@ pub async fn execute_health(
     execute_health_with_hibp_config(vault, args, now_ms, HibpConfig::default()).await
 }
 
-/// Testable implementation of `cx health` allowing an explicit [`HibpConfig`] (e.g. local
+/// Testable implementation of `arx health` allowing an explicit [`HibpConfig`] (e.g. local
 /// loopback mock HIBP server in integration tests).
 pub async fn execute_health_with_hibp_config(
     vault: &ArxiphVault,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Compatibility alias binary entrypoint (`arxiph`) for the `cx` CLI executable.
+//! Compatibility alias binary entrypoint (`arxiph`) for the `arx` CLI executable.
 
 #![forbid(unsafe_code)]
 

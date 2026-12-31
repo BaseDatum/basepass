@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx import` and `cx export` full vault portability commands (Wave 4 Seam W4-S2).
+//! `arx import` and `arx export` full vault portability commands (Wave 4 Seam W4-S2).
 //!
 //! ## Supported Import Formats
 //! `auto`, `bitwarden-json`, `bitwarden-encrypted-json`, `bitwarden-csv`, `bitwarden-zip`,
@@ -64,7 +64,7 @@ use crate::session::{
     style_dim, style_heading, style_warn, write_secret_file_atomic,
 };
 
-/// CLI `--format` selector for `cx import`.
+/// CLI `--format` selector for `arx import`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum CliImportFormat {
     /// Detect format automatically from file extension, magic bytes, JSON structure, or CSV headers.
@@ -121,7 +121,7 @@ pub enum CliImportFormat {
     PrivatebaseBackup,
 }
 
-/// CLI `--format` selector for `cx export`.
+/// CLI `--format` selector for `arx export`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CliExportFormat {
     /// Encrypted KeePass KDBX 4.1 archive.
@@ -144,7 +144,7 @@ pub enum CliExportFormat {
     GenericCsv,
 }
 
-/// Arguments for `cx import`.
+/// Arguments for `arx import`.
 #[derive(Debug, Args)]
 pub struct ImportArgs {
     /// Path to the vault export file to import.
@@ -175,7 +175,7 @@ pub struct ImportArgs {
     pub json: bool,
 }
 
-/// Arguments for `cx export`.
+/// Arguments for `arx export`.
 #[derive(Debug, Args)]
 pub struct ExportArgs {
     /// Outbound export format (`kdbx`, `cxf`, `privatebase-backup`, `bitwarden-json`, `bitwarden-csv`, or `generic-csv`).
@@ -195,7 +195,7 @@ pub struct ExportArgs {
     pub yes: bool,
 }
 
-/// Execute `cx import`.
+/// Execute `arx import`.
 pub async fn run_import(args: ImportArgs) -> Result<CommandOutput, CliError> {
     if args.file.as_os_str().is_empty() {
         return Err(CliError::usage("import file path must not be empty"));
@@ -242,7 +242,7 @@ pub async fn run_import(args: ImportArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx import` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx import` against an already-open [`ArxiphVault`].
 ///
 /// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_import(
@@ -267,7 +267,7 @@ async fn execute_import_with_prompt(
 
     if args.format == CliImportFormat::PrivatebaseBackup {
         return Err(CliError::usage(
-            "privatebase-backup imports recover a standalone vault file; invoke `cx import <FILE> --format privatebase-backup --vault <TARGET_DB>`",
+            "privatebase-backup imports recover a standalone vault file; invoke `arx import <FILE> --format privatebase-backup --vault <TARGET_DB>`",
         ));
     }
 
@@ -367,7 +367,7 @@ async fn execute_import_with_prompt(
     format_import_report(&report, args.json)
 }
 
-/// Testable implementation of `cx import --format privatebase-backup`.
+/// Testable implementation of `arx import --format privatebase-backup`.
 ///
 /// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_import_privatebase_backup(
@@ -497,7 +497,7 @@ async fn execute_import_privatebase_backup_with_prompt(
     })
 }
 
-/// Execute `cx export`.
+/// Execute `arx export`.
 pub async fn run_export(args: ExportArgs) -> Result<CommandOutput, CliError> {
     if args.out.as_os_str().is_empty() {
         return Err(CliError::usage("--out path must not be empty"));
@@ -523,7 +523,7 @@ pub async fn run_export(args: ExportArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx export` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx export` against an already-open [`ArxiphVault`].
 ///
 /// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_export(

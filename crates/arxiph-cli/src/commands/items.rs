@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx list`, `cx get`, `cx add`, and `cx edit` vault item commands.
+//! `arx list`, `arx get`, `arx add`, and `arx edit` vault item commands.
 //!
 //! ## Secret hygiene invariants
-//! - `cx list` prints **non-secret metadata only** (never passwords, notes, CVVs, or keys).
-//! - `cx get` masks all secrets (`••••••••`) by default unless `--reveal` or `--field <NAME>` is passed.
+//! - `arx list` prints **non-secret metadata only** (never passwords, notes, CVVs, or keys).
+//! - `arx get` masks all secrets (`••••••••`) by default unless `--reveal` or `--field <NAME>` is passed.
 //! - `--copy` uses concealed OS clipboard with salted BLAKE3 auto-clear (never echoes copied
 //!   secrets to stdout unless `--reveal` is also requested).
-//! - `cx add` / `cx edit` never accept passwords on argv (`--password-stdin`, `--generate`, or
+//! - `arx add` / `arx edit` never accept passwords on argv (`--password-stdin`, `--generate`, or
 //!   interactive `inquire` zero-echo prompt only).
 
 use std::fmt::Write as _;
@@ -44,7 +44,7 @@ use crate::session::{
     try_ipc_totp_code,
 };
 
-/// Arguments for `cx list`.
+/// Arguments for `arx list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
     /// Path to a local Arxiph vault database.
@@ -73,7 +73,7 @@ pub struct ListArgs {
     pub json: bool,
 }
 
-/// Arguments for `cx get`.
+/// Arguments for `arx get`.
 #[derive(Debug, Args)]
 pub struct GetArgs {
     /// Item UUID or title.
@@ -104,7 +104,7 @@ pub struct GetArgs {
     pub seat: Option<String>,
 }
 
-/// Generator customization flags accepted alongside `--generate` on `cx add` / `cx edit`.
+/// Generator customization flags accepted alongside `--generate` on `arx add` / `arx edit`.
 #[derive(Debug, Default, Clone, Args)]
 pub struct ItemGenerateFlags {
     /// Generated password length in characters (default: 20).
@@ -172,7 +172,7 @@ impl ItemGenerateFlags {
     }
 }
 
-/// Arguments for `cx add`.
+/// Arguments for `arx add`.
 #[derive(Debug, Args)]
 pub struct AddArgs {
     /// Path to a local Arxiph vault database.
@@ -213,7 +213,7 @@ pub struct AddArgs {
     pub favorite: bool,
 }
 
-/// Arguments for `cx edit`.
+/// Arguments for `arx edit`.
 #[derive(Debug, Args)]
 pub struct EditArgs {
     /// Item UUID or title.
@@ -250,7 +250,7 @@ pub struct EditArgs {
     pub tags: Vec<String>,
 }
 
-/// Arguments for `cx delete` (soft-trash by default; `--permanent` purges irreversibly).
+/// Arguments for `arx delete` (soft-trash by default; `--permanent` purges irreversibly).
 #[derive(Debug, Args)]
 pub struct DeleteArgs {
     /// Item UUID or title.
@@ -269,14 +269,14 @@ pub struct DeleteArgs {
     pub json: bool,
 }
 
-/// Arguments for `cx trash <list|restore|purge|empty>`.
+/// Arguments for `arx trash <list|restore|purge|empty>`.
 #[derive(Debug, Args)]
 pub struct TrashArgs {
     #[command(subcommand)]
     pub command: TrashCommand,
 }
 
-/// Subcommands under `cx trash`.
+/// Subcommands under `arx trash`.
 #[derive(Debug, Subcommand)]
 pub enum TrashCommand {
     /// List soft-deleted items currently in Trash.
@@ -327,7 +327,7 @@ pub enum TrashCommand {
     },
 }
 
-/// Execute `cx list` (prefers unlocked Desktop IPC when `--vault` is omitted and filters are IPC-compatible).
+/// Execute `arx list` (prefers unlocked Desktop IPC when `--vault` is omitted and filters are IPC-compatible).
 pub async fn run_list(args: ListArgs) -> Result<CommandOutput, CliError> {
     if args.vault.is_none()
         && !args.favorites
@@ -358,7 +358,7 @@ pub async fn run_list(args: ListArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx list` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx list` against an already-open [`ArxiphVault`].
 pub async fn execute_list(vault: &ArxiphVault, args: &ListArgs) -> Result<CommandOutput, CliError> {
     let item_type = match args.item_type.as_deref() {
         Some(raw) => Some(parse_item_type(raw)?),
@@ -396,7 +396,7 @@ pub async fn execute_list(vault: &ArxiphVault, args: &ListArgs) -> Result<Comman
     format_item_list(&items, args.json)
 }
 
-/// Execute `cx get` (prefers unlocked Desktop IPC when `--vault` is omitted).
+/// Execute `arx get` (prefers unlocked Desktop IPC when `--vault` is omitted).
 pub async fn run_get(args: GetArgs) -> Result<CommandOutput, CliError> {
     if args.vault.is_none()
         && let Some(output) = try_run_get_via_ipc(&args).await?
@@ -623,7 +623,7 @@ fn format_ipc_item_detail(
     Ok(out.trim_end_matches('\n').to_owned())
 }
 
-/// Testable core implementation of `cx get` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx get` against an already-open [`ArxiphVault`].
 pub async fn execute_get(
     vault: &ArxiphVault,
     args: &GetArgs,
@@ -643,7 +643,7 @@ pub async fn execute_get(
             args.seat.as_deref(),
             Some(item_id),
             field_kind,
-            "cx get",
+            "arx get",
         )
         .await?;
     }
@@ -735,7 +735,7 @@ pub async fn execute_get(
     Ok(CommandOutput::stdout(rendered))
 }
 
-/// Execute `cx add`.
+/// Execute `arx add`.
 pub async fn run_add(args: AddArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -745,7 +745,7 @@ pub async fn run_add(args: AddArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx add` accepting an optional pre-read `stdin_secret`.
+/// Testable core implementation of `arx add` accepting an optional pre-read `stdin_secret`.
 ///
 /// Always runs non-interactively (never prompts on global TTY stdin).
 pub async fn execute_add(
@@ -767,7 +767,7 @@ async fn execute_add_with_prompt(
     let item_type = parse_item_type(&args.item_type)?;
     if item_type == ItemType::Passkey {
         return Err(CliError::usage(
-            "passkey items are created via WebAuthn registration (browser extension or desktop app), not `cx add`",
+            "passkey items are created via WebAuthn registration (browser extension or desktop app), not `arx add`",
         ));
     }
 
@@ -903,7 +903,7 @@ async fn execute_add_with_prompt(
     )))
 }
 
-/// Execute `cx edit`.
+/// Execute `arx edit`.
 pub async fn run_edit(args: EditArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -912,7 +912,7 @@ pub async fn run_edit(args: EditArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx edit` preserving password history.
+/// Testable core implementation of `arx edit` preserving password history.
 pub async fn execute_edit(
     vault: &ArxiphVault,
     args: EditArgs,
@@ -1054,7 +1054,7 @@ pub async fn execute_edit(
     )))
 }
 
-/// Execute `cx delete`.
+/// Execute `arx delete`.
 pub async fn run_delete(args: DeleteArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -1064,7 +1064,7 @@ pub async fn run_delete(args: DeleteArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx delete` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx delete` against an already-open [`ArxiphVault`].
 pub async fn execute_delete(
     vault: &ArxiphVault,
     args: &DeleteArgs,
@@ -1115,11 +1115,11 @@ async fn execute_delete_with_prompt(
         return Ok(CommandOutput::stdout(text));
     }
     Ok(CommandOutput::stdout(format!(
-        "Moved item {item_id} to Trash. Restore with `cx trash restore {item_id}`."
+        "Moved item {item_id} to Trash. Restore with `arx trash restore {item_id}`."
     )))
 }
 
-/// Execute `cx trash <list|restore|purge|empty>`.
+/// Execute `arx trash <list|restore|purge|empty>`.
 pub async fn run_trash(args: TrashArgs) -> Result<CommandOutput, CliError> {
     let vault_override = match &args.command {
         TrashCommand::List { vault, .. }
@@ -1136,7 +1136,7 @@ pub async fn run_trash(args: TrashArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx trash` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx trash` against an already-open [`ArxiphVault`].
 pub async fn execute_trash(
     vault: &ArxiphVault,
     command: TrashCommand,

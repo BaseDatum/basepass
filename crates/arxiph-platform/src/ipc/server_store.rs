@@ -4,9 +4,9 @@
 //! Encrypted, OS-keystore-protected persistence for the desktop IPC server identity
 //! (`XWingKeypair`) and paired local clients (`PairedClientRecord`) (`S1`).
 //!
-//! Stored separately from `ArxiphVault` so paired local clients (`cx`, browser native host,
+//! Stored separately from `ArxiphVault` so paired local clients (`arx`, browser native host,
 //! MCP server, SSH agent) survive desktop restarts **and** remain authenticated while the
-//! vault is locked (allowing `cx status` and `cx unlock` before unlock).
+//! vault is locked (allowing `arx status` and `arx unlock` before unlock).
 
 use std::collections::BTreeMap;
 use std::fmt;

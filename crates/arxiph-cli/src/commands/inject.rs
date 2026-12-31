@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx inject` template secret injection command (Wave 4 Seam W4-S2).
+//! `arx inject` template secret injection command (Wave 4 Seam W4-S2).
 //!
 //! Scans input templates from `--in-file` or `stdin` for `{{ cx://... }}` placeholders
 //! (tolerating optional inner whitespace), resolves every distinct secret reference once,
@@ -32,7 +32,7 @@ use crate::session::{
     write_secret_file_atomic,
 };
 
-/// Arguments for `cx inject`.
+/// Arguments for `arx inject`.
 #[derive(Debug, Args)]
 pub struct InjectArgs {
     /// Path to template input file (reads from stdin when omitted).
@@ -146,7 +146,7 @@ pub async fn render_template(
     Ok(secret_string(std::mem::take(&mut *rendered)))
 }
 
-/// Execute `cx inject`.
+/// Execute `arx inject`.
 pub async fn run_inject(args: InjectArgs) -> Result<CommandOutput, CliError> {
     if let Some(ref mode_str) = args.file_mode {
         let _ = parse_octal_file_mode(mode_str)?;
@@ -171,7 +171,7 @@ pub async fn run_inject(args: InjectArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx inject` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx inject` against an already-open [`ArxiphVault`].
 pub async fn execute_inject(
     vault: &ArxiphVault,
     args: &InjectArgs,
@@ -199,7 +199,7 @@ pub async fn execute_inject(
             args.seat.as_deref(),
             None,
             "template_secrets",
-            "cx inject",
+            "arx inject",
         )
         .await?;
     }
@@ -224,7 +224,7 @@ fn read_template_source(in_file: Option<&std::path::Path>) -> Result<String, Cli
         None => {
             if io::stdin().is_terminal() {
                 return Err(CliError::usage(
-                    "cx inject without --in-file requires piped template input on stdin (stdin is a TTY); pass --in-file <PATH> or pipe stdin",
+                    "arx inject without --in-file requires piped template input on stdin (stdin is a TTY); pass --in-file <PATH> or pipe stdin",
                 ));
             }
             let mut buf = String::new();

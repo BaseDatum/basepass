@@ -22,13 +22,13 @@
       <li>WebAuthn passkey authenticator preferring ML-DSA-65 and ML-DSA-44 with ES256 and EdDSA fallback</li>
       <li>USB FIDO2 CTAP2 hardware security key unlock and Linux Secret Service integration</li>
       <li>Browser WebExtension native messaging host for Chrome, Chromium, Brave, Edge, and Firefox</li>
-      <li>Built-in SSH agent, Git commit signing, and companion cx / arxiph CLI</li>
+      <li>Built-in SSH agent, Git commit signing, and companion arx / arxiph CLI</li>
     </ul>
   </description>
   <launchable type="desktop-id">com.arxiph.linux.desktop</launchable>
   <provides>
     <binary>arxiph-app</binary>
-    <binary>cx</binary>
+    <binary>arx</binary>
     <binary>arxiph</binary>
     <binary>arxiph-native-host</binary>
   </provides>

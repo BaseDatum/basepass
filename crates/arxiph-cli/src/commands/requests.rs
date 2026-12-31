@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx requests <create|list|poll|submissions|import|revoke>` command wrapping
+//! `arx requests <create|list|poll|submissions|import|revoke>` command wrapping
 //! `arxiph_store::requests::RequestService`.
 //!
 //! Displays the v1 32 KiB inline attachment limit note ([`MAX_REQUEST_SUBMISSION_BYTES`]) on
@@ -31,14 +31,14 @@ use crate::session::{
     resolve_vault_path, stdin_is_interactive, style_dim, style_heading,
 };
 
-/// Top-level arguments for `cx requests <subcommand>`.
+/// Top-level arguments for `arx requests <subcommand>`.
 #[derive(Debug, Args)]
 pub struct RequestsArgs {
     #[command(subcommand)]
     pub command: RequestsCommand,
 }
 
-/// Supported `cx requests` subcommands.
+/// Supported `arx requests` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum RequestsCommand {
     /// Create a post-quantum X-Wing sensitive-data Request link (`LINK_FLAG_COLLECT`).
@@ -183,7 +183,7 @@ pub enum RequestsCommand {
     },
 }
 
-/// Execute `cx requests <subcommand>`.
+/// Execute `arx requests <subcommand>`.
 pub async fn run_requests(args: RequestsArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -192,7 +192,7 @@ pub async fn run_requests(args: RequestsArgs) -> Result<CommandOutput, CliError>
     result
 }
 
-/// Testable core implementation of `cx requests` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx requests` against an already-open [`ArxiphVault`].
 pub async fn execute_requests(
     vault: &ArxiphVault,
     command: RequestsCommand,
@@ -285,7 +285,7 @@ pub async fn execute_requests(
                 ));
             }
             Ok(CommandOutput::stdout(format!(
-                "Received and unwrapped {} new submission(s). Inspect with `cx requests submissions <REQUEST_ID>`.",
+                "Received and unwrapped {} new submission(s). Inspect with `arx requests submissions <REQUEST_ID>`.",
                 received.len()
             )))
         }

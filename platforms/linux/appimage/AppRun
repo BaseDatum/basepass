@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # AppImage entrypoint for Arxiph.
-# Exposes bundled cx, arxiph, and arxiph-native-host on PATH and launches
+# Exposes bundled arx, arxiph, and arxiph-native-host on PATH and launches
 # arxiph-app by default (or dispatches to a bundled tool when invoked by name
 # or via ARXIPH_APPIMAGE_EXEC).
 
@@ -17,7 +17,7 @@ INVOKED_NAME="$(basename "${ARGV0:-$0}")"
 TARGET="${ARXIPH_APPIMAGE_EXEC:-${INVOKED_NAME}}"
 
 case "${TARGET}" in
-  cx|arxiph|arxiph-native-host)
+  arx|arxiph|arxiph-native-host)
     exec "${HERE}/usr/bin/${TARGET}" "$@"
     ;;
   *)

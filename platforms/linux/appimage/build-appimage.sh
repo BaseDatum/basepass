@@ -26,7 +26,7 @@ Assemble Arxiph.AppDir and build an unsigned AppImage via appimagetool.
 Options:
   --version <ver>           Release version string (default: workspace version from Cargo.toml)
   --arch <x86_64|aarch64>   Target CPU architecture (default: host architecture)
-  --bin-dir <dir>           Directory containing arxiph-app, cx, arxiph, arxiph-native-host
+  --bin-dir <dir>           Directory containing arxiph-app, arx, arxiph, arxiph-native-host
   --out-dir <dir>           Output directory for .AppImage and .sha256
                             (default: target/linux-packages/appimage)
   --appimagetool <path>     Path to appimagetool binary (default: appimagetool on PATH)
@@ -115,7 +115,7 @@ fi
 command -v "${APPIMAGETOOL}" >/dev/null 2>&1 || [ -x "${APPIMAGETOOL}" ] || \
   die "appimagetool not found (install appimagetool or pass --appimagetool <path>)"
 
-BINARIES=(arxiph-app cx arxiph arxiph-native-host)
+BINARIES=(arxiph-app arx arxiph arxiph-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done

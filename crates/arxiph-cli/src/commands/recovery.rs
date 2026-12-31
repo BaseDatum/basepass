@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx recovery <status|kit|confirm|replace|devices|remove-device|object-removal|export-backup|restore-backup>`
+//! `arx recovery <status|kit|confirm|replace|devices|remove-device|object-removal|export-backup|restore-backup>`
 //! command wrapping `arxiph_platform::recovery::{RecoveryService, center}` and Private Base
 //! `PrivateBase::recover_with` (`§4.6`, `§4.8`, `G14`).
 
@@ -26,14 +26,14 @@ use crate::session::{
     style_dim, style_heading, write_secret_file_atomic,
 };
 
-/// Top-level arguments for `cx recovery <subcommand>`.
+/// Top-level arguments for `arx recovery <subcommand>`.
 #[derive(Debug, Args)]
 pub struct RecoveryArgs {
     #[command(subcommand)]
     pub command: RecoveryCommand,
 }
 
-/// Supported `cx recovery` subcommands (`§4.8`).
+/// Supported `arx recovery` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum RecoveryCommand {
     /// Inspect account recoverability level, enrolled factors, off-device copies, and pending removals.
@@ -96,7 +96,7 @@ pub enum RecoveryCommand {
     /// Remove a device immediately (with `--kit-stdin`) or schedule a 72-hour delayed removal.
     #[command(name = "remove-device")]
     RemoveDevice {
-        /// Hex device ID from `cx recovery devices`.
+        /// Hex device ID from `arx recovery devices`.
         device_id: String,
         /// Path to a local Arxiph vault database.
         #[arg(long)]
@@ -153,7 +153,7 @@ pub enum RecoveryCommand {
     },
 }
 
-/// Execute `cx recovery <subcommand>`.
+/// Execute `arx recovery <subcommand>`.
 pub async fn run_recovery(args: RecoveryArgs) -> Result<CommandOutput, CliError> {
     if let RecoveryCommand::RestoreBackup {
         file,
@@ -221,7 +221,7 @@ async fn run_restore_backup(
     ))
 }
 
-/// Testable core implementation of `cx recovery` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx recovery` against an already-open [`ArxiphVault`].
 pub async fn execute_recovery(
     vault: &ArxiphVault,
     command: RecoveryCommand,
@@ -404,7 +404,7 @@ pub async fn execute_recovery(
             ))
         }
         RecoveryCommand::RestoreBackup { .. } => Err(CliError::usage(
-            "restore-backup runs before opening a vault; invoke via `cx recovery restore-backup`",
+            "restore-backup runs before opening a vault; invoke via `arx recovery restore-backup`",
         )),
     }
 }
@@ -451,7 +451,7 @@ fn format_and_maybe_save_kit(
         out,
         "  {}",
         style_dim(
-            "Store this Recovery Kit offline; confirm with `cx recovery confirm --word POS=WORD ...`."
+            "Store this Recovery Kit offline; confirm with `arx recovery confirm --word POS=WORD ...`."
         )
     );
     Ok(CommandOutput::stdout(out))
@@ -534,10 +534,10 @@ mod tests {
     #[test]
     fn clap_parses_all_recovery_subcommands() {
         for argv in [
-            vec!["cx", "status", "--json"],
-            vec!["cx", "kit", "--pdf-out", "/tmp/kit.pdf"],
+            vec!["arx", "status", "--json"],
+            vec!["arx", "kit", "--pdf-out", "/tmp/kit.pdf"],
             vec![
-                "cx",
+                "arx",
                 "confirm",
                 "--word",
                 "1=abandon",
@@ -546,18 +546,18 @@ mod tests {
                 "--word",
                 "12=able",
             ],
-            vec!["cx", "replace", "--kit-stdin"],
-            vec!["cx", "devices"],
-            vec!["cx", "remove-device", "deadbeef"],
-            vec!["cx", "object-removal", "cafebabe"],
+            vec!["arx", "replace", "--kit-stdin"],
+            vec!["arx", "devices"],
+            vec!["arx", "remove-device", "deadbeef"],
+            vec!["arx", "object-removal", "cafebabe"],
             vec![
-                "cx",
+                "arx",
                 "export-backup",
                 "--out",
                 "/tmp/out.privatebase-backup",
             ],
             vec![
-                "cx",
+                "arx",
                 "restore-backup",
                 "/tmp/in.privatebase-backup",
                 "--kit-stdin",

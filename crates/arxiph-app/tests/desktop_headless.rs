@@ -674,7 +674,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         });
 
         let mut conn = IpcConnection::connect(&ep).await.expect("connect");
-        let deny_res = pair_client_over_connection(&mut conn, "cx CLI (denied)", |_| {}).await;
+        let deny_res = pair_client_over_connection(&mut conn, "arx CLI (denied)", |_| {}).await;
         resolver.await.expect("resolver");
         assert!(matches!(
             deny_res,
@@ -698,7 +698,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
 
         let mut conn = IpcConnection::connect(&ep).await.expect("connect");
         let mut client_sas = String::new();
-        let creds = pair_client_over_connection(&mut conn, "cx CLI", |code| {
+        let creds = pair_client_over_connection(&mut conn, "arx CLI", |code| {
             client_sas = code.formatted();
         })
         .await
@@ -1195,7 +1195,7 @@ fn ipc_approval_modal_displays_sas_and_clears_on_deny() {
     let rendered = painted_texts(&snap).join(" ");
     assert!(rendered.contains("482-917"), "SAS code must be visible");
     assert!(
-        rendered.contains("cx CLI (macOS)"),
+        rendered.contains("arx CLI (macOS)"),
         "client label must be visible"
     );
     assert_clean_frame(&rt, size, "ipc-approval-modal");

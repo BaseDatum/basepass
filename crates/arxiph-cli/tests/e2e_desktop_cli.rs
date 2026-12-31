@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Desktop End-to-End CLI Test Suite (`cx` / `arxiph`, Wave 5 — `W5-E2E-DESKTOP`, T34,
+//! Desktop End-to-End CLI Test Suite (`arx` / `arxiph`, Wave 5 — `W5-E2E-DESKTOP`, T34,
 //! Seam W5-S6).
 //!
-//! Exercises full end-to-end `cx` CLI journeys against real ephemeral `ArxiphVault` instances
+//! Exercises full end-to-end `arx` CLI journeys against real ephemeral `ArxiphVault` instances
 //! (`QuickstartKeystore::InMemoryTest` / `InMemoryKeystore` + `TempDir`, touching zero host
 //! keychains and making zero external network calls):
 //! 1. Vault creation -> master password lock/unlock -> ephemeral `--no-ipc` `CX_SESSION` token
 //!    (zero disk session files + TTL enforcement) -> `add` / `list` / `get` (masked by default,
-//!    revealed only with `--reveal` or `--field`, live RFC 6238 `--totp`) -> `edit` -> `cx read`
-//!    -> `cx inject` (atomic `0600`, fail-closed zero-partial-write) -> `cx run` (env-only secret
+//!    revealed only with `--reveal` or `--field`, live RFC 6238 `--totp`) -> `edit` -> `arx read`
+//!    -> `arx inject` (atomic `0600`, fail-closed zero-partial-write) -> `arx run` (env-only secret
 //!    injection, never argv, stdout & stderr masked with `<concealed by Arxiph>`).
-//! 2. `cx health` offline Watchtower audit (zero network calls, zero plaintext password leaks).
-//! 3. `cx import` (Bitwarden unencrypted JSON, password-protected encrypted JSON, account-restricted
-//!    JSON detection, `--dry-run`) and `cx export` (encrypted KDBX4 round-trip, CXF round-trip,
+//! 2. `arx health` offline Watchtower audit (zero network calls, zero plaintext password leaks).
+//! 3. `arx import` (Bitwarden unencrypted JSON, password-protected encrypted JSON, account-restricted
+//!    JSON detection, `--dry-run`) and `arx export` (encrypted KDBX4 round-trip, CXF round-trip,
 //!    `.privatebase-backup` v1 warning + Recovery Kit restore).
 //! 4. Local post-quantum X-Wing IPC pairing (`PairedCredentialFile`), authenticated XChaCha20-Poly1305
 //!    RPC session, and `IpcRequest::SshSign` Git `SSHSIG` payload enforcement (locked-vault
@@ -157,7 +157,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
     .expect("expired token must fail");
     assert_eq!(expired_err.exit_code, CliExitCode::VaultLockedOrAuth);
 
-    // 3. `cx add` -> `cx list` (metadata-only) -> `cx get` (concealed vs `--reveal` vs `--field`).
+    // 3. `arx add` -> `arx list` (metadata-only) -> `arx get` (concealed vs `--reveal` vs `--field`).
     let secret_pw_v1 = "Initial#CliE2ePassword!91";
     let added = execute_add(
         &vault,
@@ -262,7 +262,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
     .expect("bp get --field password");
     assert_eq!(field_only.stdout, secret_pw_v1);
 
-    // 4. `cx edit` rotates password and preserves v1 in password history.
+    // 4. `arx edit` rotates password and preserves v1 in password history.
     let secret_pw_v2 = "Rotated#CliE2ePassword!92";
     let edited = execute_edit(
         &vault,
@@ -286,7 +286,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
     .expect("bp edit");
     assert!(!edited.stdout.contains(secret_pw_v2));
 
-    // Attach RFC 6238 TOTP login item to verify `cx get --totp` and `cx read ...?attribute=otp`.
+    // Attach RFC 6238 TOTP login item to verify `arx get --totp` and `arx read ...?attribute=otp`.
     let totp_item = VaultItem::new(
         ItemMetadata::new(
             ItemId::new_v7(TEST_NOW_MS + 2_000, [0x17; 10]),
@@ -307,7 +307,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
         .await
         .expect("put totp item");
 
-    // 5. `cx read cx://...` (stdout + atomic 0600 `--out-file` + TOTP RFC 6238 vector at t=59s).
+    // 5. `arx read cx://...` (stdout + atomic 0600 `--out-file` + TOTP RFC 6238 vector at t=59s).
     let read_out = dir.path().join("read-secret.txt");
     execute_read(
         &vault,
@@ -354,7 +354,7 @@ async fn cli_e2e_vault_unlock_crud_read_inject_and_run_masking() {
     .expect("bp read totp");
     assert_eq!(totp_read.stdout, "94287082");
 
-    // 6. `cx inject` atomic 0600 output + fail-closed zero-partial-write on missing ref.
+    // 6. `arx inject` atomic 0600 output + fail-closed zero-partial-write on missing ref.
     let inject_out = dir.path().join("injected.env");
     let tpl = "\
 USER={{ cx://personal/GitHub%20Prod/username }}\n\
@@ -411,7 +411,7 @@ PASS={{ cx://personal/GitHub%20Prod/password }}\n";
         "bp inject must not create partial output file on failure"
     );
 
-    // 7. `cx run`: secret injected via env ONLY (never argv), stdout & stderr masked.
+    // 7. `arx run`: secret injected via env ONLY (never argv), stdout & stderr masked.
     let env_file = dir.path().join("service.env");
     std::fs::write(
         &env_file,
@@ -752,7 +752,7 @@ async fn cli_e2e_bitwarden_import_encrypted_unencrypted_restricted_and_exports()
         .await
         .expect("put attachment");
 
-    // 4. `cx export --format kdbx` -> 0600 on Unix -> re-import into fresh vault.
+    // 4. `arx export --format kdbx` -> 0600 on Unix -> re-import into fresh vault.
     let kdbx_path = dir.path().join("export.kdbx");
     let kdbx_pw = secret_string("KdbxE2e!Pass2026".to_owned());
     execute_export(
@@ -804,7 +804,7 @@ async fn cli_e2e_bitwarden_import_encrypted_unencrypted_restricted_and_exports()
     assert_eq!(kdbx_report.imported_attachments, 1);
     kdbx_vault.close().await;
 
-    // 5. `cx export --format cxf`: refused without `--yes`, succeeds with `--yes` and round-trips.
+    // 5. `arx export --format cxf`: refused without `--yes`, succeeds with `--yes` and round-trips.
     let cxf_path = dir.path().join("export.cxf");
     let cxf_denied = execute_export(
         &vault,
@@ -860,7 +860,7 @@ async fn cli_e2e_bitwarden_import_encrypted_unencrypted_restricted_and_exports()
     assert_eq!(cxf_report.imported_items, 2);
     cxf_vault.close().await;
 
-    // 6. `cx export --format privatebase-backup`: mandatory v1 attachment warning + Recovery Kit
+    // 6. `arx export --format privatebase-backup`: mandatory v1 attachment warning + Recovery Kit
     //    restore round-trip.
     let backup_path = dir.path().join("vault.privatebase-backup");
     let kit = vault
@@ -1102,7 +1102,7 @@ mod cli_ipc_e2e {
             .await
             .expect("connect for pairing");
         let mut client_sas = String::new();
-        let creds = pair_client_over_connection(&mut pair_conn, "Arxiph CLI (cx)", |code| {
+        let creds = pair_client_over_connection(&mut pair_conn, "Arxiph CLI (arx)", |code| {
             client_sas = code.formatted();
         })
         .await

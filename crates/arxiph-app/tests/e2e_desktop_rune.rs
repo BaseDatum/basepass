@@ -1220,7 +1220,7 @@ ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCmjkeMm8k3JkNrf16eb5pG4bc77B6Mt3VN4saltsRV
 
             let mut conn = IpcConnection::connect(&ep).await.expect("connect");
             let mut client_sas = String::new();
-            let creds = pair_client_over_connection(&mut conn, "cx CLI (W5 E2E)", |code| {
+            let creds = pair_client_over_connection(&mut conn, "arx CLI (W5 E2E)", |code| {
                 client_sas = code.formatted();
             })
             .await

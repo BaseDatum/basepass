@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx sends <create|list|revoke|cleanup>` command wrapping `arxiph_store::sends::SendService`.
+//! `arx sends <create|list|revoke|cleanup>` command wrapping `arxiph_store::sends::SendService`.
 //!
 //! Maps `StoreError::SendPlanRequired` (`E6012`) to `CliExitCode::PlanOrPolicyDenied` (`6`) with
 //! a plain-language explanation.
@@ -28,14 +28,14 @@ use crate::session::{
     resolve_vault_path, stdin_is_interactive, style_dim, style_heading,
 };
 
-/// Top-level arguments for `cx sends <subcommand>`.
+/// Top-level arguments for `arx sends <subcommand>`.
 #[derive(Debug, Args)]
 pub struct SendsArgs {
     #[command(subcommand)]
     pub command: SendsCommand,
 }
 
-/// Supported `cx sends` subcommands.
+/// Supported `arx sends` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum SendsCommand {
     /// Create a frozen one-way Send link (`text`, `credential`, or `file`).
@@ -117,7 +117,7 @@ pub enum SendsCommand {
     },
 }
 
-/// Execute `cx sends <subcommand>`.
+/// Execute `arx sends <subcommand>`.
 pub async fn run_sends(args: SendsArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -135,7 +135,7 @@ pub async fn run_sends(args: SendsArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx sends` accepting an explicit [`SendService`] and optional
+/// Testable core implementation of `arx sends` accepting an explicit [`SendService`] and optional
 /// pre-read `stdin_secret`.
 ///
 /// Always runs non-interactively (never prompts on global TTY stdin).

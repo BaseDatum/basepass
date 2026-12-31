@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx sync <status|inspect|now|invite|join|lan-offer|lan-join|peers>` command wrapping
+//! `arx sync <status|inspect|now|invite|join|lan-offer|lan-join|peers>` command wrapping
 //! `arxiph-store`'s Private Base sync, device linking, and offline LAN pairing APIs (`§4.2`).
 
 use std::fmt::Write as _;
@@ -18,14 +18,14 @@ use crate::session::{
     style_heading,
 };
 
-/// Top-level arguments for `cx sync <subcommand>`.
+/// Top-level arguments for `arx sync <subcommand>`.
 #[derive(Debug, Args)]
 pub struct SyncArgs {
     #[command(subcommand)]
     pub command: SyncCommand,
 }
 
-/// Offline LAN pairing purpose selector for `cx sync lan-offer`.
+/// Offline LAN pairing purpose selector for `arx sync lan-offer`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum CliLanPairingPurpose {
     #[default]
@@ -47,7 +47,7 @@ impl From<CliLanPairingPurpose> for LanPairingPurpose {
     }
 }
 
-/// Supported `cx sync` subcommands (`§4.8`).
+/// Supported `arx sync` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum SyncCommand {
     /// Display real-time Private Base sync status, peer counts, parked updates, and relay balance.
@@ -88,7 +88,7 @@ pub enum SyncCommand {
     },
     /// Join an existing Arxiph account on this device using a single-use device invite token.
     Join {
-        /// Single-use device enrolment invite token from `cx sync invite`.
+        /// Single-use device enrolment invite token from `arx sync invite`.
         token: String,
         /// Target local vault database path (defaults to OS Arxiph data directory).
         #[arg(long)]
@@ -133,7 +133,7 @@ pub enum SyncCommand {
     },
 }
 
-/// Execute `cx sync <subcommand>`.
+/// Execute `arx sync <subcommand>`.
 pub async fn run_sync(args: SyncArgs) -> Result<CommandOutput, CliError> {
     match args.command {
         SyncCommand::Join { token, vault, json } => {
@@ -212,7 +212,7 @@ pub async fn run_sync(args: SyncArgs) -> Result<CommandOutput, CliError> {
     }
 }
 
-/// Testable core implementation of `cx sync` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx sync` against an already-open [`ArxiphVault`].
 pub async fn execute_sync(
     vault: &ArxiphVault,
     command: SyncCommand,
@@ -274,7 +274,7 @@ pub async fn execute_sync(
             let _ = write!(
                 out,
                 "  {}",
-                style_dim("Run `cx sync join <TOKEN>` on the new device; keep this token secret.")
+                style_dim("Run `arx sync join <TOKEN>` on the new device; keep this token secret.")
             );
             Ok(CommandOutput::stdout(out))
         }
@@ -323,7 +323,7 @@ pub async fn execute_sync(
             Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
         }
         SyncCommand::Join { .. } | SyncCommand::LanJoin { .. } => Err(CliError::usage(
-            "join and lan-join operate before a local vault is opened; invoke via `cx sync join` / `cx sync lan-join`",
+            "join and lan-join operate before a local vault is opened; invoke via `arx sync join` / `arx sync lan-join`",
         )),
     }
 }
@@ -393,14 +393,14 @@ mod tests {
     #[test]
     fn clap_parses_all_sync_subcommands() {
         for argv in [
-            vec!["cx", "status", "--json"],
-            vec!["cx", "inspect"],
-            vec!["cx", "now"],
-            vec!["cx", "invite"],
-            vec!["cx", "join", "privatebase://invite/v1/test"],
-            vec!["cx", "lan-offer", "--purpose", "enrol"],
-            vec!["cx", "lan-join", "privatebase-lan-pair://v1/test"],
-            vec!["cx", "peers"],
+            vec!["arx", "status", "--json"],
+            vec!["arx", "inspect"],
+            vec!["arx", "now"],
+            vec!["arx", "invite"],
+            vec!["arx", "join", "privatebase://invite/v1/test"],
+            vec!["arx", "lan-offer", "--purpose", "enrol"],
+            vec!["arx", "lan-join", "privatebase-lan-pair://v1/test"],
+            vec!["arx", "peers"],
         ] {
             TestCli::try_parse_from(argv).expect("parse sync subcommand");
         }

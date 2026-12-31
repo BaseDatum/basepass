@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! CLI `cx seats` (visible alias: `agent`) subcommand for granting, confirming, listing,
+//! CLI `arx seats` (visible alias: `agent`) subcommand for granting, confirming, listing,
 //! extending, revoking, reviewing proposals, and auditing AI agent seats (BP-48 / BP-23).
 //!
 //! Plainly displays `CLOUD MODEL WARNING:` whenever an agent seat allows revealing secret values
@@ -30,7 +30,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::exit::{CliError, CliExitCode, CommandOutput};
 use crate::session::{now_unix_secs, open_and_unlock_vault, resolve_vault_path};
 
-/// Environment variable identifying the active AI agent seat (set by `cx agent launch`).
+/// Environment variable identifying the active AI agent seat (set by `arx agent launch`).
 pub const ENV_ARXIPH_SEAT: &str = "ARXIPH_SEAT";
 
 /// CLI flag representation of [`SeatAccessMode`].
@@ -169,14 +169,14 @@ pub async fn enforce_cli_seat_secret_access(
     }
 }
 
-/// Top-level arguments for `cx seats <subcommand>` (and `arxiph agent <subcommand>`).
+/// Top-level arguments for `arx seats <subcommand>` (and `arxiph agent <subcommand>`).
 #[derive(Debug, Args)]
 pub struct AgentArgs {
     #[command(subcommand)]
     pub command: AgentCommand,
 }
 
-/// Supported `cx seats` / `arxiph agent` subcommands.
+/// Supported `arx seats` / `arxiph agent` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {
     /// Grant a scoped, expiring, revocable seat to an AI agent over named vault items.
@@ -330,7 +330,7 @@ pub enum AgentCommand {
     },
 }
 
-/// Execute a `cx seats` / `arxiph agent` subcommand and return structured output.
+/// Execute a `arx seats` / `arxiph agent` subcommand and return structured output.
 pub async fn run_agent_command(args: AgentArgs) -> Result<CommandOutput, CliError> {
     if let AgentCommand::Launch {
         seat,
@@ -452,7 +452,7 @@ pub fn run_agent_launch(
 ) -> Result<CommandOutput, CliError> {
     let (program, program_args) = command
         .split_first()
-        .ok_or_else(|| CliError::usage("cx agent launch requires a command after `--`"))?;
+        .ok_or_else(|| CliError::usage("arx agent launch requires a command after `--`"))?;
 
     let mut env_vars = std::collections::BTreeMap::new();
     let discovered = match manifest {
@@ -544,7 +544,7 @@ fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
     }
 }
 
-/// Testable core implementation of `cx seats` / `arxiph agent` against an already-open vault.
+/// Testable core implementation of `arx seats` / `arxiph agent` against an already-open vault.
 pub async fn execute_agent_command(
     vault: &ArxiphVault,
     command: AgentCommand,
@@ -955,16 +955,16 @@ mod tests {
         }
 
         for argv in [
-            vec!["cx", "seats", "list", "--vault", "v.db"],
+            vec!["arx", "seats", "list", "--vault", "v.db"],
             vec![
-                "cx",
+                "arx",
                 "seats",
                 "confirm",
                 "--grant-id",
                 "00112233445566778899aabbccddeeff",
             ],
             vec![
-                "cx",
+                "arx",
                 "seats",
                 "extend",
                 "--grant-id",
@@ -973,7 +973,7 @@ mod tests {
                 "1800",
             ],
             vec![
-                "cx",
+                "arx",
                 "seats",
                 "revoke",
                 "--vault",
@@ -981,16 +981,16 @@ mod tests {
                 "--grant-id",
                 "00112233445566778899aabbccddeeff",
             ],
-            vec!["cx", "seats", "proposals", "--json"],
+            vec!["arx", "seats", "proposals", "--json"],
             vec![
-                "cx",
+                "arx",
                 "seats",
                 "merge",
                 "--proposal-id",
                 "00112233445566778899aabbccddeeff",
             ],
             vec![
-                "cx",
+                "arx",
                 "seats",
                 "reject",
                 "--proposal-id",
@@ -1005,7 +1005,7 @@ mod tests {
             TestCli::try_parse_from(argv).expect("parse seats/agent subcommand");
         }
         let parsed = TestCli::try_parse_from([
-            "cx",
+            "arx",
             "seats",
             "pair-mcp",
             "--seat-dir",

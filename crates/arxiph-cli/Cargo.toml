@@ -9,14 +9,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Rune-free command-line interface (cx) for Arxiph vault access, concealed clipboard, Sends, Requests, and agent seats"
+description = "Rune-free command-line interface (arx) for Arxiph vault access, concealed clipboard, Sends, Requests, and agent seats"
 
 [lib]
 name = "arxiph_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cx"
+name = "arx"
 path = "src/main.rs"
 
 [[bin]]

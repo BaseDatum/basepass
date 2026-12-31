@@ -26,7 +26,7 @@ Populate an isolated rpmbuild tree and build an unsigned .rpm package.
 Options:
   --version <ver>           Package version (default: workspace version from Cargo.toml)
   --arch <x86_64|aarch64>   RPM target architecture (default: host architecture)
-  --bin-dir <dir>           Directory containing arxiph-app, cx, arxiph, arxiph-native-host
+  --bin-dir <dir>           Directory containing arxiph-app, arx, arxiph, arxiph-native-host
   --out-dir <dir>           Output directory for .rpm and .sha256 (default: target/linux-packages/rpm)
   --chrome-ext-id <id>      32-char Chromium extension ID for native-messaging manifests
                             (or set ARXIPH_CHROME_EXTENSION_ID in the environment)
@@ -124,7 +124,7 @@ fi
 
 command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild is required to build .rpm packages"
 
-BINARIES=(arxiph-app cx arxiph arxiph-native-host)
+BINARIES=(arxiph-app arx arxiph arxiph-native-host)
 for bin in "${BINARIES[@]}"; do
   [ -f "${BIN_DIR}/${bin}" ] || die "missing required binary: ${BIN_DIR}/${bin}"
 done

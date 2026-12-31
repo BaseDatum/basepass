@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! CLI commands for `cx env check` and `cx hook <zsh|bash|fish|powershell|eval>`.
+//! CLI commands for `arx env check` and `arx hook <zsh|bash|fish|powershell|eval>`.
 //!
 //! Security invariants:
-//! - `cx env check` resolves `cx://` references solely to report whether each reference resolves
+//! - `arx env check` resolves `cx://` references solely to report whether each reference resolves
 //!   and is granted to the seat; it **never** prints, logs, or serializes raw secret values.
-//! - `cx hook` generates and evaluates direnv-style `.arxiph` directory hooks that leave shells
+//! - `arx hook` generates and evaluates direnv-style `.arxiph` directory hooks that leave shells
 //!   without a `.arxiph` file completely untouched.
 
 use std::fmt::Write as _;
@@ -24,14 +24,14 @@ use crate::commands::secret_ref::{parse_secret_reference, resolve_secret_referen
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{now_unix_secs, open_and_unlock_vault, resolve_vault_path};
 
-/// Arguments for `cx env <subcommand>`.
+/// Arguments for `arx env <subcommand>`.
 #[derive(Debug, Args)]
 pub struct EnvArgs {
     #[command(subcommand)]
     pub command: EnvCommand,
 }
 
-/// Supported `cx env` subcommands.
+/// Supported `arx env` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum EnvCommand {
     /// Inspect a `.env` file's `cx://` references and local protocol endpoints without printing values.
@@ -51,23 +51,23 @@ pub enum EnvCommand {
     },
 }
 
-/// Arguments for `cx hook <shell | eval>`.
+/// Arguments for `arx hook <shell | eval>`.
 #[derive(Debug, Args)]
 pub struct HookArgs {
     #[command(subcommand)]
     pub command: HookCommand,
 }
 
-/// Supported `cx hook` subcommands.
+/// Supported `arx hook` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum HookCommand {
-    /// Print the Zsh shell hook (`eval "$(cx hook zsh)"`).
+    /// Print the Zsh shell hook (`eval "$(arx hook zsh)"`).
     Zsh,
-    /// Print the Bash shell hook (`eval "$(cx hook bash)"`).
+    /// Print the Bash shell hook (`eval "$(arx hook bash)"`).
     Bash,
-    /// Print the Fish shell hook (`cx hook fish | source`).
+    /// Print the Fish shell hook (`arx hook fish | source`).
     Fish,
-    /// Print the PowerShell hook (`cx hook powershell | Out-String | Invoke-Expression`).
+    /// Print the PowerShell hook (`arx hook powershell | Out-String | Invoke-Expression`).
     #[command(visible_alias = "pwsh")]
     Powershell,
     /// Evaluate the nearest `.arxiph` file for the current directory and emit shell export/unset statements.
@@ -81,7 +81,7 @@ pub enum HookCommand {
     },
 }
 
-/// Execute `cx env <subcommand>`.
+/// Execute `arx env <subcommand>`.
 pub async fn run_env_command(args: EnvArgs) -> Result<CommandOutput, CliError> {
     match args.command {
         EnvCommand::Check {
@@ -100,7 +100,7 @@ pub async fn run_env_command(args: EnvArgs) -> Result<CommandOutput, CliError> {
     }
 }
 
-/// Testable core implementation of `cx env check` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx env check` against an already-open [`ArxiphVault`].
 pub async fn execute_env_check(
     vault: &ArxiphVault,
     file: &Path,
@@ -221,7 +221,7 @@ pub async fn execute_env_check(
     Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
 }
 
-/// Execute `cx hook <shell | eval>`.
+/// Execute `arx hook <shell | eval>`.
 pub fn run_hook_command(args: HookArgs) -> Result<CommandOutput, CliError> {
     match args.command {
         HookCommand::Zsh => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Zsh))),

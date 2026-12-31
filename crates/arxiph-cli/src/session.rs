@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Vault path resolution, ephemeral `CX_SESSION` env token codec, desktop X-Wing IPC client,
-//! interactive masked prompts, and terminal styling helpers for `cx`.
+//! interactive masked prompts, and terminal styling helpers for `arx`.
 //!
 //! ## Ephemeral session rule (Wave 3 Owner Ruling #3)
-//! `cx unlock` without IPC emits **only** an ephemeral `CX_SESSION` environment token (`--raw`).
+//! `arx unlock` without IPC emits **only** an ephemeral `CX_SESSION` environment token (`--raw`).
 //! No session file is ever written to disk.
 
 use std::fs::{self, OpenOptions};
@@ -42,7 +42,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::exit::{CliError, CliExitCode};
 
-/// Environment variable holding an ephemeral `cx unlock --no-ipc --raw` session token.
+/// Environment variable holding an ephemeral `arx unlock --no-ipc --raw` session token.
 pub const ENV_CX_SESSION: &str = "CX_SESSION";
 
 /// Environment variable supplying a master password for non-interactive CLI access.
@@ -83,11 +83,11 @@ pub const DEFAULT_SESSION_TTL_SECS: u64 = 1_800;
 /// Default owner-only Unix file permission mode (`0600`) for secret output files.
 pub const DEFAULT_SECRET_FILE_MODE: u32 = 0o600;
 
-/// Timeout applied when probing desktop IPC socket reachability so `cx` never hangs.
+/// Timeout applied when probing desktop IPC socket reachability so `arx` never hangs.
 const IPC_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Default human-readable client label shown in the desktop IPC pairing approval modal.
-const CLI_IPC_CLIENT_LABEL: &str = "Arxiph CLI (cx)";
+const CLI_IPC_CLIENT_LABEL: &str = "Arxiph CLI (arx)";
 
 /// Current Unix timestamp in milliseconds.
 #[must_use]
@@ -394,28 +394,28 @@ pub fn decode_cx_session_token_with_keystore(
     let expected_slot = cx_session_slot_name(envelope.slot_id);
     if envelope.wrapped_key.key_slot != expected_slot {
         return Err(CliError::auth(
-            "invalid CX_SESSION keystore slot binding; run `cx unlock --no-ipc --raw`",
+            "invalid CX_SESSION keystore slot binding; run `arx unlock --no-ipc --raw`",
         ));
     }
 
     let local_key = keystore.unwrap_key(&envelope.wrapped_key).map_err(|_| {
         CliError::auth(
-            "CX_SESSION key is missing, revoked, or unavailable in keystore; run `cx unlock --no-ipc --raw`",
+            "CX_SESSION key is missing, revoked, or unavailable in keystore; run `arx unlock --no-ipc --raw`",
         )
     })?;
     let item_key = ItemKey::from_bytes(*local_key.as_bytes());
 
     let nonce_vec = URL_SAFE_NO_PAD.decode(&envelope.nonce_b64).map_err(|_| {
-        CliError::auth("malformed CX_SESSION nonce encoding; run `cx unlock --no-ipc --raw`")
+        CliError::auth("malformed CX_SESSION nonce encoding; run `arx unlock --no-ipc --raw`")
     })?;
     let nonce: [u8; XCHACHA20_NONCE_LEN] = nonce_vec.try_into().map_err(|_| {
-        CliError::auth("invalid CX_SESSION nonce length; run `cx unlock --no-ipc --raw`")
+        CliError::auth("invalid CX_SESSION nonce length; run `arx unlock --no-ipc --raw`")
     })?;
     let ciphertext = URL_SAFE_NO_PAD
         .decode(&envelope.ciphertext_b64)
         .map_err(|_| {
             CliError::auth(
-                "malformed CX_SESSION ciphertext encoding; run `cx unlock --no-ipc --raw`",
+                "malformed CX_SESSION ciphertext encoding; run `arx unlock --no-ipc --raw`",
             )
         })?;
 
@@ -430,13 +430,13 @@ pub fn decode_cx_session_token_with_keystore(
     )
     .map_err(|_| {
         CliError::auth(
-            "CX_SESSION authentication failed or token was tampered with; run `cx unlock --no-ipc --raw`",
+            "CX_SESSION authentication failed or token was tampered with; run `arx unlock --no-ipc --raw`",
         )
     })?;
 
     let payload: CxSessionPayload =
         serde_json::from_slice(plaintext.expose_secret()).map_err(|_| {
-            CliError::auth("corrupted CX_SESSION token payload; run `cx unlock --no-ipc --raw`")
+            CliError::auth("corrupted CX_SESSION token payload; run `arx unlock --no-ipc --raw`")
         })?;
 
     if payload.v != 2 {
@@ -449,7 +449,7 @@ pub fn decode_cx_session_token_with_keystore(
         // Best-effort purge of expired ephemeral key from the keystore.
         let _ = keystore.delete_key(&expected_slot);
         return Err(CliError::auth(
-            "CX_SESSION token has expired; run `cx unlock --no-ipc --raw` to renew",
+            "CX_SESSION token has expired; run `arx unlock --no-ipc --raw` to renew",
         ));
     }
 
@@ -461,7 +461,7 @@ pub fn decode_cx_session_token_with_keystore(
     })
 }
 
-/// Immediately delete the ephemeral keystore entry backing `raw` (called by `cx lock`).
+/// Immediately delete the ephemeral keystore entry backing `raw` (called by `arx lock`).
 ///
 /// Safe to call with malformed or already-deleted tokens: returns `Ok(true)` if a slot was
 /// parsed and deleted from the keystore, or `Ok(false)` if `raw` was not a valid v2 token.
@@ -486,16 +486,16 @@ fn parse_cx_session_envelope(raw: &SecretString) -> Result<CxSessionEnvelopeV2, 
     let trimmed = raw.expose_secret().trim();
     let Some(b64) = trimmed.strip_prefix(CX_SESSION_PREFIX) else {
         return Err(CliError::auth(
-            "invalid CX_SESSION token format; run `cx unlock --no-ipc --raw` to obtain a fresh sealed token",
+            "invalid CX_SESSION token format; run `arx unlock --no-ipc --raw` to obtain a fresh sealed token",
         ));
     };
 
     let decoded_bytes = URL_SAFE_NO_PAD.decode(b64).map_err(|_| {
-        CliError::auth("malformed CX_SESSION token encoding; run `cx unlock --no-ipc --raw`")
+        CliError::auth("malformed CX_SESSION token encoding; run `arx unlock --no-ipc --raw`")
     })?;
 
     let envelope: CxSessionEnvelopeV2 = serde_json::from_slice(&decoded_bytes).map_err(|_| {
-        CliError::auth("corrupted CX_SESSION token envelope; run `cx unlock --no-ipc --raw`")
+        CliError::auth("corrupted CX_SESSION token envelope; run `arx unlock --no-ipc --raw`")
     })?;
 
     if envelope.v != 2 {
@@ -532,7 +532,7 @@ pub fn resolve_master_password_for_cli(
     }
 
     Err(CliError::auth(format!(
-        "vault is locked; run `cx unlock` interactively or set {ENV_CX_SESSION} / {ENV_MASTER_PASSWORD}"
+        "vault is locked; run `arx unlock` interactively or set {ENV_CX_SESSION} / {ENV_MASTER_PASSWORD}"
     )))
 }
 
@@ -915,7 +915,7 @@ pub async fn connect_desktop_ipc_at(
     };
 
     let creds = pair_client_over_connection(&mut pair_conn, CLI_IPC_CLIENT_LABEL, |code| {
-        eprintln!("Confirm pairing code {code} in the Arxiph desktop app to authorize `cx` CLI...");
+        eprintln!("Confirm pairing code {code} in the Arxiph desktop app to authorize `arx` CLI...");
     })
     .await
     .map_err(CliError::from_ipc)?;
@@ -935,7 +935,7 @@ pub async fn ipc_unlock_desktop(
     let bio_req = IpcRequest::Unlock {
         vault_id: None,
         method: UnlockMethod::Biometric {
-            prompt: Some("Unlock Arxiph vault for cx CLI".to_owned()),
+            prompt: Some("Unlock Arxiph vault for arx CLI".to_owned()),
         },
     };
     let resp = channel

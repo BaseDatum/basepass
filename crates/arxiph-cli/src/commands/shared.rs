@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx shared <list|create|accept|invite|members|set-role|evict|leave|evidence>` command
+//! `arx shared <list|create|accept|invite|members|set-role|evict|leave|evidence>` command
 //! wrapping `arxiph_store::shared::{SharedVaultManager, rbac}` (`§4.2`, `§4.8`, `G05`).
 
 use std::fmt::Write as _;
@@ -25,7 +25,7 @@ use crate::session::{
     style_heading, write_secret_file_atomic,
 };
 
-/// Top-level arguments for `cx shared <subcommand>`.
+/// Top-level arguments for `arx shared <subcommand>`.
 #[derive(Debug, Args)]
 pub struct SharedArgs {
     #[command(subcommand)]
@@ -57,7 +57,7 @@ impl From<CliVaultRole> for VaultRole {
     }
 }
 
-/// Supported `cx shared` subcommands (`§4.8`).
+/// Supported `arx shared` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum SharedCommand {
     /// List active Shared Vaults and any pending incoming share offers.
@@ -131,7 +131,7 @@ pub enum SharedCommand {
     SetRole {
         /// Shared Vault `share_id`.
         share_id: String,
-        /// Hex member ID from `cx shared members`.
+        /// Hex member ID from `arx shared members`.
         member_id: String,
         /// New role (`owner`, `admin`, `editor`, `viewer`).
         #[arg(long, value_enum)]
@@ -147,7 +147,7 @@ pub enum SharedCommand {
     Evict {
         /// Shared Vault `share_id`.
         share_id: String,
-        /// Hex member ID from `cx shared members`.
+        /// Hex member ID from `arx shared members`.
         member_id: String,
         /// Request advisory wipe of the removed member's local copy.
         #[arg(long)]
@@ -192,7 +192,7 @@ pub enum SharedCommand {
     },
 }
 
-/// Execute `cx shared <subcommand>`.
+/// Execute `arx shared <subcommand>`.
 pub async fn run_shared(args: SharedArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -201,7 +201,7 @@ pub async fn run_shared(args: SharedArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of `cx shared` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx shared` against an already-open [`ArxiphVault`].
 pub async fn execute_shared(
     vault: &ArxiphVault,
     command: SharedCommand,
@@ -542,22 +542,22 @@ mod tests {
     #[test]
     fn clap_parses_all_shared_subcommands() {
         for argv in [
-            vec!["cx", "list", "--json"],
-            vec!["cx", "create", "--name", "Team Ops", "--role", "admin"],
+            vec!["arx", "list", "--json"],
+            vec!["arx", "create", "--name", "Team Ops", "--role", "admin"],
             vec![
-                "cx",
+                "arx",
                 "accept",
                 "privatebase://share/v1/abc",
                 "--name",
                 "ops",
             ],
-            vec!["cx", "invite", "share-1", "--role", "viewer"],
-            vec!["cx", "members", "share-1"],
-            vec!["cx", "set-role", "share-1", "deadbeef", "--role", "editor"],
-            vec!["cx", "evict", "share-1", "deadbeef", "--wipe"],
-            vec!["cx", "leave", "share-1"],
+            vec!["arx", "invite", "share-1", "--role", "viewer"],
+            vec!["arx", "members", "share-1"],
+            vec!["arx", "set-role", "share-1", "deadbeef", "--role", "editor"],
+            vec!["arx", "evict", "share-1", "deadbeef", "--wipe"],
+            vec!["arx", "leave", "share-1"],
             vec![
-                "cx",
+                "arx",
                 "evidence",
                 "share-1",
                 "--out",

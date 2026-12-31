@@ -1076,7 +1076,7 @@ OPENAI_API_KEY = cx://Work/OpenAI/api-key
         HookShell::PowerShell,
     ] {
         let init = render_shell_hook(shell);
-        assert!(init.contains("cx hook eval"));
+        assert!(init.contains("arx hook eval"));
 
         // Clean dir with no .arxiph -> completely untouched!
         let untouched = eval_hook_for_dir(&outside_dir, Some(tmp.path()), &[], shell).unwrap();

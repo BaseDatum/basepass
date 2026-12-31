@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx unlock`, `cx lock`, and `cx status` command implementations.
+//! `arx unlock`, `arx lock`, and `arx status` command implementations.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use crate::session::{
     revoke_cx_session_token, style_dim, style_heading,
 };
 
-/// Arguments for `cx unlock`.
+/// Arguments for `arx unlock`.
 #[derive(Debug, Args)]
 pub struct UnlockArgs {
     /// Path to a local Arxiph vault database (defaults to OS Arxiph data directory).
@@ -27,12 +27,12 @@ pub struct UnlockArgs {
     /// Skip desktop IPC and unlock locally using CX_SESSION / ARXIPH_MASTER_PASSWORD / prompt.
     #[arg(long)]
     pub no_ipc: bool,
-    /// Emit only the ephemeral CX_SESSION token on stdout (for `export CX_SESSION=$(cx unlock --no-ipc --raw)`).
+    /// Emit only the ephemeral CX_SESSION token on stdout (for `export CX_SESSION=$(arx unlock --no-ipc --raw)`).
     #[arg(long)]
     pub raw: bool,
 }
 
-/// Arguments for `cx lock`.
+/// Arguments for `arx lock`.
 #[derive(Debug, Args)]
 pub struct LockArgs {
     /// Path to a local Arxiph vault database.
@@ -43,7 +43,7 @@ pub struct LockArgs {
     pub no_ipc: bool,
 }
 
-/// Arguments for `cx status`.
+/// Arguments for `arx status`.
 #[derive(Debug, Args)]
 pub struct StatusArgs {
     /// Path to a local Arxiph vault database to inspect when desktop IPC is unreachable.
@@ -54,7 +54,7 @@ pub struct StatusArgs {
     pub json: bool,
 }
 
-/// Structured status output serialized by `cx status --json`.
+/// Structured status output serialized by `arx status --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatusReport {
     pub binary_version: String,
@@ -67,7 +67,7 @@ pub struct StatusReport {
     pub cx_session_present: bool,
 }
 
-/// Execute `cx unlock [--vault <PATH>] [--no-ipc] [--raw]`.
+/// Execute `arx unlock [--vault <PATH>] [--no-ipc] [--raw]`.
 pub async fn run_unlock(args: UnlockArgs) -> Result<CommandOutput, CliError> {
     if !args.no_ipc
         && let Some(mut channel) = connect_desktop_ipc(true).await?
@@ -144,13 +144,13 @@ pub async fn run_unlock(args: UnlockArgs) -> Result<CommandOutput, CliError> {
     );
     let _ = write!(
         out,
-        "{} No session file is written to disk. For shell automation, run:\n  export {ENV_CX_SESSION}=\"$(cx unlock --no-ipc --raw)\"",
+        "{} No session file is written to disk. For shell automation, run:\n  export {ENV_CX_SESSION}=\"$(arx unlock --no-ipc --raw)\"",
         style_dim("Note:")
     );
     Ok(CommandOutput::stdout(out))
 }
 
-/// Execute `cx lock [--vault <PATH>] [--no-ipc]`.
+/// Execute `arx lock [--vault <PATH>] [--no-ipc]`.
 pub async fn run_lock(args: LockArgs) -> Result<CommandOutput, CliError> {
     if !args.no_ipc
         && let Some(mut channel) = connect_desktop_ipc(false).await?
@@ -191,7 +191,7 @@ pub async fn run_lock(args: LockArgs) -> Result<CommandOutput, CliError> {
     }
 }
 
-/// Execute `cx status [--vault <PATH>] [--json]`.
+/// Execute `arx status [--vault <PATH>] [--json]`.
 pub async fn run_status(args: StatusArgs) -> Result<CommandOutput, CliError> {
     let ipc = probe_desktop_ipc().await;
     let vault_path = resolve_vault_path(args.vault.as_deref())?;

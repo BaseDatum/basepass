@@ -145,7 +145,7 @@ assert launchable is not None and launchable.attrib.get("type") == "desktop-id"
 assert launchable.text == "com.arxiph.linux.desktop"
 
 binaries = {el.text for el in root.findall("provides/binary")}
-expected_bins = {"arxiph-app", "cx", "arxiph", "arxiph-native-host"}
+expected_bins = {"arxiph-app", "arx", "arxiph", "arxiph-native-host"}
 assert expected_bins.issubset(binaries), f"missing provides/binary entries: {expected_bins - binaries}"
 
 rating = root.find("content_rating")

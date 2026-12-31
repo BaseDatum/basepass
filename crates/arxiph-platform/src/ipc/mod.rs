@@ -726,7 +726,7 @@ mod tests {
 
         let mut pair_conn = IpcConnection::connect(&ep_client).await.unwrap();
         let mut client_code = None;
-        let creds = pair_client_over_connection(&mut pair_conn, "cx CLI", |code| {
+        let creds = pair_client_over_connection(&mut pair_conn, "arx CLI", |code| {
             client_code = Some(code);
         })
         .await

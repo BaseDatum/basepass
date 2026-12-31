@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx://` secret reference grammar and `cx read` command implementation (Wave 4 Seam W4-S2).
+//! `cx://` secret reference grammar and `arx read` command implementation (Wave 4 Seam W4-S2).
 //!
 //! ## URI Grammar
 //! - 3-segment: `cx://<vault>/<item>/<field>`
@@ -47,7 +47,7 @@ pub struct SecretReference {
     pub totp_attribute: bool,
 }
 
-/// Arguments for `cx read`.
+/// Arguments for `arx read`.
 #[derive(Debug, Args)]
 pub struct ReadArgs {
     /// Secret reference URI (`cx://<vault>/<item>/<field>` or `cx://<vault>/<item>/<section>/<field>`).
@@ -265,7 +265,7 @@ pub async fn resolve_secret_reference(
     resolve_field_on_item(&item, reference, now_unix_secs)
 }
 
-/// Execute `cx read`.
+/// Execute `arx read`.
 pub async fn run_read(args: ReadArgs) -> Result<CommandOutput, CliError> {
     // Validate reference & file mode before opening/unlocking vault.
     let _ = parse_secret_reference(&args.reference)?;
@@ -280,7 +280,7 @@ pub async fn run_read(args: ReadArgs) -> Result<CommandOutput, CliError> {
     result
 }
 
-/// Testable core implementation of `cx read` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx read` against an already-open [`ArxiphVault`].
 pub async fn execute_read(
     vault: &ArxiphVault,
     args: &ReadArgs,
@@ -302,7 +302,7 @@ pub async fn execute_read(
         args.seat.as_deref(),
         audit_item_id,
         &reference.field,
-        "cx read",
+        "arx read",
     )
     .await?;
 

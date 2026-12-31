@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx generate <password|passphrase|pin|username>` command powered by `arxiph-core::generator`.
+//! `arx generate <password|passphrase|pin|username>` command powered by `arxiph-core::generator`.
 //!
 //! Supports full length, charset, ambiguity, EFF Diceware wordlist, casing, separator, numeric
 //! PIN, and username alias generation (`RandomWord`, `PlusAlias`, `CatchAllDomain`), with optional
@@ -20,7 +20,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::clipboard::{DEFAULT_CLIPBOARD_CLEAR_SECS, copy_secret_with_auto_clear};
 use crate::exit::{CliError, CommandOutput};
 
-/// Top-level arguments for `cx generate [password|passphrase|pin|username]`.
+/// Top-level arguments for `arx generate [password|passphrase|pin|username]`.
 #[derive(Debug, Args)]
 pub struct GenerateArgs {
     #[command(subcommand)]
@@ -83,7 +83,7 @@ pub enum CliUsernameStrategy {
     CatchAll,
 }
 
-/// Supported `cx generate` subcommands.
+/// Supported `arx generate` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum GenerateCommand {
     /// Generate a cryptographically random character password.
@@ -208,7 +208,7 @@ pub enum GenerateCommand {
     },
 }
 
-/// Execute `cx generate`.
+/// Execute `arx generate`.
 pub fn run_generate(args: GenerateArgs) -> Result<CommandOutput, CliError> {
     let command = args.command.unwrap_or(GenerateCommand::Password {
         length: 20,
@@ -431,13 +431,13 @@ mod tests {
     #[test]
     fn generate_password_passphrase_and_pin_produce_valid_outputs() {
         let pw_cli =
-            TestCli::try_parse_from(["cx", "password", "--length", "24", "--no-symbols"]).unwrap();
+            TestCli::try_parse_from(["arx", "password", "--length", "24", "--no-symbols"]).unwrap();
         let pw_out = run_generate(pw_cli.generate).unwrap();
         assert_eq!(pw_out.stdout.len(), 24);
         assert!(pw_out.stdout.chars().all(|c| c.is_ascii_alphanumeric()));
 
         let phrase_cli = TestCli::try_parse_from([
-            "cx",
+            "arx",
             "passphrase",
             "--words",
             "5",
@@ -450,7 +450,7 @@ mod tests {
         let phrase_out = run_generate(phrase_cli.generate).unwrap();
         assert_eq!(phrase_out.stdout.split('.').count(), 5);
 
-        let pin_cli = TestCli::try_parse_from(["cx", "pin", "--length", "8", "--json"]).unwrap();
+        let pin_cli = TestCli::try_parse_from(["arx", "pin", "--length", "8", "--json"]).unwrap();
         let pin_out = run_generate(pin_cli.generate).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&pin_out.stdout).unwrap();
         assert_eq!(parsed["kind"], "pin");
@@ -460,11 +460,11 @@ mod tests {
     #[test]
     fn generate_username_validates_required_strategy_flags() {
         let missing_email =
-            TestCli::try_parse_from(["cx", "username", "--strategy", "plus-alias"]).unwrap();
+            TestCli::try_parse_from(["arx", "username", "--strategy", "plus-alias"]).unwrap();
         assert!(run_generate(missing_email.generate).is_err());
 
         let missing_domain =
-            TestCli::try_parse_from(["cx", "username", "--strategy", "catch-all"]).unwrap();
+            TestCli::try_parse_from(["arx", "username", "--strategy", "catch-all"]).unwrap();
         assert!(run_generate(missing_domain.generate).is_err());
     }
 }

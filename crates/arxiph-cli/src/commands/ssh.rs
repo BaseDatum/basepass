@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx ssh <agent|status|keygen|allowed-signers|git-config>` command wrapping `arxiph-ssh`
+//! `arx ssh <agent|status|keygen|allowed-signers|git-config>` command wrapping `arxiph-ssh`
 //! (`§4.3`, `§4.8`, `G26`).
 //!
 //! Runs the OS-hardened local OpenSSH agent (`0600` Unix socket / user-SID Windows named pipe)
@@ -32,7 +32,7 @@ use crate::session::{
     stdin_is_interactive, style_dim, style_heading, write_secret_file_atomic,
 };
 
-/// Top-level arguments for `cx ssh <subcommand>`.
+/// Top-level arguments for `arx ssh <subcommand>`.
 #[derive(Debug, Args)]
 pub struct SshArgs {
     #[command(subcommand)]
@@ -58,7 +58,7 @@ impl From<CliSshAlgorithm> for SshKeygenAlgorithm {
     }
 }
 
-/// Supported `cx ssh` subcommands (`§4.8`).
+/// Supported `arx ssh` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum SshCommand {
     /// Start the foreground local OpenSSH agent backed by your unlocked Arxiph vault
@@ -127,7 +127,7 @@ pub enum SshCommand {
     },
 }
 
-/// Fail-closed interactive terminal approval gate for foreground `cx ssh agent`.
+/// Fail-closed interactive terminal approval gate for foreground `arx ssh agent`.
 struct TerminalSshApprovalGate;
 
 #[arxiph_ssh::async_trait]
@@ -135,7 +135,7 @@ impl SshApprovalGate for TerminalSshApprovalGate {
     async fn request_sign_approval(&self, req: &SshSignApprovalRequest) -> bool {
         if !stdin_is_interactive() {
             eprintln!(
-                "cx ssh agent: denied sign request for '{}' ({}) — non-interactive terminal (fail-closed).",
+                "arx ssh agent: denied sign request for '{}' ({}) — non-interactive terminal (fail-closed).",
                 req.key_title, req.fingerprint
             );
             return false;
@@ -157,7 +157,7 @@ impl SshApprovalGate for TerminalSshApprovalGate {
     }
 }
 
-/// Execute `cx ssh <subcommand>`.
+/// Execute `arx ssh <subcommand>`.
 pub async fn run_ssh(args: SshArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -194,7 +194,7 @@ pub async fn run_ssh(args: SshArgs) -> Result<CommandOutput, CliError> {
     outcome
 }
 
-/// Testable core implementation of non-daemon `cx ssh` subcommands against an already-open vault.
+/// Testable core implementation of non-daemon `arx ssh` subcommands against an already-open vault.
 pub async fn execute_ssh(
     vault: &ArxiphVault,
     command: SshCommand,
@@ -255,7 +255,7 @@ pub async fn execute_ssh(
                 if socket_active {
                     "yes"
                 } else {
-                    "no (start desktop app or `cx ssh agent`)"
+                    "no (start desktop app or `arx ssh agent`)"
                 }
             );
             let _ = writeln!(out, "  Vault SSH Keys: {}", key_rows.len());
@@ -359,7 +359,7 @@ pub async fn execute_ssh(
             Ok(CommandOutput::stdout(snippet.trim_end_matches('\n')))
         }
         SshCommand::Agent { .. } => Err(CliError::usage(
-            "run `cx ssh agent` directly from the CLI entrypoint",
+            "run `arx ssh agent` directly from the CLI entrypoint",
         )),
     }
 }
@@ -403,10 +403,10 @@ mod tests {
     #[test]
     fn clap_parses_all_ssh_subcommands() {
         for argv in [
-            vec!["cx", "agent"],
-            vec!["cx", "status", "--json"],
+            vec!["arx", "agent"],
+            vec!["arx", "status", "--json"],
             vec![
-                "cx",
+                "arx",
                 "keygen",
                 "--title",
                 "Work Laptop",
@@ -416,13 +416,13 @@ mod tests {
                 "alice@work",
             ],
             vec![
-                "cx",
+                "arx",
                 "allowed-signers",
                 "Work Laptop",
                 "--principal",
                 "alice@example.com",
             ],
-            vec!["cx", "git-config", "Work Laptop"],
+            vec!["arx", "git-config", "Work Laptop"],
         ] {
             TestCli::try_parse_from(argv).expect("parse ssh subcommand");
         }

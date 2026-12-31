@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx emergency <list|invite|revoke>` command wrapping
+//! `arx emergency <list|invite|revoke>` command wrapping
 //! `arxiph_store::emergency::EmergencyAccessManager` (`§4.8`, `T40`).
 //!
 //! ## Zero-Escrow Architecture
@@ -29,7 +29,7 @@ use crate::session::{
 /// Plain-language architecture notice required by owner ruling (zero key escrow).
 pub const EMERGENCY_ACCESS_APP_ENFORCEMENT_NOTE: &str = "Note: Waiting periods are enforced by the guardian's and owner's Arxiph apps over the CRDT grant table, not by a server. You can reject or revoke an active request at any time during the waiting period.";
 
-/// Top-level arguments for `cx emergency <subcommand>`.
+/// Top-level arguments for `arx emergency <subcommand>`.
 #[derive(Debug, Args)]
 pub struct EmergencyArgs {
     #[command(subcommand)]
@@ -55,7 +55,7 @@ impl From<CliEmergencyLevel> for EmergencyAccessLevel {
     }
 }
 
-/// Supported `cx emergency` subcommands (`§4.8`).
+/// Supported `arx emergency` subcommands (`§4.8`).
 #[derive(Debug, Subcommand)]
 pub enum EmergencyCommand {
     /// List Emergency Access guardian grants for this vault (metadata only).
@@ -90,7 +90,7 @@ pub enum EmergencyCommand {
     },
     /// Permanently revoke an Emergency Access guardian grant and wipe its sealed envelope.
     Revoke {
-        /// Emergency grant UUID from `cx emergency list`.
+        /// Emergency grant UUID from `arx emergency list`.
         grant_id: String,
         /// Path to a local Arxiph vault database.
         #[arg(long)]
@@ -101,7 +101,7 @@ pub enum EmergencyCommand {
     },
 }
 
-/// Execute `cx emergency <subcommand>`.
+/// Execute `arx emergency <subcommand>`.
 pub async fn run_emergency(args: EmergencyArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
@@ -110,7 +110,7 @@ pub async fn run_emergency(args: EmergencyArgs) -> Result<CommandOutput, CliErro
     outcome
 }
 
-/// Testable core implementation of `cx emergency` against an already-open [`ArxiphVault`].
+/// Testable core implementation of `arx emergency` against an already-open [`ArxiphVault`].
 pub fn execute_emergency(
     vault: &ArxiphVault,
     command: EmergencyCommand,
@@ -259,9 +259,9 @@ mod tests {
     #[test]
     fn clap_parses_all_emergency_subcommands_and_note_avoids_escrow_language() {
         for argv in [
-            vec!["cx", "list", "--json"],
+            vec!["arx", "list", "--json"],
             vec![
-                "cx",
+                "arx",
                 "invite",
                 "--guardian-id",
                 "alice@example.com",
@@ -272,7 +272,7 @@ mod tests {
                 "--wait-secs",
                 "86400",
             ],
-            vec!["cx", "revoke", "01960000-0000-7000-8000-000000000001"],
+            vec!["arx", "revoke", "01960000-0000-7000-8000-000000000001"],
         ] {
             TestCli::try_parse_from(argv).expect("parse emergency subcommand");
         }

@@ -194,7 +194,7 @@ async fn s1_persistent_ipc_server_survives_restart_while_vault_is_locked() {
     )
     .expect("start persistent server boot 1");
 
-    let creds = pair_test_client(&ep1, "cx CLI", &inbox1, &approvals1).await;
+    let creds = pair_test_client(&ep1, "arx CLI", &inbox1, &approvals1).await;
     assert_eq!(creds.server_ek_fingerprint, expected_server_fp);
 
     // Persist client credentials using the shared S3 PairedCredentialFile helper.
@@ -300,7 +300,7 @@ async fn s6_clipboard_copy_enforces_approval_and_clamps_clear_timeout() {
     )
     .expect("start server");
 
-    let creds = pair_test_client(&ep, "cx CLI", &inbox, &approvals).await;
+    let creds = pair_test_client(&ep, "arx CLI", &inbox, &approvals).await;
     let mut client = AuthenticatedClientChannel::connect(&ep, &creds)
         .await
         .expect("connect");
@@ -393,7 +393,7 @@ async fn s6_clipboard_copy_enforces_approval_and_clamps_clear_timeout() {
         });
         let (label, value, concealed, clear_after_secs) =
             copy_ev.expect("approved ClipboardCopy must emit DesktopEvent::IpcClipboardCopy");
-        assert!(label.contains("cx CLI"));
+        assert!(label.contains("arx CLI"));
         assert_eq!(value.expose_secret(), secret_val);
         assert!(concealed);
         assert_eq!(clear_after_secs, u64::from(expected));
@@ -1210,7 +1210,7 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
     )
     .expect("start server");
 
-    let creds = pair_test_client(&ep, "cx CLI", &inbox, &approvals).await;
+    let creds = pair_test_client(&ep, "arx CLI", &inbox, &approvals).await;
     let mut client1 = AuthenticatedClientChannel::connect(&ep, &creds)
         .await
         .expect("connect client1");
