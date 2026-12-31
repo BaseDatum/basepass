@@ -28,11 +28,11 @@ use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use arxiph_platform::unlock::{KdfTargetProfile, UnlockController};
 use arxiph_store::{
     ArxiphVault, ItemFilter, SearchQuery, VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
-    VaultStore,
+    VaultStore, default_lock_config,
 };
 use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
-    BiometricPromptOptions, LockConfig, LockScope, LockedSyncMode, Options, PasskeyPrfKeyGate,
+    BiometricPromptOptions, Options, PasskeyPrfKeyGate,
 };
 
 use crate::adapters::{
@@ -102,6 +102,77 @@ impl FfiVaultHandle {
             detail: "vault handle has been closed".to_owned(),
         })
     }
+}
+
+/// [`FfiVaultHandle::open_mobile`] with an explicit keystore (tests use
+/// `QuickstartKeystore::InMemoryTest` so they never touch the host keychain).
+pub(crate) async fn open_mobile_with_keystore(
+    db_path: String,
+    vault_name: String,
+    keystore: privatebase::QuickstartKeystore,
+) -> Result<Arc<FfiVaultHandle>, FfiError> {
+    let trimmed_path = db_path.trim();
+    if trimmed_path.is_empty() {
+        return Err(FfiError::Platform {
+            detail: "vault database path must not be empty".to_owned(),
+        });
+    }
+
+    let resolved_name = if vault_name.trim().is_empty() {
+        "Personal".to_owned()
+    } else {
+        vault_name.trim().to_owned()
+    };
+
+    let privatebase_options = Options {
+        // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
+        // derives the OS-keystore key slot from `(path, database_name)`.
+        database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
+        keystore,
+        lan_discovery: false,
+        network_enabled: false,
+        relay_presence_discovery: false,
+        #[cfg(feature = "sync")]
+        wake: privatebase::sync_engine::push_wake::Wake::Off,
+        platform_key_store: registered_platform_key_store(),
+        ..Options::default()
+    };
+
+    let open_options = VaultOpenOptions {
+        profile: VaultProfile::Mobile,
+        vault_name: resolved_name,
+        lock_config: default_lock_config(),
+        privatebase_options,
+        ..VaultOpenOptions::default()
+    };
+    let owned_path = trimmed_path.to_owned();
+    let existed_before_open = std::path::Path::new(&owned_path).exists();
+
+    // Open directly on the caller's runtime so no extra worker thread or runtime is
+    // allocated prior to Argon2id unlock (existing sealed vaults perform no ML-DSA signing
+    // during open, and ml-dsa 0.1.3's boxed signing matrix fits cleanly in ~160 KiB).
+    let vault = ArxiphVault::open(&owned_path, open_options)
+        .await
+        .map_err(map_store_error)?;
+    let vault = reject_unprotected_existing_vault(vault, existed_before_open).await?;
+
+    release_apple_malloc_pressure();
+    Ok(FfiVaultHandle::from_vault(Arc::new(vault)))
+}
+
+/// Enforce the unlock-method invariant at the FFI boundary: an existing vault with no unlock
+/// method is never handed to a foreign caller (AutoFill, widgets, fallback coordinator) at all.
+/// A vault this call just created is returned in its setup-required state so the owner app can
+/// create the master password; it refuses all data access until then.
+async fn reject_unprotected_existing_vault(
+    vault: ArxiphVault,
+    existed_before_open: bool,
+) -> Result<ArxiphVault, FfiError> {
+    if existed_before_open && vault.requires_unlock_method_setup() {
+        vault.close().await;
+        return Err(FfiError::UnlockMethodNotConfigured);
+    }
+    Ok(vault)
 }
 
 fn current_unix_ms() -> u64 {
@@ -288,56 +359,8 @@ impl FfiVaultHandle {
     /// iOS/Android autofill extensions remain below the `<25 MiB` RSS ceiling.
     #[uniffi::constructor]
     pub async fn open_mobile(db_path: String, vault_name: String) -> Result<Arc<Self>, FfiError> {
-        let trimmed_path = db_path.trim();
-        if trimmed_path.is_empty() {
-            return Err(FfiError::Platform {
-                detail: "vault database path must not be empty".to_owned(),
-            });
-        }
-
-        let resolved_name = if vault_name.trim().is_empty() {
-            "Personal".to_owned()
-        } else {
-            vault_name.trim().to_owned()
-        };
-
-        let mut lock_config = LockConfig::never();
-        lock_config.scope = LockScope::WholeDatabase;
-        lock_config.lock_on_background = true;
-        lock_config.lock_on_screen_lock = true;
-        lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
-
-        let privatebase_options = Options {
-            // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
-            // derives the OS-keystore key slot from `(path, database_name)`.
-            database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
-            lan_discovery: false,
-            network_enabled: false,
-            relay_presence_discovery: false,
-            #[cfg(feature = "sync")]
-            wake: privatebase::sync_engine::push_wake::Wake::Off,
-            platform_key_store: registered_platform_key_store(),
-            ..Options::default()
-        };
-
-        let open_options = VaultOpenOptions {
-            profile: VaultProfile::Mobile,
-            vault_name: resolved_name,
-            lock_config,
-            privatebase_options,
-            ..VaultOpenOptions::default()
-        };
-        let owned_path = trimmed_path.to_owned();
-
-        // Open directly on the caller's runtime so no extra worker thread or runtime is
-        // allocated prior to Argon2id unlock (existing sealed vaults perform no ML-DSA signing
-        // during open, and ml-dsa 0.1.3's boxed signing matrix fits cleanly in ~160 KiB).
-        let vault = ArxiphVault::open(&owned_path, open_options)
+        open_mobile_with_keystore(db_path, vault_name, privatebase::QuickstartKeystore::OsDefault)
             .await
-            .map_err(map_store_error)?;
-
-        release_apple_malloc_pressure();
-        Ok(Self::from_vault(Arc::new(vault)))
     }
 
     /// Open or create a mobile-profile Arxiph vault at `db_path` with background Private Base
@@ -372,9 +395,11 @@ impl FfiVaultHandle {
 
             let open_options = build_mobile_synced_open_options(resolved_name, &config);
             let owned_path = trimmed_path.to_owned();
+            let existed_before_open = std::path::Path::new(&owned_path).exists();
             let vault = ArxiphVault::open(&owned_path, open_options)
                 .await
                 .map_err(map_store_error)?;
+            let vault = reject_unprotected_existing_vault(vault, existed_before_open).await?;
 
             release_apple_malloc_pressure();
             Ok(Self::from_vault(Arc::new(vault)))
@@ -383,6 +408,9 @@ impl FfiVaultHandle {
 
     /// Join an existing Private Base account on this mobile device using a single-use device
     /// enrolment invite (`create_device_invite`) and open the synced vault at `db_path` (Seam §4.7).
+    ///
+    /// The joined vault has no unlock method yet: it reports locked and refuses data access until
+    /// [`Self::configure_master_password_mobile`] succeeds.
     #[uniffi::constructor]
     pub async fn join_mobile(
         db_path: String,
@@ -426,10 +454,20 @@ impl FfiVaultHandle {
         }
     }
 
-    /// Return `true` if the vault is currently locked or has been closed.
+    /// Return `true` if the vault is currently locked, has no unlock method yet, or has been
+    /// closed.
     #[must_use]
     pub fn is_locked(&self) -> bool {
         self.vault_arc().map(|v| v.is_locked()).unwrap_or(true)
+    }
+
+    /// Return `true` while the vault has no unlock method and must get a master password before
+    /// it can be used.
+    #[must_use]
+    pub fn requires_master_password_setup(&self) -> bool {
+        self.vault_arc()
+            .map(|v| v.requires_unlock_method_setup())
+            .unwrap_or(false)
     }
 
     /// Lock the vault immediately, evicting decryption keys and zeroizing the RAM search index.
@@ -456,7 +494,8 @@ impl FfiVaultHandle {
             &secret_password,
             KdfTargetProfile::MobileLowMemory,
         )
-        .map_err(map_unlock_error);
+        .map_err(map_unlock_error)
+        .and_then(|()| vault.on_unlocked().map_err(map_store_error));
         if result.is_ok() {
             shrink_mobile_sqlite_memory(&vault);
         }
@@ -1404,5 +1443,96 @@ impl FfiVaultHandle {
             }
         }
         release_apple_malloc_pressure();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use privatebase::QuickstartKeystore;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn open_mobile_refuses_existing_vault_without_unlock_method() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("legacy.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        // A legacy vault keyed only by the keystore (no master password, biometric, or gate).
+        let legacy = ArxiphVault::open(
+            &db_path,
+            VaultOpenOptions {
+                profile: VaultProfile::Mobile,
+                privatebase_options: Options {
+                    database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
+                    keystore: QuickstartKeystore::InMemoryTest,
+                    lan_discovery: false,
+                    network_enabled: false,
+                    relay_presence_discovery: false,
+                    ..Options::default()
+                },
+                ..VaultOpenOptions::default()
+            },
+        )
+        .await
+        .expect("create legacy vault");
+        assert!(legacy.requires_unlock_method_setup());
+        assert!(legacy.close().await, "legacy vault database closes");
+
+        let err = open_mobile_with_keystore(
+            path_str.clone(),
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .err()
+        .expect("FFI must refuse an existing vault without an unlock method");
+        assert!(matches!(err, FfiError::UnlockMethodNotConfigured), "{err:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn new_ffi_vault_stays_locked_until_master_password_then_reopens_locked() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path_str = dir.path().join("fresh.db").to_string_lossy().into_owned();
+
+        let handle = open_mobile_with_keystore(
+            path_str.clone(),
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .expect("create fresh vault");
+        assert!(handle.requires_master_password_setup());
+        assert!(handle.is_locked(), "a vault without unlock method is never unlocked");
+        assert!(matches!(
+            handle.lock(),
+            Err(FfiError::UnlockMethodNotConfigured)
+        ));
+        let vault = handle.vault_arc().expect("vault");
+        assert!(matches!(
+            vault.list_items(&ItemFilter::default()).await,
+            Err(arxiph_store::StoreError::UnlockMethodNotConfigured)
+        ));
+        drop(vault);
+
+        handle
+            .configure_master_password_mobile("Correct-Horse-Mobile-2026!".to_owned())
+            .expect("configure master password");
+        assert!(!handle.requires_master_password_setup());
+        assert!(!handle.is_locked());
+        handle.close().await;
+
+        let reopened = open_mobile_with_keystore(
+            path_str,
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .expect("password-protected vault reopens");
+        assert!(reopened.is_locked(), "cold start must open locked");
+        reopened
+            .unlock_with_password("Correct-Horse-Mobile-2026!".to_owned())
+            .expect("unlock with password");
+        assert!(!reopened.is_locked());
+        reopened.close().await;
     }
 }

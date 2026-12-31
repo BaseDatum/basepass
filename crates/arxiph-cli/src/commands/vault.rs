@@ -13,7 +13,8 @@ use serde::Serialize;
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     DEFAULT_SESSION_TTL_SECS, ENV_CX_SESSION, connect_desktop_ipc, decode_cx_session_token,
-    default_privatebase_options, encode_cx_session_token, ipc_lock_desktop, ipc_unlock_desktop,
+    default_privatebase_options, encode_cx_session_token, ensure_master_password_configured,
+    ipc_lock_desktop, ipc_unlock_desktop,
     now_unix_secs, probe_desktop_ipc, resolve_master_password_for_cli, resolve_vault_path,
     revoke_cx_session_token, style_dim, style_heading,
 };
@@ -100,7 +101,16 @@ pub async fn run_unlock(args: UnlockArgs) -> Result<CommandOutput, CliError> {
         .await
         .map_err(CliError::from_store)?;
 
-    let password = resolve_master_password_for_cli("Master password:", true);
+    let created = match ensure_master_password_configured(&vault, true) {
+        Ok(created) => created,
+        Err(err) => {
+            vault.close().await;
+            return Err(err);
+        }
+    };
+    let password = created
+        .map(Ok)
+        .unwrap_or_else(|| resolve_master_password_for_cli("Master password:", true));
     let session_password = match (vault.is_locked(), password) {
         (true, Ok(pw)) => {
             if let Err(err) = vault.unlock_with_password(&pw) {

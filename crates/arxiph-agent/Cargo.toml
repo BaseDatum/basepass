@@ -39,5 +39,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+arxiph-store = { workspace = true, features = ["insecure-unprotected-vaults"] }
 tempfile = "3.27.0"
 tokio.workspace = true

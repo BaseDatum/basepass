@@ -60,6 +60,7 @@ async fn open_test_mobile_handle() -> (TempDir, Arc<ArxiphVault>, Arc<FfiVaultHa
                 profile: VaultProfile::Mobile,
                 vault_name: "Personal".to_owned(),
                 lock_config,
+                insecure_allow_unprotected: true,
                 privatebase_options: pb_opts,
                 ..VaultOpenOptions::default()
             },

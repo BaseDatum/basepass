@@ -723,6 +723,38 @@ pub fn read_secret_from_stdin() -> Result<SecretString, CliError> {
     Ok(secret_string(std::mem::take(&mut *raw)))
 }
 
+/// When `vault` has no unlock method (a fresh, joined, or legacy keystore-only vault), create
+/// its master password from `CX_SESSION` / `ARXIPH_MASTER_PASSWORD` or an interactive prompt
+/// (entered twice). Returns the new password, or `None` when one already existed.
+///
+/// A vault without an unlock method is never usable: without a password source this fails.
+pub fn ensure_master_password_configured(
+    vault: &ArxiphVault,
+    allow_prompt: bool,
+) -> Result<Option<SecretString>, CliError> {
+    if !vault.requires_unlock_method_setup() {
+        return Ok(None);
+    }
+    let password = if let Ok(pw) = resolve_master_password_for_cli("", false) {
+        pw
+    } else if allow_prompt && stdin_is_interactive() {
+        let first = prompt_masked_secret("Create a master password for this vault:")?;
+        let confirm = prompt_masked_secret("Confirm master password:")?;
+        if first.expose_secret() != confirm.expose_secret() {
+            return Err(CliError::usage("master passwords do not match"));
+        }
+        first
+    } else {
+        return Err(CliError::from_store(
+            arxiph_store::StoreError::UnlockMethodNotConfigured,
+        ));
+    };
+    vault
+        .configure_master_password(&password, privatebase::KdfProfile::platform_default())
+        .map_err(|err| CliError::auth(format!("failed to create master password: {err}")))?;
+    Ok(Some(password))
+}
+
 /// Open a local [`ArxiphVault`] at `vault_path` and unlock it if locked.
 pub async fn open_and_unlock_vault(
     vault_path: &Path,
@@ -751,6 +783,10 @@ pub async fn open_and_unlock_vault(
             cli_err
         })?;
 
+    if let Err(err) = ensure_master_password_configured(&vault, allow_prompt) {
+        vault.close().await;
+        return Err(err);
+    }
     if vault.is_locked() {
         let password = match resolve_master_password_for_cli("Master password:", allow_prompt) {
             Ok(pw) => pw,

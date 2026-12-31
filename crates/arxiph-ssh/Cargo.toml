@@ -54,6 +54,7 @@ nix = { version = "0.32.0", features = ["user"] }
 widestring = "1.2.1"
 
 [dev-dependencies]
+arxiph-store = { workspace = true, features = ["insecure-unprotected-vaults"] }
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
 privatebase = { workspace = true, features = ["bundled"] }
 tempfile = "3.27.0"

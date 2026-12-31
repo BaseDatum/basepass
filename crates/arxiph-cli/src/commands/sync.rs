@@ -14,8 +14,8 @@ use privatebase::LanPairingPurpose;
 
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
-    default_privatebase_options, open_and_unlock_vault, resolve_vault_path, style_dim,
-    style_heading,
+    default_privatebase_options, ensure_master_password_configured, open_and_unlock_vault,
+    resolve_vault_path, style_dim, style_heading,
 };
 
 /// Top-level arguments for `cx sync <subcommand>`.
@@ -153,6 +153,11 @@ pub async fn run_sync(args: SyncArgs) -> Result<CommandOutput, CliError> {
                 .with_privatebase_options(default_privatebase_options());
 
             let joined = ArxiphVault::join_with_invite(&vault_path, trimmed, options).await?;
+            // A joined vault has no unlock method: creating its master password is mandatory.
+            if let Err(err) = ensure_master_password_configured(&joined, true) {
+                joined.close().await;
+                return Err(err);
+            }
             let summary = joined.sync_summary()?;
             joined.close().await;
 

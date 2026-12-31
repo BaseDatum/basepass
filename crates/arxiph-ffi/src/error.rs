@@ -20,6 +20,10 @@ pub enum FfiError {
     /// Vault is locked or its secret handles were invalidated by a lock transition (`E7200`/`E7201`).
     #[error("vault is locked")]
     Locked,
+    /// The vault has no unlock method; the owner app must create a master password before any
+    /// process may open it.
+    #[error("vault has no unlock method configured; open Arxiph to create a master password")]
+    UnlockMethodNotConfigured,
     /// Authentication, master password, rate-limit, or unlock-method failure.
     #[error("invalid credentials: {detail}")]
     InvalidCredentials { detail: String },
@@ -47,6 +51,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for FfiError {
 pub(crate) fn map_store_error(err: StoreError) -> FfiError {
     match err {
         StoreError::Locked | StoreError::SecretHandleInvalidated => FfiError::Locked,
+        StoreError::UnlockMethodNotConfigured => FfiError::UnlockMethodNotConfigured,
         StoreError::NotFound { kind, id } => FfiError::NotFound {
             detail: format!("{kind} {id}"),
         },

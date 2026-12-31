@@ -152,6 +152,9 @@ impl CliError {
             StoreError::Locked | StoreError::SecretHandleInvalidated => {
                 Self::auth(format!("{err}; unlock the vault with `cx unlock` first"))
             }
+            StoreError::UnlockMethodNotConfigured => Self::auth(format!(
+                "{err}; run `cx unlock` interactively or set ARXIPH_MASTER_PASSWORD to create one"
+            )),
             StoreError::NotFound { kind, id } => {
                 Self::not_found(format!("{kind} '{id}' was not found"))
             }

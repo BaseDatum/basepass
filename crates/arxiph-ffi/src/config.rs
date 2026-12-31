@@ -137,7 +137,18 @@ mod tests {
         assert_eq!(cfg.environment, "production");
         assert_eq!(cfg.link_host, "link.arxiph.com");
         assert_eq!(cfg.link_base_url, "https://link.arxiph.com/s/");
-        assert_eq!(cfg, FfiClientConfig::default());
+        // Production resolution always has a relay path (wire v6 TLS relay).
+        assert_eq!(
+            cfg.relay_endpoint.as_deref(),
+            Some(arxiph_store::DEFAULT_PRIVATEBASE_RELAY_URL)
+        );
+        assert_eq!(
+            FfiClientConfig {
+                relay_endpoint: None,
+                ..cfg
+            },
+            FfiClientConfig::default()
+        );
     }
 
     #[test]

@@ -46,4 +46,5 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+arxiph-store = { workspace = true, features = ["insecure-unprotected-vaults"] }
 tempfile = "3.27.0"

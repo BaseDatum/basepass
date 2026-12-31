@@ -73,6 +73,7 @@ async fn open_hermetic_mobile_vault() -> (TempDir, Arc<ArxiphVault>, Arc<FfiVaul
                 profile: VaultProfile::Mobile,
                 vault_name: "Personal".to_owned(),
                 lock_config,
+                insecure_allow_unprotected: true,
                 privatebase_options: pb_opts,
                 ..VaultOpenOptions::default()
             },
@@ -1605,6 +1606,7 @@ async fn mobile_small_cache_size_wal_spill_roundtrips_without_corruption() {
                     profile: VaultProfile::Mobile,
                     vault_name: "mobile-wal-spill".to_owned(),
                     lock_config,
+                    insecure_allow_unprotected: true,
                     privatebase_options: Options {
                         database_name: "mobile-wal-spill".to_owned(),
                         keystore: QuickstartKeystore::Custom(Arc::clone(&keystore)),
@@ -1687,6 +1689,7 @@ async fn mobile_small_cache_size_wal_spill_roundtrips_without_corruption() {
                 profile: VaultProfile::Mobile,
                 vault_name: "mobile-wal-spill".to_owned(),
                 lock_config,
+                insecure_allow_unprotected: true,
                 privatebase_options: Options {
                     database_name: "mobile-wal-spill".to_owned(),
                     keystore: QuickstartKeystore::Custom(Arc::clone(&keystore)),

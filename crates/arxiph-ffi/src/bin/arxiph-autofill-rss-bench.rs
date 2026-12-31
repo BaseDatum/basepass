@@ -47,7 +47,7 @@ use encrypted_sqlite::{
 };
 #[cfg(feature = "sync")]
 use privatebase::sync_engine::push_wake::Wake;
-use privatebase::{LockConfig, LockScope, LockedSyncMode, Options, QuickstartKeystore};
+use privatebase::{Options, QuickstartKeystore};
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// Hard iOS AutoFill & Passkey Credential Provider memory ceiling (30 MiB).
@@ -440,11 +440,7 @@ async fn open_mobile_handle(db_path: &Path) -> Result<Arc<FfiVaultHandle>, Strin
         }
     }
 
-    let mut lock_config = LockConfig::never();
-    lock_config.scope = LockScope::WholeDatabase;
-    lock_config.lock_on_background = true;
-    lock_config.lock_on_screen_lock = true;
-    lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
+    let lock_config = arxiph_store::default_lock_config();
 
     let keystore: Arc<dyn Keystore> = Arc::new(HarnessFileKeystore::new(keystore_dir));
     let pb_opts = Options {

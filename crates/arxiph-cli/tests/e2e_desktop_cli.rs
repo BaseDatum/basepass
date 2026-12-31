@@ -93,6 +93,7 @@ async fn open_ephemeral_vault(name: &str) -> (TempDir, ArxiphVault) {
         VaultOpenOptions::new(name)
             .with_profile(VaultProfile::Desktop)
             .with_lock_config(LockConfig::never())
+            .allow_unprotected_for_tests()
             .with_privatebase_options(offline_pb_options()),
     )
     .await

@@ -14,10 +14,7 @@ use arxiph_store::ArxiphVault;
 #[cfg(feature = "sync")]
 use arxiph_store::{PrivateBaseProjectConfig, VaultOpenOptions, VaultProfile, VaultSyncSummary};
 #[cfg(feature = "sync")]
-use privatebase::{
-    ApnsEnvironment, DeviceWakeChannel, LockConfig, LockScope, LockedSyncMode, Options, Wake,
-    WakeOutcomeKind,
-};
+use privatebase::{ApnsEnvironment, DeviceWakeChannel, Options, Wake, WakeOutcomeKind};
 
 #[cfg(feature = "sync")]
 use crate::adapters::registered_platform_key_store;
@@ -42,11 +39,7 @@ pub(crate) fn build_mobile_synced_open_options(
     vault_name: String,
     config: &FfiClientConfig,
 ) -> VaultOpenOptions {
-    let mut lock_config = LockConfig::never();
-    lock_config.scope = LockScope::WholeDatabase;
-    lock_config.lock_on_background = true;
-    lock_config.lock_on_screen_lock = true;
-    lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
+    let lock_config = arxiph_store::default_lock_config();
 
     let privatebase_options = Options {
         // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
@@ -56,6 +49,8 @@ pub(crate) fn build_mobile_synced_open_options(
         network_enabled: true,
         relay_presence_discovery: true,
         wake: Wake::Auto,
+        // Opt-in only: the host registers an iCloud Keychain recovery key store solely when the
+        // owner enabled it; nothing is auto-restored from a synced platform key by default.
         platform_key_store: registered_platform_key_store(),
         ..Options::default()
     };
@@ -346,5 +341,24 @@ mod tests {
 
         assert!(parse_webpush_key_pair("missing-colon").is_err());
         assert!(parse_webpush_key_pair(&format!("{}:{auth_hex}", "00".repeat(65))).is_err());
+    }
+}
+
+#[cfg(all(test, feature = "sync"))]
+mod recovery_platform_key_tests {
+    use super::*;
+
+    #[test]
+    fn platform_key_auto_restore_is_off_by_default() {
+        // Nothing is registered unless the host explicitly opts in, so a synced vault never
+        // restores (or escrows) its key through the iCloud Keychain platform key store.
+        assert!(registered_platform_key_store().is_none());
+        let opts = build_mobile_synced_open_options(
+            "Personal".to_owned(),
+            &FfiClientConfig::default(),
+        );
+        assert!(opts.privatebase_options.platform_key_store.is_none());
+        assert!(opts.lock_config.enabled, "app lock is always enabled");
+        assert!(opts.lock_config.lock_on_background);
     }
 }
