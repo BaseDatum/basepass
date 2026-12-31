@@ -936,6 +936,10 @@ fn build_unlock_enrollment_card(
         .key_gates
         .iter()
         .any(|g| matches!(g.kind, KeyGateKind::Biometric(_)));
+    let has_pin_gate = unlocked
+        .key_gates
+        .iter()
+        .any(|g| g.gate_id == arxiph_platform::unlock::PIN_GATE_ID);
     let first_prf_factor = unlocked
         .recovery_factors
         .iter()
@@ -1103,6 +1107,34 @@ fn build_unlock_enrollment_card(
             )
             .build(k)
             .key("settings/biometric-enroll-btn"),
+        )
+        .child(
+            scroll_safe_disabled(
+                Button::new(if has_pin_gate { "Remove PIN" } else { "Set Up PIN" })
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::KEY_ROUND)
+                    .help("Unlock with a 6-16 digit PIN on this device; your master password always works too.")
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        if has_pin_gate {
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::RemovePin);
+                                tx.announce("Removing PIN unlock", LiveRegion::Polite);
+                            }
+                        } else {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.security_prompt.open(SecurityPromptKind::EnrollPin);
+                            }
+                            tx.focus_when_shown("settings/pin-modal/current-input", true);
+                        }
+                    }),
+                !has_worker,
+                ButtonVariant::Outline,
+                k,
+            )
+            .build(k)
+            .key("settings/pin-enroll-btn"),
         )
         .child(
             scroll_safe_disabled(
@@ -2314,6 +2346,153 @@ fn mount_security_prompt_dialog(
                 .content_key("settings/bio-modal")
                 .description(
                     "Confirm your master password directly in this secure dialog to enroll biometric unlock.",
+                )
+                .open(true)
+                .width(420.0)
+                .fit()
+                .body_padded(true)
+                .child(body)
+                .footer(footer)
+                .on_close(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.security_prompt.clear_and_close();
+                    }
+                })
+                .build(k, layer);
+        }
+        SecurityPromptKind::EnrollPin => {
+            let mut body = col().key("settings/pin-modal/body").w_full().gap(10.0);
+            if let Some(err) = &prompt.error_message {
+                body = body.child(
+                    Callout::danger()
+                        .title("Validation Error")
+                        .description(err.clone())
+                        .role("alert")
+                        .build(k)
+                        .key("settings/pin-modal/error"),
+                );
+            }
+            body = body
+                .child(
+                    Field::new()
+                        .label("Current Master Password")
+                        .control(
+                            TextInput::new(&prompt.current_password_edit)
+                                .secure()
+                                .label("Current Master Password")
+                                .placeholder("Confirm master password to authorize the PIN")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.security_prompt.current_password_edit)
+                                })
+                                .build(k)
+                                .key("settings/pin-modal/current-input"),
+                        )
+                        .build(k)
+                        .key("settings/pin-modal/current-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("New PIN")
+                        .control(
+                            TextInput::new(&prompt.new_password_edit)
+                                .secure()
+                                .label("New PIN")
+                                .placeholder("6 to 16 digits")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.security_prompt.new_password_edit)
+                                })
+                                .build(k)
+                                .key("settings/pin-modal/pin-input"),
+                        )
+                        .build(k)
+                        .key("settings/pin-modal/pin-field"),
+                )
+                .child(
+                    Field::new()
+                        .label("Confirm PIN")
+                        .control(
+                            TextInput::new(&prompt.confirm_password_edit)
+                                .secure()
+                                .label("Confirm PIN")
+                                .placeholder("Repeat the PIN")
+                                .width(None)
+                                .on_edit_opt(|s: &mut AppState| {
+                                    s.unlocked_mut()
+                                        .map(|u| &mut u.security_prompt.confirm_password_edit)
+                                })
+                                .build(k)
+                                .key("settings/pin-modal/confirm-input"),
+                        )
+                        .build(k)
+                        .key("settings/pin-modal/confirm-field"),
+                );
+
+            let footer = row()
+                .key("settings/pin-modal/footer")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.security_prompt.clear_and_close();
+                            }
+                        })
+                        .build(k)
+                        .key("settings/pin-modal/cancel-btn"),
+                )
+                .child(
+                    Button::new("Enable PIN")
+                        .variant(ButtonVariant::Contrast)
+                        .disabled(!has_worker)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            let Some(u) = s.unlocked_mut() else {
+                                return;
+                            };
+                            let pw = u.security_prompt.current_password_edit.text.clone();
+                            let pin = u.security_prompt.new_password_edit.text.clone();
+                            let confirm = u.security_prompt.confirm_password_edit.text.clone();
+                            if pw.is_empty() {
+                                u.security_prompt.error_message = Some(
+                                    "Enter your master password to authorize the PIN.".to_owned(),
+                                );
+                                return;
+                            }
+                            let pin_secret = secret_string(pin);
+                            if let Err(message) = arxiph_platform::unlock::validate_pin(&pin_secret)
+                            {
+                                u.security_prompt.error_message = Some(message);
+                                return;
+                            }
+                            if pin_secret.expose_secret() != confirm.as_str() {
+                                u.security_prompt.error_message =
+                                    Some("The PINs do not match.".to_owned());
+                                return;
+                            }
+                            u.security_prompt.clear_and_close();
+                            if let Some(worker) = &s.worker {
+                                let _ = worker.send(WorkerCommand::EnrollPin {
+                                    current_password: secret_string(pw),
+                                    pin: pin_secret,
+                                });
+                                tx.announce("Enabling PIN unlock", LiveRegion::Polite);
+                            }
+                        })
+                        .build(k)
+                        .key("settings/pin-modal/submit-btn"),
+                );
+
+            Dialog::new("settings/pin-modal", "Set Up PIN Unlock")
+                .content_key("settings/pin-modal")
+                .description(
+                    "After 5 wrong PINs, the master password is required and the PIN is removed.",
                 )
                 .open(true)
                 .width(420.0)

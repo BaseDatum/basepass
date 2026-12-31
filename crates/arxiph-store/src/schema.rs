@@ -402,6 +402,9 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(StoreError::from_privatebase)?;
     }
 
+    // 5a. Account-wide master password envelope (shared by every device of the account).
+    crate::account_password::ensure_schema(pb)?;
+
     // 5b. Register the feature tables (Travel Mode policies, Emergency Access grants) at every
     // open so remote rows are applied immediately instead of parking until the feature view
     // is first opened; registration also replays rows parked by earlier builds.
@@ -426,10 +429,14 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
 /// Feature tables registered by [`initialize_schema`] in `full` builds, in addition to
 /// [`SYNCED_TABLES`].
 #[cfg(feature = "full")]
-pub const FEATURE_SYNCED_TABLES: &[&str] = &["travel_mode_policies", "emergency_access_grants"];
-/// Feature tables registered by [`initialize_schema`] (none outside `full` builds).
+pub const FEATURE_SYNCED_TABLES: &[&str] = &[
+    crate::account_password::ACCOUNT_PASSWORD_TABLE,
+    "travel_mode_policies",
+    "emergency_access_grants",
+];
+/// Extra tables registered by [`initialize_schema`] outside `full` builds.
 #[cfg(not(feature = "full"))]
-pub const FEATURE_SYNCED_TABLES: &[&str] = &[];
+pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PASSWORD_TABLE];
 
 /// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
 /// [`initialize_schema`] (all 14 tables exist and every blob column already carries the exact

@@ -95,6 +95,8 @@ rmcp = { version = "=3.17.0", default-features = false, features = ["server", "t
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 getrandom = "0.4.4"
+# Matches Private Base's pinned argon2 (PIN gate KDF).
+argon2 = { version = "0.6.0", features = ["zeroize"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std", "bit-set"] }
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }

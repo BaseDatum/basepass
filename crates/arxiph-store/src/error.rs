@@ -28,6 +28,9 @@ pub enum StoreError {
     /// never handed out unlocked; a master password must be created first.
     #[error("vault has no unlock method configured; create a master password first")]
     UnlockMethodNotConfigured,
+    /// The password does not open the account password envelope another device published.
+    #[error("this is not your account's master password; use the one from your other devices")]
+    WrongAccountPassword,
     /// A previously issued `SecretHandle` was invalidated by vault lock (`E7201`).
     #[error("secret handle invalidated by lock")]
     SecretHandleInvalidated,
@@ -118,6 +121,7 @@ impl StoreError {
             | Self::SendPlanRequired { code, .. }
             | Self::PrivateBase { code, .. } => Some(*code),
             Self::UnlockMethodNotConfigured
+            | Self::WrongAccountPassword
             | Self::NotFound { .. }
             | Self::IncompatibleParticipants { .. }
             | Self::Validation(_)

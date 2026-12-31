@@ -272,15 +272,18 @@ pub fn view(
         ext.border_control
     };
 
+    let pin_mode = state.pin_unlock_available && !locked.prefer_password && !locked.is_first_run;
     let mut password_input = TextInput::new(&locked.password_edit)
         .secure()
         .height(input_height)
         .placeholder(if locked.is_first_run {
             "Choose a strong master password"
+        } else if pin_mode {
+            "PIN"
         } else {
             "Master password"
         })
-        .label("Master password")
+        .label(if pin_mode { "PIN" } else { "Master password" })
         .width(None)
         .invalid(has_error)
         .disabled(fatal_startup)
@@ -439,7 +442,7 @@ pub fn view(
         .min_h(alt_btn_min_h)
         .max_w_full();
 
-    let secondary_row = row()
+    let mut secondary_row = row()
         .key("lock/alt-triggers")
         .w_full()
         .max_w(metrics::LOCK_INPUT_W)
@@ -449,6 +452,32 @@ pub fn view(
         .items_center()
         .child(biometric_btn)
         .child(passkey_btn);
+    if state.pin_unlock_available && !locked.is_first_run {
+        // PIN and master password share the field; the password always remains available.
+        let toggle_label = if pin_mode {
+            "Use master password"
+        } else {
+            "Use PIN"
+        };
+        secondary_row = secondary_row.child(
+            Button::new(toggle_label)
+                .variant(ButtonVariant::Outline)
+                .skin_with(move |skin| skin.fill(secondary_fill))
+                .control_size(ControlSize::Regular)
+                .disabled(locked.unlocking || fatal_startup)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, _tx: &mut Tx| {
+                    if let Some(l) = s.locked_mut() {
+                        l.prefer_password = !l.prefer_password;
+                        l.clear_password();
+                    }
+                })
+                .build(k)
+                .key("lock/pin-toggle-btn")
+                .min_h(alt_btn_min_h)
+                .max_w_full(),
+        );
+    }
 
     let recovery_font = k.ty.text_xsmall;
     let recovery_btn = Button::new("Lost everything? Use your recovery kit")

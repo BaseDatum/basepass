@@ -7,6 +7,7 @@
 pub(crate) mod adapters;
 mod controller;
 mod error;
+mod pin;
 
 #[cfg(target_os = "macos")]
 pub use adapters::ThrowawayFileKeystore;
@@ -20,3 +21,7 @@ pub use adapters::{
 };
 pub use controller::{PasskeySelfTestStatus, UnlockController};
 pub use error::UnlockError;
+pub use pin::{
+    MAX_PIN_ATTEMPTS, MAX_PIN_DIGITS, MIN_PIN_DIGITS, PIN_GATE_ID, PinAttemptTracker, PinKeyGate,
+    validate_pin,
+};

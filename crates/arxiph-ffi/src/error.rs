@@ -52,6 +52,9 @@ pub(crate) fn map_store_error(err: StoreError) -> FfiError {
     match err {
         StoreError::Locked | StoreError::SecretHandleInvalidated => FfiError::Locked,
         StoreError::UnlockMethodNotConfigured => FfiError::UnlockMethodNotConfigured,
+        StoreError::WrongAccountPassword => FfiError::InvalidCredentials {
+            detail: err.to_string(),
+        },
         StoreError::NotFound { kind, id } => FfiError::NotFound {
             detail: format!("{kind} {id}"),
         },

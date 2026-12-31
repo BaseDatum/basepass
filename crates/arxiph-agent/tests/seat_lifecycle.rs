@@ -47,7 +47,7 @@ async fn open_test_vault(tmp: &TempDir) -> ArxiphVault {
         .lan_discovery(false)
         .network_enabled(false)
         .ephemeral(true);
-    let opts = VaultOpenOptions::new("personal")
+    let opts = VaultOpenOptions::new("personal").allow_unprotected_for_tests()
         .with_profile(VaultProfile::Desktop)
         .with_privatebase_options(pb_opts);
     ArxiphVault::open(tmp.path().join("personal.db"), opts)

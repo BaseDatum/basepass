@@ -326,6 +326,25 @@ fn run_join() {
         e,
         WorkerEvent::InviteBroadcastConfirmed { approved: true }
     )));
+    // The joined phone never opens unlocked: it asks for the account master password, which
+    // the desktop shared over sync.
+    assert!(
+        poll_until(&mut rt, Duration::from_secs(60), |s| s.onboarding().is_some_and(|o| {
+            o.password_required_only
+                && o.account_password_shared
+                && o.step == OnboardingStep::MasterPassword
+        })),
+        "phone did not reach 'Enter your master password': {:?}",
+        rt.state
+            .onboarding()
+            .map(|o| (&o.scan.phase, &o.error_message, o.account_password_shared))
+    );
+    assert!(!rt.state.session.is_unlocked());
+    if let Some(ob) = rt.state.onboarding_mut() {
+        ob.password_edit
+            .replace_text("Desktop-Invite-Owner-4821!".to_owned());
+    }
+    rt.click("onboarding/create-vault-btn");
     assert!(
         poll_until(&mut rt, Duration::from_secs(60), |s| s
             .session

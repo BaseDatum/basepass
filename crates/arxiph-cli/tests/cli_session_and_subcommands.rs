@@ -94,7 +94,7 @@ async fn open_ephemeral_vault(name: &str) -> (TempDir, ArxiphVault) {
     let db_path = dir.path().join(format!("{name}.db"));
     let vault = ArxiphVault::open(
         &db_path,
-        VaultOpenOptions::new(name)
+        VaultOpenOptions::new(name).allow_unprotected_for_tests()
             .with_profile(VaultProfile::Desktop)
             .with_privatebase_options(offline_pb_options()),
     )
@@ -1405,7 +1405,7 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
     {
         let vault = ArxiphVault::open(
             &db_path,
-            VaultOpenOptions::new("subprocess-vault")
+            VaultOpenOptions::new("subprocess-vault").allow_unprotected_for_tests()
                 .with_profile(VaultProfile::Mobile)
                 .with_privatebase_options(
                     privatebase::Options::new()
@@ -1587,7 +1587,7 @@ async fn small_cache_size_wal_spill_roundtrips_cleanly_in_cli_vault() {
 
     let vault = ArxiphVault::open(
         &db_path,
-        VaultOpenOptions::new("cli-wal-spill")
+        VaultOpenOptions::new("cli-wal-spill").allow_unprotected_for_tests()
             .with_profile(VaultProfile::Mobile)
             .with_privatebase_options(offline_pb_options()),
     )

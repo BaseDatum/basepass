@@ -68,7 +68,7 @@ async fn open_ephemeral_vault() -> (TempDir, ArxiphVault) {
         .ephemeral(true);
     let vault = ArxiphVault::open(
         &db_path,
-        VaultOpenOptions::new("personal")
+        VaultOpenOptions::new("personal").allow_unprotected_for_tests()
             .with_profile(VaultProfile::Desktop)
             .with_privatebase_options(pb_opts),
     )

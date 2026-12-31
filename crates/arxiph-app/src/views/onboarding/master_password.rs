@@ -164,7 +164,8 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
                 .key("onboarding/password-field"),
         );
 
-    if let Some(score) = ob.password_strength {
+    let entering_shared = ob.password_required_only && ob.account_password_shared;
+    if let Some(score) = ob.password_strength.filter(|_| !entering_shared) {
         form = form.child(
             row()
                 .key("onboarding/strength-row")
@@ -180,19 +181,23 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         );
     }
 
-    form = form.child(
-        Field::new()
-            .label("Confirm master password")
-            .control(confirm_row)
-            .build(k)
-            .key("onboarding/confirm-password-field"),
-    );
+    if !entering_shared {
+        form = form.child(
+            Field::new()
+                .label("Confirm master password")
+                .control(confirm_row)
+                .build(k)
+                .key("onboarding/confirm-password-field"),
+        );
+    }
 
-    let submit_label = match (ob.creating_vault, ob.password_required_only) {
-        (true, true) => "Protecting Vault...",
-        (true, false) => "Creating Encrypted Vault...",
-        (false, true) => "Create Master Password",
-        (false, false) => "Create Vault & Continue",
+    let submit_label = match (ob.creating_vault, ob.password_required_only, entering_shared) {
+        (true, true, true) => "Unlocking...",
+        (true, true, false) => "Protecting Vault...",
+        (true, false, _) => "Creating Encrypted Vault...",
+        (false, true, true) => "Unlock",
+        (false, true, false) => "Create Master Password",
+        (false, false, _) => "Create Vault & Continue",
     };
     let submit_btn = scroll_safe_disabled(
         Button::new(submit_label)
@@ -256,9 +261,19 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             .child(back_btn)
             .child(submit_btn)
     };
-    let (subtitle, warning) = if ob.password_required_only {
+    let title = if entering_shared {
+        "Enter your master password"
+    } else {
+        "Create your master password"
+    };
+    let (subtitle, warning) = if entering_shared {
         (
-            "This vault was added to this device without a password. Create one now: it locks the vault on this device using Argon2id and is required to open it.",
+            "Use the same master password as on your other devices. It is checked against your account and then protects the vault on this device.",
+            "Arxiph has no server and never sees your master password. Changing it on any device updates all of them.",
+        )
+    } else if ob.password_required_only {
+        (
+            "No master password has been shared by your other devices yet. Create one now: it becomes your account's master password on every device.",
             "Arxiph has no server and never sees your master password. Your account's existing Recovery Kit stays valid.",
         )
     } else {
@@ -278,7 +293,7 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
                 .w_full()
                 .gap(4.0)
                 .child(
-                    text("Create your master password")
+                    text(title)
                         .key("onboarding/password-title")
                         .role("heading")
                         .font(k.text(STEP_TITLE_STYLE))

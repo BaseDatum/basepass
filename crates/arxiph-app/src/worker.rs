@@ -30,8 +30,8 @@ use arxiph_platform::recovery::{
 };
 use arxiph_platform::unlock::{
     DesktopAdapterBundle, KdfTargetProfile, KeystoreBackendStatus, KeystoreSelection,
-    UnlockController, UnlockError, desktop_adapters_for_selection, keystore_selection_from_env,
-    resolve_quickstart_keystore_for,
+    MAX_PIN_ATTEMPTS, PIN_GATE_ID, PinAttemptTracker, PinKeyGate, UnlockController, UnlockError,
+    desktop_adapters_for_selection, keystore_selection_from_env, resolve_quickstart_keystore_for,
 };
 use arxiph_store::{
     ActivityEvent, ArxiphVault, ItemChangeEvent, ItemFilter, LOCAL_VAULT_DATABASE_NAME,
@@ -110,6 +110,17 @@ pub enum WorkerCommand {
     },
     /// Attempt OS hardware biometric unlock via `DesktopAdapterBundle`.
     UnlockBiometric,
+    /// Unlock with the opt-in device PIN (master password stays the fallback).
+    UnlockPin {
+        pin: SecretString,
+    },
+    /// Enroll (or replace) the device PIN on an unlocked, password-protected vault.
+    EnrollPin {
+        current_password: SecretString,
+        pin: SecretString,
+    },
+    /// Remove the device PIN unlock method.
+    RemovePin,
     /// Attempt FIDO2 CTAP2 Passkey PRF hardware security key unlock off the UI thread.
     UnlockPasskeyPrf {
         rp_id: String,
@@ -399,6 +410,9 @@ impl fmt::Debug for WorkerCommand {
                 .field("configure_if_unset", configure_if_unset)
                 .finish(),
             Self::UnlockBiometric => f.write_str("UnlockBiometric"),
+            Self::UnlockPin { .. } => f.write_str("UnlockPin"),
+            Self::EnrollPin { .. } => f.write_str("EnrollPin"),
+            Self::RemovePin => f.write_str("RemovePin"),
             Self::UnlockPasskeyPrf { rp_id } => f
                 .debug_struct("UnlockPasskeyPrf")
                 .field("rp_id", rp_id)
@@ -709,6 +723,13 @@ pub enum WorkerEvent {
     OnboardingBiometricEnrolled,
     /// Hardware security key (Passkey PRF) enrolled during guided onboarding.
     OnboardingPasskeyEnrolled,
+    /// Whether PIN unlock can be offered on the lock screen (enrolled and not exhausted).
+    PinUnlockAvailability { available: bool },
+    /// Whether another device already shared the account master password (a joined device then
+    /// enters it instead of creating one).
+    AccountPasswordStatus { shared: bool },
+    /// Device PIN enrolled (`true`) or removed (`false`).
+    PinEnrollmentChanged { enrolled: bool },
     /// Recovery Kit reset-lock succeeded; vault is ready to unlock or unlocked.
     RecoveryResetSucceeded,
     /// Agent seat granted successfully; carries invite URL and optional cloud warning.
@@ -877,6 +898,18 @@ impl fmt::Debug for WorkerEvent {
                 .finish(),
             Self::OnboardingBiometricEnrolled => f.write_str("OnboardingBiometricEnrolled"),
             Self::OnboardingPasskeyEnrolled => f.write_str("OnboardingPasskeyEnrolled"),
+            Self::AccountPasswordStatus { shared } => f
+                .debug_struct("AccountPasswordStatus")
+                .field("shared", shared)
+                .finish(),
+            Self::PinUnlockAvailability { available } => f
+                .debug_struct("PinUnlockAvailability")
+                .field("available", available)
+                .finish(),
+            Self::PinEnrollmentChanged { enrolled } => f
+                .debug_struct("PinEnrollmentChanged")
+                .field("enrolled", enrolled)
+                .finish(),
             Self::RecoveryResetSucceeded => f.write_str("RecoveryResetSucceeded"),
             Self::SeatGranted(invite) => f
                 .debug_struct("SeatGranted")
@@ -1238,6 +1271,12 @@ struct WorkerState {
     suspended: bool,
     /// Owner opted in to the synchronizable platform recovery key store (default off).
     recovery_platform_key_opt_in: bool,
+    /// New account password typed on the lock screen before this device adopted it (kept only
+    /// until the previous local password is entered once).
+    pending_account_password: Option<SecretString>,
+    /// Previous local password, held only while the lock screen asks for the new account
+    /// password changed on another device.
+    pending_previous_password: Option<SecretString>,
 }
 
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
@@ -1289,6 +1328,8 @@ async fn run_worker_loop(
         last_scan_status: None,
         suspended: false,
         recovery_platform_key_opt_in: false,
+        pending_account_password: None,
+        pending_previous_password: None,
     };
 
     while let Some(cmd) = rx.recv().await {
@@ -1484,7 +1525,13 @@ async fn run_worker_loop(
             WorkerCommand::RefreshVault => {
                 state.refresh_pending.store(false, Ordering::Release);
                 if let Some(vault) = state.vault.as_ref() {
-                    if vault.is_locked() {
+                    if vault.requires_unlock_method_setup() {
+                        // Joined/legacy vault on master-password setup: report whether the
+                        // account password has synced in yet (enter vs create).
+                        inbox.push(WorkerEvent::AccountPasswordStatus {
+                            shared: matches!(vault.account_password_envelope(), Ok(Some(_))),
+                        });
+                    } else if vault.is_locked() {
                         inbox.push(WorkerEvent::VaultLocked {
                             reason: "Vault is locked".to_owned(),
                         });
@@ -1498,6 +1545,9 @@ async fn run_worker_loop(
                         .await
                         {
                             Ok(snapshot) => {
+                                if let Some(path) = state.vault_path.as_ref() {
+                                    cache_current_account_password(vault, path);
+                                }
                                 inbox.push(WorkerEvent::VaultRefreshed(Box::new(snapshot)));
                             }
                             Err(StoreError::Locked | StoreError::SecretHandleInvalidated) => {
@@ -2153,9 +2203,27 @@ async fn run_worker_loop(
                         KdfTargetProfile::platform_default(),
                     ) {
                         Ok(()) => {
-                            inbox.push(WorkerEvent::Error {
-                                message: "Master password rotated successfully.".to_owned(),
-                            });
+                            // The master password is account-wide: share the new one with every
+                            // device of the account.
+                            match vault.publish_account_password(
+                                &next,
+                                KdfTargetProfile::platform_default().to_privatebase(),
+                            ) {
+                                Ok(()) => {
+                                    if let Some(path) = state.vault_path.as_ref() {
+                                        cache_current_account_password(vault, path);
+                                    }
+                                    inbox.push(WorkerEvent::Error {
+                                        message: "Master password changed on all your devices."
+                                            .to_owned(),
+                                    });
+                                }
+                                Err(err) => inbox.push(WorkerEvent::Error {
+                                    message: format!(
+                                        "Master password changed here, but sharing it with your other devices failed: {err}"
+                                    ),
+                                }),
+                            }
                             refresh_recovery_center_state(vault, &inbox);
                         }
                         Err(err) => inbox.push(WorkerEvent::Error {
@@ -2198,6 +2266,31 @@ async fn run_worker_loop(
                             tracing::warn!(error = %err, formatted = %message, "biometric enrollment failed");
                             inbox.push(WorkerEvent::Error { message });
                         }
+                    }
+                }
+            }
+            WorkerCommand::UnlockPin { pin } => {
+                handle_unlock_pin(&mut state, &pin, &cmd_tx, &inbox).await;
+            }
+            WorkerCommand::EnrollPin {
+                current_password,
+                pin,
+            } => {
+                handle_enroll_pin(&state, &current_password, pin, &inbox);
+            }
+            WorkerCommand::RemovePin => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None) {
+                        Ok(()) => {
+                            if let Some(path) = state.vault_path.as_ref() {
+                                let _ = PinAttemptTracker::for_vault(path).reset();
+                            }
+                            inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: false });
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Failed to remove PIN unlock: {err}"),
+                        }),
                     }
                 }
             }
@@ -3920,6 +4013,9 @@ async fn join_vault_with_invite(
         biometric_label: biometric_platform_label(&state.adapters),
         keystore_status: state.adapters.keystore_status,
     });
+    if stage == OnboardingStage::MasterPasswordRequired {
+        watch_account_password_arrival(&vault, inbox);
+    }
     if !vault.is_locked() {
         // Only reachable for a joined vault that already carries an unlock method.
         vault.on_unlocked()?;
@@ -4462,6 +4558,10 @@ async fn handle_open_vault(
         biometric_label,
         keystore_status,
     });
+    publish_pin_availability(state, inbox);
+    if onboarding_stage == OnboardingStage::MasterPasswordRequired {
+        watch_account_password_arrival(&vault, inbox);
+    }
 
     if !is_locked && !is_first_run && onboarding_stage == OnboardingStage::Complete {
         attach_unlocked_subscriptions(state, cmd_tx, inbox);
@@ -4522,6 +4622,19 @@ async fn handle_unlock_password(
     let has_master_password = pb
         .unlock_status()
         .is_ok_and(|status| status.has_master_password);
+    // The master password is account-wide: a device setting its first password must use the
+    // account's password when another device already published it.
+    if !has_master_password
+        && configure_if_unset
+        && matches!(vault.verify_account_password(password), Ok(Some(false)))
+    {
+        inbox.push(WorkerEvent::AccountPasswordStatus { shared: true });
+        inbox.push(WorkerEvent::UnlockRejected {
+            message: "That isn't your account's master password. Enter the master password you use on your other devices.".to_owned(),
+            rate_limited: false,
+        });
+        return;
+    }
     let mut configured_new_vault = false;
     let unlock_res: Result<(), UnlockError> = if !has_master_password && configure_if_unset {
         configured_new_vault = true;
@@ -4590,6 +4703,380 @@ async fn handle_unlock_password(
             } else if state.onboarding_stage == OnboardingStage::RecoveryKitPending {
                 state.onboarding_session_password = Some(password.clone());
             }
+            if !configured_new_vault {
+                reset_pin_after_password_unlock(state, inbox);
+            }
+            if let Err(err) = vault.on_unlocked() {
+                inbox.push(WorkerEvent::Error {
+                    message: format!("unlocked vault but failed to initialize schema: {err}"),
+                });
+                return;
+            }
+            if !reconcile_account_password(state, &vault, password, inbox) {
+                return;
+            }
+            restart_sync_after_unlock(&vault).await;
+            attach_unlocked_subscriptions(state, cmd_tx, inbox);
+            match load_snapshot(
+                &vault,
+                &state.vault_name,
+                &state.watchtower,
+                &state.client_config,
+            )
+            .await
+            {
+                Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
+                Err(err) => inbox.push(WorkerEvent::Error {
+                    message: format!("unlocked vault but failed to load items: {err}"),
+                }),
+            }
+        }
+        Err(UnlockError::WrongMasterPassword) if !configured_new_vault => {
+            // The typed password may be the account password changed on another device.
+            let cached = state
+                .vault_path
+                .as_deref()
+                .and_then(|path| read_account_password_cache(&vault, path));
+            let is_new_account_password = cached.is_some_and(|env| {
+                arxiph_store::account_password::verify_envelope(&env, password).unwrap_or(false)
+            });
+            if !is_new_account_password {
+                let (message, rate_limited) =
+                    format_unlock_error(&UnlockError::WrongMasterPassword);
+                inbox.push(WorkerEvent::UnlockRejected {
+                    message,
+                    rate_limited,
+                });
+                return;
+            }
+            let Some(previous) = state.pending_previous_password.take() else {
+                state.pending_account_password = Some(password.clone());
+                inbox.push(WorkerEvent::UnlockRejected {
+                    message: "Your master password was changed on another device. Enter your previous master password once to update this device.".to_owned(),
+                    rate_limited: false,
+                });
+                return;
+            };
+            state.pending_account_password = Some(password.clone());
+            // Unlock with the previous local password; reconciliation rotates it to the new one.
+            Box::pin(handle_unlock_password(state, &previous, false, cmd_tx, inbox)).await;
+        }
+        Err(err) => {
+            let (message, rate_limited) = format_unlock_error(&err);
+            inbox.push(WorkerEvent::UnlockRejected {
+                message,
+                rate_limited,
+            });
+        }
+    }
+}
+
+/// After a successful password unlock, keep this device's master password equal to the
+/// account password. Returns `false` when the vault was re-locked to ask for the new password.
+fn reconcile_account_password(
+    state: &mut WorkerState,
+    vault: &ArxiphVault,
+    password: &SecretString,
+    inbox: &WorkerInbox,
+) -> bool {
+    let Some(path) = state.vault_path.clone() else {
+        return true;
+    };
+    let profile = KdfTargetProfile::platform_default().to_privatebase();
+    let envelope = match vault.account_password_envelope() {
+        Ok(envelope) => envelope,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to read the account password envelope");
+            return true;
+        }
+    };
+    let Some(envelope) = envelope else {
+        // No device shared the account password yet: this device's password becomes it.
+        match vault.publish_account_password(password, profile) {
+            Ok(()) => cache_current_account_password(vault, &path),
+            Err(err) => inbox.push(WorkerEvent::Error {
+                message: format!("failed to share the master password with your devices: {err}"),
+            }),
+        }
+        state.pending_account_password = None;
+        return true;
+    };
+    if arxiph_store::account_password::verify_envelope(&envelope, password).unwrap_or(false) {
+        write_account_password_cache(vault, &path, &envelope);
+        state.pending_account_password = None;
+        state.pending_previous_password = None;
+        return true;
+    }
+    // Another device changed the account password.
+    if let Some(new_password) = state.pending_account_password.take()
+        && arxiph_store::account_password::verify_envelope(&envelope, &new_password)
+            .unwrap_or(false)
+    {
+        match UnlockController::change_master_password(
+            vault.privatebase(),
+            password,
+            &new_password,
+            KdfTargetProfile::platform_default(),
+        ) {
+            Ok(()) => {
+                write_account_password_cache(vault, &path, &envelope);
+                inbox.push(WorkerEvent::Error {
+                    message: "Master password updated to match your other devices.".to_owned(),
+                });
+                return true;
+            }
+            Err(err) => inbox.push(WorkerEvent::Error {
+                message: format!("failed to adopt the new master password: {err}"),
+            }),
+        }
+        return true;
+    }
+    write_account_password_cache(vault, &path, &envelope);
+    state.pending_previous_password = Some(password.clone());
+    if let Err(err) = vault.lock() {
+        inbox.push(WorkerEvent::Error {
+            message: format!("failed to lock vault: {err}"),
+        });
+        return true;
+    }
+    inbox.push(WorkerEvent::UnlockRejected {
+        message: "Your master password was changed on another device. Enter the new master password."
+            .to_owned(),
+        rate_limited: false,
+    });
+    false
+}
+
+/// Device-local cache of the synced account password envelope (`<db>.arxiph-account-password`),
+/// sealed under a key held in this device's OS keystore, so the lock screen can recognise a
+/// password changed on another device while the database is sealed.
+fn account_password_cache_path(db_path: &Path) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(".arxiph-account-password");
+    os.into()
+}
+
+fn account_password_cache_key(
+    vault: &ArxiphVault,
+    db_path: &Path,
+) -> Option<privatebase::sync_engine::LocalDbKey> {
+    let keystore = vault.lock_controller().keystore()?;
+    let slot = format!(
+        "arxiph-account-password-cache-{}",
+        &blake3::hash(db_path.to_string_lossy().as_bytes()).to_hex()[..16]
+    );
+    keystore.get_or_create_key(&slot).ok()
+}
+
+fn write_account_password_cache(vault: &ArxiphVault, db_path: &Path, envelope: &[u8]) {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    let Some(key) = account_password_cache_key(vault, db_path) else {
+        return;
+    };
+    let mut nonce = [0u8; 24];
+    if getrandom::fill(&mut nonce).is_err() {
+        return;
+    }
+    let (Ok(cipher), Ok(xnonce)) = (
+        chacha20poly1305::XChaCha20Poly1305::new_from_slice(key.as_bytes()),
+        chacha20poly1305::XNonce::try_from(&nonce[..]),
+    ) else {
+        return;
+    };
+    let Ok(ct) = cipher.encrypt(&xnonce, envelope) else {
+        return;
+    };
+    let mut out = nonce.to_vec();
+    out.extend_from_slice(&ct);
+    if let Err(err) = write_private_file_atomic(&account_password_cache_path(db_path), &out) {
+        tracing::warn!(error = %err, "failed to cache the account password envelope");
+    }
+}
+
+fn read_account_password_cache(vault: &ArxiphVault, db_path: &Path) -> Option<Vec<u8>> {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    let raw = fs::read(account_password_cache_path(db_path)).ok()?;
+    if raw.len() <= 24 {
+        return None;
+    }
+    let key = account_password_cache_key(vault, db_path)?;
+    let cipher = chacha20poly1305::XChaCha20Poly1305::new_from_slice(key.as_bytes()).ok()?;
+    let xnonce = chacha20poly1305::XNonce::try_from(&raw[..24]).ok()?;
+    cipher.decrypt(&xnonce, &raw[24..]).ok()
+}
+
+fn cache_current_account_password(vault: &ArxiphVault, db_path: &Path) {
+    if let Ok(Some(envelope)) = vault.account_password_envelope() {
+        write_account_password_cache(vault, db_path, &envelope);
+    }
+}
+
+/// Report whether the account master password envelope is present, and keep polling (without
+/// keeping the vault alive) until it syncs in from another device, so a joined device switches
+/// from "create" to "enter your master password".
+fn watch_account_password_arrival(vault: &Arc<ArxiphVault>, inbox: &WorkerInbox) {
+    let shared = matches!(vault.account_password_envelope(), Ok(Some(_)));
+    inbox.push(WorkerEvent::AccountPasswordStatus { shared });
+    if shared {
+        return;
+    }
+    let weak = Arc::downgrade(vault);
+    let inbox = inbox.clone();
+    tokio::spawn(async move {
+        for _ in 0..240 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let Some(vault) = weak.upgrade() else {
+                return;
+            };
+            if !vault.requires_unlock_method_setup() {
+                return;
+            }
+            if matches!(vault.account_password_envelope(), Ok(Some(_))) {
+                inbox.push(WorkerEvent::AccountPasswordStatus { shared: true });
+                return;
+            }
+        }
+    });
+}
+
+/// `true` when the PIN gate is enrolled on `vault` (readable while locked).
+fn pin_gate_enrolled(vault: &ArxiphVault) -> bool {
+    vault
+        .privatebase()
+        .list_key_gates()
+        .is_ok_and(|gates| gates.iter().any(|g| g.gate_id == PIN_GATE_ID))
+}
+
+/// Tell the UI whether the lock screen may offer PIN unlock.
+fn publish_pin_availability(state: &WorkerState, inbox: &WorkerInbox) {
+    let (Some(vault), Some(path)) = (state.vault.as_ref(), state.vault_path.as_ref()) else {
+        return;
+    };
+    let available = pin_gate_enrolled(vault) && !PinAttemptTracker::for_vault(path).is_exhausted();
+    inbox.push(WorkerEvent::PinUnlockAvailability { available });
+}
+
+/// After a master-password unlock: clear the wrong-PIN counter, and remove a PIN that was
+/// disabled by too many wrong attempts (the owner re-enrolls it in Settings).
+fn reset_pin_after_password_unlock(state: &WorkerState, inbox: &WorkerInbox) {
+    let (Some(vault), Some(path)) = (state.vault.as_ref(), state.vault_path.as_ref()) else {
+        return;
+    };
+    let tracker = PinAttemptTracker::for_vault(path);
+    if tracker.is_exhausted() && pin_gate_enrolled(vault) {
+        if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None) {
+            inbox.push(WorkerEvent::Error {
+                message: format!("Failed to remove disabled PIN: {err}"),
+            });
+            return;
+        }
+        inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: false });
+    }
+    if let Err(err) = tracker.reset() {
+        tracing::warn!(error = %err, "failed to reset PIN attempt counter");
+    }
+}
+
+fn handle_enroll_pin(
+    state: &WorkerState,
+    current_password: &SecretString,
+    pin: SecretString,
+    inbox: &WorkerInbox,
+) {
+    let (Some(vault), Some(path)) = (state.vault.as_ref(), state.vault_path.as_ref()) else {
+        inbox.push(WorkerEvent::Error {
+            message: "No vault database is open.".to_owned(),
+        });
+        return;
+    };
+    // PIN unlock is an explicit opt-in on an unlocked vault that already has a master password
+    // (which Private Base re-verifies), so the password always remains the fallback.
+    let has_password = vault
+        .privatebase()
+        .unlock_status()
+        .is_ok_and(|s| s.has_master_password);
+    if vault.is_locked() || !has_password {
+        inbox.push(WorkerEvent::Error {
+            message: "Unlock the vault with your master password before setting up a PIN."
+                .to_owned(),
+        });
+        return;
+    }
+    let gate = match PinKeyGate::new(pin) {
+        Ok(gate) => gate,
+        Err(message) => {
+            inbox.push(WorkerEvent::Error { message });
+            return;
+        }
+    };
+    if pin_gate_enrolled(vault)
+        && let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
+    {
+        inbox.push(WorkerEvent::Error {
+            message: format!("Failed to replace the existing PIN: {err}"),
+        });
+        return;
+    }
+    match vault
+        .privatebase()
+        .enroll_key_gate(&gate, Some(current_password.expose_secret()))
+    {
+        Ok(_) => {
+            if let Err(err) = PinAttemptTracker::for_vault(path).reset() {
+                tracing::warn!(error = %err, "failed to reset PIN attempt counter");
+            }
+            inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: true });
+            refresh_recovery_center_state(vault, inbox);
+        }
+        Err(err) => {
+            let (message, _) = format_unlock_error(&UnlockError::from_privatebase(err));
+            inbox.push(WorkerEvent::Error {
+                message: format!("PIN setup failed: {message}"),
+            });
+        }
+    }
+}
+
+async fn handle_unlock_pin(
+    state: &mut WorkerState,
+    pin: &SecretString,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    let (Some(vault), Some(path)) = (state.vault.as_ref().map(Arc::clone), state.vault_path.clone())
+    else {
+        inbox.push(WorkerEvent::UnlockRejected {
+            message: "No vault database is open.".to_owned(),
+            rate_limited: false,
+        });
+        return;
+    };
+    let tracker = PinAttemptTracker::for_vault(&path);
+    if tracker.is_exhausted() {
+        inbox.push(WorkerEvent::PinUnlockAvailability { available: false });
+        inbox.push(WorkerEvent::UnlockRejected {
+            message: format!(
+                "PIN disabled after {MAX_PIN_ATTEMPTS} wrong attempts. Unlock with your master password."
+            ),
+            rate_limited: true,
+        });
+        return;
+    }
+    let gate = match PinKeyGate::new(pin.clone()) {
+        Ok(gate) => gate,
+        Err(message) => {
+            inbox.push(WorkerEvent::UnlockRejected {
+                message,
+                rate_limited: false,
+            });
+            return;
+        }
+    };
+    match vault.unlock_with_key_gate(&gate) {
+        Ok(_) => {
+            if let Err(err) = tracker.reset() {
+                tracing::warn!(error = %err, "failed to reset PIN attempt counter");
+            }
             if let Err(err) = vault.on_unlocked() {
                 inbox.push(WorkerEvent::Error {
                     message: format!("unlocked vault but failed to initialize schema: {err}"),
@@ -4613,10 +5100,22 @@ async fn handle_unlock_password(
             }
         }
         Err(err) => {
-            let (message, rate_limited) = format_unlock_error(&err);
+            tracing::info!(error = %err, "PIN unlock rejected");
+            let remaining = tracker.record_failure().unwrap_or(0);
+            let message = if remaining == 0 {
+                inbox.push(WorkerEvent::PinUnlockAvailability { available: false });
+                format!(
+                    "PIN disabled after {MAX_PIN_ATTEMPTS} wrong attempts. Unlock with your master password."
+                )
+            } else {
+                format!(
+                    "Incorrect PIN. {remaining} attempt{} left before the master password is required.",
+                    if remaining == 1 { "" } else { "s" }
+                )
+            };
             inbox.push(WorkerEvent::UnlockRejected {
                 message,
-                rate_limited,
+                rate_limited: remaining == 0,
             });
         }
     }

@@ -489,13 +489,13 @@ impl FfiVaultHandle {
             });
         }
         let vault = self.vault_arc()?;
-        let result = UnlockController::configure_master_password(
-            vault.privatebase(),
-            &secret_password,
-            KdfTargetProfile::MobileLowMemory,
-        )
-        .map_err(map_unlock_error)
-        .and_then(|()| vault.on_unlocked().map_err(map_store_error));
+        // Account-wide password: verified against (or published as) the synced envelope.
+        let result = vault
+            .configure_master_password(
+                &secret_password,
+                KdfTargetProfile::MobileLowMemory.to_privatebase(),
+            )
+            .map_err(map_store_error);
         if result.is_ok() {
             shrink_mobile_sqlite_memory(&vault);
         }

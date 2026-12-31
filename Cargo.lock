@@ -290,6 +290,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "blake3",
+ "chacha20poly1305",
  "getrandom 0.4.4",
  "passkey-crypto",
  "passkey-types",
@@ -546,6 +547,7 @@ dependencies = [
 name = "arxiph-platform"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "arxiph-crypto",
  "arxiph-ipc",
  "base64 0.23.1",
@@ -636,6 +638,7 @@ dependencies = [
 name = "arxiph-store"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "arxiph-core",
  "arxiph-crypto",
  "arxiph-store",

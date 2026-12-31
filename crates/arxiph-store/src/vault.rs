@@ -641,10 +641,14 @@ impl ArxiphVault {
         }
     }
 
-    /// Create the master password for a vault that has none yet (or replace nothing: fails when
-    /// a password already exists). Private Base removes the raw OS-keystore database key slot
-    /// once the password-wrapped envelope is durable, then the configured app-lock policy is
-    /// applied.
+    /// Configure this device's master-password slot for a vault that has none yet.
+    ///
+    /// The master password is account-wide: when another device already published the account
+    /// password envelope, `password` must open it ([`StoreError::WrongAccountPassword`]
+    /// otherwise), so the same password unlocks every device. When no envelope exists yet, this
+    /// device's password becomes the account password and its envelope is published. Private
+    /// Base removes the raw OS-keystore database key slot once the password-wrapped envelope is
+    /// durable, then the configured app-lock policy is applied.
     pub fn configure_master_password(
         &self,
         password: &SecretString,
@@ -658,10 +662,49 @@ impl ArxiphVault {
         if self.pb.is_locked() {
             return Err(StoreError::Locked);
         }
+        let shared = self.account_password_envelope()?;
+        if let Some(envelope) = shared.as_deref()
+            && !crate::account_password::verify_envelope(envelope, password)?
+        {
+            return Err(StoreError::WrongAccountPassword);
+        }
         self.pb
             .configure_master_password_with(password.expose_secret(), profile)
             .map_err(StoreError::from_privatebase)?;
+        if shared.is_none() {
+            self.publish_account_password(password, profile)?;
+        }
         self.on_unlocked()
+    }
+
+    /// Account password envelope synced from any device (`None` until one device set it).
+    pub fn account_password_envelope(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        crate::account_password::load_envelope(&self.pb)
+    }
+
+    /// `Some(true)` when `password` is the account master password, `Some(false)` when another
+    /// device set a different one, `None` when no device published it yet.
+    pub fn verify_account_password(
+        &self,
+        password: &SecretString,
+    ) -> Result<Option<bool>, StoreError> {
+        self.account_password_envelope()?
+            .map(|env| crate::account_password::verify_envelope(&env, password))
+            .transpose()
+    }
+
+    /// Publish a fresh account password envelope for `password` (first password on the account,
+    /// or a password change); it syncs to every device.
+    pub fn publish_account_password(
+        &self,
+        password: &SecretString,
+        profile: KdfProfile,
+    ) -> Result<(), StoreError> {
+        if self.pb.is_locked() {
+            return Err(StoreError::Locked);
+        }
+        let envelope = crate::account_password::seal_envelope(password, profile)?;
+        crate::account_password::store_envelope(&self.pb, &envelope, system_now_ms())
     }
 
     /// Return the app-lock policy applied whenever an unlock method exists.

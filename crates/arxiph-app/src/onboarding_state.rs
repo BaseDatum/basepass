@@ -323,6 +323,9 @@ pub struct OnboardingState {
     pub password_required_only: bool,
     /// The worker confirmed that a master password now protects the vault.
     pub master_password_set: bool,
+    /// Another device already shared the account master password: this device enters it
+    /// (verified against the synced envelope) instead of creating a new one.
+    pub account_password_shared: bool,
 
     // Step 3: Master password creation
     pub password_edit: TextEdit,
@@ -397,6 +400,7 @@ impl OnboardingState {
             resumed_for_recovery_kit: false,
             password_required_only: false,
             master_password_set: false,
+            account_password_shared: false,
             password_edit: TextEdit::new(String::new()).secure(),
             confirm_password_edit: TextEdit::new(String::new()).secure(),
             show_password: false,

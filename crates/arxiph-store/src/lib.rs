@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account_password;
 pub mod activity;
 pub mod attachments;
 #[cfg(feature = "full")]

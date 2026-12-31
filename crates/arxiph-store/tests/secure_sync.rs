@@ -249,3 +249,89 @@ async fn travel_policy_applies_on_device_that_never_opened_travel_mode() {
     drop(pb_b);
     vault_a.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joined_device_uses_the_account_master_password_and_changes_propagate() {
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+
+    // Device A sets the account master password (production lock defaults).
+    let vault_a = ArxiphVault::open(
+        dir_a.path().join("personal.db"),
+        production_options(p2p_pb_options("secure-sync-acct-a")),
+    )
+    .await
+    .expect("open device A");
+    vault_a
+        .configure_master_password(
+            &SecretString::from(MASTER_PASSWORD),
+            KdfProfile::MobileLowMemory,
+        )
+        .expect("A sets the account password");
+    let envelope_a = vault_a
+        .account_password_envelope()
+        .expect("read envelope")
+        .expect("A published the envelope");
+    let needle = MASTER_PASSWORD.as_bytes();
+    assert!(
+        !envelope_a.windows(needle.len()).any(|w| w == needle),
+        "the synced envelope never contains the password"
+    );
+
+    // Device B joins: no unlock method yet; the envelope arrives over sync.
+    let invite = vault_a.create_device_invite().expect("invite from A");
+    let vault_b = ArxiphVault::join_with_invite(
+        dir_b.path().join("personal.db"),
+        arxiph_crypto::secret::ExposeSecret::expose_secret(&invite),
+        production_options(p2p_pb_options("secure-sync-acct-b")),
+    )
+    .await
+    .expect("device B joins");
+    assert_never_unlocked(&vault_b).await;
+    wait_until("account password envelope synced to B", Duration::from_secs(30), || {
+        matches!(vault_b.account_password_envelope(), Ok(Some(_)))
+    })
+    .await;
+
+    // B cannot pick its own password; A's password unlocks B.
+    assert!(matches!(
+        vault_b.configure_master_password(
+            &SecretString::from("a-different-password-123"),
+            KdfProfile::MobileLowMemory,
+        ),
+        Err(StoreError::WrongAccountPassword)
+    ));
+    assert_never_unlocked(&vault_b).await;
+    vault_b
+        .configure_master_password(
+            &SecretString::from(MASTER_PASSWORD),
+            KdfProfile::MobileLowMemory,
+        )
+        .expect("A's master password protects B");
+    assert!(!vault_b.is_locked());
+    vault_b.lock().expect("lock B");
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("A's master password unlocks B");
+
+    // A changes the password: the new envelope reaches B, the old one no longer verifies.
+    let new_password = SecretString::from("Changed-On-The-Mac!2027");
+    vault_a
+        .privatebase()
+        .change_master_password(MASTER_PASSWORD, arxiph_crypto::secret::ExposeSecret::expose_secret(&new_password))
+        .expect("A changes its local password");
+    vault_a
+        .publish_account_password(&new_password, KdfProfile::MobileLowMemory)
+        .expect("A shares the new password");
+    wait_until("changed envelope synced to B", Duration::from_secs(30), || {
+        matches!(vault_b.verify_account_password(&new_password), Ok(Some(true)))
+    })
+    .await;
+    assert!(matches!(
+        vault_b.verify_account_password(&SecretString::from(MASTER_PASSWORD)),
+        Ok(Some(false))
+    ));
+
+    vault_b.close().await;
+    vault_a.close().await;
+}

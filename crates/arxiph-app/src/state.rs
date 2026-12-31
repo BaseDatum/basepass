@@ -368,6 +368,8 @@ pub struct LockedState {
     /// Current horizontal shake offset in points (`0.0` at rest).
     pub reject_shake_offset: f32,
     pub recovery_modal: RecoveryOnboardingState,
+    /// The owner switched the lock field from the PIN to the master password.
+    pub prefer_password: bool,
 }
 
 fn default_platform_biometric_label() -> String {
@@ -407,6 +409,7 @@ impl Default for LockedState {
             reject_shake_until: None,
             reject_shake_offset: 0.0,
             recovery_modal: RecoveryOnboardingState::default(),
+            prefer_password: false,
         }
     }
 }
@@ -538,6 +541,7 @@ pub enum SecurityPromptKind {
     None,
     ChangeMasterPassword,
     EnrollBiometric,
+    EnrollPin,
     EnrollPasskeyPrf,
     ConfirmEraseCloudAccount,
 }
@@ -1634,6 +1638,8 @@ pub struct AppState {
     biometric_available: bool,
     biometric_label: String,
     keystore_status: KeystoreBackendStatus,
+    /// A device PIN is enrolled and not disabled by wrong attempts (lock screen offers it).
+    pub pin_unlock_available: bool,
 }
 
 impl Default for AppState {
@@ -1686,6 +1692,7 @@ impl AppState {
             biometric_available: true,
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
+            pin_unlock_available: false,
         }
     }
 
@@ -1715,6 +1722,7 @@ impl AppState {
             biometric_available: true,
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
+            pin_unlock_available: false,
         }
     }
 
@@ -2004,7 +2012,9 @@ impl AppState {
                 tx.announce("Master password required", LiveRegion::Assertive);
                 return;
             }
-            if pw != confirm {
+            // Entering the account's existing master password needs no confirmation field.
+            let entering_shared = ob.password_required_only && ob.account_password_shared;
+            if !entering_shared && pw != confirm {
                 ob.error_message =
                     Some("Master passwords do not match. Re-enter both fields.".to_owned());
                 tx.announce("Master passwords do not match", LiveRegion::Assertive);
@@ -2464,15 +2474,22 @@ impl AppState {
     /// Submit master-password unlock from the lock screen.
     pub fn submit_password_unlock(&mut self, tx: &mut Tx) {
         let now = self.clock;
+        let pin_available = self.pin_unlock_available;
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
         if locked.worker_startup_error.is_some() {
             return;
         }
+        let pin_mode = pin_available && !locked.prefer_password && !locked.is_first_run;
         if locked.password_edit.text.is_empty() {
-            locked.trigger_reject_shake("Enter your master password to unlock.", now, tx);
-            tx.announce("Master password required", LiveRegion::Assertive);
+            let prompt = if pin_mode {
+                "Enter your PIN to unlock."
+            } else {
+                "Enter your master password to unlock."
+            };
+            locked.trigger_reject_shake(prompt, now, tx);
+            tx.announce("Unlock secret required", LiveRegion::Assertive);
             return;
         }
         let configure_if_unset = locked.is_first_run;
@@ -2482,6 +2499,10 @@ impl AppState {
         locked.error_message = None;
         locked.unlocking = true;
 
+        if pin_mode && let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::UnlockPin { pin: password });
+            return;
+        }
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPassword {
                 password,
@@ -3587,6 +3608,30 @@ impl AppState {
                 // Hard invariant: a vault without a master password never reaches the
                 // workspace. The worker only reports `Unlocked` after `MasterPasswordConfigured`.
                 tracing::warn!("ignored Unlocked while master password creation is pending");
+            }
+            WorkerEvent::AccountPasswordStatus { shared } => {
+                if let Some(ob) = self.onboarding_mut()
+                    && ob.password_required_only
+                {
+                    ob.account_password_shared = shared;
+                }
+            }
+            WorkerEvent::PinUnlockAvailability { available } => {
+                // The lock screen offers the PIN first whenever it is available.
+                self.pin_unlock_available = available;
+            }
+            WorkerEvent::PinEnrollmentChanged { enrolled } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_toast(
+                        if enrolled {
+                            "PIN unlock enabled"
+                        } else {
+                            "PIN unlock removed"
+                        },
+                        now,
+                        tx,
+                    );
+                }
             }
             WorkerEvent::MasterPasswordConfigured => {
                 self.onboarding_stage = OnboardingStage::Complete;

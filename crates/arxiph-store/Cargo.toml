@@ -50,6 +50,7 @@ virtual-device-protocol = { workspace = true, optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 
 # Runtime, serialization, crypto & utilities (exact Wave 3 contract versions)
+argon2.workspace = true
 async-trait = "0.1.92"
 base64.workspace = true
 bip39 = { version = "3.0.0", default-features = false, features = ["std"] }
