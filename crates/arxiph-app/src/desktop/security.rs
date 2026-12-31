@@ -588,6 +588,16 @@ pub fn settings_modal_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &m
 /// Render the active concealed clipboard countdown toast (`"desktop/clipboard-toast"`) into
 /// `layer`.
 pub fn clipboard_countdown_toast(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<El>) {
+    clipboard_countdown_toast_at(state, 20.0, k, ext, layer);
+}
+
+pub fn clipboard_countdown_toast_at(
+    state: &AppState,
+    bottom_offset: f32,
+    k: &Kit,
+    ext: &ArxiphExt,
+    layer: &mut Vec<El>,
+) {
     let Some(cd) = &state.desktop.clipboard_countdown else {
         return;
     };
@@ -691,7 +701,7 @@ pub fn clipboard_countdown_toast(state: &AppState, k: &Kit, ext: &ArxiphExt, lay
     layer.push(
         row()
             .key("desktop/clipboard-toast-overlay")
-            .pin(None, None, Some(20.0), Some(20.0))
+            .pin(None, None, Some(20.0), Some(bottom_offset))
             .wheel_passes_below()
             .child(card),
     );

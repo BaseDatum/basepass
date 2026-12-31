@@ -9,15 +9,24 @@
 //! - Local post-quantum X-Wing IPC server & pairing/secret approval dialog (`ipc_server`)
 //! - Live FIDO2 CTAP2 hardware security key prompt bridge & lock-screen modal (`ctap_prompt`)
 
+#[cfg(not(target_os = "ios"))]
 pub mod agent_proxy;
 pub mod ctap_prompt;
+#[cfg(target_os = "ios")]
+mod ios_stubs;
+#[cfg(not(target_os = "ios"))]
 pub mod ipc_server;
+#[cfg(not(target_os = "ios"))]
 pub mod mcp_server;
 pub mod quick_access;
 pub mod security;
 pub mod shortcuts;
+#[cfg(not(target_os = "ios"))]
 pub mod ssh_agent;
 pub mod tray;
+
+#[cfg(target_os = "ios")]
+pub use ios_stubs::{agent_proxy, ipc_server, mcp_server, ssh_agent};
 
 use arxiph_theme::{ArxiphExt, Kit};
 use rune::{App, El, Key, KeyEvent, LiveRegion, Tx};
@@ -112,6 +121,7 @@ fn is_headless_cli_arg(arg: &str) -> bool {
 pub fn mount_workspace_overlays(
     state: &AppState,
     unlocked: &ZeroizingVaultState,
+    bottom_toast_offset: f32,
     k: &Kit,
     ext: &ArxiphExt,
     layer: &mut Vec<El>,
@@ -132,7 +142,7 @@ pub fn mount_workspace_overlays(
         crate::views::agent_secrets::connect_diff_dialog_view(state, k, ext, layer);
     }
     if state.desktop.clipboard_countdown.is_some() {
-        security::clipboard_countdown_toast(state, k, ext, layer);
+        security::clipboard_countdown_toast_at(state, bottom_toast_offset, k, ext, layer);
     }
 }
 

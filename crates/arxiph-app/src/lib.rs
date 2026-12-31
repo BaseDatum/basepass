@@ -9,7 +9,6 @@
 //! the UI frame loop performs zero blocking I/O and returns `false` from `poll()` at rest.
 
 #![forbid(unsafe_code)]
-#![cfg(not(target_os = "ios"))]
 
 use std::cell::RefCell;
 
@@ -22,6 +21,7 @@ pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
 pub mod logging;
+pub mod mobile_bridge;
 pub mod onboarding_state;
 pub mod responsive_state;
 pub mod settings_store;
@@ -246,4 +246,110 @@ pub fn build_app(initial: AppState) -> App<AppState> {
         .on_key_capture(on_key_capture)
         .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES);
     crate::desktop::configure_app_desktop_shell_with_shortcuts(app, &quick_accel, &lock_accel)
+}
+
+/// Resolve the active mobile personal vault database path:
+/// 1. Host-configured path via [`mobile_bridge::configured_vault_path`] (iOS App Group
+///    `group.com.arxiph/Vaults/Personal.sqlite3`),
+/// 2. `ARXIPH_DATA_DIR/personal.db` (throwaway testing),
+/// 3. [`arxiph_platform::default_personal_vault_path()`].
+#[must_use]
+pub fn resolve_mobile_vault_path() -> std::path::PathBuf {
+    if let Some(host_path) = mobile_bridge::configured_vault_path() {
+        return host_path;
+    }
+    if let Ok(dir) = std::env::var("ARXIPH_DATA_DIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed).join("personal.db");
+        }
+    }
+    arxiph_platform::default_personal_vault_path()
+}
+
+/// Prepare live [`AppState`] for mobile interactive launch backed by a real
+/// [`worker::VaultWorkerHandle`] (`VaultProfile::Mobile`), enforcing the Wave-13 onboarding
+/// invariant synchronously before Frame 1 so a fresh install NEVER opens unlocked.
+#[must_use]
+pub fn prepare_mobile_live_state(db_path: std::path::PathBuf) -> AppState {
+    let mut state = AppState::default();
+    let persisted =
+        settings_store::load_persisted_settings(&settings_store::default_settings_path());
+    state = state.with_client_config(PrivateBaseClientConfig::from_env());
+    persisted.apply_to_app_state_for_vault(&mut state, Some(&db_path));
+
+    // Synchronously probe onboarding stage before Frame 1 so a fresh vault ALWAYS starts on
+    // Wave-13 Onboarding Step 1 (Welcome) and NEVER opens unlocked or skips master password setup.
+    let initial_stage = onboarding_state::vault_initial_onboarding_stage(&db_path);
+    match initial_stage {
+        OnboardingStage::NotStarted => {
+            state.enter_onboarding_fresh();
+        }
+        OnboardingStage::RecoveryKitPending => {
+            state.onboarding_stage = OnboardingStage::RecoveryKitPending;
+            if let Some(locked) = state.locked_mut() {
+                locked.is_first_run = false;
+                locked.pending_recovery_kit_resume = true;
+            }
+        }
+        OnboardingStage::Complete => {
+            state.onboarding_stage = OnboardingStage::Complete;
+            if let Some(locked) = state.locked_mut() {
+                locked.is_first_run = false;
+                locked.pending_recovery_kit_resume = false;
+            }
+        }
+    }
+
+    match worker::VaultWorkerHandle::spawn(state.inbox.clone()) {
+        Ok(worker) => {
+            mobile_bridge::register_active_worker(worker.clone());
+            let _ = worker.send(worker::WorkerCommand::OpenVault {
+                path: db_path,
+                vault_name: state.vault_name.clone(),
+                profile: arxiph_store::VaultProfile::Mobile,
+                client_config: state.client_config.clone(),
+            });
+            if state.onboarding_stage != OnboardingStage::NotStarted {
+                let _ = worker.send(worker::WorkerCommand::ApplyLockConfig {
+                    idle_secs: state.desktop.security.auto_lock_idle_secs,
+                    enabled: state.desktop.security.auto_lock_enabled,
+                    lock_on_sleep: state.desktop.security.lock_on_sleep,
+                    lock_on_screen_lock: state.desktop.security.lock_on_screen_lock,
+                });
+            }
+            state.attach_worker(worker);
+        }
+        Err(err) => {
+            // Never silently fall back to demo_vault_state or an unlocked vault when worker
+            // startup fails.
+            state.session = VaultSession::Locked(LockedState::default());
+            if let Some(locked) = state.locked_mut() {
+                locked.worker_startup_error = Some(format!(
+                    "Failed to start Arxiph mobile vault worker: {err}. Verify local storage permissions and retry."
+                ));
+            }
+        }
+    }
+
+    state
+}
+
+/// Build the configured mobile [`App<AppState>`] using the shared `arxiph_app` Rune root view,
+/// Wave-13 onboarding flow, responsive phone/tablet layout, and `VaultProfile::Mobile` worker.
+///
+/// Used identically by both the iOS device/simulator embedded `RuneView` host (`arxiph-ios-host`)
+/// and the standalone `arxiph-ios-sim` binary.
+#[must_use]
+pub fn build_mobile_app(initial: AppState) -> App<AppState> {
+    let initial_exclude = initial.desktop.security.exclude_from_capture;
+    let mut spec = base_app_spec(AppState::default);
+    spec.size = responsive_state::PHONE_VIEWPORT_SIZE;
+    App::new(spec)
+        .with_state(initial)
+        .strict_keys(true)
+        .exclude_from_capture(initial_exclude)
+        .on_power(handle_power_event)
+        .on_key_capture(on_key_capture)
+        .family_features(fonts::MONO_FAMILY, fonts::SECRET_FEATURES)
 }

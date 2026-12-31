@@ -454,6 +454,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "arxiph-ios-host"
+version = "0.1.0"
+dependencies = [
+ "arxiph-app",
+ "arxiph-platform",
+ "device-keys",
+ "privatebase",
+ "rune",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "arxiph-ipc"
 version = "0.1.0"
 dependencies = [

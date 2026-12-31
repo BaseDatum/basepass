@@ -4,6 +4,7 @@
 import ArxiphFFI
 import Foundation
 import os
+import Security
 
 #if os(iOS)
 import UIKit
@@ -147,8 +148,9 @@ public struct ArxiphAppGroupConfig: Sendable, Equatable {
 
     /// Read and validate the resolved Keychain access group from `bundle`'s `Info.plist`.
     ///
-    /// Returns `nil` for unsigned builds where `$(AppIdentifierPrefix)` remains unexpanded or
-    /// empty (preventing `configureAppleKeychainSharing` from failing startup on unsigned simulators).
+    /// Returns `nil` for unsigned builds where `$(AppIdentifierPrefix)` / `$(DEVELOPMENT_TEAM)`
+    /// remains unexpanded or the process lacks the matching `keychain-access-groups` entitlement
+    /// (preventing `configureAppleKeychainSharing` from failing startup on unsigned simulators).
     public static func resolveKeychainAccessGroup(bundle: Bundle = .main) -> String? {
         guard let raw = bundle.object(forInfoDictionaryKey: infoPlistKeychainAccessGroupKey) as? String else {
             return nil
@@ -157,7 +159,24 @@ public struct ArxiphAppGroupConfig: Sendable, Equatable {
         guard validateResolvedAccessGroup(trimmed) else {
             return nil
         }
+        guard isKeychainAccessGroupEntitled(trimmed) else {
+            return nil
+        }
         return trimmed
+    }
+
+    /// Lightweight non-mutating Keychain entitlement probe to distinguish signed builds that hold
+    /// `keychain-access-groups` from unsigned Simulator/local test runs (`errSecMissingEntitlement`).
+    private static func isKeychainAccessGroupEntitled(_ accessGroup: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.arxiph.entitlement-probe",
+            kSecAttrAccount as String: "probe",
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnAttributes as String: false,
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status != errSecMissingEntitlement
     }
 
     /// Ensure the vault container directory exists with restrictive permissions (`0700`) and

@@ -12,7 +12,7 @@ use arxiph_core::qr::{ErrorCorrection, QrMatrix};
 use arxiph_crypto::secret::{ExposeSecret, secret_string};
 use arxiph_theme::{ArxiphExt, DISPLAY, Kit, brand, icons, metrics};
 use rune::{
-    Anim, Color, El, FileDialogOptions, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text,
+    Anim, Color, Cx, El, FileDialogOptions, LiveRegion, ScrollSpec, TextStyle, Tx, col, row, text,
 };
 use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Dialog, Field, TextArea, TextInput,
@@ -92,15 +92,61 @@ fn submit_lock_password(state: &mut AppState, tx: &mut Tx) {
 pub fn view(
     state: &AppState,
     locked: &LockedState,
-    titlebar_inset: f32,
+    cx: &Cx<AppState>,
     k: &Kit,
     ext: &ArxiphExt,
     layer: &mut Vec<El>,
 ) -> El {
-    let input_height = if k.touch_controls() {
+    let win_w = cx.window_width();
+    let compact = win_w < crate::responsive_state::COMPACT_MAX_WIDTH;
+    let safe = cx.safe_area();
+    let safe_top = if safe[0].is_finite() && safe[0] > 0.0 {
+        safe[0]
+    } else {
+        0.0
+    };
+    let safe_right = if safe[1].is_finite() && safe[1] > 0.0 {
+        safe[1]
+    } else {
+        0.0
+    };
+    let safe_bottom = if safe[2].is_finite() && safe[2] > 0.0 {
+        safe[2]
+    } else {
+        0.0
+    };
+    let safe_left = if safe[3].is_finite() && safe[3] > 0.0 {
+        safe[3]
+    } else {
+        0.0
+    };
+    let keyboard_inset = {
+        let raw = cx.keyboard_inset();
+        if raw.is_finite() && raw > 0.0 {
+            raw
+        } else {
+            0.0
+        }
+    };
+    let titlebar_inset = if safe_top > 0.0 {
+        0.0
+    } else {
+        cx.titlebar_inset()
+    };
+    let hero_max_w = crate::responsive_state::adapt_lock_screen_width(
+        win_w,
+        [safe_top, safe_right, safe_bottom, safe_left],
+    )
+    .min(LOCK_HERO_MAX_W);
+    let input_height = if k.touch_controls() || compact {
         metrics::LOCK_INPUT_H.max(metrics::TOUCH_TARGET_MIN)
     } else {
         metrics::LOCK_INPUT_H
+    };
+    let alt_btn_min_h = if k.touch_controls() || compact {
+        metrics::TOUCH_TARGET_MIN
+    } else {
+        0.0
     };
     let has_error = locked.error_message.is_some();
     let fatal_startup = locked.worker_startup_error.is_some();
@@ -356,6 +402,7 @@ pub fn view(
         .on_press(|s: &mut AppState, tx: &mut Tx| s.trigger_biometric_unlock(tx))
         .build(k)
         .key("lock/biometric-btn")
+        .min_h(alt_btn_min_h)
         .max_w_full();
 
     let prf_platform_ok = ctap_prompt::is_passkey_prf_supported_on_platform();
@@ -389,6 +436,7 @@ pub fn view(
         .on_press(|s: &mut AppState, tx: &mut Tx| s.trigger_passkey_unlock(tx))
         .build(k)
         .key("lock/passkey-btn")
+        .min_h(alt_btn_min_h)
         .max_w_full();
 
     let secondary_row = row()
@@ -425,6 +473,7 @@ pub fn view(
         })
         .build(k)
         .key("lock/recovery-btn")
+        .min_h(alt_btn_min_h)
         .mt(2.0)
         .max_w_full();
 
@@ -433,8 +482,8 @@ pub fn view(
         .role("main")
         .label("Unlock Arxiph Vault")
         .w_full()
-        .max_w(LOCK_HERO_MAX_W)
-        .px(24.0)
+        .max_w(hero_max_w)
+        .px(if compact { 16.0 } else { 24.0 })
         .gap(12.0)
         .items_center()
         .offset(locked.reject_shake_offset, 0.0)
@@ -535,7 +584,7 @@ pub fn view(
         layer.push(
             row()
                 .key("lock/toast-overlay")
-                .pin(Some(0.0), None, Some(0.0), Some(20.0))
+                .pin(Some(0.0), None, Some(0.0), Some(safe_bottom + 20.0))
                 .justify_center()
                 .px(12.0)
                 .wheel_passes_below()
@@ -561,7 +610,7 @@ pub fn view(
         crate::desktop::ctap_prompt::dialog_view(state, k, ext, layer);
     }
 
-    col()
+    let mut root = col()
         .key("lock/root")
         .w_full()
         .h_full()
@@ -571,33 +620,36 @@ pub fn view(
             [0.5, 0.36],
             LOCK_GLOW_RADIUS_PT,
             [(0.0, ext.primary_glow), (1.0, Color::TRANSPARENT)],
-        )
-        .child(components::titlebar::titlebar_row(
+        );
+    if safe_top <= 0.0 {
+        root = root.child(components::titlebar::titlebar_row(
             "lock/titlebar-drag",
             titlebar_inset,
             Some("Arxiph"),
             None,
             k,
-        ))
-        .child(
-            col()
-                .key("lock/scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(
-                    col()
-                        .key("lock/viewport")
-                        .w_full()
-                        .min_h_frac(1.0)
-                        .center()
-                        .px(12.0)
-                        .pt(24.0)
-                        .pb(34.0)
-                        .child(card),
-                ),
-        )
+        ));
+    }
+    root.child(
+        col()
+            .key("lock/scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .key("lock/viewport")
+                    .w_full()
+                    .min_h_frac(1.0)
+                    .center()
+                    .pl(safe_left + 12.0)
+                    .pr(safe_right + 12.0)
+                    .pt(safe_top + 24.0)
+                    .pb(safe_bottom.max(keyboard_inset) + 34.0)
+                    .child(card),
+            ),
+    )
 }
 
 fn build_recovery_dialog(locked: &LockedState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<El>) {

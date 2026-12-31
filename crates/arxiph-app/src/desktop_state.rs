@@ -37,6 +37,8 @@ pub const LOCK_SHORTCUT_ID: &str = "com.arxiph.lock-vault";
 pub enum CaptureProtectionSupport {
     /// macOS (`NSWindowSharingNone`) and Windows (`WDA_EXCLUDEFROMCAPTURE`).
     Supported,
+    /// iOS (`PrivacyShieldOverlay` blurs app switcher snapshots and screen recording/capture).
+    IosPrivacyShield,
     /// Linux X11/Wayland (no portable compositor-enforced capture exclusion).
     UnsupportedLinux,
 }
@@ -49,7 +51,16 @@ impl CaptureProtectionSupport {
         {
             Self::Supported
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
+        #[cfg(target_os = "ios")]
+        {
+            Self::IosPrivacyShield
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "android",
+            target_os = "ios"
+        )))]
         {
             Self::UnsupportedLinux
         }
@@ -60,6 +71,7 @@ impl CaptureProtectionSupport {
     pub const fn badge_label(self) -> &'static str {
         match self {
             Self::Supported => "OS Supported",
+            Self::IosPrivacyShield => "Privacy Shield Active",
             Self::UnsupportedLinux => "Unavailable on Linux",
         }
     }
@@ -70,6 +82,9 @@ impl CaptureProtectionSupport {
         match self {
             Self::Supported => {
                 "Enforced via native window flags (macOS NSWindowSharingNone / Windows WDA_EXCLUDEFROMCAPTURE)."
+            }
+            Self::IosPrivacyShield => {
+                "iOS enforces app-switcher and screen-recording protection automatically via Arxiph's native Privacy Shield overlay."
             }
             Self::UnsupportedLinux => {
                 "Linux X11 and Wayland compositors do not provide a portable window capture-exclusion API; screen sharing may capture this window."
@@ -585,32 +600,41 @@ impl ToolConnectUiRow {
     /// Default un-probed placeholder rows for all 6 supported AI tools (never reads owner HOME).
     #[must_use]
     pub fn default_tool_rows() -> Vec<Self> {
-        arxiph_proxy::connect::AgentTool::ALL
-            .into_iter()
-            .map(|tool| Self {
-                slug: tool.slug().to_owned(),
-                display_name: tool.display_name().to_owned(),
-                target_path: match tool {
-                    arxiph_proxy::connect::AgentTool::ClaudeCode => {
-                        "~/.claude/settings.json".to_owned()
-                    }
-                    arxiph_proxy::connect::AgentTool::Codex => "~/.codex/config.toml".to_owned(),
-                    arxiph_proxy::connect::AgentTool::Cursor => "~/.cursor/mcp.json".to_owned(),
-                    arxiph_proxy::connect::AgentTool::GeminiCli => {
-                        "~/.gemini/settings.json".to_owned()
-                    }
-                    arxiph_proxy::connect::AgentTool::OpenCode => {
-                        "~/.config/opencode/opencode.json".to_owned()
-                    }
-                    arxiph_proxy::connect::AgentTool::VsCode => {
-                        "~/Library/Application Support/Code/User/mcp.json".to_owned()
-                    }
-                },
-                cert_note: tool.cert_note().to_owned(),
-                status: ToolConnectUiStatus::NotConnected,
-                seat_label: None,
-            })
-            .collect()
+        #[cfg(not(target_os = "ios"))]
+        {
+            arxiph_proxy::connect::AgentTool::ALL
+                .into_iter()
+                .map(|tool| Self {
+                    slug: tool.slug().to_owned(),
+                    display_name: tool.display_name().to_owned(),
+                    target_path: match tool {
+                        arxiph_proxy::connect::AgentTool::ClaudeCode => {
+                            "~/.claude/settings.json".to_owned()
+                        }
+                        arxiph_proxy::connect::AgentTool::Codex => {
+                            "~/.codex/config.toml".to_owned()
+                        }
+                        arxiph_proxy::connect::AgentTool::Cursor => "~/.cursor/mcp.json".to_owned(),
+                        arxiph_proxy::connect::AgentTool::GeminiCli => {
+                            "~/.gemini/settings.json".to_owned()
+                        }
+                        arxiph_proxy::connect::AgentTool::OpenCode => {
+                            "~/.config/opencode/opencode.json".to_owned()
+                        }
+                        arxiph_proxy::connect::AgentTool::VsCode => {
+                            "~/Library/Application Support/Code/User/mcp.json".to_owned()
+                        }
+                    },
+                    cert_note: tool.cert_note().to_owned(),
+                    status: ToolConnectUiStatus::NotConnected,
+                    seat_label: None,
+                })
+                .collect()
+        }
+        #[cfg(target_os = "ios")]
+        {
+            Vec::new()
+        }
     }
 }
 
@@ -1310,9 +1334,7 @@ pub fn scene_settings_agents_diff_preview(state: &mut AppState) {
             "+# END ARXIPH MANAGED\n",
         )
         .to_owned(),
-        cert_note: arxiph_proxy::connect::AgentTool::Codex
-            .cert_note()
-            .to_owned(),
+        cert_note: "Managed by desktop Connect engine (desktop-only).".to_owned(),
     });
 }
 

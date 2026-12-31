@@ -25,9 +25,7 @@ use std::path::PathBuf;
 
 use arxiph_app::responsive_state::{LayoutClass, PHONE_VIEWPORT_SIZE};
 use arxiph_app::state::SCENES;
-use arxiph_app::worker::{VaultWorkerHandle, WorkerCommand};
-use arxiph_app::{AppState, PrivateBaseClientConfig, build_app_spec, handle_power_event};
-use arxiph_store::VaultProfile;
+use arxiph_app::{AppState, build_app_spec, handle_power_event};
 use arxiph_theme::fonts;
 use rune::{App, Key, KeyEvent, Tx};
 
@@ -175,31 +173,11 @@ fn main() {
         return;
     }
 
-    // Live interactive phone launch backed by the real Private Base vault worker.
-    state = state.with_client_config(PrivateBaseClientConfig::from_env());
-
-    match VaultWorkerHandle::spawn(state.inbox.clone()) {
-        Ok(worker) => {
-            let db_path = resolve_mobile_vault_path();
-            let _ = worker.send(WorkerCommand::OpenVault {
-                path: db_path,
-                vault_name: state.vault_name.clone(),
-                profile: VaultProfile::Mobile,
-                client_config: state.client_config.clone(),
-            });
-            state.attach_worker(worker);
-        }
-        Err(err) => {
-            // G03: Never silently fall back to demo_vault_state when real worker startup fails.
-            if let Some(locked) = state.locked_mut() {
-                locked.worker_startup_error = Some(format!(
-                    "Failed to start Arxiph mobile vault worker: {err}. Verify local storage permissions and retry."
-                ));
-            }
-        }
-    }
-
-    build_phone_app(state).run();
+    // Live interactive phone launch backed by the real Private Base vault worker and Wave-13
+    // guided first-run onboarding (never auto-creates an unlocked vault).
+    let db_path = resolve_mobile_vault_path();
+    let live_state = arxiph_app::prepare_mobile_live_state(db_path);
+    arxiph_app::build_mobile_app(live_state).run();
 }
 
 #[cfg(test)]

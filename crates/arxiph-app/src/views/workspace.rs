@@ -222,19 +222,45 @@ pub fn view(
     };
 
     // Non-blocking bottom-right toast pinned directly without a full-viewport wrapper
-    // (`El::pin(left, top, right, bottom)` per Contract §2.1 & §5.4). Offset upward when the
-    // concealed clipboard countdown toast is mounted at `(right: 20, bottom: 20)` so they never
-    // overlap (W8 Seam Blocker B8).
+    // (`El::pin(left, top, right, bottom)` per Contract §2.1 & §5.4). On Compact phone viewports,
+    // clear the bottom safe area (Home Indicator) and the 5-tab bar so toasts never obscure tabs.
+    let safe = cx.safe_area();
+    let safe_bottom = if safe[2].is_finite() && safe[2] > 0.0 {
+        safe[2]
+    } else {
+        0.0
+    };
+    let kb = cx.keyboard_inset();
+    let kb_inset = if kb.is_finite() && kb > 0.0 { kb } else { 0.0 };
+    let tab_clearance = if is_compact
+        && matches!(
+            state.responsive.mobile_pane,
+            crate::responsive_state::MobilePane::List
+        )
+        && kb_inset <= 0.0
+    {
+        72.0
+    } else {
+        0.0
+    };
+    let base_bottom = 20.0 + safe_bottom.max(kb_inset) + tab_clearance;
+
     if let Some(toast_msg) = &unlocked.toast_message {
         let bottom_offset = if state.desktop.clipboard_countdown.is_some() {
-            92.0
+            base_bottom + 72.0
         } else {
-            20.0
+            base_bottom
         };
-        layer.push(build_workspace_toast(toast_msg, bottom_offset, k));
+        let toast_max_w = (cx.window_width() - 40.0).clamp(200.0, 360.0);
+        layer.push(build_workspace_toast(
+            toast_msg,
+            bottom_offset,
+            toast_max_w,
+            k,
+        ));
     }
 
-    crate::desktop::mount_workspace_overlays(state, unlocked, k, ext, layer);
+    crate::desktop::mount_workspace_overlays(state, unlocked, base_bottom, k, ext, layer);
 
     if !is_expanded {
         return responsive::workspace_shell(
@@ -375,14 +401,14 @@ const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
     }
 }
 
-fn build_workspace_toast(toast_msg: &str, bottom_offset: f32, k: &Kit) -> El {
+fn build_workspace_toast(toast_msg: &str, bottom_offset: f32, max_w: f32, k: &Kit) -> El {
     row()
         .key("workspace/toast")
         .pin(None, None, Some(20.0), Some(bottom_offset))
         .wheel_passes_below()
         .role("status")
         .live_region(LiveRegion::Polite)
-        .max_w(360.0)
+        .max_w(max_w)
         .px(14.0)
         .py(8.0)
         .gap(8.0)

@@ -18,7 +18,7 @@ workspace = true
 async-trait = "0.1.92"
 arxiph-core.workspace = true
 arxiph-crypto.workspace = true
-arxiph-platform.workspace = true
+arxiph-platform = { workspace = true, default-features = false }
 arxiph-store.workspace = true
 futures = "0.3.34"
 hex = "0.4.3"
@@ -44,6 +44,7 @@ tokio-util = { version = "0.7.20", features = ["codec"] }
 zeroize.workspace = true
 
 [target.'cfg(any(all(unix, not(target_os = "ios"), not(target_os = "android")), windows))'.dependencies]
+arxiph-platform = { workspace = true, features = ["ipc"] }
 interprocess = { version = "2.4.11", features = ["tokio"] }
 
 [target.'cfg(all(unix, not(target_os = "ios"), not(target_os = "android")))'.dependencies]

@@ -49,7 +49,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         let body = match &state.session {
             VaultSession::Onboarding(ob) => onboarding::view(state, ob, cx, &kit, &ext, &mut layer),
             VaultSession::Locked(locked) => {
-                lock_screen::view(state, locked, cx.titlebar_inset(), &kit, &ext, &mut layer)
+                lock_screen::view(state, locked, cx, &kit, &ext, &mut layer)
             }
             VaultSession::Unlocked(unlocked) => {
                 workspace::view(state, unlocked, cx, &kit, &ext, &mut layer)

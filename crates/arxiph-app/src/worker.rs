@@ -319,6 +319,20 @@ pub enum WorkerCommand {
     Views(crate::views_state::ViewsCommand),
     /// Wave 4 feature views command (Watchtower, Shared Vaults, Import/Export, Passkeys).
     FeatureViews(crate::feature_views_state::FeatureViewsCommand),
+    /// Mobile host push wake registration (APNs token from Swift `AppDelegate`).
+    RegisterApnsPushWake {
+        token_hex: String,
+        bundle_id: String,
+        sandbox: bool,
+    },
+    /// Mobile host incoming silent-push wake JSON payload.
+    HandlePushWakeJson {
+        payload_json: String,
+    },
+    /// Mobile host bounded background catch-up sync (`BGAppRefreshTask`, e.g. 25s budget).
+    RunBoundedSync {
+        max_ms: u64,
+    },
     /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
     Desktop(crate::desktop_state::DesktopCommand),
     /// Shut down the background worker cleanly.
@@ -571,6 +585,18 @@ impl fmt::Debug for WorkerCommand {
                 .debug_struct("RejectProposal")
                 .field("proposal_id", proposal_id)
                 .field("reason", reason)
+                .finish(),
+            Self::RegisterApnsPushWake {
+                bundle_id, sandbox, ..
+            } => f
+                .debug_struct("RegisterApnsPushWake")
+                .field("bundle_id", bundle_id)
+                .field("sandbox", sandbox)
+                .finish(),
+            Self::HandlePushWakeJson { .. } => f.write_str("HandlePushWakeJson"),
+            Self::RunBoundedSync { max_ms } => f
+                .debug_struct("RunBoundedSync")
+                .field("max_ms", max_ms)
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
             Self::FeatureViews(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
@@ -994,6 +1020,9 @@ impl VaultWorkerHandle {
 
         std::thread::Builder::new()
             .name("arxiph-vault-worker".to_owned())
+            // Apple mobile platforms default secondary pthreads to 512 KiB; post-quantum
+            // ML-DSA-65 / X-Wing + Recovery Kit / async state machines need ample headroom.
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let rt = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -1057,6 +1086,11 @@ fn now_unix_ms() -> u64 {
 /// Human-friendly label for the active OS biometric provider.
 #[must_use]
 pub fn biometric_platform_label(adapters: &DesktopAdapterBundle) -> String {
+    if let Some(custom) = crate::mobile_bridge::biometric_label_override()
+        && !custom.trim().is_empty()
+    {
+        return custom;
+    }
     use privatebase::BiometricPlatformKind;
     match adapters.biometric.platform_kind() {
         BiometricPlatformKind::MacOsTouchId => "Touch ID".to_owned(),
@@ -1110,8 +1144,9 @@ async fn run_worker_loop(
     inbox: WorkerInbox,
     keystore_selection: KeystoreSelection,
 ) {
-    let adapters =
-        desktop_adapters_for_selection(ARXIPH_SERVICE_NAME, None, keystore_selection.clone());
+    let adapters = crate::mobile_bridge::mobile_adapter_bundle().unwrap_or_else(|| {
+        desktop_adapters_for_selection(ARXIPH_SERVICE_NAME, None, keystore_selection.clone())
+    });
     let mut state = WorkerState {
         vault: None,
         vault_path: None,
@@ -1149,17 +1184,27 @@ async fn run_worker_loop(
                 state.ipc_approvals.cancel_all();
                 state.ctap_bridge.cancel_all();
                 state.pending_import_bytes = None;
-                if let Some(mut srv) = state.ipc_server.take() {
-                    srv.stop(&inbox);
+                #[cfg(not(target_os = "ios"))]
+                {
+                    if let Some(mut srv) = state.ipc_server.take() {
+                        srv.stop(&inbox);
+                    }
+                    if let Some(mut ssh) = state.ssh_agent.take() {
+                        ssh.stop(&inbox);
+                    }
+                    if let Some(mcp) = state.mcp_server.take() {
+                        mcp.stop(&inbox).await;
+                    }
+                    if let Some(proxy) = state.agent_proxy.take() {
+                        proxy.stop(&inbox);
+                    }
                 }
-                if let Some(mut ssh) = state.ssh_agent.take() {
-                    ssh.stop(&inbox);
-                }
-                if let Some(mcp) = state.mcp_server.take() {
-                    mcp.stop(&inbox).await;
-                }
-                if let Some(proxy) = state.agent_proxy.take() {
-                    proxy.stop(&inbox);
+                #[cfg(target_os = "ios")]
+                {
+                    state.ipc_server = None;
+                    state.ssh_agent = None;
+                    state.mcp_server = None;
+                    state.agent_proxy = None;
                 }
                 if let Some(task) = state.change_task.take() {
                     task.abort();
@@ -1828,9 +1873,16 @@ async fn run_worker_loop(
                     cfg.lock_on_system_sleep = lock_on_sleep;
                     cfg.lock_on_screen_lock = lock_on_screen_lock;
                     if let Err(err) = vault.privatebase().set_lock_config(cfg) {
-                        inbox.push(WorkerEvent::Error {
-                            message: format!("failed to apply lock configuration: {err}"),
-                        });
+                        // Ignore during first-run onboarding before a master password or key gate
+                        // has been enrolled; lock config is applied once setup completes.
+                        let msg = err.to_string();
+                        if !msg.contains("no unlock method configured")
+                            && !msg.contains("unlock method not configured")
+                        {
+                            inbox.push(WorkerEvent::Error {
+                                message: format!("failed to apply lock configuration: {err}"),
+                            });
+                        }
                     }
                 }
             }
@@ -2054,8 +2106,70 @@ async fn run_worker_loop(
                             }),
                         }
                     }
+                    #[cfg(target_os = "ios")]
+                    {
+                        let _ = bridge;
+                        let Some(raw_auth) = crate::mobile_bridge::passkey_authenticator() else {
+                            task_inbox.push(WorkerEvent::Error {
+                                message:
+                                    crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                        .to_owned(),
+                            });
+                            return;
+                        };
+                        let v = Arc::clone(&vault);
+                        let res = tokio::task::spawn_blocking(move || {
+                            let diag = Arc::new(
+                                crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
+                                    raw_auth,
+                                ),
+                            );
+                            let cred_id =
+                                crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
+                                    diag.as_ref(),
+                                    &rp_id,
+                                    &vault_name,
+                                )?;
+                            let gate_auth: Arc<
+                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                            > = diag.clone();
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "arxiph.apple.passkey.prf.v1",
+                                "Apple Passkey (PRF)",
+                                rp_id,
+                                gate_auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                            .with_credential_id(cred_id);
+                            UnlockController::enroll_passkey_prf(
+                                v.privatebase(),
+                                &gate,
+                                current_password.as_ref(),
+                            )
+                            .map(|_| ())
+                            .map_err(|e| {
+                                let captured = diag.take_last_error();
+                                crate::desktop::ctap_prompt::format_passkey_enrollment_error(
+                                    &e,
+                                    captured.as_ref(),
+                                )
+                            })
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(())) => {
+                                tracing::info!("iOS Apple Passkey PRF enrolled successfully");
+                                refresh_recovery_center_state(&vault, &task_inbox);
+                            }
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error { message: msg }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF enrollment task aborted: {err}"),
+                            }),
+                        }
+                    }
                     #[cfg(not(any(
                         target_os = "macos",
+                        target_os = "ios",
                         all(feature = "fido2", target_os = "linux")
                     )))]
                     {
@@ -2114,8 +2228,44 @@ async fn run_worker_loop(
                             }),
                         }
                     }
+                    #[cfg(target_os = "ios")]
+                    {
+                        let _ = bridge;
+                        let Some(auth) = crate::mobile_bridge::passkey_authenticator() else {
+                            task_inbox.push(WorkerEvent::Error {
+                                message:
+                                    crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                        .to_owned(),
+                            });
+                            return;
+                        };
+                        let res = tokio::task::spawn_blocking(move || {
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "arxiph.apple.passkey.prf.v1",
+                                "Apple Passkey (PRF)",
+                                rp_id,
+                                auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            UnlockController::run_passkey_self_test(&gate, &credential_id)
+                                .map_err(|e| e.to_string())
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(())) => task_inbox.push(WorkerEvent::Error {
+                                message: "90-day Passkey PRF self-test succeeded.".to_owned(),
+                            }),
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF self-test failed: {msg}"),
+                            }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF self-test aborted: {err}"),
+                            }),
+                        }
+                    }
                     #[cfg(not(any(
                         target_os = "macos",
+                        target_os = "ios",
                         all(feature = "fido2", target_os = "linux")
                     )))]
                     {
@@ -2461,8 +2611,71 @@ async fn run_worker_loop(
                             }),
                         }
                     }
+                    #[cfg(target_os = "ios")]
+                    {
+                        let _ = bridge;
+                        let Some(raw_auth) = crate::mobile_bridge::passkey_authenticator() else {
+                            task_inbox.push(WorkerEvent::Error {
+                                message:
+                                    crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
+                                        .to_owned(),
+                            });
+                            return;
+                        };
+                        let v = Arc::clone(&vault);
+                        let res = tokio::task::spawn_blocking(move || {
+                            let diag = Arc::new(
+                                crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
+                                    raw_auth,
+                                ),
+                            );
+                            let cred_id =
+                                crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
+                                    diag.as_ref(),
+                                    &rp_id,
+                                    &vault_name,
+                                )?;
+                            let gate_auth: Arc<
+                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                            > = diag.clone();
+                            let gate = privatebase::PasskeyPrfKeyGate::new(
+                                "arxiph.apple.passkey.prf.v1",
+                                "Apple Passkey (PRF)",
+                                rp_id,
+                                gate_auth,
+                            )
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                            .with_credential_id(cred_id);
+                            UnlockController::enroll_passkey_prf(
+                                v.privatebase(),
+                                &gate,
+                                Some(&current_password),
+                            )
+                            .map(|_| ())
+                            .map_err(|e| {
+                                let captured = diag.take_last_error();
+                                crate::desktop::ctap_prompt::format_passkey_enrollment_error(
+                                    &e,
+                                    captured.as_ref(),
+                                )
+                            })
+                        })
+                        .await;
+                        match res {
+                            Ok(Ok(())) => {
+                                tracing::info!("onboarding iOS Apple Passkey PRF enrolled");
+                                task_inbox.push(WorkerEvent::OnboardingPasskeyEnrolled);
+                                refresh_recovery_center_state(&vault, &task_inbox);
+                            }
+                            Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error { message: msg }),
+                            Err(err) => task_inbox.push(WorkerEvent::Error {
+                                message: format!("Passkey PRF enrollment task aborted: {err}"),
+                            }),
+                        }
+                    }
                     #[cfg(not(any(
                         target_os = "macos",
+                        target_os = "ios",
                         all(feature = "fido2", target_os = "linux")
                     )))]
                     {
@@ -2533,6 +2746,7 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::RevokeIpcClient { client_id } => {
+                #[cfg(not(target_os = "ios"))]
                 if let Some(srv) = &state.ipc_server {
                     match srv.revoke_paired_client(client_id) {
                         Ok(_) => {
@@ -2544,6 +2758,10 @@ async fn run_worker_loop(
                             message: format!("Failed to revoke paired IPC client: {err}"),
                         }),
                     }
+                }
+                #[cfg(target_os = "ios")]
+                {
+                    let _ = client_id;
                 }
             }
             WorkerCommand::FetchServerMetadataReport => {
@@ -2717,12 +2935,157 @@ async fn run_worker_loop(
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
             }
+            WorkerCommand::RegisterApnsPushWake {
+                token_hex,
+                bundle_id,
+                sandbox,
+            } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    let cleaned: String = token_hex
+                        .chars()
+                        .filter(|c| !c.is_whitespace() && *c != '<' && *c != '>')
+                        .collect();
+                    let decoded = if cleaned.len() >= 64 && cleaned.len().is_multiple_of(2) {
+                        (0..cleaned.len())
+                            .step_by(2)
+                            .map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16))
+                            .collect::<Result<Vec<u8>, _>>()
+                            .ok()
+                    } else {
+                        None
+                    };
+                    if let Some(token_bytes) = decoded {
+                        let pb = vault.privatebase();
+                        let channel = privatebase::DeviceWakeChannel::Apns {
+                            token: token_bytes,
+                            bundle_id: bundle_id.trim().to_owned(),
+                            environment: if sandbox {
+                                privatebase::ApnsEnvironment::Sandbox
+                            } else {
+                                privatebase::ApnsEnvironment::Production
+                            },
+                        };
+                        if let Err(err) = pb.set_wake(privatebase::Wake::Auto) {
+                            tracing::warn!(error = %err, "failed to enable Private Base auto push wake");
+                        }
+                        if let Err(err) = privatebase::wake::set_device_channel(channel.clone()) {
+                            tracing::warn!(error = %err, "failed to register global APNs push wake channel");
+                        }
+                        if let Err(err) = pb.set_wake_device_channel(Some(channel))
+                            && privatebase::error_code(&err) != 7710
+                        {
+                            tracing::warn!(error = %err, "failed to attach APNs push wake channel to vault");
+                        }
+                    } else {
+                        tracing::warn!("ignoring malformed APNs device token hex string");
+                    }
+                }
+            }
+            WorkerCommand::HandlePushWakeJson { payload_json } => {
+                if let Some(vault) = state.vault.as_ref()
+                    && let Some(raw_envelope) = privatebase::wake::extract_payload(&payload_json)
+                {
+                    let outcome = vault.privatebase().handle_wake(&raw_envelope).await;
+                    if matches!(
+                        outcome.kind,
+                        privatebase::WakeOutcomeKind::Synced
+                            | privatebase::WakeOutcomeKind::PartiallySynced
+                    ) {
+                        schedule_refresh(&cmd_tx, &state.refresh_pending);
+                    }
+                }
+            }
+            WorkerCommand::RunBoundedSync { max_ms } => {
+                if let Some(vault) = state.vault.as_ref() {
+                    match vault
+                        .privatebase()
+                        .sync_for_at_most(Duration::from_millis(max_ms))
+                        .await
+                    {
+                        Ok(_) => {
+                            schedule_refresh(&cmd_tx, &state.refresh_pending);
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "bounded background sync failed");
+                        }
+                    }
+                }
+            }
             WorkerCommand::Desktop(desktop_cmd) => {
-                use crate::desktop_state::{DesktopCommand, DesktopEvent};
-                match desktop_cmd {
-                    DesktopCommand::StartIpcServer => {
-                        if state.ipc_server.is_none() {
-                            let server_res = match arxiph_platform::ipc::PersistentIpcServerStore::load_or_create_default() {
+                #[cfg(target_os = "ios")]
+                {
+                    use crate::desktop_state::{DesktopCommand, DesktopEvent};
+                    match desktop_cmd {
+                        DesktopCommand::StartIpcServer | DesktopCommand::StopIpcServer => {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcServerStatus {
+                                listening: false,
+                                detail: Some(
+                                    "Local Unix-socket IPC is not available on iOS; use iOS AutoFill (ArxiphCredentialProvider)."
+                                        .to_owned(),
+                                ),
+                            }));
+                        }
+                        DesktopCommand::StartSshAgent | DesktopCommand::StopSshAgent => {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::SshAgentStatus {
+                                listening: false,
+                                endpoint_display: None,
+                                detail: Some(
+                                    "Local OpenSSH agent sockets are not available inside the iOS sandbox."
+                                        .to_owned(),
+                                ),
+                            }));
+                        }
+                        DesktopCommand::StartMcpServer { .. }
+                        | DesktopCommand::StopMcpServer
+                        | DesktopCommand::EnsureMcpToken
+                        | DesktopCommand::RotateMcpToken => {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                running: false,
+                                bound_addr: None,
+                                endpoint_url: None,
+                                last_error: Some(
+                                    "Local loopback MCP server is desktop-only; iOS sandbox blocks local CLI daemon sockets."
+                                        .to_owned(),
+                                ),
+                            }));
+                        }
+                        DesktopCommand::StartOutboundProxy { .. }
+                        | DesktopCommand::StopOutboundProxy
+                        | DesktopCommand::ToggleProtocolEndpoint { .. }
+                        | DesktopCommand::PlanConnectTool { .. }
+                        | DesktopCommand::ApplyConnectTool { .. }
+                        | DesktopCommand::DisconnectTool { .. }
+                        | DesktopCommand::RespondAgentApproval { .. } => {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
+                                running: false,
+                                bound_addr: None,
+                                ca_pem_path: None,
+                                last_error: Some(
+                                    "Local outbound HTTP proxy and CLI tool Connect are desktop-only."
+                                        .to_owned(),
+                                ),
+                            }));
+                        }
+                        DesktopCommand::RespondIpcApproval { .. } => {}
+                        DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
+                            state.ctap_bridge.submit_pin(prompt_id, pin);
+                        }
+                        DesktopCommand::SelectCtapAccount { prompt_id, index } => {
+                            state.ctap_bridge.select_account(prompt_id, index);
+                        }
+                        DesktopCommand::CancelCtapPrompt { prompt_id } => {
+                            state.ctap_bridge.cancel(prompt_id);
+                        }
+                    }
+                    continue;
+                }
+                #[cfg(not(target_os = "ios"))]
+                {
+                    use crate::desktop_state::{DesktopCommand, DesktopEvent};
+                    match desktop_cmd {
+                        DesktopCommand::StartIpcServer => {
+                            if state.ipc_server.is_none() {
+                                let server_res = match arxiph_platform::ipc::PersistentIpcServerStore::load_or_create_default() {
                                 Ok(store) => crate::desktop::ipc_server::IpcServerHandle::start_persistent(
                                     None,
                                     Arc::clone(&state.shared_vault),
@@ -2737,119 +3100,78 @@ async fn run_worker_loop(
                                     Arc::clone(&state.ipc_approvals),
                                 ),
                             };
-                            match server_res {
-                                Ok(handle) => {
-                                    state.ipc_server = Some(handle);
-                                }
-                                Err(err) => {
-                                    inbox.push(WorkerEvent::Desktop(
-                                        DesktopEvent::IpcServerStatus {
-                                            listening: false,
-                                            detail: Some(format!(
-                                                "Local IPC server unavailable: {err}"
-                                            )),
-                                        },
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    DesktopCommand::StopIpcServer => {
-                        if let Some(mut srv) = state.ipc_server.take() {
-                            srv.stop(&inbox);
-                        }
-                    }
-                    DesktopCommand::StartSshAgent => {
-                        if state.ssh_agent.is_none() {
-                            match crate::desktop::ssh_agent::DesktopSshAgentHandle::start(
-                                None,
-                                Arc::clone(&state.shared_vault),
-                                inbox.clone(),
-                                Arc::clone(&state.ipc_approvals),
-                            ) {
-                                Ok(handle) => {
-                                    state.ssh_agent = Some(handle);
-                                }
-                                Err(err) => {
-                                    inbox.push(WorkerEvent::Desktop(
-                                        DesktopEvent::SshAgentStatus {
-                                            listening: false,
-                                            endpoint_display: None,
-                                            detail: Some(format!(
-                                                "OpenSSH agent failed to start: {err}"
-                                            )),
-                                        },
-                                    ));
+                                match server_res {
+                                    Ok(handle) => {
+                                        state.ipc_server = Some(handle);
+                                    }
+                                    Err(err) => {
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::IpcServerStatus {
+                                                listening: false,
+                                                detail: Some(format!(
+                                                    "Local IPC server unavailable: {err}"
+                                                )),
+                                            },
+                                        ));
+                                    }
                                 }
                             }
                         }
-                    }
-                    DesktopCommand::StopSshAgent => {
-                        if let Some(mut handle) = state.ssh_agent.take() {
-                            handle.stop(&inbox);
+                        DesktopCommand::StopIpcServer => {
+                            if let Some(mut srv) = state.ipc_server.take() {
+                                srv.stop(&inbox);
+                            }
                         }
-                    }
-                    DesktopCommand::StartMcpServer { host, port } => {
-                        let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
-                            inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
-                                running: false,
-                                bound_addr: None,
-                                endpoint_url: None,
-                                last_error: Some(
-                                    "Unlock a vault before starting the local MCP server."
-                                        .to_owned(),
-                                ),
-                            }));
-                            continue;
-                        };
-                        let bind_addr = match crate::desktop::mcp_server::validate_mcp_bind_input(
-                            &host,
-                            &port.to_string(),
-                        ) {
-                            Ok(addr) => addr,
-                            Err(err) => {
+                        DesktopCommand::StartSshAgent => {
+                            if state.ssh_agent.is_none() {
+                                match crate::desktop::ssh_agent::DesktopSshAgentHandle::start(
+                                    None,
+                                    Arc::clone(&state.shared_vault),
+                                    inbox.clone(),
+                                    Arc::clone(&state.ipc_approvals),
+                                ) {
+                                    Ok(handle) => {
+                                        state.ssh_agent = Some(handle);
+                                    }
+                                    Err(err) => {
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::SshAgentStatus {
+                                                listening: false,
+                                                endpoint_display: None,
+                                                detail: Some(format!(
+                                                    "OpenSSH agent failed to start: {err}"
+                                                )),
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        DesktopCommand::StopSshAgent => {
+                            if let Some(mut handle) = state.ssh_agent.take() {
+                                handle.stop(&inbox);
+                            }
+                        }
+                        DesktopCommand::StartMcpServer { host, port } => {
+                            let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
                                 inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
                                     running: false,
                                     bound_addr: None,
                                     endpoint_url: None,
-                                    last_error: Some(err),
+                                    last_error: Some(
+                                        "Unlock a vault before starting the local MCP server."
+                                            .to_owned(),
+                                    ),
                                 }));
                                 continue;
-                            }
-                        };
-                        if let Some(prev) = state.mcp_server.take() {
-                            prev.stop(&inbox).await;
-                        }
-                        let vault_key = state
-                            .vault_path
-                            .as_deref()
-                            .map(crate::desktop::mcp_server::vault_settings_key)
-                            .unwrap_or_else(|| state.vault_name.clone());
-                        match crate::desktop::mcp_server::load_or_create_bearer_token(
-                            &vault_key, false,
-                        ) {
-                            Ok((token, verifier)) => {
-                                let masked = crate::desktop::mcp_server::mask_bearer_token(
-                                    token.expose_secret(),
-                                );
-                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
-                                    token,
-                                    masked,
-                                }));
-                                match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
-                                    bind_addr,
-                                    vault,
-                                    state.vault_name.clone(),
-                                    verifier,
-                                    inbox.clone(),
-                                )
-                                .await
-                                {
-                                    Ok(handle) => {
-                                        state.mcp_server = Some(handle);
-                                    }
+                            };
+                            let bind_addr =
+                                match crate::desktop::mcp_server::validate_mcp_bind_input(
+                                    &host,
+                                    &port.to_string(),
+                                ) {
+                                    Ok(addr) => addr,
                                     Err(err) => {
-                                        tracing::warn!(error = %err, "failed to start local HTTP MCP server");
                                         inbox.push(WorkerEvent::Desktop(
                                             DesktopEvent::McpServerStatus {
                                                 running: false,
@@ -2858,52 +3180,133 @@ async fn run_worker_loop(
                                                 last_error: Some(err),
                                             },
                                         ));
+                                        continue;
+                                    }
+                                };
+                            if let Some(prev) = state.mcp_server.take() {
+                                prev.stop(&inbox).await;
+                            }
+                            let vault_key = state
+                                .vault_path
+                                .as_deref()
+                                .map(crate::desktop::mcp_server::vault_settings_key)
+                                .unwrap_or_else(|| state.vault_name.clone());
+                            match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                &vault_key, false,
+                            ) {
+                                Ok((token, verifier)) => {
+                                    let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                        token.expose_secret(),
+                                    );
+                                    inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                        token,
+                                        masked,
+                                    }));
+                                    match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
+                                        bind_addr,
+                                        vault,
+                                        state.vault_name.clone(),
+                                        verifier,
+                                        inbox.clone(),
+                                    )
+                                    .await
+                                    {
+                                        Ok(handle) => {
+                                            state.mcp_server = Some(handle);
+                                        }
+                                        Err(err) => {
+                                            tracing::warn!(error = %err, "failed to start local HTTP MCP server");
+                                            inbox.push(WorkerEvent::Desktop(
+                                                DesktopEvent::McpServerStatus {
+                                                    running: false,
+                                                    bound_addr: None,
+                                                    endpoint_url: None,
+                                                    last_error: Some(err),
+                                                },
+                                            ));
+                                        }
                                     }
                                 }
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "failed to load MCP bearer token");
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::McpServerStatus {
+                                            running: false,
+                                            bound_addr: None,
+                                            endpoint_url: None,
+                                            last_error: Some(err),
+                                        },
+                                    ));
+                                }
                             }
-                            Err(err) => {
-                                tracing::warn!(error = %err, "failed to load MCP bearer token");
+                        }
+                        DesktopCommand::StopMcpServer => {
+                            if let Some(mcp) = state.mcp_server.take() {
+                                mcp.stop(&inbox).await;
+                            } else {
                                 inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
                                     running: false,
                                     bound_addr: None,
                                     endpoint_url: None,
-                                    last_error: Some(err),
+                                    last_error: None,
                                 }));
                             }
                         }
-                    }
-                    DesktopCommand::StopMcpServer => {
-                        if let Some(mcp) = state.mcp_server.take() {
-                            mcp.stop(&inbox).await;
-                        } else {
-                            inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
-                                running: false,
-                                bound_addr: None,
-                                endpoint_url: None,
-                                last_error: None,
-                            }));
-                        }
-                    }
-                    DesktopCommand::StartOutboundProxy { host, port } => {
-                        let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
-                            inbox.push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
-                                running: false,
-                                bound_addr: None,
-                                ca_pem_path: None,
-                                last_error: Some(
-                                    "Unlock a vault before starting the local outbound proxy."
-                                        .to_owned(),
-                                ),
-                            }));
-                            continue;
-                        };
-                        let bind_addr =
-                            match crate::desktop::agent_proxy::validate_proxy_bind_strings(
-                                &host,
-                                &port.to_string(),
-                            ) {
-                                Ok(addr) => addr,
+                        DesktopCommand::StartOutboundProxy { host, port } => {
+                            let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                                inbox
+                                    .push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
+                                    running: false,
+                                    bound_addr: None,
+                                    ca_pem_path: None,
+                                    last_error: Some(
+                                        "Unlock a vault before starting the local outbound proxy."
+                                            .to_owned(),
+                                    ),
+                                }));
+                                continue;
+                            };
+                            let bind_addr =
+                                match crate::desktop::agent_proxy::validate_proxy_bind_strings(
+                                    &host,
+                                    &port.to_string(),
+                                ) {
+                                    Ok(addr) => addr,
+                                    Err(err) => {
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::OutboundProxyStatus {
+                                                running: false,
+                                                bound_addr: None,
+                                                ca_pem_path: None,
+                                                last_error: Some(err),
+                                            },
+                                        ));
+                                        continue;
+                                    }
+                                };
+                            if let Some(prev) = state.agent_proxy.take() {
+                                prev.stop(&inbox);
+                            }
+                            let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                            let vault_id = state
+                                .vault_path
+                                .as_deref()
+                                .map(crate::desktop::mcp_server::vault_settings_key)
+                                .unwrap_or_else(|| state.vault_name.clone());
+                            match crate::desktop::agent_proxy::DesktopAgentProxyRuntime::start(
+                                bind_addr,
+                                vault,
+                                &vault_id,
+                                &data_dir,
+                                inbox.clone(),
+                            )
+                            .await
+                            {
+                                Ok(rt) => {
+                                    state.agent_proxy = Some(rt);
+                                }
                                 Err(err) => {
+                                    tracing::warn!(error = %err, "failed to start local outbound proxy");
                                     inbox.push(WorkerEvent::Desktop(
                                         DesktopEvent::OutboundProxyStatus {
                                             running: false,
@@ -2912,170 +3315,162 @@ async fn run_worker_loop(
                                             last_error: Some(err),
                                         },
                                     ));
-                                    continue;
                                 }
-                            };
-                        if let Some(prev) = state.agent_proxy.take() {
-                            prev.stop(&inbox);
-                        }
-                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
-                        let vault_id = state
-                            .vault_path
-                            .as_deref()
-                            .map(crate::desktop::mcp_server::vault_settings_key)
-                            .unwrap_or_else(|| state.vault_name.clone());
-                        match crate::desktop::agent_proxy::DesktopAgentProxyRuntime::start(
-                            bind_addr,
-                            vault,
-                            &vault_id,
-                            &data_dir,
-                            inbox.clone(),
-                        )
-                        .await
-                        {
-                            Ok(rt) => {
-                                state.agent_proxy = Some(rt);
                             }
-                            Err(err) => {
-                                tracing::warn!(error = %err, "failed to start local outbound proxy");
+                        }
+                        DesktopCommand::StopOutboundProxy => {
+                            if let Some(proxy) = state.agent_proxy.take() {
+                                proxy.stop(&inbox);
+                            } else {
                                 inbox.push(WorkerEvent::Desktop(
                                     DesktopEvent::OutboundProxyStatus {
                                         running: false,
                                         bound_addr: None,
                                         ca_pem_path: None,
-                                        last_error: Some(err),
+                                        last_error: None,
                                     },
                                 ));
                             }
                         }
-                    }
-                    DesktopCommand::StopOutboundProxy => {
-                        if let Some(proxy) = state.agent_proxy.take() {
-                            proxy.stop(&inbox);
-                        } else {
-                            inbox.push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
-                                running: false,
-                                bound_addr: None,
-                                ca_pem_path: None,
-                                last_error: None,
-                            }));
-                        }
-                    }
-                    DesktopCommand::ToggleProtocolEndpoint { endpoint_id } => {
-                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
-                        let vault_id = state
-                            .vault_path
-                            .as_deref()
-                            .map(crate::desktop::mcp_server::vault_settings_key)
-                            .unwrap_or_else(|| state.vault_name.clone());
-                        if let Ok(mut configs) =
-                            arxiph_proxy::endpoints::ProtocolEndpointStore::load(
-                                &data_dir, &vault_id,
-                            )
-                        {
-                            if let Some(ep) = configs.iter_mut().find(|e| e.id == endpoint_id) {
-                                ep.enabled = !ep.enabled;
-                            }
-                            let _ = arxiph_proxy::endpoints::ProtocolEndpointStore::save(
-                                &data_dir, &vault_id, &configs,
-                            );
-                        }
-                    }
-                    DesktopCommand::PlanConnectTool { tool_slug } => {
-                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
-                        if let (Some(tool), Ok(paths)) = (
-                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
-                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
-                        ) {
-                            let mcp_url = state
-                                .mcp_server
-                                .as_ref()
-                                .map(|m| format!("http://{}/mcp", m.bound_addr()))
-                                .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
-                            let proxy_addr = state
-                                .agent_proxy
-                                .as_ref()
-                                .and_then(|p| p.bound_addr_string())
-                                .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
-                            let ca_path = state
-                                .agent_proxy
-                                .as_ref()
-                                .map(|p| p.ca_pem_path().to_path_buf())
-                                .unwrap_or_else(|| data_dir.join("ca").join("arxiph-local-ca.pem"));
-                            let placeholder_tok =
-                                arxiph_crypto::secret::secret_string("local-mcp-token".to_owned());
-                            match crate::desktop::agent_proxy::build_connect_plan(
-                                tool,
-                                &paths,
-                                &mcp_url,
-                                &placeholder_tok,
-                                &proxy_addr,
-                                &ca_path,
-                            ) {
-                                Ok(plan) => {
-                                    inbox.push(WorkerEvent::Desktop(
-                                        DesktopEvent::ConnectDiffReady(
-                                            crate::desktop_state::ConnectDiffPreviewModal {
-                                                tool_slug: tool.slug().to_owned(),
-                                                tool_name: tool.display_name().to_owned(),
-                                                target_path: plan
-                                                    .target_path
-                                                    .to_string_lossy()
-                                                    .into_owned(),
-                                                diff_text: plan.redacted_diff_preview,
-                                                cert_note: tool.cert_note().to_owned(),
-                                            },
-                                        ),
-                                    ));
-                                }
-                                Err(err) => {
-                                    tracing::warn!(error = %err, "failed to plan tool connect");
-                                }
-                            }
-                        }
-                    }
-                    DesktopCommand::ApplyConnectTool { tool_slug } => {
-                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
-                        if let (Some(tool), Ok(paths)) = (
-                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
-                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
-                        ) {
-                            let vault_key = state
+                        DesktopCommand::ToggleProtocolEndpoint { endpoint_id } => {
+                            let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                            let vault_id = state
                                 .vault_path
                                 .as_deref()
                                 .map(crate::desktop::mcp_server::vault_settings_key)
                                 .unwrap_or_else(|| state.vault_name.clone());
-                            let mcp_tok = crate::desktop::mcp_server::load_or_create_bearer_token(
-                                &vault_key, false,
-                            )
-                            .map(|(t, _)| t)
-                            .unwrap_or_else(|_| {
-                                arxiph_crypto::secret::secret_string("local-mcp-token".to_owned())
-                            });
-                            let mcp_url = state
-                                .mcp_server
-                                .as_ref()
-                                .map(|m| format!("http://{}/mcp", m.bound_addr()))
-                                .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
-                            let proxy_addr = state
-                                .agent_proxy
-                                .as_ref()
-                                .and_then(|p| p.bound_addr_string())
-                                .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
-                            let ca_path = state
-                                .agent_proxy
-                                .as_ref()
-                                .map(|p| p.ca_pem_path().to_path_buf())
-                                .unwrap_or_else(|| data_dir.join("ca").join("arxiph-local-ca.pem"));
-                            if crate::desktop::agent_proxy::execute_connect(
-                                tool,
-                                &paths,
-                                &mcp_url,
-                                &mcp_tok,
-                                &proxy_addr,
-                                &ca_path,
-                            )
-                            .is_ok()
+                            if let Ok(mut configs) =
+                                arxiph_proxy::endpoints::ProtocolEndpointStore::load(
+                                    &data_dir, &vault_id,
+                                )
+                            {
+                                if let Some(ep) = configs.iter_mut().find(|e| e.id == endpoint_id) {
+                                    ep.enabled = !ep.enabled;
+                                }
+                                let _ = arxiph_proxy::endpoints::ProtocolEndpointStore::save(
+                                    &data_dir, &vault_id, &configs,
+                                );
+                            }
+                        }
+                        DesktopCommand::PlanConnectTool { tool_slug } => {
+                            let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                            if let (Some(tool), Ok(paths)) = (
+                                crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                                crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                            ) {
+                                let mcp_url = state
+                                    .mcp_server
+                                    .as_ref()
+                                    .map(|m| format!("http://{}/mcp", m.bound_addr()))
+                                    .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
+                                let proxy_addr = state
+                                    .agent_proxy
+                                    .as_ref()
+                                    .and_then(|p| p.bound_addr_string())
+                                    .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
+                                let ca_path = state
+                                    .agent_proxy
+                                    .as_ref()
+                                    .map(|p| p.ca_pem_path().to_path_buf())
+                                    .unwrap_or_else(|| {
+                                        data_dir.join("ca").join("arxiph-local-ca.pem")
+                                    });
+                                let placeholder_tok = arxiph_crypto::secret::secret_string(
+                                    "local-mcp-token".to_owned(),
+                                );
+                                match crate::desktop::agent_proxy::build_connect_plan(
+                                    tool,
+                                    &paths,
+                                    &mcp_url,
+                                    &placeholder_tok,
+                                    &proxy_addr,
+                                    &ca_path,
+                                ) {
+                                    Ok(plan) => {
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::ConnectDiffReady(
+                                                crate::desktop_state::ConnectDiffPreviewModal {
+                                                    tool_slug: tool.slug().to_owned(),
+                                                    tool_name: tool.display_name().to_owned(),
+                                                    target_path: plan
+                                                        .target_path
+                                                        .to_string_lossy()
+                                                        .into_owned(),
+                                                    diff_text: plan.redacted_diff_preview,
+                                                    cert_note: tool.cert_note().to_owned(),
+                                                },
+                                            ),
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "failed to plan tool connect");
+                                    }
+                                }
+                            }
+                        }
+                        DesktopCommand::ApplyConnectTool { tool_slug } => {
+                            let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                            if let (Some(tool), Ok(paths)) = (
+                                crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                                crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                            ) {
+                                let vault_key = state
+                                    .vault_path
+                                    .as_deref()
+                                    .map(crate::desktop::mcp_server::vault_settings_key)
+                                    .unwrap_or_else(|| state.vault_name.clone());
+                                let mcp_tok =
+                                    crate::desktop::mcp_server::load_or_create_bearer_token(
+                                        &vault_key, false,
+                                    )
+                                    .map(|(t, _)| t)
+                                    .unwrap_or_else(|_| {
+                                        arxiph_crypto::secret::secret_string(
+                                            "local-mcp-token".to_owned(),
+                                        )
+                                    });
+                                let mcp_url = state
+                                    .mcp_server
+                                    .as_ref()
+                                    .map(|m| format!("http://{}/mcp", m.bound_addr()))
+                                    .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
+                                let proxy_addr = state
+                                    .agent_proxy
+                                    .as_ref()
+                                    .and_then(|p| p.bound_addr_string())
+                                    .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
+                                let ca_path = state
+                                    .agent_proxy
+                                    .as_ref()
+                                    .map(|p| p.ca_pem_path().to_path_buf())
+                                    .unwrap_or_else(|| {
+                                        data_dir.join("ca").join("arxiph-local-ca.pem")
+                                    });
+                                if crate::desktop::agent_proxy::execute_connect(
+                                    tool,
+                                    &paths,
+                                    &mcp_url,
+                                    &mcp_tok,
+                                    &proxy_addr,
+                                    &ca_path,
+                                )
+                                .is_ok()
+                                {
+                                    let rows =
+                                        crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::ConnectToolsUpdated(rows),
+                                    ));
+                                }
+                            }
+                        }
+                        DesktopCommand::DisconnectTool { tool_slug } => {
+                            let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                            if let (Some(tool), Ok(paths)) = (
+                                crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                                crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                            ) && crate::desktop::agent_proxy::execute_disconnect(tool, &paths)
+                                .is_ok()
                             {
                                 let rows =
                                     crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
@@ -3084,83 +3479,70 @@ async fn run_worker_loop(
                                 ));
                             }
                         }
-                    }
-                    DesktopCommand::DisconnectTool { tool_slug } => {
-                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
-                        if let (Some(tool), Ok(paths)) = (
-                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
-                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
-                        ) && crate::desktop::agent_proxy::execute_disconnect(tool, &paths)
-                            .is_ok()
-                        {
-                            let rows = crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
-                            inbox.push(WorkerEvent::Desktop(DesktopEvent::ConnectToolsUpdated(
-                                rows,
-                            )));
-                        }
-                    }
-                    DesktopCommand::RespondAgentApproval { request_id, choice } => {
-                        if let Some(proxy) = &state.agent_proxy {
-                            proxy.resolve_approval(request_id, choice);
-                        }
-                    }
-                    DesktopCommand::EnsureMcpToken => {
-                        let vault_key = state
-                            .vault_path
-                            .as_deref()
-                            .map(crate::desktop::mcp_server::vault_settings_key)
-                            .unwrap_or_else(|| state.vault_name.clone());
-                        match crate::desktop::mcp_server::load_or_create_bearer_token(
-                            &vault_key, false,
-                        ) {
-                            Ok((token, _verifier)) => {
-                                let masked = crate::desktop::mcp_server::mask_bearer_token(
-                                    token.expose_secret(),
-                                );
-                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
-                                    token,
-                                    masked,
-                                }));
-                            }
-                            Err(err) => {
-                                tracing::warn!(error = %err, "failed to ensure MCP bearer token");
-                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
-                                    running: state.mcp_server.is_some(),
-                                    bound_addr: state
-                                        .mcp_server
-                                        .as_ref()
-                                        .map(|h| h.bound_addr().to_string()),
-                                    endpoint_url: state
-                                        .mcp_server
-                                        .as_ref()
-                                        .map(|h| h.endpoint_url().to_owned()),
-                                    last_error: Some(err),
-                                }));
+                        DesktopCommand::RespondAgentApproval { request_id, choice } => {
+                            if let Some(proxy) = &state.agent_proxy {
+                                proxy.resolve_approval(request_id, choice);
                             }
                         }
-                    }
-                    DesktopCommand::RotateMcpToken => {
-                        let vault_key = state
-                            .vault_path
-                            .as_deref()
-                            .map(crate::desktop::mcp_server::vault_settings_key)
-                            .unwrap_or_else(|| state.vault_name.clone());
-                        match crate::desktop::mcp_server::load_or_create_bearer_token(
-                            &vault_key, true,
-                        ) {
-                            Ok((token, verifier)) => {
-                                let masked = crate::desktop::mcp_server::mask_bearer_token(
-                                    token.expose_secret(),
-                                );
-                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
-                                    token,
-                                    masked,
-                                }));
-                                if let Some(prev) = state.mcp_server.take() {
-                                    let prev_addr = prev.bound_addr();
-                                    prev.stop(&inbox).await;
-                                    if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
-                                        match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
+                        DesktopCommand::EnsureMcpToken => {
+                            let vault_key = state
+                                .vault_path
+                                .as_deref()
+                                .map(crate::desktop::mcp_server::vault_settings_key)
+                                .unwrap_or_else(|| state.vault_name.clone());
+                            match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                &vault_key, false,
+                            ) {
+                                Ok((token, _verifier)) => {
+                                    let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                        token.expose_secret(),
+                                    );
+                                    inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                        token,
+                                        masked,
+                                    }));
+                                }
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "failed to ensure MCP bearer token");
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::McpServerStatus {
+                                            running: state.mcp_server.is_some(),
+                                            bound_addr: state
+                                                .mcp_server
+                                                .as_ref()
+                                                .map(|h| h.bound_addr().to_string()),
+                                            endpoint_url: state
+                                                .mcp_server
+                                                .as_ref()
+                                                .map(|h| h.endpoint_url().to_owned()),
+                                            last_error: Some(err),
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                        DesktopCommand::RotateMcpToken => {
+                            let vault_key = state
+                                .vault_path
+                                .as_deref()
+                                .map(crate::desktop::mcp_server::vault_settings_key)
+                                .unwrap_or_else(|| state.vault_name.clone());
+                            match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                &vault_key, true,
+                            ) {
+                                Ok((token, verifier)) => {
+                                    let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                        token.expose_secret(),
+                                    );
+                                    inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                        token,
+                                        masked,
+                                    }));
+                                    if let Some(prev) = state.mcp_server.take() {
+                                        let prev_addr = prev.bound_addr();
+                                        prev.stop(&inbox).await;
+                                        if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                                            match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
                                             prev_addr,
                                             vault,
                                             state.vault_name.clone(),
@@ -3184,40 +3566,43 @@ async fn run_worker_loop(
                                                 ));
                                             }
                                         }
+                                        }
                                     }
                                 }
-                            }
-                            Err(err) => {
-                                tracing::warn!(error = %err, "failed to rotate MCP bearer token");
-                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
-                                    running: state.mcp_server.is_some(),
-                                    bound_addr: state
-                                        .mcp_server
-                                        .as_ref()
-                                        .map(|h| h.bound_addr().to_string()),
-                                    endpoint_url: state
-                                        .mcp_server
-                                        .as_ref()
-                                        .map(|h| h.endpoint_url().to_owned()),
-                                    last_error: Some(err),
-                                }));
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "failed to rotate MCP bearer token");
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::McpServerStatus {
+                                            running: state.mcp_server.is_some(),
+                                            bound_addr: state
+                                                .mcp_server
+                                                .as_ref()
+                                                .map(|h| h.bound_addr().to_string()),
+                                            endpoint_url: state
+                                                .mcp_server
+                                                .as_ref()
+                                                .map(|h| h.endpoint_url().to_owned()),
+                                            last_error: Some(err),
+                                        },
+                                    ));
+                                }
                             }
                         }
-                    }
-                    DesktopCommand::RespondIpcApproval {
-                        request_id,
-                        approved,
-                    } => {
-                        state.ipc_approvals.resolve(request_id, approved);
-                    }
-                    DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
-                        state.ctap_bridge.submit_pin(prompt_id, pin);
-                    }
-                    DesktopCommand::SelectCtapAccount { prompt_id, index } => {
-                        state.ctap_bridge.select_account(prompt_id, index);
-                    }
-                    DesktopCommand::CancelCtapPrompt { prompt_id } => {
-                        state.ctap_bridge.cancel(prompt_id);
+                        DesktopCommand::RespondIpcApproval {
+                            request_id,
+                            approved,
+                        } => {
+                            state.ipc_approvals.resolve(request_id, approved);
+                        }
+                        DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
+                            state.ctap_bridge.submit_pin(prompt_id, pin);
+                        }
+                        DesktopCommand::SelectCtapAccount { prompt_id, index } => {
+                            state.ctap_bridge.select_account(prompt_id, index);
+                        }
+                        DesktopCommand::CancelCtapPrompt { prompt_id } => {
+                            state.ctap_bridge.cancel(prompt_id);
+                        }
                     }
                 }
             }
@@ -3291,6 +3676,7 @@ async fn handle_open_vault(
             return;
         }
     };
+    crate::mobile_bridge::notify_backup_exclude(&path);
 
     // Wire live Private Base `watch()` reactive stream off the UI thread.
     if let Ok(watch) = vault.watch_items_query() {
@@ -3915,6 +4301,24 @@ async fn load_snapshot(
     let security_level = vault.security_level().unwrap_or_default();
 
     let sync_summary = vault.sync_summary().ok();
+
+    let autofill_entries: Vec<crate::mobile_bridge::AutoFillIdentitySummary> = items
+        .iter()
+        .filter(|m| !m.is_deleted())
+        .filter_map(|m| {
+            let domain = m.primary_domain.as_deref()?.trim();
+            if domain.is_empty() {
+                return None;
+            }
+            let username = m.subtitle.as_deref().unwrap_or("").trim().to_owned();
+            Some(crate::mobile_bridge::AutoFillIdentitySummary {
+                item_id: m.id.to_string(),
+                username,
+                domain: domain.to_owned(),
+            })
+        })
+        .collect();
+    crate::mobile_bridge::notify_autofill_sync(autofill_entries);
 
     Ok(UnlockedVaultSnapshot {
         vault_name: vault_name.to_owned(),

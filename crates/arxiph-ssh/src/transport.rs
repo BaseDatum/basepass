@@ -18,7 +18,9 @@ use std::sync::{Arc, RwLock};
 use arxiph_store::ArxiphVault;
 use tokio::sync::watch;
 
-use crate::agent::{ArxiphSshAgent, SshApprovalGate};
+#[cfg(not(target_os = "ios"))]
+use crate::agent::ArxiphSshAgent;
+use crate::agent::SshApprovalGate;
 use crate::error::SshAgentError;
 
 /// Prefix of Windows named pipe paths (`\\.\pipe\`).

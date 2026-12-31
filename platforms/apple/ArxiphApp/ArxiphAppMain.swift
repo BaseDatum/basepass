@@ -14,7 +14,8 @@ import AppKit
 
 #if os(iOS)
 /// iOS `UIApplicationDelegate` bridging APNs silent push wake (`handlePushWakeJson`) and
-/// `BGTaskScheduler` bounded catch-up (`syncForAtMostMs`) into `AppSessionModel` (`G07`).
+/// `BGTaskScheduler` bounded catch-up (`syncForAtMostMs`) into the active Rune worker (falling
+/// back to `AppSessionModel` only if woken headless in background before `RuneView` mounts).
 final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
     weak var session: AppSessionModel?
 
@@ -45,6 +46,7 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
         #else
         let isSandbox = false
         #endif
+        _ = ArxiphRuneNativeBridge.shared.registerApnsToken(deviceToken, sandbox: isSandbox)
         Task { @MainActor [weak self] in
             await self?.session?.registerApnsToken(deviceToken, sandbox: isSandbox)
         }
@@ -55,6 +57,12 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
+        if ArxiphRuneNativeBridge.shared.isMounted,
+           ArxiphRuneNativeBridge.shared.handleSilentPush(userInfo: userInfo)
+        {
+            completionHandler(.newData)
+            return
+        }
         Task { @MainActor [weak self] in
             guard let session = self?.session else {
                 completionHandler(.noData)
@@ -76,11 +84,18 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
     private func handleBackgroundSyncTask(_ task: BGAppRefreshTask) {
         scheduleBackgroundSyncRefresh()
 
+        if ArxiphRuneNativeBridge.shared.isMounted {
+            let queued = ArxiphRuneNativeBridge.shared.runBoundedSync(maxMs: 25_000)
+            task.setTaskCompleted(success: queued)
+            return
+        }
+
         let syncOperation = Task { @MainActor [weak self] in
             guard let session = self?.session else {
                 task.setTaskCompleted(success: false)
                 return
             }
+            await session.bootstrapVaultIfNeeded()
             let report = await session.runBoundedSync(maxMs: 25_000)
             task.setTaskCompleted(success: report != nil)
         }
@@ -109,6 +124,12 @@ struct ArxiphAppMain: App {
             role: .owner,
             registerRecoveryKeyStore: true
         )
+        #if os(iOS)
+        // Wire App Group vault path, shared Keychain access group, Face ID / Touch ID, Apple
+        // Passkey PRF, backup exclusion, and AutoFill identity sync into the Rune host BEFORE
+        // `RuneHostContainerView` creates the embedded `RuneView`.
+        ArxiphRuneNativeBridge.shared.configure(appGroupConfig: appGroupConfig)
+        #endif
         let model = AppSessionModel(appGroupConfig: appGroupConfig)
         _session = StateObject(wrappedValue: model)
         #if os(iOS)
@@ -120,7 +141,7 @@ struct ArxiphAppMain: App {
         WindowGroup {
             ZStack {
                 RuneHostContainerView(bridge: DefaultRuneHostBridge()) {
-                    VaultHostView(session: session)
+                    RuneHostErrorView()
                 }
 
                 if isPrivacyShieldActive {
@@ -134,8 +155,14 @@ struct ArxiphAppMain: App {
                 #if os(iOS)
                 appDelegate.session = session
                 #endif
-                await session.bootstrapVaultIfNeeded()
+                // On iOS, the embedded Rune worker owns the single open vault handle (never open
+                // a competing VaultCoordinator handle on launch).
             }
+            #if os(iOS)
+            .onOpenURL { url in
+                RuneViewHandle.openURL(url)
+            }
+            #endif
             .onChange(of: scenePhase) { _, newPhase in
                 handleScenePhaseChange(newPhase)
             }
@@ -181,6 +208,9 @@ struct ArxiphAppMain: App {
         isPrivacyShieldActive = true
         session.clearTransientSecrets()
         if lockImmediately {
+            #if os(iOS)
+            _ = ArxiphRuneNativeBridge.shared.lockVault()
+            #endif
             Task {
                 await session.lockVault()
             }

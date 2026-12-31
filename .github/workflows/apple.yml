@@ -8,6 +8,22 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Build, sign, and upload iOS Release build to TestFlight"
+        type: boolean
+        default: false
+      build_number:
+        description: "Optional CFBundleVersion override (defaults to UTC YYYYMMDDHHMM)"
+        type: string
+        default: ""
+      rust_profile:
+        description: "Rust Cargo profile for TestFlight XCFramework"
+        type: choice
+        default: release
+        options:
+          - release
+          - release-small
 
 permissions:
   contents: read
@@ -122,3 +138,68 @@ jobs:
           path: target/apple/rune-ios-sim-launch.png
           retention-days: 7
           if-no-files-found: ignore
+
+  ios-testflight:
+    name: iOS Release Archive & TestFlight Upload
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
+        with:
+          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: macos-15-apple-testflight
+          cache-targets: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Record Xcode version & ensure XcodeGen is installed
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+      - name: Prepare App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ASC_KEY_ID}" ] || [ -z "${ASC_ISSUER_ID}" ] || [ -z "${ASC_KEY_P8}" ]; then
+            echo "Missing required repository secrets: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8" >&2
+            exit 1
+          fi
+          KEY_DIR="${RUNNER_TEMP}/asc-signing"
+          mkdir -p "${KEY_DIR}"
+          chmod 700 "${KEY_DIR}"
+          KEY_PATH="${KEY_DIR}/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "${ASC_KEY_P8}" > "${KEY_PATH}"
+          chmod 600 "${KEY_PATH}"
+          echo "ASC_KEY_PATH=${KEY_PATH}" >> "${GITHUB_ENV}"
+      - name: Build, archive, sign, and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          RUST_PROFILE: ${{ inputs.rust_profile || 'release' }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          ARGS=(--profile "${RUST_PROFILE}")
+          if [ -n "${INPUT_BUILD_NUMBER}" ]; then
+            ARGS+=(--build-number "${INPUT_BUILD_NUMBER}")
+          fi
+          bash platforms/apple/Scripts/testflight.sh "${ARGS[@]}"
+      - name: Clean up temporary App Store Connect API key
+        if: always()
+        run: |
+          rm -rf "${RUNNER_TEMP}/asc-signing"

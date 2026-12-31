@@ -37,10 +37,22 @@ ios-sim = []
 workspace = true
 
 [dependencies]
+agent-seat.workspace = true
+async-trait = "0.1.92"
 base64.workspace = true
+arxiph-agent.workspace = true
 arxiph-core.workspace = true
 arxiph-crypto.workspace = true
+arxiph-import.workspace = true
+arxiph-ipc.workspace = true
+arxiph-platform = { workspace = true, default-features = false }
+arxiph-ssh.workspace = true
+arxiph-store.workspace = true
 arxiph-theme.workspace = true
+arxiph-watchtower.workspace = true
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
+passkey-types = "0.6.1"
+privatebase = { workspace = true, features = ["bundled", "full", "agents"] }
 rune.workspace = true
 rune-kit-core = { workspace = true, features = [
     "extra-widgets",
@@ -53,34 +65,27 @@ rune-kit-core = { workspace = true, features = [
 ] }
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 url = "2.5.9"
 uuid.workspace = true
 zeroize.workspace = true
 
 # Enable native OS file dialogs (NSOpenPanel/NSSavePanel, Win32 IFileDialog, XDG portal)
-# for desktop targets only — never iOS or Android.
+# for desktop targets only — iOS uses UIKit UIDocumentPickerViewController via Rune's iOS shell.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 rune = { workspace = true, features = ["native-file-dialog"] }
 
+# Desktop-only local daemon / IPC / MCP / proxy crates (never linked on iOS).
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 agent-seat = { workspace = true, features = ["mcp"] }
-async-trait = "0.1.92"
 arxiph-agent = { workspace = true, features = ["mcp"] }
-arxiph-import.workspace = true
-arxiph-ipc.workspace = true
 arxiph-mcp.workspace = true
 arxiph-platform.workspace = true
 arxiph-proxy.workspace = true
-arxiph-ssh.workspace = true
-arxiph-store.workspace = true
-arxiph-watchtower.workspace = true
-passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
-passkey-types = "0.6.1"
 privatebase = { workspace = true, features = ["bundled", "full", "mcp"] }
 privatebase-native = { workspace = true, optional = true }
-tokio.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
 
 # Wave 4 Ruling #4: FIDO2 CTAP2 is enabled by default on macOS and Windows desktop builds,
 # while staying opt-in (`--features fido2`) on Linux so headless Linux CI needs no libudev.

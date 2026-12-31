@@ -19,33 +19,41 @@
 //!   and full post-quantum cryptography breakdown (Ruling #4).
 
 use std::borrow::Cow;
+#[cfg(not(target_os = "ios"))]
 use std::path::Path;
 
+#[cfg(not(target_os = "ios"))]
 use arxiph_core::item::ItemContent;
-use arxiph_crypto::secret::{ExposeSecret, secret_string};
+#[cfg(not(target_os = "ios"))]
+use arxiph_crypto::secret::ExposeSecret;
+use arxiph_crypto::secret::secret_string;
+#[cfg(not(target_os = "ios"))]
 use arxiph_ssh::git::{render_allowed_signers, render_git_ssh_signing_config};
 use arxiph_theme::{ArxiphExt, Kit, brand, icons, metrics};
 use privatebase::KeyGateKind;
 use privatebase::sync_engine::FactorKind;
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, row, text};
+#[cfg(not(target_os = "ios"))]
+use rune_kit_core::ShortcutRecorder;
 use rune_kit_core::{
-    Button, ButtonVariant, Callout, ControlSize, Dialog, Field, SegmentedControl, ShortcutRecorder,
-    Switch, TextInput,
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Field, SegmentedControl, Switch, TextInput,
 };
 
 use crate::desktop::ctap_prompt::{
     ARXIPH_UNLOCK_RP_ID, is_passkey_prf_supported_on_platform, passkey_prf_unavailable_reason,
 };
+#[cfg(not(target_os = "ios"))]
 use crate::desktop::mcp_server::{render_mcp_client_config_json, validate_mcp_bind_input};
 use crate::desktop::security::{
     AUTO_LOCK_PRESETS_SECS, CLIPBOARD_CLEAR_PRESETS_SECS, apply_exclude_from_capture,
     clear_clipboard_now, configured_clipboard_clear_secs, dispatch_lock_config, format_idle_preset,
     persist_app_settings_async, set_configured_clipboard_clear_secs,
 };
+#[cfg(not(target_os = "ios"))]
 use crate::desktop::{shortcuts, tray};
-use crate::desktop_state::{
-    CaptureProtectionSupport, DEFAULT_LOCK_SHORTCUT, DEFAULT_QUICK_ACCESS_SHORTCUT, DesktopCommand,
-};
+use crate::desktop_state::CaptureProtectionSupport;
+#[cfg(not(target_os = "ios"))]
+use crate::desktop_state::{DEFAULT_LOCK_SHORTCUT, DEFAULT_QUICK_ACCESS_SHORTCUT, DesktopCommand};
 use crate::state::{
     AppState, SecurityPromptKind, SettingsSection, ThemePreference, ZeroizingVaultState,
 };
@@ -590,15 +598,16 @@ fn security_section(
 
     // 4. Screen-capture protection card (dynamic `WindowHandle::set_exclude_from_capture`)
     let capture_supported = sec.capture_support == CaptureProtectionSupport::Supported;
+    let capture_ios_shield = sec.capture_support == CaptureProtectionSupport::IosPrivacyShield;
     let capture_badge = status_pill(
         "settings/capture-support-badge",
         sec.capture_support.badge_label(),
-        Some(if capture_supported {
+        Some(if capture_supported || capture_ios_shield {
             &icons::raw::SHIELD_CHECK
         } else {
             &icons::raw::TRIANGLE_ALERT
         }),
-        if capture_supported {
+        if capture_supported || capture_ios_shield {
             PillTone::Success
         } else {
             PillTone::Warning
@@ -607,22 +616,22 @@ fn security_section(
         ext,
     );
 
-    let capture_detail = if !capture_supported {
-        Callout::warning()
-            .title("Linux Compositor Limitation")
-            .description(sec.capture_support.explanation())
-            .build(k)
-            .key("settings/capture-linux-callout")
-    } else {
+    let capture_detail = if capture_supported || capture_ios_shield {
         text(sec.capture_support.explanation())
             .key("settings/capture-help")
             .font(k.ty.text_xsmall)
             .color(k.c.text_muted)
             .wrap()
             .w_full()
+    } else {
+        Callout::warning()
+            .title("Linux Compositor Limitation")
+            .description(sec.capture_support.explanation())
+            .build(k)
+            .key("settings/capture-linux-callout")
     };
 
-    let capture_card = field_card("settings/capture-card")
+    let mut capture_card_builder = field_card("settings/capture-card")
         .title("Screen-Capture Protection")
         .gap(10.0)
         .child(
@@ -630,8 +639,9 @@ fn security_section(
                 .label_width(label_w)
                 .stacked(compact)
                 .build(k),
-        )
-        .child(switch_row(
+        );
+    if !capture_ios_shield {
+        capture_card_builder = capture_card_builder.child(switch_row(
             "settings/capture-row",
             "settings/capture-switch",
             "Exclude Arxiph window from screenshots and screen sharing",
@@ -647,9 +657,9 @@ fn security_section(
                     persist_app_settings_async(s);
                 }
             },
-        ))
-        .child(capture_detail)
-        .build(k, ext);
+        ));
+    }
+    let capture_card = capture_card_builder.child(capture_detail).build(k, ext);
 
     // 5. Global Shortcuts & Local Integrations (`G15`: IPC, Paired Clients, SSH Agent + Git SSHSIG, Menu bar)
     let integrations_card = build_shortcuts_and_integrations_card(
@@ -799,89 +809,113 @@ fn build_security_level_card(
 }
 
 fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &ArxiphExt) -> Vec<El> {
-    let label_w = desktop_label_width(k);
-    let has_worker = state.worker.is_some();
-    let active_sub = state.desktop.agents_sub_tab;
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (state, compact);
+        return vec![
+            field_card("settings/agents-ios-card")
+                .title("Desktop Agent Daemons (Unavailable on iOS)")
+                .gap(10.0)
+                .child(
+                    Callout::info()
+                        .title("Sandboxed on iOS")
+                        .description(
+                            "Local HTTP MCP sockets, the outbound MITM secret proxy, fixed protocol endpoints, and one-click desktop CLI config writers cannot run inside the iOS app sandbox. You can still inspect, invite, and revoke Agent Seats from the Navigation Drawer -> Agent Seats.",
+                        )
+                        .icon(&icons::raw::INFO)
+                        .build(k)
+                        .key("settings/agents-ios-callout")
+                        .w_full(),
+                )
+                .build(k, ext),
+        ];
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let label_w = desktop_label_width(k);
+        let has_worker = state.worker.is_some();
+        let active_sub = state.desktop.agents_sub_tab;
 
-    let sub_bar = row()
-        .key("settings/agents-subtabs")
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .items_center()
-        .child(
-            Button::new("Local MCP")
-                .variant(
-                    if active_sub == crate::desktop_state::AgentsSubTab::LocalMcp {
-                        ButtonVariant::Contrast
-                    } else {
-                        ButtonVariant::Outline
-                    },
-                )
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState| {
-                    s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::LocalMcp;
-                })
-                .build(k)
-                .key("settings/agents-sub-mcp"),
-        )
-        .child(
-            Button::new("Proxy & Endpoints")
-                .variant(
-                    if active_sub == crate::desktop_state::AgentsSubTab::ProxyAndEndpoints {
-                        ButtonVariant::Contrast
-                    } else {
-                        ButtonVariant::Outline
-                    },
-                )
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState| {
-                    s.desktop.agents_sub_tab =
-                        crate::desktop_state::AgentsSubTab::ProxyAndEndpoints;
-                })
-                .build(k)
-                .key("settings/agents-sub-proxy"),
-        )
-        .child(
-            Button::new("Connect Tools")
-                .variant(
-                    if active_sub == crate::desktop_state::AgentsSubTab::ConnectTools {
-                        ButtonVariant::Contrast
-                    } else {
-                        ButtonVariant::Outline
-                    },
-                )
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState| {
-                    s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::ConnectTools;
-                })
-                .build(k)
-                .key("settings/agents-sub-connect"),
-        );
+        let sub_bar = row()
+            .key("settings/agents-subtabs")
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .items_center()
+            .child(
+                Button::new("Local MCP")
+                    .variant(
+                        if active_sub == crate::desktop_state::AgentsSubTab::LocalMcp {
+                            ButtonVariant::Contrast
+                        } else {
+                            ButtonVariant::Outline
+                        },
+                    )
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState| {
+                        s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::LocalMcp;
+                    })
+                    .build(k)
+                    .key("settings/agents-sub-mcp"),
+            )
+            .child(
+                Button::new("Proxy & Endpoints")
+                    .variant(
+                        if active_sub == crate::desktop_state::AgentsSubTab::ProxyAndEndpoints {
+                            ButtonVariant::Contrast
+                        } else {
+                            ButtonVariant::Outline
+                        },
+                    )
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState| {
+                        s.desktop.agents_sub_tab =
+                            crate::desktop_state::AgentsSubTab::ProxyAndEndpoints;
+                    })
+                    .build(k)
+                    .key("settings/agents-sub-proxy"),
+            )
+            .child(
+                Button::new("Connect Tools")
+                    .variant(
+                        if active_sub == crate::desktop_state::AgentsSubTab::ConnectTools {
+                            ButtonVariant::Contrast
+                        } else {
+                            ButtonVariant::Outline
+                        },
+                    )
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState| {
+                        s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::ConnectTools;
+                    })
+                    .build(k)
+                    .key("settings/agents-sub-connect"),
+            );
 
-    match active_sub {
-        crate::desktop_state::AgentsSubTab::LocalMcp => vec![
-            sub_bar,
-            build_local_mcp_card(state, has_worker, compact, label_w, k, ext),
-        ],
-        crate::desktop_state::AgentsSubTab::ProxyAndEndpoints => vec![
-            sub_bar,
-            crate::views::agent_secrets::build_local_proxy_card(
-                state, has_worker, compact, label_w, k, ext,
-            ),
-            crate::views::agent_secrets::build_protocol_endpoints_card(
-                state, has_worker, compact, k, ext,
-            ),
-        ],
-        crate::desktop_state::AgentsSubTab::ConnectTools => vec![
-            sub_bar,
-            crate::views::agent_secrets::build_connect_tools_card(
-                state, has_worker, compact, k, ext,
-            ),
-        ],
+        match active_sub {
+            crate::desktop_state::AgentsSubTab::LocalMcp => vec![
+                sub_bar,
+                build_local_mcp_card(state, has_worker, compact, label_w, k, ext),
+            ],
+            crate::desktop_state::AgentsSubTab::ProxyAndEndpoints => vec![
+                sub_bar,
+                crate::views::agent_secrets::build_local_proxy_card(
+                    state, has_worker, compact, label_w, k, ext,
+                ),
+                crate::views::agent_secrets::build_protocol_endpoints_card(
+                    state, has_worker, compact, k, ext,
+                ),
+            ],
+            crate::desktop_state::AgentsSubTab::ConnectTools => vec![
+                sub_bar,
+                crate::views::agent_secrets::build_connect_tools_card(
+                    state, has_worker, compact, k, ext,
+                ),
+            ],
+        }
     }
 }
 
@@ -989,20 +1023,26 @@ fn build_unlock_enrollment_card(
         card = card.child(row_hairline("settings/unlock-div-1", k));
     }
 
-    let bio_label = if has_biometric_gate {
-        "Remove Biometric Unlock"
+    let bio_label: String = if has_biometric_gate {
+        "Remove Biometric Unlock".to_owned()
     } else {
         #[cfg(target_os = "macos")]
         {
-            "Enroll Touch ID"
+            "Enroll Touch ID".to_owned()
+        }
+        #[cfg(target_os = "ios")]
+        {
+            crate::mobile_bridge::biometric_label_override()
+                .map(|l| format!("Enroll {l}"))
+                .unwrap_or_else(|| "Enroll Face ID / Touch ID".to_owned())
         }
         #[cfg(target_os = "windows")]
         {
-            "Enroll Windows Hello"
+            "Enroll Windows Hello".to_owned()
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         {
-            "Biometric Unavailable on Linux"
+            "Biometric Unavailable on Linux".to_owned()
         }
     };
     let bio_disabled = !has_worker || cfg!(target_os = "linux");
@@ -1177,123 +1217,146 @@ fn build_shortcuts_and_integrations_card(
     k: &Kit,
     ext: &ArxiphExt,
 ) -> El {
-    let recorder_w = if compact { 200.0 } else { 210.0 };
-    let quick_recorder = ShortcutRecorder::new(
-        "settings/shortcut-quick-access",
-        &sc.quick_access_recorder,
-        |s: &mut AppState| &mut s.desktop.shortcuts.quick_access_recorder,
-    )
-    .label("Quick Access global shortcut")
-    .width(recorder_w)
-    .on_change(|s: &mut AppState, proposed, _tx| {
-        let validated =
-            shortcuts::validate_shortcut_change(&s.desktop.shortcuts.lock_accelerator, proposed)?;
-        s.desktop.shortcuts.quick_access_accelerator =
-            validated.unwrap_or_else(|| DEFAULT_QUICK_ACCESS_SHORTCUT.to_owned());
-        tray::sync_active_tray_menu_for_state(s);
-        persist_app_settings_async(s);
-        Ok(())
-    })
-    .build(k);
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (state, unlocked, has_worker, compact, label_w, sc);
+        return field_card("settings/shortcuts-card")
+            .title("iOS System Integrations")
+            .gap(10.0)
+            .child(
+                Callout::info()
+                    .title("AutoFill & Passkeys")
+                    .description(
+                        "Enable Arxiph in iOS Settings -> General -> AutoFill & Passwords to fill logins and passkeys in Safari and apps via the shared App Group. Desktop-only menu bar tray, global hotkeys, local X-Wing Unix-socket IPC, and the local OpenSSH agent socket are unavailable inside the iOS sandbox.",
+                    )
+                    .icon(&icons::raw::SHIELD_CHECK)
+                    .build(k)
+                    .key("settings/ios-integrations-callout")
+                    .w_full(),
+            )
+            .build(k, ext);
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let recorder_w = if compact { 200.0 } else { 210.0 };
+        let quick_recorder = ShortcutRecorder::new(
+            "settings/shortcut-quick-access",
+            &sc.quick_access_recorder,
+            |s: &mut AppState| &mut s.desktop.shortcuts.quick_access_recorder,
+        )
+        .label("Quick Access global shortcut")
+        .width(recorder_w)
+        .on_change(|s: &mut AppState, proposed, _tx| {
+            let validated = shortcuts::validate_shortcut_change(
+                &s.desktop.shortcuts.lock_accelerator,
+                proposed,
+            )?;
+            s.desktop.shortcuts.quick_access_accelerator =
+                validated.unwrap_or_else(|| DEFAULT_QUICK_ACCESS_SHORTCUT.to_owned());
+            tray::sync_active_tray_menu_for_state(s);
+            persist_app_settings_async(s);
+            Ok(())
+        })
+        .build(k);
 
-    let lock_recorder = ShortcutRecorder::new(
-        "settings/shortcut-lock",
-        &sc.lock_recorder,
-        |s: &mut AppState| &mut s.desktop.shortcuts.lock_recorder,
-    )
-    .label("Lock Vault global shortcut")
-    .width(recorder_w)
-    .on_change(|s: &mut AppState, proposed, _tx| {
-        let validated = shortcuts::validate_shortcut_change(
-            &s.desktop.shortcuts.quick_access_accelerator,
-            proposed,
-        )?;
-        s.desktop.shortcuts.lock_accelerator =
-            validated.unwrap_or_else(|| DEFAULT_LOCK_SHORTCUT.to_owned());
-        tray::sync_active_tray_menu_for_state(s);
-        persist_app_settings_async(s);
-        Ok(())
-    })
-    .build(k);
+        let lock_recorder = ShortcutRecorder::new(
+            "settings/shortcut-lock",
+            &sc.lock_recorder,
+            |s: &mut AppState| &mut s.desktop.shortcuts.lock_recorder,
+        )
+        .label("Lock Vault global shortcut")
+        .width(recorder_w)
+        .on_change(|s: &mut AppState, proposed, _tx| {
+            let validated = shortcuts::validate_shortcut_change(
+                &s.desktop.shortcuts.quick_access_accelerator,
+                proposed,
+            )?;
+            s.desktop.shortcuts.lock_accelerator =
+                validated.unwrap_or_else(|| DEFAULT_LOCK_SHORTCUT.to_owned());
+            tray::sync_active_tray_menu_for_state(s);
+            persist_app_settings_async(s);
+            Ok(())
+        })
+        .build(k);
 
-    let quick_value = col()
-        .key("settings/shortcut-quick-copy")
-        .w_full()
-        .gap(4.0)
-        .items_start()
-        .child(quick_recorder)
-        .child(
-            text(sc.quick_access_accelerator.as_str())
-                .key("settings/shortcut-quick-hint")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
-                .wrap()
-                .w_full(),
+        let quick_value = col()
+            .key("settings/shortcut-quick-copy")
+            .w_full()
+            .gap(4.0)
+            .items_start()
+            .child(quick_recorder)
+            .child(
+                text(sc.quick_access_accelerator.as_str())
+                    .key("settings/shortcut-quick-hint")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .wrap()
+                    .w_full(),
+            );
+
+        let lock_value = col()
+            .key("settings/shortcut-lock-copy")
+            .w_full()
+            .gap(4.0)
+            .items_start()
+            .child(lock_recorder)
+            .child(
+                text(sc.lock_accelerator.as_str())
+                    .key("settings/shortcut-lock-hint")
+                    .font(k.ty.text_xsmall)
+                    .color(k.c.text_faint)
+                    .wrap()
+                    .w_full(),
+            );
+
+        let ipc_listening = state.desktop.ipc_listening;
+        let ipc_pill = status_pill(
+            "settings/ipc-status-pill",
+            if ipc_listening {
+                "Listening (X-Wing)"
+            } else {
+                "Stopped"
+            },
+            Some(if ipc_listening {
+                &icons::raw::SHIELD_CHECK
+            } else {
+                &icons::raw::WIFI_OFF
+            }),
+            if ipc_listening {
+                PillTone::Success
+            } else {
+                PillTone::Muted
+            },
+            k,
+            ext,
         );
+        let ipc_toggle_btn = Button::new(if ipc_listening {
+            "Stop IPC"
+        } else {
+            "Start IPC"
+        })
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .press_on_return(true)
+        .on_press(|s: &mut AppState| {
+            let cmd = if s.desktop.ipc_listening {
+                DesktopCommand::StopIpcServer
+            } else {
+                DesktopCommand::StartIpcServer
+            };
+            if let Some(worker) = &s.worker {
+                let _ = worker.send(WorkerCommand::Desktop(cmd));
+            } else {
+                s.desktop.ipc_listening = !s.desktop.ipc_listening;
+            }
+        })
+        .build(k)
+        .key("settings/ipc-toggle-btn");
 
-    let lock_value = col()
-        .key("settings/shortcut-lock-copy")
-        .w_full()
-        .gap(4.0)
-        .items_start()
-        .child(lock_recorder)
-        .child(
-            text(sc.lock_accelerator.as_str())
-                .key("settings/shortcut-lock-hint")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
-                .wrap()
-                .w_full(),
-        );
-
-    let ipc_listening = state.desktop.ipc_listening;
-    let ipc_pill = status_pill(
-        "settings/ipc-status-pill",
-        if ipc_listening {
-            "Listening (X-Wing)"
-        } else {
-            "Stopped"
-        },
-        Some(if ipc_listening {
-            &icons::raw::SHIELD_CHECK
-        } else {
-            &icons::raw::WIFI_OFF
-        }),
-        if ipc_listening {
-            PillTone::Success
-        } else {
-            PillTone::Muted
-        },
-        k,
-        ext,
-    );
-    let ipc_toggle_btn = Button::new(if ipc_listening {
-        "Stop IPC"
-    } else {
-        "Start IPC"
-    })
-    .variant(ButtonVariant::Outline)
-    .control_size(ControlSize::Small)
-    .press_on_return(true)
-    .on_press(|s: &mut AppState| {
-        let cmd = if s.desktop.ipc_listening {
-            DesktopCommand::StopIpcServer
-        } else {
-            DesktopCommand::StartIpcServer
-        };
-        if let Some(worker) = &s.worker {
-            let _ = worker.send(WorkerCommand::Desktop(cmd));
-        } else {
-            s.desktop.ipc_listening = !s.desktop.ipc_listening;
-        }
-    })
-    .build(k)
-    .key("settings/ipc-toggle-btn");
-
-    // Paired IPC clients list (`G15`)
-    let mut paired_clients_col = col().key("settings/ipc-clients").w_full().gap(6.0);
-    if unlocked.paired_ipc_clients.is_empty() {
-        paired_clients_col = paired_clients_col.child(
+        // Paired IPC clients list (`G15`)
+        let mut paired_clients_col = col().key("settings/ipc-clients").w_full().gap(6.0);
+        if unlocked.paired_ipc_clients.is_empty() {
+            paired_clients_col = paired_clients_col.child(
             text("No paired local CLI, browser, or MCP clients yet. Pair with `arxiph-mcp --pair-ipc` or `cx seats pair-mcp`.")
                 .key("settings/ipc-clients-empty")
                 .font(k.ty.text_xsmall)
@@ -1301,197 +1364,197 @@ fn build_shortcuts_and_integrations_card(
                 .wrap()
                 .w_full(),
         );
-    } else {
-        for (idx, (client_id, client_label)) in unlocked.paired_ipc_clients.iter().enumerate() {
-            let cid = *client_id;
-            paired_clients_col = paired_clients_col.child(
+        } else {
+            for (idx, (client_id, client_label)) in unlocked.paired_ipc_clients.iter().enumerate() {
+                let cid = *client_id;
+                paired_clients_col = paired_clients_col.child(
+                    row()
+                        .key(format!("settings/ipc-client/{idx}"))
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            text(format!("{client_label} ({cid})"))
+                                .key(format!("settings/ipc-client-label/{idx}"))
+                                .font(ext.secret_mono)
+                                .color(k.c.text_muted)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(
+                            scroll_safe_disabled(
+                                Button::new("Revoke")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .press_on_return(true)
+                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                        if let Some(worker) = &s.worker {
+                                            let _ = worker.send(WorkerCommand::RevokeIpcClient {
+                                                client_id: cid,
+                                            });
+                                            tx.announce(
+                                                "Revoked paired IPC client",
+                                                LiveRegion::Polite,
+                                            );
+                                        }
+                                    }),
+                                !has_worker,
+                                ButtonVariant::Outline,
+                                k,
+                            )
+                            .build(k)
+                            .key(format!("settings/ipc-client-revoke/{idx}")),
+                        ),
+                );
+            }
+        }
+
+        // OpenSSH Agent + Git SSHSIG / allowed_signers copy helpers (`G15`)
+        let ssh_listening = state.desktop.ssh_agent_listening;
+        let ssh_pill = status_pill(
+            "settings/ssh-status-pill",
+            if ssh_listening {
+                "Listening"
+            } else {
+                "Stopped"
+            },
+            Some(if ssh_listening {
+                &icons::raw::TERMINAL
+            } else {
+                &icons::raw::WIFI_OFF
+            }),
+            if ssh_listening {
+                PillTone::Success
+            } else {
+                PillTone::Muted
+            },
+            k,
+            ext,
+        );
+        let mut ssh_candidates: Vec<(&str, &str)> = unlocked
+            .item_cache
+            .values()
+            .filter_map(|item| {
+                if let ItemContent::SshKey(ssh) = &item.payload.content
+                    && !ssh.public_key.trim().is_empty()
+                {
+                    return Some((item.metadata.title.as_str(), ssh.public_key.as_str()));
+                }
+                None
+            })
+            .collect();
+        ssh_candidates.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
+        let first_ssh_pub: Option<String> = ssh_candidates.first().map(|(_, pk)| (*pk).to_owned());
+        let ssh_sock = state.desktop.ssh_agent_endpoint.clone();
+        let mut ssh_value = col()
+            .key("settings/ssh-status-copy")
+            .w_full()
+            .gap(6.0)
+            .items_start()
+            .child(ssh_pill);
+        if let Some(ep) = &state.desktop.ssh_agent_endpoint {
+            ssh_value = ssh_value.child(
+                text(ep.as_str())
+                    .key("settings/ssh-endpoint")
+                    .font(ext.secret_mono)
+                    .color(k.c.text_faint)
+                    .selectable(true)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+        if let Some(pub_key) = first_ssh_pub {
+            let pk_git = pub_key.clone();
+            let sock_git = ssh_sock.clone();
+            let pk_signers = pub_key;
+            ssh_value = ssh_value.child(
                 row()
-                    .key(format!("settings/ipc-client/{idx}"))
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap(8.0)
+                    .key("settings/ssh-git-actions")
+                    .gap(6.0)
+                    .flex_wrap()
                     .child(
-                        text(format!("{client_label} ({cid})"))
-                            .key(format!("settings/ipc-client-label/{idx}"))
-                            .font(ext.secret_mono)
-                            .color(k.c.text_muted)
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
+                        Button::new("Copy Git SSHSIG Config")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::COPY)
+                            .press_on_return(true)
+                            .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                                let cfg = render_git_ssh_signing_config(
+                                    &pk_git,
+                                    Path::new("~/.ssh/allowed_signers"),
+                                    sock_git.as_deref(),
+                                );
+                                tx.copy(cfg);
+                                tx.announce("Copied Git SSH signing config", LiveRegion::Polite);
+                            })
+                            .build(k)
+                            .key("settings/ssh-copy-gitconfig-btn"),
                     )
                     .child(
-                        scroll_safe_disabled(
-                            Button::new("Revoke")
-                                .variant(ButtonVariant::Outline)
-                                .control_size(ControlSize::Small)
-                                .press_on_return(true)
-                                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                    if let Some(worker) = &s.worker {
-                                        let _ = worker.send(WorkerCommand::RevokeIpcClient {
-                                            client_id: cid,
-                                        });
+                        Button::new("Copy allowed_signers")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::COPY)
+                            .press_on_return(true)
+                            .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                                match render_allowed_signers("you@example.com", &pk_signers) {
+                                    Ok(line) => {
+                                        tx.copy(line);
                                         tx.announce(
-                                            "Revoked paired IPC client",
+                                            "Copied allowed_signers entry",
                                             LiveRegion::Polite,
                                         );
                                     }
-                                }),
-                            !has_worker,
-                            ButtonVariant::Outline,
-                            k,
-                        )
-                        .build(k)
-                        .key(format!("settings/ipc-client-revoke/{idx}")),
+                                    Err(err) => {
+                                        tx.announce(err.to_string(), LiveRegion::Assertive);
+                                    }
+                                }
+                            })
+                            .build(k)
+                            .key("settings/ssh-copy-signers-btn"),
                     ),
             );
         }
-    }
-
-    // OpenSSH Agent + Git SSHSIG / allowed_signers copy helpers (`G15`)
-    let ssh_listening = state.desktop.ssh_agent_listening;
-    let ssh_pill = status_pill(
-        "settings/ssh-status-pill",
-        if ssh_listening {
-            "Listening"
+        let ssh_toggle_btn = Button::new(if ssh_listening {
+            "Stop Agent"
         } else {
-            "Stopped"
-        },
-        Some(if ssh_listening {
-            &icons::raw::TERMINAL
-        } else {
-            &icons::raw::WIFI_OFF
-        }),
-        if ssh_listening {
-            PillTone::Success
-        } else {
-            PillTone::Muted
-        },
-        k,
-        ext,
-    );
-    let mut ssh_candidates: Vec<(&str, &str)> = unlocked
-        .item_cache
-        .values()
-        .filter_map(|item| {
-            if let ItemContent::SshKey(ssh) = &item.payload.content
-                && !ssh.public_key.trim().is_empty()
-            {
-                return Some((item.metadata.title.as_str(), ssh.public_key.as_str()));
-            }
-            None
+            "Start Agent"
         })
-        .collect();
-    ssh_candidates.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
-    let first_ssh_pub: Option<String> = ssh_candidates.first().map(|(_, pk)| (*pk).to_owned());
-    let ssh_sock = state.desktop.ssh_agent_endpoint.clone();
-    let mut ssh_value = col()
-        .key("settings/ssh-status-copy")
-        .w_full()
-        .gap(6.0)
-        .items_start()
-        .child(ssh_pill);
-    if let Some(ep) = &state.desktop.ssh_agent_endpoint {
-        ssh_value = ssh_value.child(
-            text(ep.as_str())
-                .key("settings/ssh-endpoint")
-                .font(ext.secret_mono)
-                .color(k.c.text_faint)
-                .selectable(true)
-                .wrap()
-                .w_full(),
-        );
-    }
-    if let Some(pub_key) = first_ssh_pub {
-        let pk_git = pub_key.clone();
-        let sock_git = ssh_sock.clone();
-        let pk_signers = pub_key;
-        ssh_value = ssh_value.child(
-            row()
-                .key("settings/ssh-git-actions")
-                .gap(6.0)
-                .flex_wrap()
-                .child(
-                    Button::new("Copy Git SSHSIG Config")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::COPY)
-                        .press_on_return(true)
-                        .on_press(move |_s: &mut AppState, tx: &mut Tx| {
-                            let cfg = render_git_ssh_signing_config(
-                                &pk_git,
-                                Path::new("~/.ssh/allowed_signers"),
-                                sock_git.as_deref(),
-                            );
-                            tx.copy(cfg);
-                            tx.announce("Copied Git SSH signing config", LiveRegion::Polite);
-                        })
-                        .build(k)
-                        .key("settings/ssh-copy-gitconfig-btn"),
-                )
-                .child(
-                    Button::new("Copy allowed_signers")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::COPY)
-                        .press_on_return(true)
-                        .on_press(
-                            move |_s: &mut AppState, tx: &mut Tx| match render_allowed_signers(
-                                "you@example.com",
-                                &pk_signers,
-                            ) {
-                                Ok(line) => {
-                                    tx.copy(line);
-                                    tx.announce("Copied allowed_signers entry", LiveRegion::Polite);
-                                }
-                                Err(err) => {
-                                    tx.announce(err.to_string(), LiveRegion::Assertive);
-                                }
-                            },
-                        )
-                        .build(k)
-                        .key("settings/ssh-copy-signers-btn"),
-                ),
-        );
-    }
-    let ssh_toggle_btn = Button::new(if ssh_listening {
-        "Stop Agent"
-    } else {
-        "Start Agent"
-    })
-    .variant(ButtonVariant::Outline)
-    .control_size(ControlSize::Small)
-    .press_on_return(true)
-    .on_press(|s: &mut AppState| {
-        let cmd = if s.desktop.ssh_agent_listening {
-            DesktopCommand::StopSshAgent
-        } else {
-            DesktopCommand::StartSshAgent
-        };
-        if let Some(worker) = &s.worker {
-            let _ = worker.send(WorkerCommand::Desktop(cmd));
-        } else {
-            s.desktop.ssh_agent_listening = !s.desktop.ssh_agent_listening;
-        }
-    })
-    .build(k)
-    .key("settings/ssh-toggle-btn");
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .press_on_return(true)
+        .on_press(|s: &mut AppState| {
+            let cmd = if s.desktop.ssh_agent_listening {
+                DesktopCommand::StopSshAgent
+            } else {
+                DesktopCommand::StartSshAgent
+            };
+            if let Some(worker) = &s.worker {
+                let _ = worker.send(WorkerCommand::Desktop(cmd));
+            } else {
+                s.desktop.ssh_agent_listening = !s.desktop.ssh_agent_listening;
+            }
+        })
+        .build(k)
+        .key("settings/ssh-toggle-btn");
 
-    let tray_keep_running = switch_row(
-        "settings/tray-keep-running-row",
-        "settings/tray-keep-running-switch",
-        "Keep Arxiph running in the menu bar / tray when closing the window",
-        state.desktop.keep_running_in_tray,
-        false,
-        compact,
-        k,
-        |s: &mut AppState| {
-            s.desktop.keep_running_in_tray = !s.desktop.keep_running_in_tray;
-            persist_app_settings_async(s);
-        },
-    );
+        let tray_keep_running = switch_row(
+            "settings/tray-keep-running-row",
+            "settings/tray-keep-running-switch",
+            "Keep Arxiph running in the menu bar / tray when closing the window",
+            state.desktop.keep_running_in_tray,
+            false,
+            compact,
+            k,
+            |s: &mut AppState| {
+                s.desktop.keep_running_in_tray = !s.desktop.keep_running_in_tray;
+                persist_app_settings_async(s);
+            },
+        );
 
-    field_card("settings/shortcuts-card")
+        field_card("settings/shortcuts-card")
         .title("Global Shortcuts & Local Integrations")
         .gap(10.0)
         .child(tray_keep_running)
@@ -1540,8 +1603,10 @@ fn build_shortcuts_and_integrations_card(
                 .build(k),
         )
         .build(k, ext)
+    }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn build_local_mcp_card(
     state: &AppState,
     has_worker: bool,
