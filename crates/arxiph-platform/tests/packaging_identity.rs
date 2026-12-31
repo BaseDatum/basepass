@@ -99,26 +99,42 @@ fn identity_toml_matches_apple_macos_and_ios_packaging() {
     assert!(mac_plist.contains("<string>arxiph</string>"));
     assert!(mac_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>"));
 
-    // Developer ID macOS entitlements: only network client/server may be active, because
-    // AMFI rejects restricted entitlements (app groups, keychain access groups, associated
-    // domains) on a Developer ID bundle that has no embedded provisioning profile. Those are
-    // deferred and documented in the XML comment.
+    // Developer ID macOS entitlements: restricted entitlements (application identifier,
+    // team identifier, app groups, keychain access groups, associated domains) are active
+    // again and require an embedded Developer ID provisioning profile; scripts/package-macos.sh
+    // derives the signed entitlements from that profile (ARXIPH_MACOS_PROFILE) and signs only
+    // what it grants.
     let mac_ent = read_text("platforms/apple/macOS/Arxiph.entitlements");
     assert_no_legacy_ids("platforms/apple/macOS/Arxiph.entitlements", &mac_ent, false);
     assert!(mac_ent.contains("<key>com.apple.security.network.client</key>"));
     assert!(mac_ent.contains("<key>com.apple.security.network.server</key>"));
-    assert!(!mac_ent.contains("<key>com.apple.security.application-groups</key>"));
-    assert!(!mac_ent.contains("<key>keychain-access-groups</key>"));
-    assert!(!mac_ent.contains("<key>com.apple.developer.associated-domains</key>"));
-    assert!(mac_ent.contains(&format!("{app_group}")));
-    assert!(mac_ent.contains(&format!("{kc_resolved}")));
+    assert!(mac_ent.contains("<key>com.apple.security.application-groups</key>"));
+    assert!(mac_ent.contains("<key>keychain-access-groups</key>"));
+    assert!(mac_ent.contains("<key>com.apple.developer.associated-domains</key>"));
+    assert!(mac_ent.contains("<key>com.apple.application-identifier</key>"));
+    assert!(mac_ent.contains("<key>com.apple.developer.team-identifier</key>"));
+    assert!(mac_ent.contains(&format!("<string>{team_id}.{macos_id}</string>")));
+    assert!(mac_ent.contains(&format!("<string>{team_id}</string>")));
+    assert!(mac_ent.contains(&format!("<string>{app_group}</string>")));
+    assert!(mac_ent.contains(&format!("<string>{kc_resolved}</string>")));
     assert!(mac_ent.contains(&format!("applinks:{share_domain}")));
+    assert!(mac_ent.contains("webcredentials:arxiph.com"));
     assert!(mac_ent.contains("provisioning profile"));
 
-    // macOS packaging script
+    // macOS packaging script: embeds a Developer ID provisioning profile (ARXIPH_MACOS_PROFILE),
+    // decodes it with `security cms -D -i`, and derives the signing entitlements from it.
     let pkg_script = read_text("scripts/package-macos.sh");
     assert_no_legacy_ids("scripts/package-macos.sh", &pkg_script, false);
     assert!(pkg_script.contains("ARXIPH_SIGN_IDENTITY"));
+    assert!(pkg_script.contains("ARXIPH_MACOS_PROFILE"));
+    assert!(pkg_script.contains("embedded.provisionprofile"));
+    assert!(pkg_script.contains("security"));
+    assert!(pkg_script.contains("cms"));
+    assert!(pkg_script.contains("com.apple.application-identifier"));
+    assert!(pkg_script.contains("com.apple.developer.team-identifier"));
+    assert!(pkg_script.contains("keychain-access-groups"));
+    assert!(pkg_script.contains("associated-domains"));
+    assert!(pkg_script.contains("application-groups"));
     assert!(pkg_script.contains("notarytool"));
     assert!(pkg_script.contains("stapler"));
     assert!(
