@@ -22,6 +22,11 @@ import AppKit
 public final class CredentialProviderViewController: ASCredentialProviderViewController {
     private static let logger = Logger(subsystem: "com.arxiph.ios.autofill", category: "credential-provider")
 
+    /// `true` only after the user unlocked the vault interactively (master password or opted-in
+    /// biometric) inside this extension process. Non-interactive AutoFill never returns a
+    /// credential otherwise, even if a vault handle happens to report unlocked.
+    private static let unlockState = InteractiveUnlockState()
+
     private let viewModel = CredentialProviderViewModel()
     private var appGroupConfig: ArxiphAppGroupConfig?
     private var coordinator: VaultCoordinator?
@@ -63,6 +68,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         // credential metadata stays resident under iOS Jetsam pressure.
         viewModel.candidates.removeAll(keepingCapacity: false)
         viewModel.isLocked = true
+        Self.unlockState.reset()
 
         let activeCoordinator = coordinator
         Task { @MainActor [weak self] in
@@ -128,16 +134,28 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         for credentialRequest: any ASCredentialRequest
     ) {
         ensureExtensionBootstrapped()
+        // Never hand out a credential without user interaction unless this process unlocked the
+        // vault interactively; a vault that merely opened (e.g. without an unlock method) is
+        // never trusted.
+        guard Self.unlockState.isUnlockedInThisProcess else {
+            cancelWithExtensionError(.userInteractionRequired)
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let vault = try await self.ensureVaultOpen()
                 if await vault.isLocked() {
+                    Self.unlockState.reset()
                     self.cancelWithExtensionError(.userInteractionRequired)
                     return
                 }
                 try await self.fulfillRequest(credentialRequest, using: vault)
             } catch ArxiphError.locked {
+                Self.unlockState.reset()
+                self.cancelWithExtensionError(.userInteractionRequired)
+            } catch ArxiphError.unlockMethodNotConfigured {
+                Self.unlockState.reset()
                 self.cancelWithExtensionError(.userInteractionRequired)
             } catch ArxiphError.notFound {
                 self.cancelWithExtensionError(.credentialIdentityNotFound)
@@ -295,13 +313,17 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                                 provider: bio
                             )
                             self.viewModel.isLocked = await vault.isLocked()
+                            if !self.viewModel.isLocked {
+                                Self.unlockState.markUnlocked()
+                            }
                         } catch {
                             // Fall back cleanly to the Master Password sheet inside the extension.
                             self.viewModel.isLocked = true
                         }
                     }
                 } else {
-                    self.viewModel.isLocked = false
+                    // An already-unlocked handle only counts when this process unlocked it.
+                    self.viewModel.isLocked = !Self.unlockState.isUnlockedInThisProcess
                 }
 
                 if !self.viewModel.isLocked {
@@ -325,6 +347,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 try await vault.unlockWithPassword(password)
                 self.viewModel.isLocked = await vault.isLocked()
                 if !self.viewModel.isLocked {
+                    Self.unlockState.markUnlocked()
                     try await self.continueAfterUnlock(using: vault)
                 }
             } catch {
@@ -352,6 +375,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 )
                 self.viewModel.isLocked = await vault.isLocked()
                 if !self.viewModel.isLocked {
+                    Self.unlockState.markUnlocked()
                     try await self.continueAfterUnlock(using: vault)
                 }
             } catch {
@@ -599,5 +623,29 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     private func copyConcealedTotpToPasteboard(_ code: String) {
         ArxiphPasteboardHelper.copyConcealed(code)
+    }
+}
+
+/// Process-wide record of an interactive unlock inside this AutoFill extension process.
+private final class InteractiveUnlockState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var unlocked = false
+
+    var isUnlockedInThisProcess: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return unlocked
+    }
+
+    func markUnlocked() {
+        lock.lock()
+        unlocked = true
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        unlocked = false
+        lock.unlock()
     }
 }

@@ -222,6 +222,17 @@ public enum ArxiphBootstrap {
     private static let lock = NSLock()
     private static var configuredRole: FfiKeychainSharingRole?
 
+    /// App Group `UserDefaults` key holding the owner's explicit opt-in for the synchronizable
+    /// iCloud Keychain recovery key store (absent = off).
+    public static let recoveryPlatformKeyOptInDefaultsKey = "recoveryPlatformKeyOptIn"
+
+    /// Whether the owner explicitly opted in to the iCloud Keychain recovery key store. Off by
+    /// default: nothing is registered or auto-restored from a synced platform key otherwise.
+    public static func isRecoveryPlatformKeyOptedIn() -> Bool {
+        UserDefaults(suiteName: ArxiphAppGroupConfig.appGroupIdentifier)?
+            .bool(forKey: recoveryPlatformKeyOptInDefaultsKey) ?? false
+    }
+
     /// Configure Apple Keychain sharing (when signed with a resolved Team ID prefix) and optionally
     /// register the synchronizable iCloud Keychain platform recovery key store.
     ///

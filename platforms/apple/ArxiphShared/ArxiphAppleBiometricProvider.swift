@@ -13,7 +13,7 @@ import Security
 /// Native Apple Keychain (`SecAccessControlCreateWithFlags`) + `LocalAuthentication` (`LAContext`)
 /// biometric provider conforming to `ArxiphFFI.FfiBiometricProvider`.
 ///
-/// Keychain items are protected with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and
+/// Keychain items are protected with `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` and
 /// `.biometryCurrentSet` (so Face ID / Touch ID enrollment changes invalidate stored slots),
 /// scoped to the resolved shared `kSecAttrAccessGroup` when signed. Secret bytes are never logged.
 public final class ArxiphAppleBiometricProvider: FfiBiometricProvider, @unchecked Sendable {
@@ -71,7 +71,7 @@ public final class ArxiphAppleBiometricProvider: FfiBiometricProvider, @unchecke
         var cfError: Unmanaged<CFError>?
         guard let accessControl = SecAccessControlCreateWithFlags(
             kCFAllocatorDefault,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
             .biometryCurrentSet,
             &cfError
         ) else {

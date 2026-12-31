@@ -10,6 +10,8 @@ import Foundation
 public enum ArxiphError: Error, Equatable, Hashable, LocalizedError, Sendable {
     /// Vault is locked or its secret handles were invalidated (`E7200`/`E7201`).
     case locked
+    /// Vault has no unlock method yet; the owner app must create a master password first.
+    case unlockMethodNotConfigured
     /// Master password, biometric, or unlock credentials were rejected.
     case invalidCredentials(String)
     /// Requested vault item, TOTP secret, or passkey credential does not exist.
@@ -27,6 +29,8 @@ public enum ArxiphError: Error, Equatable, Hashable, LocalizedError, Sendable {
         switch ffiError {
         case .Locked:
             self = .locked
+        case .UnlockMethodNotConfigured:
+            self = .unlockMethodNotConfigured
         case let .InvalidCredentials(detail):
             self = .invalidCredentials(detail)
         case let .NotFound(detail):
@@ -54,6 +58,8 @@ public enum ArxiphError: Error, Equatable, Hashable, LocalizedError, Sendable {
         switch self {
         case .locked:
             return "Vault is locked. Authenticate to access credentials."
+        case .unlockMethodNotConfigured:
+            return "This vault has no master password yet. Open Arxiph to create one before using AutoFill."
         case let .invalidCredentials(detail):
             return detail.isEmpty ? "Authentication failed." : detail
         case let .notFound(detail):

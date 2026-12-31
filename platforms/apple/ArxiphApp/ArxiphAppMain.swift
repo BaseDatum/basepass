@@ -19,6 +19,43 @@ import AppKit
 final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
     weak var session: AppSessionModel?
 
+    /// Serial queue for blocking Rust worker round trips (suspend/resume/background sync), so the
+    /// main thread never waits and lifecycle transitions run strictly in order.
+    private let vaultLifecycleQueue = DispatchQueue(label: "com.arxiph.ios.vault-lifecycle", qos: .userInitiated)
+    private var suspendTask: UIBackgroundTaskIdentifier = .invalid
+
+    /// Lock, stop sync, and close the vault database before iOS suspends the app. iOS kills a
+    /// suspended app that still holds a file lock in the shared App Group container
+    /// (`0xdead10cc`), so the close runs inside a background task assertion.
+    func suspendVaultForBackground(_ application: UIApplication) {
+        guard ArxiphRuneNativeBridge.shared.isMounted else { return }
+        if suspendTask == .invalid {
+            suspendTask = application.beginBackgroundTask(withName: "ArxiphCloseVault") { [weak self] in
+                self?.endSuspendTask(application)
+            }
+        }
+        vaultLifecycleQueue.async { [weak self] in
+            _ = ArxiphRuneNativeBridge.shared.suspendVault()
+            DispatchQueue.main.async {
+                self?.endSuspendTask(application)
+            }
+        }
+    }
+
+    /// Reopen the vault (sealed, so the lock screen shows) when the app returns to the foreground.
+    func resumeVaultForForeground() {
+        guard ArxiphRuneNativeBridge.shared.isMounted else { return }
+        vaultLifecycleQueue.async {
+            _ = ArxiphRuneNativeBridge.shared.resumeVault()
+        }
+    }
+
+    private func endSuspendTask(_ application: UIApplication) {
+        guard suspendTask != .invalid else { return }
+        application.endBackgroundTask(suspendTask)
+        suspendTask = .invalid
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -57,10 +94,16 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        if ArxiphRuneNativeBridge.shared.isMounted,
-           ArxiphRuneNativeBridge.shared.handleSilentPush(userInfo: userInfo)
-        {
-            completionHandler(.newData)
+        if ArxiphRuneNativeBridge.shared.isMounted {
+            // The worker reopens a suspended vault (locked) for the wake and closes it again
+            // before acknowledging, so no SQLite lock survives into suspension.
+            let payload = userInfo
+            vaultLifecycleQueue.async {
+                let synced = ArxiphRuneNativeBridge.shared.handleSilentPush(userInfo: payload)
+                DispatchQueue.main.async {
+                    completionHandler(synced ? .newData : .noData)
+                }
+            }
             return
         }
         Task { @MainActor [weak self] in
@@ -85,8 +128,12 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
         scheduleBackgroundSyncRefresh()
 
         if ArxiphRuneNativeBridge.shared.isMounted {
-            let queued = ArxiphRuneNativeBridge.shared.runBoundedSync(maxMs: 25_000)
-            task.setTaskCompleted(success: queued)
+            // Blocking: the worker reopens a suspended vault (locked), syncs, and closes the
+            // database again before the task completes.
+            vaultLifecycleQueue.async {
+                let ok = ArxiphRuneNativeBridge.shared.runBoundedSync(maxMs: 25_000)
+                task.setTaskCompleted(success: ok)
+            }
             return
         }
 
@@ -118,11 +165,11 @@ struct ArxiphAppMain: App {
     @State private var isPrivacyShieldActive = false
 
     init() {
-        // Configure Apple Keychain sharing (.owner) and register the iCloud Keychain platform
-        // recovery key store before opening any vault.
+        // Configure Apple Keychain sharing (.owner) before opening any vault. The synchronizable
+        // iCloud Keychain recovery key store is registered only after an explicit owner opt-in.
         let appGroupConfig = ArxiphBootstrap.configureProcess(
             role: .owner,
-            registerRecoveryKeyStore: true
+            registerRecoveryKeyStore: ArxiphBootstrap.isRecoveryPlatformKeyOptedIn()
         )
         #if os(iOS)
         // Wire App Group vault path, shared Keychain access group, Face ID / Touch ID, Apple
@@ -173,6 +220,10 @@ struct ArxiphAppMain: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
                 appDelegate.scheduleBackgroundSyncRefresh()
                 engagePrivacyShield(lockImmediately: true)
+                appDelegate.suspendVaultForBackground(UIApplication.shared)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                appDelegate.resumeVaultForForeground()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 isPrivacyShieldActive = false
@@ -199,6 +250,9 @@ struct ArxiphAppMain: App {
             appDelegate.scheduleBackgroundSyncRefresh()
             #endif
             engagePrivacyShield(lockImmediately: true)
+            #if os(iOS)
+            appDelegate.suspendVaultForBackground(UIApplication.shared)
+            #endif
         @unknown default:
             engagePrivacyShield(lockImmediately: true)
         }

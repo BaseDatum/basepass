@@ -288,6 +288,30 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
         return ok
     }
 
+    /// Lock the vault, stop all sync, and close its SQLite database so iOS can suspend the app
+    /// without terminating it for a file lock held in the App Group container (`0xdead10cc`).
+    /// Blocks until the Rust worker acknowledges (max 5 s): never call on the main thread.
+    @discardableResult
+    public func suspendVault() -> Bool {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        let closed = arxiph_ios_rune_suspend()
+        if !closed {
+            Self.logger.error("vault database did not close before suspension")
+        }
+        viewHandle.wake()
+        return closed
+    }
+
+    /// Reopen the vault closed by `suspendVault()` (it reopens sealed, so the lock screen
+    /// shows). Blocks until acknowledged: never call on the main thread.
+    @discardableResult
+    public func resumeVault() -> Bool {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        let reopened = arxiph_ios_rune_resume()
+        viewHandle.wake()
+        return reopened
+    }
+
     @discardableResult
     public func registerApnsToken(_ tokenData: Data, sandbox: Bool) -> Bool {
         let hex = tokenData.map { String(format: "%02x", $0) }.joined()
@@ -298,8 +322,11 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
         return sendApnsTokenToWorker(tokenHex: hex, sandbox: sandbox)
     }
 
+    /// Deliver a silent push to the Rust worker and block until it is handled (a suspended vault
+    /// is reopened locked and closed again). Never call on the main thread.
     @discardableResult
     public func handleSilentPush(userInfo: [AnyHashable: Any]) -> Bool {
+        dispatchPrecondition(condition: .notOnQueue(.main))
         guard let jsonData = try? JSONSerialization.data(withJSONObject: userInfo, options: []),
               let jsonString = String(data: jsonData, encoding: .utf8)
         else {
@@ -314,8 +341,11 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
         return ok
     }
 
+    /// Run a bounded catch-up sync and block until it finishes (a suspended vault is reopened
+    /// locked and closed again). Never call on the main thread.
     @discardableResult
     public func runBoundedSync(maxMs: UInt64 = 25_000) -> Bool {
+        dispatchPrecondition(condition: .notOnQueue(.main))
         let ok = arxiph_ios_rune_run_bounded_sync(maxMs)
         if ok {
             viewHandle.wake()
