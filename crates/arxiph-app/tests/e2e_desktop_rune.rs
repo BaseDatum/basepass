@@ -214,6 +214,11 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         // Wave 2 core (8)
         "lock-dark",
         "lock-light",
+        // Unlock reveal stage (4)
+        "lock-passkey-pending",
+        "lock-unlock-animating",
+        "lock-unlock-animating-light",
+        "lock-passkey-failed",
         "workspace-dark",
         "workspace-light",
         "workspace-contrast",
@@ -282,7 +287,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 60, "must preserve all 60 named scenes");
+    assert_eq!(actual_names.len(), 64, "must preserve all 64 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {

@@ -845,8 +845,22 @@ pub fn cancel_prompt(state: &mut AppState, tx: &mut Tx) {
             prompt_id,
         }));
     }
+    let now = state.clock;
     if let Some(locked) = state.locked_mut() {
-        locked.unlocking = false;
+        if matches!(
+            locked.view_mode(),
+            crate::state::LockScreenMode::Unlocking(crate::state::UnlockMethod::SecurityKey)
+        ) {
+            // Dropping out of the security-key ceremony returns to the master password prompt
+            // with an explicit, actionable error instead of silently flipping views.
+            locked.trigger_reject_shake(
+                "Security key unlock was cancelled. Enter your master password or try again.",
+                now,
+                tx,
+            );
+        } else {
+            locked.clear_unlock_state();
+        }
     }
     tx.announce("Security key prompt cancelled", LiveRegion::Polite);
 }
