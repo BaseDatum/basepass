@@ -227,11 +227,14 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "views-sends",
         "views-sends-qr",
         "views-requests",
-        // Wave 3 desktop (4)
+        // Desktop shell, local MCP & invite QR (7)
         "desktop-quick-access",
         "desktop-security",
         "desktop-ctap-prompt",
         "desktop-ipc-approval",
+        "settings-local-mcp",
+        "settings-local-mcp-error",
+        "sync-invite-qr",
         // Wave 4 & Wave 10 views (6)
         "views-watchtower",
         "views-shared-vaults",
@@ -267,7 +270,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 45, "must preserve all 45 named scenes");
+    assert_eq!(actual_names.len(), 48, "must preserve all 48 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {

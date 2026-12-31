@@ -1448,11 +1448,7 @@ mod tests {
 
     #[cfg(unix)]
     fn encode_test_dbus_reply(reply_serial: u32, body: &[u8]) -> Vec<u8> {
-        let mut fields = Vec::new();
-        fields.push(5); // FIELD_REPLY_SERIAL
-        fields.push(1);
-        fields.push(b'u');
-        fields.push(0);
+        let mut fields = vec![5, 1, b'u', 0]; // FIELD_REPLY_SERIAL
         align_up(&mut fields, 4);
         fields.extend_from_slice(&reply_serial.to_le_bytes());
 
@@ -1593,7 +1589,7 @@ mod tests {
     fn desktop_adapters_memory_mode_never_touches_os_keychain() {
         let bundle = desktop_adapters_for_selection(
             "com.basedatum.cipharx.vault",
-            Some("TEAM123456.com.basedatum.cipharx.shared".to_owned()),
+            Some("TEAM123456.com.cipharx.shared".to_owned()),
             KeystoreSelection::Memory,
         );
         let dbg = format!("{bundle:?}");

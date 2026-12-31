@@ -9,6 +9,7 @@
 //! Private Base relay / Virtual Device endpoint overrides). Never persists master passwords,
 //! recovery kits, session keys, or vault secrets.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,28 @@ use crate::state::{AppState, SECRET_CLIPBOARD_CLEAR_SECS, ThemePreference};
 
 /// Maximum settings file size accepted on read (`64 KiB`) to defend against malformed files.
 const MAX_SETTINGS_FILE_BYTES: u64 = 64 * 1024;
+
+/// Per-vault non-secret settings for the in-app loopback HTTP MCP server.
+///
+/// The bearer token is NEVER stored here; it lives exclusively in the OS keystore
+/// (`CIPHARX_KEYSTORE=memory` in tests).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServerPersistedConfig {
+    pub enabled: bool,
+    pub bind_host: String,
+    pub bind_port: u16,
+}
+
+impl Default for McpServerPersistedConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bind_host: crate::desktop::mcp_server::DEFAULT_MCP_HTTP_HOST.to_owned(),
+            bind_port: crate::desktop::mcp_server::DEFAULT_MCP_HTTP_PORT,
+        }
+    }
+}
 
 /// Non-secret persisted desktop settings (`§4.5` frozen seam).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +64,8 @@ pub struct PersistedAppSettings {
     pub lock_accelerator: String,
     pub relay_endpoint: Option<String>,
     pub virtual_device_endpoint: Option<String>,
+    pub keep_running_in_tray: bool,
+    pub vault_mcp_configs: BTreeMap<String, McpServerPersistedConfig>,
 }
 
 impl Default for PersistedAppSettings {
@@ -59,6 +84,8 @@ impl Default for PersistedAppSettings {
             lock_accelerator: DEFAULT_LOCK_SHORTCUT.to_owned(),
             relay_endpoint: None,
             virtual_device_endpoint: None,
+            keep_running_in_tray: true,
+            vault_mcp_configs: BTreeMap::new(),
         }
     }
 }
@@ -67,6 +94,41 @@ impl PersistedAppSettings {
     /// Snapshot the current non-secret preferences from [`AppState`] and runtime clipboard config.
     #[must_use]
     pub fn from_app_state(state: &AppState) -> Self {
+        let vault_path = cipharx_platform::default_personal_vault_path();
+        Self::from_app_state_for_vault(state, Some(&vault_path))
+    }
+
+    /// Snapshot non-secret preferences from [`AppState`], storing the per-vault Local MCP server
+    /// settings under `vault_path` while preserving other vaults' entries.
+    #[must_use]
+    pub fn from_app_state_for_vault(state: &AppState, vault_path: Option<&Path>) -> Self {
+        let mut existing = load_persisted_settings(&default_settings_path()).vault_mcp_configs;
+        if let Some(vp) = vault_path {
+            let key = crate::desktop::mcp_server::vault_settings_key(vp);
+            let port = state
+                .desktop
+                .mcp_server
+                .port_edit
+                .text
+                .trim()
+                .parse::<u16>()
+                .unwrap_or(crate::desktop::mcp_server::DEFAULT_MCP_HTTP_PORT);
+            let host = state.desktop.mcp_server.host_edit.text.trim();
+            let safe_host =
+                if crate::desktop::mcp_server::validate_mcp_bind_input(host, "0").is_ok() {
+                    host.to_owned()
+                } else {
+                    crate::desktop::mcp_server::DEFAULT_MCP_HTTP_HOST.to_owned()
+                };
+            existing.insert(
+                key,
+                McpServerPersistedConfig {
+                    enabled: state.desktop.mcp_server.enabled,
+                    bind_host: safe_host,
+                    bind_port: port,
+                },
+            );
+        }
         Self {
             theme: state.theme_preference,
             auto_lock_enabled: state.desktop.security.auto_lock_enabled,
@@ -82,12 +144,20 @@ impl PersistedAppSettings {
             lock_accelerator: state.desktop.shortcuts.lock_accelerator.clone(),
             relay_endpoint: state.client_config.relay_endpoint.clone(),
             virtual_device_endpoint: state.client_config.virtual_device.clone(),
+            keep_running_in_tray: state.desktop.keep_running_in_tray,
+            vault_mcp_configs: existing,
         }
     }
 
     /// Apply loaded preferences onto [`AppState`] (clamping values to safe bounds and preserving
     /// platform screen-capture capabilities).
     pub fn apply_to_app_state(&self, state: &mut AppState) {
+        self.apply_to_app_state_for_vault(state, None);
+    }
+
+    /// Apply loaded preferences onto [`AppState`], including per-vault Local MCP settings for
+    /// `vault_path`.
+    pub fn apply_to_app_state_for_vault(&self, state: &mut AppState, vault_path: Option<&Path>) {
         state.theme_preference = self.theme;
         state.theme_override = None;
         state.theme = crate::state::app_kit_theme_for_preference(self.theme);
@@ -95,6 +165,7 @@ impl PersistedAppSettings {
         state.desktop.security.auto_lock_idle_secs = self.auto_lock_idle_secs.clamp(30, 86_400);
         state.desktop.security.lock_on_sleep = self.lock_on_sleep;
         state.desktop.security.lock_on_screen_lock = self.lock_on_screen_lock;
+        state.desktop.keep_running_in_tray = self.keep_running_in_tray;
         if state.desktop.security.capture_support == CaptureProtectionSupport::Supported {
             state.desktop.security.exclude_from_capture = self.exclude_from_capture;
         } else {
@@ -124,6 +195,30 @@ impl PersistedAppSettings {
         if state.client_config.virtual_device.is_none() {
             state.client_config.virtual_device =
                 normalize_optional_endpoint(&self.virtual_device_endpoint);
+        }
+
+        if let Some(vp) = vault_path {
+            let key = crate::desktop::mcp_server::vault_settings_key(vp);
+            if let Some(mcp_cfg) = self.vault_mcp_configs.get(&key) {
+                state.desktop.mcp_server.enabled = mcp_cfg.enabled;
+                if crate::desktop::mcp_server::validate_mcp_bind_input(
+                    &mcp_cfg.bind_host,
+                    &mcp_cfg.bind_port.to_string(),
+                )
+                .is_ok()
+                {
+                    state
+                        .desktop
+                        .mcp_server
+                        .host_edit
+                        .replace_text(mcp_cfg.bind_host.clone());
+                    state
+                        .desktop
+                        .mcp_server
+                        .port_edit
+                        .replace_text(mcp_cfg.bind_port.to_string());
+                }
+            }
         }
     }
 }
@@ -338,6 +433,15 @@ mod tests {
             lock_accelerator: "CmdOrCtrl+Alt+L".to_owned(),
             relay_endpoint: Some("https://relay.example.invalid".to_owned()),
             virtual_device_endpoint: Some("vd.example.invalid:443".to_owned()),
+            keep_running_in_tray: true,
+            vault_mcp_configs: BTreeMap::from([(
+                "/tmp/personal.db".to_owned(),
+                McpServerPersistedConfig {
+                    enabled: true,
+                    bind_host: "127.0.0.1".to_owned(),
+                    bind_port: 7460,
+                },
+            )]),
         };
 
         save_persisted_settings(&path, &expected).expect("save settings");

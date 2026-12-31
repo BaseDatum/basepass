@@ -1192,12 +1192,15 @@ dependencies = [
 name = "cipharx-app"
 version = "0.1.0"
 dependencies = [
+ "agent-seat",
+ "async-trait",
  "base64 0.23.1",
  "cipharx-agent",
  "cipharx-core",
  "cipharx-crypto",
  "cipharx-import",
  "cipharx-ipc",
+ "cipharx-mcp",
  "cipharx-platform",
  "cipharx-ssh",
  "cipharx-store",
@@ -1215,6 +1218,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
  "zeroize",

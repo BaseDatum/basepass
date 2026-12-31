@@ -10,8 +10,10 @@
 //! (Offline LAN QR)** (`CreateLanPairingOffer`, pending 6-digit confirmations, `known_peers`),
 //! and expandable `inspect_sync()` diagnostics.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use cipharx_core::qr::{ErrorCorrection, QrMatrix};
-use cipharx_crypto::secret::{ExposeSecret, secret_string};
+use cipharx_crypto::secret::{ExposeSecret, SecretString, secret_string};
 use cipharx_store::SyncBadgeState;
 use cipharx_theme::{CipharxExt, Kit, icons};
 use rune::{El, FileDialogOptions, LiveRegion, Tx, col, row, text};
@@ -36,18 +38,19 @@ pub fn panel_view(
     let has_worker = state.worker.is_some();
 
     let status_card = build_sync_status_card(state, unlocked, has_worker, compact, k, ext);
-    let link_device_card = build_device_linking_card(unlocked, has_worker, k, ext);
-    let lan_pairing_card = build_lan_pairing_card(unlocked, has_worker, k, ext);
+    let link_device_card = build_device_linking_card(unlocked, has_worker, compact, k, ext);
+    let lan_pairing_card = build_lan_pairing_card(unlocked, has_worker, compact, k, ext);
     let inspector_card = build_inspector_card(unlocked, has_worker, k, ext);
 
-    col()
-        .key("sync-diag/root")
-        .w_full()
-        .gap(12.0)
-        .child(status_card)
-        .child(link_device_card)
-        .child(lan_pairing_card)
-        .child(inspector_card)
+    let mut root = col().key("sync-diag/root").w_full().gap(12.0);
+    if unlocked.pending_device_invite.is_some() {
+        // Surface an active device invite QR immediately at the top so desktop and phone users
+        // can scan or copy it without scrolling past sync diagnostics.
+        root = root.child(link_device_card).child(status_card);
+    } else {
+        root = root.child(status_card).child(link_device_card);
+    }
+    root.child(lan_pairing_card).child(inspector_card)
 }
 
 fn build_sync_status_card(
@@ -368,9 +371,163 @@ fn build_sync_status_card(
     card.build(k, ext)
 }
 
+/// Encoding plan produced by [`encode_device_invite_qr`] for a Private Base device invite token.
+#[derive(Clone)]
+pub enum InviteQrPlan {
+    /// Fits in a single scannable QR code (Low ECC text or compact decoded bytes).
+    Single {
+        matrix: QrMatrix,
+        token_bytes: usize,
+        encoded_bytes: usize,
+        used_raw_bytes: bool,
+    },
+    /// Exceeds single Version-40 Low ECC capacity (2,953 bytes) due to post-quantum ML-DSA-65
+    /// signatures; encoded as scannable Private Base multi-frame pairing QR codes.
+    MultiFrame {
+        frames: Vec<QrMatrix>,
+        token_bytes: usize,
+    },
+    /// Could not be represented as QR codes; surface an explicit copy fallback rather than blank space.
+    TooLarge { token_bytes: usize, reason: String },
+}
+
+/// Measure a Private Base device invite token and produce the best scannable QR representation:
+/// 1. Measure UTF-8 token length (logging size only, never token contents).
+/// 2. Try Low ECC on the UTF-8 string directly (up to 2,953 bytes).
+/// 3. If it looks like base64 / base64url text and exceeds single-QR capacity, decode raw bytes
+///    (~25% smaller) and try Low ECC binary QR encoding.
+/// 4. If it still exceeds Version-40 Low ECC (expected for hybrid post-quantum `EnrolmentInviteV2`
+///    tokens with ML-DSA-65 signatures), split into Private Base `privatebase-pair://v1/f/...`
+///    multi-frame QR codes (`DEFAULT_QR_FRAME_MAX_CHARS` = 800 chars/frame).
+/// 5. Otherwise return `InviteQrPlan::TooLarge` so the UI displays an explicit fallback message.
+#[must_use]
+pub fn encode_device_invite_qr(invite: &SecretString) -> InviteQrPlan {
+    let token = invite.expose_secret().trim();
+    let token_bytes = token.len();
+
+    if token_bytes == 0 {
+        return InviteQrPlan::TooLarge {
+            token_bytes: 0,
+            reason: "Invite token was empty.".to_owned(),
+        };
+    }
+
+    match QrMatrix::encode(token.as_bytes(), ErrorCorrection::Low) {
+        Ok(matrix) => {
+            tracing::debug!(
+                token_bytes,
+                modules = matrix.size(),
+                "encoded device invite into single Low-ECC QR"
+            );
+            return InviteQrPlan::Single {
+                matrix,
+                token_bytes,
+                encoded_bytes: token_bytes,
+                used_raw_bytes: false,
+            };
+        }
+        Err(err) => {
+            tracing::info!(
+                token_bytes,
+                error = %err,
+                "device invite exceeds single text QR; attempting raw-byte & multi-frame fallback"
+            );
+        }
+    }
+
+    // Attempt raw base64/base64url binary QR encoding (~25% smaller when token is base64 text).
+    let decoded = URL_SAFE_NO_PAD
+        .decode(token)
+        .or_else(|_| URL_SAFE.decode(token))
+        .or_else(|_| STANDARD.decode(token));
+    if let Ok(raw_bytes) = decoded
+        && !raw_bytes.is_empty()
+    {
+        let encoded_bytes = raw_bytes.len();
+        if let Ok(matrix) = QrMatrix::encode(&raw_bytes, ErrorCorrection::Low) {
+            tracing::info!(
+                token_bytes,
+                encoded_bytes,
+                modules = matrix.size(),
+                "encoded decoded device invite bytes into single Low-ECC QR"
+            );
+            return InviteQrPlan::Single {
+                matrix,
+                token_bytes,
+                encoded_bytes,
+                used_raw_bytes: true,
+            };
+        }
+        tracing::info!(
+            token_bytes,
+            encoded_bytes,
+            "decoded device invite still exceeds Version-40 Low-ECC QR capacity (2,953 bytes)"
+        );
+    }
+
+    // Multi-frame Private Base pairing QR fallback (`privatebase-pair://v1/f/<digest>/<part>/<total>/<chunk>`).
+    let max_frame_chars = privatebase::sync_engine::recovery_kit::DEFAULT_QR_FRAME_MAX_CHARS;
+    match privatebase::sync_engine::recovery_kit::chunk_invite_token_into_frames(
+        token,
+        max_frame_chars,
+    ) {
+        Ok(frame_uris) if !frame_uris.is_empty() => {
+            let mut frames = Vec::with_capacity(frame_uris.len());
+            for uri in &frame_uris {
+                match QrMatrix::encode_str(uri, ErrorCorrection::Low) {
+                    Ok(matrix) => frames.push(matrix),
+                    Err(err) => {
+                        tracing::warn!(
+                            token_bytes,
+                            frame_len = uri.len(),
+                            error = %err,
+                            "failed to encode multi-frame pairing QR chunk"
+                        );
+                        return InviteQrPlan::TooLarge {
+                            token_bytes,
+                            reason: format!(
+                                "Too large for QR ({token_bytes} bytes) — copy the invite token instead."
+                            ),
+                        };
+                    }
+                }
+            }
+            tracing::info!(
+                token_bytes,
+                frame_count = frames.len(),
+                "encoded post-quantum device invite into multi-frame pairing QR sequence"
+            );
+            InviteQrPlan::MultiFrame {
+                frames,
+                token_bytes,
+            }
+        }
+        Ok(_) => InviteQrPlan::TooLarge {
+            token_bytes,
+            reason: format!(
+                "Too large for QR ({token_bytes} bytes) — copy the invite token instead."
+            ),
+        },
+        Err(err) => {
+            tracing::warn!(
+                token_bytes,
+                error = %err,
+                "failed to split device invite into pairing QR frames"
+            );
+            InviteQrPlan::TooLarge {
+                token_bytes,
+                reason: format!(
+                    "Too large for QR ({token_bytes} bytes) — copy the invite token instead."
+                ),
+            }
+        }
+    }
+}
+
 fn build_device_linking_card(
     unlocked: &ZeroizingVaultState,
     has_worker: bool,
+    compact: bool,
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
@@ -465,27 +622,155 @@ fn build_device_linking_card(
     if let Some(invite) = &unlocked.pending_device_invite {
         let token_str = invite.expose_secret().to_owned();
         let copy_token = token_str.clone();
-        let qr_el = QrMatrix::encode_secret(invite, ErrorCorrection::Medium)
-            .ok()
-            .map(|matrix| {
-                totp_well::qr_canvas_with_prefix(
+        let qr_size = if compact { 236.0 } else { 268.0 };
+        let plan = encode_device_invite_qr(invite);
+
+        let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
+        match plan {
+            InviteQrPlan::Single {
+                matrix,
+                token_bytes,
+                encoded_bytes,
+                used_raw_bytes,
+            } => {
+                let qr = totp_well::qr_canvas_with_prefix(
                     "sync-invite-qr",
                     &matrix,
-                    180.0,
+                    qr_size,
                     "Private Base device invite QR",
                     k,
-                )
-            });
-
-        let mut invite_well = field_card("sync-diag/invite-well").well().gap(8.0);
-        if let Some(qr) = qr_el {
-            invite_well = invite_well.child(
-                row()
-                    .key("sync-diag/invite-qr-wrap")
-                    .w_full()
-                    .justify_center()
-                    .child(qr),
-            );
+                );
+                invite_well = invite_well
+                    .child(
+                        row()
+                            .key("sync-diag/invite-qr-wrap")
+                            .w_full()
+                            .justify_center()
+                            .child(qr),
+                    )
+                    .child(
+                        text(if used_raw_bytes {
+                            format!(
+                                "Compact binary QR ({encoded_bytes} bytes from {token_bytes}-char invite, Low ECC) — scan or copy below."
+                            )
+                        } else {
+                            format!(
+                                "Scannable device invite QR ({token_bytes} bytes, Low ECC) — scan from your other device or copy below."
+                            )
+                        })
+                        .key("sync-diag/invite-qr-meta")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                    );
+            }
+            InviteQrPlan::MultiFrame {
+                frames,
+                token_bytes,
+            } => {
+                let total = frames.len();
+                let active_idx = unlocked.pending_device_invite_frame % total;
+                let matrix = &frames[active_idx];
+                let qr = totp_well::qr_canvas_with_prefix(
+                    &format!("sync-invite-qr-f{active_idx}"),
+                    matrix,
+                    qr_size,
+                    &format!(
+                        "Private Base post-quantum device invite QR frame {} of {}",
+                        active_idx + 1,
+                        total
+                    ),
+                    k,
+                );
+                invite_well = invite_well
+                    .child(
+                        row()
+                            .key("sync-diag/invite-qr-wrap")
+                            .w_full()
+                            .justify_center()
+                            .child(qr),
+                    )
+                    .child(
+                        row()
+                            .key("sync-diag/invite-frame-controls")
+                            .w_full()
+                            .items_center()
+                            .justify_center()
+                            .gap(8.0)
+                            .flex_wrap()
+                            .child(
+                                Button::new("Previous Frame")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .press_on_return(true)
+                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                        if let Some(u) = s.unlocked_mut() {
+                                            u.pending_device_invite_frame =
+                                                (u.pending_device_invite_frame + total - 1) % total;
+                                            let n = u.pending_device_invite_frame + 1;
+                                            tx.announce(
+                                                format!("Invite QR frame {n} of {total}"),
+                                                LiveRegion::Polite,
+                                            );
+                                        }
+                                    })
+                                    .build(k)
+                                    .key("sync-diag/invite-prev-frame-btn"),
+                            )
+                            .child(
+                                status_pill(
+                                    "sync-diag/invite-frame-pill",
+                                    format!("Frame {} of {total}", active_idx + 1),
+                                    Some(&icons::raw::QR_CODE),
+                                    PillTone::Accent,
+                                    k,
+                                    ext,
+                                ),
+                            )
+                            .child(
+                                Button::new("Next Frame")
+                                    .variant(ButtonVariant::Outline)
+                                    .control_size(ControlSize::Small)
+                                    .press_on_return(true)
+                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                        if let Some(u) = s.unlocked_mut() {
+                                            u.pending_device_invite_frame =
+                                                (u.pending_device_invite_frame + 1) % total;
+                                            let n = u.pending_device_invite_frame + 1;
+                                            tx.announce(
+                                                format!("Invite QR frame {n} of {total}"),
+                                                LiveRegion::Polite,
+                                            );
+                                        }
+                                    })
+                                    .build(k)
+                                    .key("sync-diag/invite-next-frame-btn"),
+                            ),
+                    )
+                    .child(
+                        text(format!(
+                            "Post-quantum invite ({token_bytes} bytes) exceeds a single QR code, so it is split into {total} scannable frames. Scan each frame in order or copy the invite token below."
+                        ))
+                        .key("sync-diag/invite-qr-meta")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                    );
+            }
+            InviteQrPlan::TooLarge {
+                token_bytes: _,
+                reason,
+            } => {
+                invite_well = invite_well.child(
+                    Callout::warning()
+                        .title("Too Large for QR — Copy Instead")
+                        .description(reason)
+                        .build(k)
+                        .key("sync-diag/invite-too-large-callout"),
+                );
+            }
         }
         invite_well = invite_well.child(
             row()
@@ -532,6 +817,7 @@ fn build_device_linking_card(
 fn build_lan_pairing_card(
     unlocked: &ZeroizingVaultState,
     has_worker: bool,
+    compact: bool,
     k: &Kit,
     ext: &CipharxExt,
 ) -> El {
@@ -579,13 +865,14 @@ fn build_lan_pairing_card(
 
     if let Some(offer) = &unlocked.lan_pairing_offer {
         let payload_copy = offer.payload.clone();
+        let qr_size = if compact { 220.0 } else { 240.0 };
         let qr_el = QrMatrix::encode_str(&offer.payload, ErrorCorrection::Medium)
             .ok()
             .map(|matrix| {
                 totp_well::qr_canvas_with_prefix(
                     "sync-lan-qr",
                     &matrix,
-                    180.0,
+                    qr_size,
                     "Offline LAN pairing QR code",
                     k,
                 )

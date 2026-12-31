@@ -21,6 +21,7 @@ pub mod desktop;
 pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
+pub mod logging;
 pub mod onboarding_state;
 pub mod responsive_state;
 pub mod settings_store;

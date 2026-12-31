@@ -120,6 +120,9 @@ fn all_desktop_scenes_render_cleanly_in_light_dark_and_increased_contrast() {
             "desktop-security",
             "desktop-ctap-prompt",
             "desktop-ipc-approval",
+            "settings-local-mcp",
+            "settings-local-mcp-error",
+            "sync-invite-qr",
         ]
     );
 
@@ -459,22 +462,32 @@ fn shortcuts_normalization_validation_chrome_and_native_menus() {
 fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
     let _icon = tray::build_tray_icon();
 
-    let locked_menu =
-        tray::build_tray_menu(false, DEFAULT_QUICK_ACCESS_SHORTCUT, DEFAULT_LOCK_SHORTCUT);
+    let locked_menu = tray::build_tray_menu(
+        false,
+        true,
+        false,
+        DEFAULT_QUICK_ACCESS_SHORTCUT,
+        DEFAULT_LOCK_SHORTCUT,
+    );
     assert_eq!(locked_menu.len(), 5);
     assert!(matches!(locked_menu[3], TrayItem::Separator));
 
-    let unlocked_menu =
-        tray::build_tray_menu(true, DEFAULT_QUICK_ACCESS_SHORTCUT, DEFAULT_LOCK_SHORTCUT);
+    let unlocked_menu = tray::build_tray_menu(
+        true,
+        true,
+        false,
+        DEFAULT_QUICK_ACCESS_SHORTCUT,
+        DEFAULT_LOCK_SHORTCUT,
+    );
     assert_eq!(unlocked_menu.len(), 5);
 
     assert!(matches!(
         tray::map_tray_event(&TrayEvent::Activate { token: None }),
-        Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow))
+        Some(DesktopEvent::TrayAction(TrayActionKind::ToggleWindow))
     ));
     assert!(matches!(
         tray::map_tray_event(&TrayEvent::Menu(tray::TRAY_MENU_SHOW.to_owned())),
-        Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow))
+        Some(DesktopEvent::TrayAction(TrayActionKind::ToggleWindow))
     ));
     assert!(matches!(
         tray::map_tray_event(&TrayEvent::Menu(tray::TRAY_MENU_QUICK_ACCESS.to_owned())),
@@ -506,7 +519,7 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
     ds.tray_host_shown = Some(true);
     assert!(ds.should_keep_running_in_tray());
 
-    // Close request with tray_host_shown = Some(true) keeps vault unlocked in background.
+    // Close request with tray_host_shown = Some(true) hides window into tray and keeps vault unlocked.
     let size = DEFAULT_WINDOW_SIZE;
     let mut rt_resident = build_app(AppState::new_unlocked(demo_vault_state("Personal")))
         .headless_runtime(size, Env::new(true, 2.0));
@@ -514,7 +527,8 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
     rt_resident.update(|s, tx| {
         s.desktop.tray_host_shown = Some(true);
         let resp = tray::handle_close_request(s, tx);
-        assert_eq!(resp, CloseResponse::Close);
+        assert_eq!(resp, CloseResponse::Defer);
+        assert!(!s.desktop.window_visible);
     });
     assert!(rt_resident.state.session.is_unlocked());
 

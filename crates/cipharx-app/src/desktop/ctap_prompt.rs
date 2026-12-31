@@ -327,6 +327,331 @@ impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
     }
 }
 
+/// Diagnostic wrapper around any Private Base [`PasskeyAuthenticator`] that captures the exact
+/// underlying CTAP2/HID [`PasskeyError`] before `PasskeyPrfKeyGate` or `device_keys` flattens it
+/// into a generic code (such as `E3000` or `E7205`), and logs non-secret diagnostics via `tracing`.
+pub struct DiagnosticPasskeyAuthenticator {
+    inner: Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+    last_error: Arc<Mutex<Option<privatebase::sync_engine::hosted_auth::PasskeyError>>>,
+}
+
+impl std::fmt::Debug for DiagnosticPasskeyAuthenticator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiagnosticPasskeyAuthenticator").finish()
+    }
+}
+
+impl DiagnosticPasskeyAuthenticator {
+    /// Wrap `inner` to record any authenticator errors for user-facing diagnostic reporting.
+    #[must_use]
+    pub fn new(
+        inner: Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+    ) -> Self {
+        Self {
+            inner,
+            last_error: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Take the most recently captured underlying authenticator error, if any.
+    #[must_use]
+    pub fn take_last_error(&self) -> Option<privatebase::sync_engine::hosted_auth::PasskeyError> {
+        self.last_error.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    fn record_error(
+        &self,
+        op: &'static str,
+        err: &privatebase::sync_engine::hosted_auth::PasskeyError,
+    ) {
+        tracing::warn!(operation = op, error = ?err, "FIDO2 security key ceremony failed");
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = Some(err.clone());
+        }
+    }
+}
+
+impl privatebase::sync_engine::hosted_auth::PasskeyAuthenticator
+    for DiagnosticPasskeyAuthenticator
+{
+    fn capabilities(&self) -> privatebase::sync_engine::hosted_auth::PasskeyCapabilities {
+        let caps = self.inner.capabilities();
+        tracing::info!(
+            available = caps.available,
+            prf = ?caps.prf,
+            "probed FIDO2 security key capabilities"
+        );
+        caps
+    }
+
+    fn create(
+        &self,
+        request_json: &str,
+    ) -> Result<String, privatebase::sync_engine::hosted_auth::PasskeyError> {
+        self.inner.create(request_json).inspect_err(|err| {
+            self.record_error("create", err);
+        })
+    }
+
+    fn get(
+        &self,
+        request_json: &str,
+    ) -> Result<String, privatebase::sync_engine::hosted_auth::PasskeyError> {
+        self.inner.get(request_json).inspect_err(|err| {
+            self.record_error("get", err);
+        })
+    }
+}
+
+/// Create a fresh discoverable `hmac-secret` / WebAuthn PRF credential on `auth` for `rp_id`
+/// prior to `PasskeyPrfKeyGate` double-ceremony enrollment.
+///
+/// `PasskeyPrfKeyGate::enroll_secret` only runs `get` ceremonies (never `create`), so enrolling a
+/// fresh YubiKey or FIDO2 key that has no existing credential for `cipharx.com` would otherwise
+/// fail with `CTAP2_ERR_NO_CREDENTIALS` (previously surfaced as bare `E3000`).
+pub fn create_prf_credential_for_enrollment(
+    auth: &dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+    rp_id: &str,
+    vault_name: &str,
+) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{URL_SAFE_NO_PAD, URL_SAFE_NO_PAD_INDIFFERENT};
+
+    let caps = auth.capabilities();
+    if !caps.available {
+        return Err(
+            "No FIDO2 security key detected. Connect your USB or NFC security key and try again."
+                .to_owned(),
+        );
+    }
+    if caps.prf == privatebase::sync_engine::hosted_auth::PrfSupport::NotSupported {
+        return Err(
+            "Connected security key does not advertise hmac-secret / WebAuthn PRF support. Use a FIDO2 key with hmac-secret (such as YubiKey 5)."
+                .to_owned(),
+        );
+    }
+
+    let challenge = Uuid::now_v7().into_bytes();
+    let user_id = generate_client_id()
+        .unwrap_or_else(|_| Uuid::now_v7())
+        .into_bytes();
+    let user_label = if vault_name.trim().is_empty() {
+        "CiphArx Vault"
+    } else {
+        vault_name.trim()
+    };
+
+    let create_req = serde_json::json!({
+        "rp": { "id": rp_id, "name": "CiphArx" },
+        "user": {
+            "id": URL_SAFE_NO_PAD.encode(user_id),
+            "name": user_label,
+            "displayName": user_label,
+        },
+        "challenge": URL_SAFE_NO_PAD.encode(challenge),
+        "pubKeyCredParams": [
+            { "type": "public-key", "alg": -7 },
+            { "type": "public-key", "alg": -8 }
+        ],
+        "authenticatorSelection": {
+            "residentKey": "required",
+            "userVerification": "required"
+        },
+        "extensions": {
+            "prf": {}
+        }
+    });
+
+    let req_json = create_req.to_string();
+    tracing::info!(
+        rp_id,
+        "creating discoverable FIDO2 hmac-secret credential on security key"
+    );
+    let response_json = auth
+        .create(&req_json)
+        .map_err(|err| format_passkey_authenticator_error(&err))?;
+
+    let parsed: serde_json::Value = serde_json::from_str(&response_json).map_err(|_| {
+        "Security key returned a malformed registration response. Reinsert your key and retry."
+            .to_owned()
+    })?;
+
+    if parsed
+        .pointer("/clientExtensionResults/prf/enabled")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
+        return Err(
+            "This security key created a credential without hmac-secret / PRF support, so it cannot unlock a CiphArx vault."
+                .to_owned(),
+        );
+    }
+
+    let raw_id_b64 = parsed
+        .get("rawId")
+        .or_else(|| parsed.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "Security key registration did not include a credential ID.".to_owned())?;
+
+    let cred_id = URL_SAFE_NO_PAD_INDIFFERENT
+        .decode(raw_id_b64)
+        .map_err(|_| "Security key returned an invalid base64url credential ID.".to_owned())?;
+    if cred_id.is_empty() {
+        return Err("Security key returned an empty credential ID.".to_owned());
+    }
+    tracing::info!(
+        rp_id,
+        cred_id_len = cred_id.len(),
+        "created FIDO2 PRF credential"
+    );
+    Ok(cred_id)
+}
+
+/// Translate a raw [`PasskeyError`] from `CtapPasskeyAuthenticator` into a plain, actionable
+/// message covering no key, missing PIN, wrong PIN, PIN blocked, touch timeout/cancel, missing
+/// hmac-secret/PRF support, and missing credential.
+#[must_use]
+pub fn format_passkey_authenticator_error(
+    err: &privatebase::sync_engine::hosted_auth::PasskeyError,
+) -> String {
+    use privatebase::sync_engine::hosted_auth::PasskeyError;
+    match err {
+        PasskeyError::Cancelled => {
+            "Security key ceremony was cancelled or timed out waiting for touch. Tap your key when it blinks and try again."
+                .to_owned()
+        }
+        PasskeyError::Unsupported(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("no security key") {
+                "No FIDO2 security key detected. Plug in or tap your USB/NFC security key and try again."
+                    .to_owned()
+            } else if lower.contains("set a pin") {
+                "Your security key does not have a FIDO2 PIN set. Set a PIN on the key (for example in YubiKey Manager) before enrolling it."
+                    .to_owned()
+            } else if lower.contains("requested option") || lower.contains("prf") || lower.contains("hmac") {
+                "This security key does not support FIDO2 hmac-secret / WebAuthn PRF required for vault unlock."
+                    .to_owned()
+            } else {
+                format!("Security key is not supported: {msg}")
+            }
+        }
+        PasskeyError::Failed(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("incorrect") && lower.contains("pin") {
+                "Incorrect security key PIN. Check your PIN and try again.".to_owned()
+            } else if lower.contains("pin temporarily blocked") {
+                "Security key PIN is temporarily blocked after too many wrong attempts. Unplug and reinsert your key, then try again."
+                    .to_owned()
+            } else if lower.contains("pin is blocked") {
+                "Security key PIN is locked/blocked. Reset or unblock your FIDO2 PIN before trying again."
+                    .to_owned()
+            } else if lower.contains("no matching credential") {
+                "No matching CiphArx credential was found on this security key. Make sure you plugged in the enrolled key or re-enroll it."
+                    .to_owned()
+            } else if lower.contains("exactly one security key") {
+                "Multiple FIDO2 security keys are connected. Unplug extra keys so only one key is connected and try again."
+                    .to_owned()
+            } else if lower.contains("failed to open security key") {
+                "Could not open the USB FIDO2 security key. On macOS grant Input Monitoring permission if prompted; on Linux check FIDO2 udev rules."
+                    .to_owned()
+            } else {
+                format!("Security key ceremony failed: {msg}")
+            }
+        }
+    }
+}
+
+/// Format an enrollment or unlock failure combining Private Base error codes with any captured
+/// underlying CTAP2 [`PasskeyError`] so bare `E3000` is never shown to the user.
+#[must_use]
+pub fn format_passkey_enrollment_error(
+    err: &cipharx_platform::unlock::UnlockError,
+    captured_auth_err: Option<&privatebase::sync_engine::hosted_auth::PasskeyError>,
+) -> String {
+    use privatebase::error_codes;
+
+    if let Some(auth_err) = captured_auth_err {
+        return format_passkey_authenticator_error(auth_err);
+    }
+
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("master password") && lower.contains("required") {
+        return "Confirm your current master password to enroll a security key.".to_owned();
+    }
+    if lower.contains("wrong master password")
+        || err.privatebase_code() == Some(error_codes::WRONG_MASTER_PASSWORD)
+    {
+        return "Master password was incorrect (E7202). Enter your current master password and try again.".to_owned();
+    }
+
+    match err.privatebase_code() {
+        Some(error_codes::PASSKEY_PRF_MISMATCH) => {
+            "Security key returned an invalid, all-zero, or non-reproducible PRF output (E2006). Try a different FIDO2 key."
+                .to_owned()
+        }
+        Some(error_codes::PASSKEY_SOLE_FACTOR_FORBIDDEN) => {
+            "A security key cannot be the only unlock method (E2007). Configure a master password first."
+                .to_owned()
+        }
+        Some(error_codes::BIOMETRIC_AUTH_FAILED) => {
+            "Security key verification was cancelled, timed out, or failed on the authenticator (E7205). Re-touch your key and try again."
+                .to_owned()
+        }
+        Some(error_codes::BIOMETRIC_UNAVAILABLE) => {
+            "No compatible FIDO2 hmac-secret / PRF security key is available (E7204). Connect your key, ensure a FIDO2 PIN is set, and try again."
+                .to_owned()
+        }
+        Some(error_codes::UNLOCK_METHOD_NOT_CONFIGURED) => {
+            "Configure a master password before enrolling a security key (E7206).".to_owned()
+        }
+        Some(error_codes::CRYPTO) => {
+            format!(
+                "Security key enrollment failed ({raw}). Ensure your master password is correct, your key has a FIDO2 PIN set, and touch the key when prompted."
+            )
+        }
+        _ => format!("Security key enrollment failed: {raw}"),
+    }
+}
+
+/// Format a biometric (Touch ID / Windows Hello) enrollment or unlock failure, always surfacing
+/// any Apple `OSStatus` / `LAError` / `TKError` code and explaining unsigned-build `-34018`
+/// entitlement requirements plainly.
+#[must_use]
+pub fn format_biometric_error(action: &str, err: &cipharx_platform::unlock::UnlockError) -> String {
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+    if raw.contains("-34018") || lower.contains("keychain-access-groups") {
+        return format!(
+            "{action} failed (OSStatus -34018, errSecMissingEntitlement): macOS Touch ID requires a signed CiphArx.app bundle with the keychain-access-groups entitlement. Ad-hoc or `cargo run` binaries cannot store data-protection keychain keys; build a signed bundle with scripts/package-macos.sh."
+        );
+    }
+    if lower.contains("wrong master password")
+        || err.privatebase_code() == Some(privatebase::error_codes::WRONG_MASTER_PASSWORD)
+    {
+        return format!(
+            "{action} failed: master password was incorrect (E7202). Re-enter your master password and try again."
+        );
+    }
+    if raw.contains("-25293") {
+        return format!("{action} failed: biometric authentication failed (OSStatus -25293).");
+    }
+    if raw.contains("-25308") {
+        return format!(
+            "{action} failed: macOS keychain interaction is not allowed right now (OSStatus -25308)."
+        );
+    }
+    if lower.contains("cancelled") || lower.contains("canceled") || raw.contains("-128") {
+        return format!("{action} cancelled.");
+    }
+    if lower.contains("unsupported") && cfg!(target_os = "macos") {
+        return format!(
+            "{action} unavailable: {raw}. If running with CIPHARX_KEYSTORE=memory or an unsigned build, Touch ID is disabled; launch a signed CiphArx.app bundle (scripts/package-macos.sh)."
+        );
+    }
+    format!("{action} failed: {raw}")
+}
+
 /// Map a vault unlock [`cipharx_store::StoreError`] from a Passkey PRF ceremony to a clear,
 /// user-facing passkey failure message (explicitly handling Private Base `E2006` for
 /// mismatched or all-zero PRF outputs).
@@ -371,18 +696,26 @@ pub async fn run_passkey_prf_unlock(
     {
         let bridge_for_clear = Arc::clone(&bridge);
         let join_res = tokio::task::spawn_blocking(move || {
-            let auth = cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+            let raw_auth = cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+            let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
             let gate = privatebase::PasskeyPrfKeyGate::new(
                 "cipharx-fido2",
                 "FIDO2 Hardware Security Key",
                 rp_id,
-                auth,
+                Arc::clone(&diag_auth)
+                    as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
             )
             .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
             vault
                 .unlock_with_key_gate(&gate)
                 .map(|_| ())
-                .map_err(|err| format_passkey_unlock_error(&err))
+                .map_err(|err| {
+                    if let Some(auth_err) = diag_auth.take_last_error() {
+                        format_passkey_authenticator_error(&auth_err)
+                    } else {
+                        format_passkey_unlock_error(&err)
+                    }
+                })
         })
         .await;
         bridge_for_clear.clear_prompt();

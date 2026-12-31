@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use cipharx_core::item::ItemContent;
-use cipharx_crypto::secret::secret_string;
+use cipharx_crypto::secret::{ExposeSecret, secret_string};
 use cipharx_ssh::git::{render_allowed_signers, render_git_ssh_signing_config};
 use cipharx_theme::{CipharxExt, Kit, brand, icons, metrics};
 use privatebase::KeyGateKind;
@@ -36,6 +36,7 @@ use rune_kit_core::{
 use crate::desktop::ctap_prompt::{
     CIPHARX_UNLOCK_RP_ID, is_passkey_prf_supported_on_platform, passkey_prf_unavailable_reason,
 };
+use crate::desktop::mcp_server::{render_mcp_client_config_json, validate_mcp_bind_input};
 use crate::desktop::security::{
     AUTO_LOCK_PRESETS_SECS, CLIPBOARD_CLEAR_PRESETS_SECS, apply_exclude_from_capture,
     clear_clipboard_now, configured_clipboard_clear_secs, dispatch_lock_config, format_idle_preset,
@@ -55,16 +56,18 @@ use crate::views::{recovery_center, sync_diagnostics};
 use crate::worker::WorkerCommand;
 
 /// Ordered tab labels matching [`SettingsSection`] (`§4.5`).
-const SETTINGS_TAB_LABELS: [&str; 5] = [
+const SETTINGS_TAB_LABELS: [&str; 6] = [
     "Appearance",
     "Security",
+    "Agents",
     "Sync & Devices",
     "Import & Export",
     "About",
 ];
 
 /// Compact phone tab labels sized to fit `320..390 pt` viewports cleanly without truncation.
-const SETTINGS_TAB_LABELS_COMPACT: [&str; 5] = ["Theme", "Lock", "Sync", "Import", "About"];
+const SETTINGS_TAB_LABELS_COMPACT: [&str; 6] =
+    ["Theme", "Lock", "Agents", "Sync", "Import", "About"];
 
 /// Ordered theme segmented-control labels matching [`ThemePreference::ALL`].
 const THEME_LABELS: [&str; 3] = ["System", "Dark", "Light"];
@@ -116,43 +119,79 @@ fn settings_shell(
     let active = state.settings_section();
     let border = hairline_border(k);
 
-    let tab_labels = if compact {
-        &SETTINGS_TAB_LABELS_COMPACT
-    } else {
-        &SETTINGS_TAB_LABELS
-    };
-    let mut tabs_builder = SegmentedControl::new(tab_labels, Some(settings_section_index(active)))
-        .key("settings/tabs")
-        .label("Settings sections")
-        .as_tabs()
-        .controls(0, "settings/panel")
-        .controls(1, "settings/panel")
-        .controls(2, "settings/panel")
-        .controls(3, "settings/panel")
-        .controls(4, "settings/panel")
-        .on_pick(|s: &mut AppState, idx: usize, tx: &mut Tx| {
-            let next = settings_section_from_index(idx);
-            s.set_settings_section(next);
-            if next == SettingsSection::SyncAndDevices
-                && let Some(worker) = &s.worker
-            {
-                let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-            } else if next == SettingsSection::Security
-                && let Some(worker) = &s.worker
-            {
-                let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
-            }
-            tx.announce(
-                format!("{} settings", settings_section_label(next)),
-                LiveRegion::Polite,
+    let tabs = if compact {
+        let mut wrap_tabs = row()
+            .key("settings/tabs")
+            .role("tablist")
+            .w_full()
+            .gap(6.0)
+            .flex_wrap()
+            .items_center();
+        for (idx, label) in SETTINGS_TAB_LABELS_COMPACT.iter().enumerate() {
+            let section = settings_section_from_index(idx);
+            let is_active = section == active;
+            wrap_tabs = wrap_tabs.child(
+                Button::new(*label)
+                    .variant(if is_active {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .control_size(ControlSize::Small)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        s.set_settings_section(section);
+                        if section == SettingsSection::SyncAndDevices
+                            && let Some(worker) = &s.worker
+                        {
+                            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+                        } else if section == SettingsSection::Security
+                            && let Some(worker) = &s.worker
+                        {
+                            let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
+                        }
+                        tx.announce(
+                            format!("{} settings", settings_section_label(section)),
+                            LiveRegion::Polite,
+                        );
+                    })
+                    .build(k)
+                    .key(format!("settings/tab/{idx}")),
             );
-        });
-    tabs_builder = if compact {
-        tabs_builder.width(None)
+        }
+        wrap_tabs
     } else {
-        tabs_builder.fit()
+        SegmentedControl::new(&SETTINGS_TAB_LABELS, Some(settings_section_index(active)))
+            .key("settings/tabs")
+            .label("Settings sections")
+            .as_tabs()
+            .controls(0, "settings/panel")
+            .controls(1, "settings/panel")
+            .controls(2, "settings/panel")
+            .controls(3, "settings/panel")
+            .controls(4, "settings/panel")
+            .controls(5, "settings/panel")
+            .on_pick(|s: &mut AppState, idx: usize, tx: &mut Tx| {
+                let next = settings_section_from_index(idx);
+                s.set_settings_section(next);
+                if next == SettingsSection::SyncAndDevices
+                    && let Some(worker) = &s.worker
+                {
+                    let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+                } else if next == SettingsSection::Security
+                    && let Some(worker) = &s.worker
+                {
+                    let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
+                }
+                tx.announce(
+                    format!("{} settings", settings_section_label(next)),
+                    LiveRegion::Polite,
+                );
+            })
+            .fit()
+            .build(k)
+            .max_w_full()
     };
-    let tabs = tabs_builder.build(k).max_w_full();
 
     let header_px = if compact { 14.0 } else { 24.0 };
     let header_pt = if compact { 10.0 } else { 14.0 };
@@ -202,6 +241,9 @@ fn settings_shell(
             compact,
             security_section(state, unlocked, compact, k, ext, layer),
         ),
+        SettingsSection::Agents => {
+            scrollable_panel(compact, agents_section(state, compact, k, ext))
+        }
         SettingsSection::SyncAndDevices => scrollable_panel(
             compact,
             vec![sync_diagnostics::panel_view(
@@ -598,7 +640,7 @@ fn security_section(
         .child(capture_detail)
         .build(k, ext);
 
-    // 5. Global Shortcuts & Local Integrations (`G15`: IPC, Paired Clients, SSH Agent + Git SSHSIG, MCP)
+    // 5. Global Shortcuts & Local Integrations (`G15`: IPC, Paired Clients, SSH Agent + Git SSHSIG, Menu bar)
     let integrations_card = build_shortcuts_and_integrations_card(
         state, unlocked, has_worker, compact, label_w, sc, k, ext,
     );
@@ -617,6 +659,14 @@ fn security_section(
         integrations_card,
         privacy_card,
     ]
+}
+
+fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &CipharxExt) -> Vec<El> {
+    let label_w = desktop_label_width(k);
+    let has_worker = state.worker.is_some();
+    vec![build_local_mcp_card(
+        state, has_worker, compact, label_w, k, ext,
+    )]
 }
 
 fn build_unlock_enrollment_card(
@@ -924,11 +974,7 @@ fn build_shortcuts_and_integrations_card(
             shortcuts::validate_shortcut_change(&s.desktop.shortcuts.lock_accelerator, proposed)?;
         s.desktop.shortcuts.quick_access_accelerator =
             validated.unwrap_or_else(|| DEFAULT_QUICK_ACCESS_SHORTCUT.to_owned());
-        tray::sync_active_tray_menu(
-            s.session.is_unlocked(),
-            &s.desktop.shortcuts.quick_access_accelerator,
-            &s.desktop.shortcuts.lock_accelerator,
-        );
+        tray::sync_active_tray_menu_for_state(s);
         persist_app_settings_async(s);
         Ok(())
     })
@@ -948,11 +994,7 @@ fn build_shortcuts_and_integrations_card(
         )?;
         s.desktop.shortcuts.lock_accelerator =
             validated.unwrap_or_else(|| DEFAULT_LOCK_SHORTCUT.to_owned());
-        tray::sync_active_tray_menu(
-            s.session.is_unlocked(),
-            &s.desktop.shortcuts.quick_access_accelerator,
-            &s.desktop.shortcuts.lock_accelerator,
-        );
+        tray::sync_active_tray_menu_for_state(s);
         persist_app_settings_async(s);
         Ok(())
     })
@@ -1219,36 +1261,25 @@ fn build_shortcuts_and_integrations_card(
     .build(k)
     .key("settings/ssh-toggle-btn");
 
-    // Local MCP Server setup row (`G15`)
-    let mcp_value = col()
-        .key("settings/mcp-copy")
-        .w_full()
-        .gap(4.0)
-        .child(
-            text("Run `cipharx-mcp --pair-ipc` (or `cx seats pair-mcp`) to pair a local stdio MCP server with this desktop window.")
-                .key("settings/mcp-desc")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-        )
-        .child(
-            Button::new("Copy Pair Command")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::COPY)
-                .press_on_return(true)
-                .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                    tx.copy("cipharx-mcp --pair-ipc");
-                    tx.announce("Copied cipharx-mcp pairing command", LiveRegion::Polite);
-                })
-                .build(k)
-                .key("settings/mcp-copy-cmd-btn"),
-        );
+    let tray_keep_running = switch_row(
+        "settings/tray-keep-running-row",
+        "settings/tray-keep-running-switch",
+        "Keep CiphArx running in the menu bar / tray when closing the window",
+        state.desktop.keep_running_in_tray,
+        false,
+        compact,
+        k,
+        |s: &mut AppState| {
+            s.desktop.keep_running_in_tray = !s.desktop.keep_running_in_tray;
+            persist_app_settings_async(s);
+        },
+    );
 
     field_card("settings/shortcuts-card")
         .title("Global Shortcuts & Local Integrations")
         .gap(10.0)
+        .child(tray_keep_running)
+        .child(row_hairline("settings/shortcuts-div-0", k))
         .child(
             field_row("settings/shortcut-quick-row", "Quick Access", quick_value)
                 .label_width(label_w)
@@ -1292,9 +1323,382 @@ fn build_shortcuts_and_integrations_card(
                 .trailing(ssh_toggle_btn)
                 .build(k),
         )
-        .child(row_hairline("settings/shortcuts-div-4", k))
+        .build(k, ext)
+}
+
+fn build_local_mcp_card(
+    state: &AppState,
+    has_worker: bool,
+    compact: bool,
+    label_w: f32,
+    k: &Kit,
+    ext: &CipharxExt,
+) -> El {
+    let mcp = &state.desktop.mcp_server;
+    let status_pill_el = if mcp.running {
+        status_pill(
+            "settings/mcp-status-pill",
+            "Running (Loopback)",
+            Some(&icons::raw::SHIELD_CHECK),
+            PillTone::Success,
+            k,
+            ext,
+        )
+    } else if mcp.last_error.is_some() {
+        status_pill(
+            "settings/mcp-status-pill",
+            "Error",
+            Some(&icons::raw::TRIANGLE_ALERT),
+            PillTone::Danger,
+            k,
+            ext,
+        )
+    } else {
+        status_pill(
+            "settings/mcp-status-pill",
+            "Stopped",
+            Some(&icons::raw::WIFI_OFF),
+            PillTone::Muted,
+            k,
+            ext,
+        )
+    };
+
+    let endpoint_display = mcp.display_endpoint_url();
+    let status_block = col()
+        .key("settings/mcp-status-copy")
+        .w_full()
+        .gap(4.0)
+        .items_start()
+        .child(status_pill_el)
         .child(
-            field_row("settings/mcp-row", "Local MCP", mcp_value)
+            text(if let Some(bound) = &mcp.bound_addr {
+                format!("Listening on {bound} ({endpoint_display})")
+            } else {
+                format!("Configured endpoint: {endpoint_display}")
+            })
+            .key("settings/mcp-endpoint-text")
+            .font(ext.secret_mono)
+            .color(k.c.text_faint)
+            .selectable(true)
+            .wrap()
+            .w_full(),
+        );
+
+    let enable_row = switch_row(
+        "settings/mcp-enabled-row",
+        "settings/mcp-enabled-switch",
+        "Run local HTTP MCP server while this vault is unlocked",
+        mcp.enabled,
+        false,
+        compact,
+        k,
+        |s: &mut AppState| {
+            let next_enabled = !s.desktop.mcp_server.enabled;
+            if next_enabled {
+                match validate_mcp_bind_input(
+                    &s.desktop.mcp_server.host_edit.text,
+                    &s.desktop.mcp_server.port_edit.text,
+                ) {
+                    Ok(addr) => {
+                        s.desktop.mcp_server.enabled = true;
+                        s.desktop.mcp_server.last_error = None;
+                        persist_app_settings_async(s);
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(WorkerCommand::Desktop(
+                                DesktopCommand::StartMcpServer {
+                                    host: addr.ip().to_string(),
+                                    port: addr.port(),
+                                },
+                            ));
+                        } else {
+                            s.desktop.mcp_server.running = true;
+                            s.desktop.mcp_server.bound_addr = Some(addr.to_string());
+                            s.desktop.mcp_server.endpoint_url = Some(format!("http://{addr}/mcp"));
+                        }
+                    }
+                    Err(err) => {
+                        s.desktop.mcp_server.enabled = false;
+                        s.desktop.mcp_server.running = false;
+                        s.desktop.mcp_server.last_error = Some(err);
+                    }
+                }
+            } else {
+                s.desktop.mcp_server.enabled = false;
+                s.desktop.mcp_server.last_error = None;
+                persist_app_settings_async(s);
+                if let Some(worker) = &s.worker {
+                    let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::StopMcpServer));
+                } else {
+                    s.desktop.mcp_server.running = false;
+                    s.desktop.mcp_server.bound_addr = None;
+                    s.desktop.mcp_server.endpoint_url = None;
+                }
+            }
+        },
+    );
+
+    let host_input = TextInput::new(&mcp.host_edit)
+        .label("Local MCP host address")
+        .placeholder("127.0.0.1")
+        .width(if compact { None } else { Some(180.0) })
+        .on_edit(|s: &mut AppState| &mut s.desktop.mcp_server.host_edit)
+        .build(k)
+        .key("settings/mcp-host-input");
+
+    let port_input = TextInput::new(&mcp.port_edit)
+        .label("Local MCP port")
+        .placeholder("7460 (0 = auto)")
+        .width(if compact { None } else { Some(110.0) })
+        .on_edit(|s: &mut AppState| &mut s.desktop.mcp_server.port_edit)
+        .build(k)
+        .key("settings/mcp-port-input");
+
+    let apply_btn = Button::new(if mcp.running {
+        "Apply & Restart"
+    } else {
+        "Apply"
+    })
+    .variant(ButtonVariant::Outline)
+    .control_size(ControlSize::Small)
+    .press_on_return(true)
+    .on_press(|s: &mut AppState, tx: &mut Tx| {
+        match validate_mcp_bind_input(
+            &s.desktop.mcp_server.host_edit.text,
+            &s.desktop.mcp_server.port_edit.text,
+        ) {
+            Ok(addr) => {
+                s.desktop.mcp_server.last_error = None;
+                persist_app_settings_async(s);
+                if s.desktop.mcp_server.enabled {
+                    if let Some(worker) = &s.worker {
+                        let _ =
+                            worker.send(WorkerCommand::Desktop(DesktopCommand::StartMcpServer {
+                                host: addr.ip().to_string(),
+                                port: addr.port(),
+                            }));
+                    } else {
+                        s.desktop.mcp_server.running = true;
+                        s.desktop.mcp_server.bound_addr = Some(addr.to_string());
+                        s.desktop.mcp_server.endpoint_url = Some(format!("http://{addr}/mcp"));
+                    }
+                }
+                tx.announce(
+                    format!("Saved local MCP bind address {addr}"),
+                    LiveRegion::Polite,
+                );
+            }
+            Err(err) => {
+                s.desktop.mcp_server.last_error = Some(err.clone());
+                tx.announce(err, LiveRegion::Assertive);
+            }
+        }
+    })
+    .build(k)
+    .key("settings/mcp-apply-btn");
+
+    let bind_controls = col()
+        .key("settings/mcp-bind-wrap")
+        .w_full()
+        .gap(6.0)
+        .child(
+            row()
+                .key("settings/mcp-bind-inputs")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(host_input)
+                .child(port_input)
+                .child(apply_btn),
+        )
+        .child(
+            text("Loopback only (127.0.0.1, ::1, or localhost). Port 0 selects any free port automatically.")
+                .key("settings/mcp-bind-help")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+
+    let has_token = mcp.bearer_token.is_some();
+    let token_controls = col()
+        .key("settings/mcp-token-wrap")
+        .w_full()
+        .gap(6.0)
+        .items_start()
+        .child(
+            text(mcp.masked_token.as_str())
+                .key("settings/mcp-token-masked")
+                .font(ext.secret_mono)
+                .color(k.c.text_strong)
+                .truncate()
+                .w_full(),
+        )
+        .child(
+            row()
+                .key("settings/mcp-token-actions")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .items_center()
+                .child(
+                    scroll_safe_disabled(
+                        Button::new("Copy Token")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::COPY)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(tok) = s.desktop.mcp_server.bearer_token.clone() {
+                                    let secs = configured_clipboard_clear_secs();
+                                    crate::desktop::security::copy_secret_with_countdown(
+                                        s,
+                                        "Local MCP bearer token",
+                                        tok.expose_secret(),
+                                        secs,
+                                        tx,
+                                    );
+                                }
+                            }),
+                        !has_token,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/mcp-copy-token-btn"),
+                )
+                .child(
+                    scroll_safe_disabled(
+                        Button::new("Rotate Token")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::REFRESH_CW)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker.send(WorkerCommand::Desktop(
+                                        DesktopCommand::RotateMcpToken,
+                                    ));
+                                    tx.announce(
+                                        "Rotating local MCP bearer token",
+                                        LiveRegion::Polite,
+                                    );
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/mcp-rotate-token-btn"),
+                )
+                .child(
+                    scroll_safe_disabled(
+                        Button::new("Copy MCP Client Config")
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::COPY)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(tok) = s.desktop.mcp_server.bearer_token.clone() {
+                                    let endpoint = s.desktop.mcp_server.display_endpoint_url();
+                                    let json = render_mcp_client_config_json(
+                                        &endpoint,
+                                        tok.expose_secret(),
+                                    );
+                                    let secs = configured_clipboard_clear_secs();
+                                    crate::desktop::security::copy_secret_with_countdown(
+                                        s,
+                                        "MCP client config JSON",
+                                        &json,
+                                        secs,
+                                        tx,
+                                    );
+                                }
+                            }),
+                        !has_token,
+                        ButtonVariant::Contrast,
+                        k,
+                    )
+                    .build(k)
+                    .key("settings/mcp-copy-config-btn"),
+                ),
+        )
+        .child(
+            text("Stored in your OS keystore per vault. Secret values are never exposed over MCP without explicit approval.")
+                .key("settings/mcp-token-help")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+
+    let stdio_value = col()
+        .key("settings/mcp-copy")
+        .w_full()
+        .gap(6.0)
+        .items_start()
+        .child(
+            text("Prefer stdio? Run `cipharx-mcp --pair-ipc` (or `cx seats pair-mcp`) to pair a local stdio MCP process with this window.")
+                .key("settings/mcp-desc")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            Button::new("Copy Pair Command")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::COPY)
+                .press_on_return(true)
+                .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                    tx.copy("cipharx-mcp --pair-ipc");
+                    tx.announce("Copied cipharx-mcp pairing command", LiveRegion::Polite);
+                })
+                .build(k)
+                .key("settings/mcp-copy-cmd-btn"),
+        );
+
+    let mut card = field_card("settings/mcp-card")
+        .title("Local MCP Server")
+        .gap(10.0)
+        .child(enable_row)
+        .child(
+            field_row("settings/mcp-status-row", "Status", status_block)
+                .label_width(label_w)
+                .stacked(compact)
+                .build(k),
+        );
+
+    if let Some(err) = &mcp.last_error {
+        card = card.child(
+            Callout::danger()
+                .title("Local MCP Server Error")
+                .description(err.as_str())
+                .build(k)
+                .key("settings/mcp-error-callout"),
+        );
+    }
+
+    card.child(row_hairline("settings/mcp-div-1", k))
+        .child(
+            field_row("settings/mcp-bind-row", "Address & Port", bind_controls)
+                .label_width(label_w)
+                .stacked(compact)
+                .build(k),
+        )
+        .child(row_hairline("settings/mcp-div-2", k))
+        .child(
+            field_row("settings/mcp-token-row", "Bearer Token", token_controls)
+                .label_width(label_w)
+                .stacked(compact)
+                .build(k),
+        )
+        .child(row_hairline("settings/mcp-div-3", k))
+        .child(
+            field_row("settings/mcp-row", "Stdio Option", stdio_value)
                 .label_width(label_w)
                 .stacked(compact)
                 .build(k),
@@ -2165,9 +2569,10 @@ const fn settings_section_index(section: SettingsSection) -> usize {
     match section {
         SettingsSection::Appearance => 0,
         SettingsSection::Security => 1,
-        SettingsSection::SyncAndDevices => 2,
-        SettingsSection::ImportExport => 3,
-        SettingsSection::About => 4,
+        SettingsSection::Agents => 2,
+        SettingsSection::SyncAndDevices => 3,
+        SettingsSection::ImportExport => 4,
+        SettingsSection::About => 5,
     }
 }
 
@@ -2175,9 +2580,10 @@ const fn settings_section_index(section: SettingsSection) -> usize {
 const fn settings_section_from_index(idx: usize) -> SettingsSection {
     match idx {
         1 => SettingsSection::Security,
-        2 => SettingsSection::SyncAndDevices,
-        3 => SettingsSection::ImportExport,
-        4 => SettingsSection::About,
+        2 => SettingsSection::Agents,
+        3 => SettingsSection::SyncAndDevices,
+        4 => SettingsSection::ImportExport,
+        5 => SettingsSection::About,
         _ => SettingsSection::Appearance,
     }
 }
@@ -2187,6 +2593,7 @@ const fn settings_section_label(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => "Appearance",
         SettingsSection::Security => "Security",
+        SettingsSection::Agents => "Agents",
         SettingsSection::SyncAndDevices => "Sync & Devices",
         SettingsSection::ImportExport => "Import & Export",
         SettingsSection::About => "About",
@@ -2202,6 +2609,7 @@ mod tests {
         let sections = [
             SettingsSection::Appearance,
             SettingsSection::Security,
+            SettingsSection::Agents,
             SettingsSection::SyncAndDevices,
             SettingsSection::ImportExport,
             SettingsSection::About,

@@ -35,9 +35,16 @@ fn main() {
     // preferences + env-overridable client config and spawn the dedicated Tokio worker + live
     // system tray + local X-Wing IPC server on interactive GUI launches.
     if !rune::is_headless() && !cipharx_app::desktop::is_headless_cli_invocation() {
+        let log_path = cipharx_app::logging::init_logging();
+        tracing::info!(
+            log_path = ?log_path,
+            version = env!("CARGO_PKG_VERSION"),
+            "CiphArx desktop starting"
+        );
         let persisted = load_persisted_settings(&default_settings_path());
+        let db_path = default_personal_vault_path();
         state = state.with_client_config(PrivateBaseClientConfig::from_env());
-        persisted.apply_to_app_state(&mut state);
+        persisted.apply_to_app_state_for_vault(&mut state, Some(&db_path));
 
         let initial_exclude = state.desktop.security.exclude_from_capture;
         let qa_accel = state.desktop.shortcuts.quick_access_accelerator.clone();
@@ -45,7 +52,6 @@ fn main() {
 
         match VaultWorkerHandle::spawn(state.inbox.clone()) {
             Ok(worker) => {
-                let db_path = default_personal_vault_path();
                 let initial_stage =
                     cipharx_app::onboarding_state::vault_initial_onboarding_stage(&db_path);
                 match initial_stage {
@@ -95,7 +101,7 @@ fn main() {
         }
 
         if let Ok(tray) =
-            DesktopTrayHandle::spawn(state.inbox.clone(), false, &qa_accel, &lock_accel)
+            DesktopTrayHandle::spawn(state.inbox.clone(), false, true, &qa_accel, &lock_accel)
         {
             state.desktop.tray_host_shown = tray.host_shown();
             cipharx_app::desktop::tray::install_active_tray(tray);
@@ -103,13 +109,14 @@ fn main() {
         let _ = rune::set_app_icon_choice(rune::AppIcon::Image(
             cipharx_theme::brand::APP_ICON_PNG.to_vec(),
         ));
-        build_app(state)
+        let app = build_app(state)
             .on_ready(move |handle| {
                 cipharx_app::desktop::security::register_window_handle(handle.clone());
                 cipharx_app::desktop::security::apply_exclude_from_capture(initial_exclude);
             })
-            .keep_running()
-            .run();
+            .keep_running();
+        cipharx_app::desktop::tray::install_app_handle(app.handle());
+        app.run();
     } else {
         build_app(state).run();
     }

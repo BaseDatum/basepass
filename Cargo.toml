@@ -36,6 +36,7 @@ cipharx-store = { path = "crates/cipharx-store" }
 cipharx-platform = { path = "crates/cipharx-platform" }
 cipharx-watchtower = { path = "crates/cipharx-watchtower" }
 cipharx-agent = { path = "crates/cipharx-agent" }
+cipharx-mcp = { path = "crates/cipharx-mcp" }
 cipharx-native-host = { path = "crates/cipharx-native-host" }
 cipharx-import = { path = "crates/cipharx-import" }
 cipharx-ssh = { path = "crates/cipharx-ssh" }
@@ -96,6 +97,8 @@ serde_json = "1.0.157"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs", "signal"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 

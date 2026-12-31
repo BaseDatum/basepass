@@ -173,7 +173,11 @@ pub fn poll_auto_lock_and_clipboard(
     now: f64,
     tx: &mut Tx,
 ) -> bool {
-    let os_idle = if state.worker.is_some() && !rune::is_headless() {
+    let skip_os_idle = rune::is_headless()
+        || std::env::var("CIPHARX_KEYSTORE")
+            .ok()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("memory"));
+    let os_idle = if state.worker.is_some() && !skip_os_idle {
         rune::system_idle_time()
     } else {
         None

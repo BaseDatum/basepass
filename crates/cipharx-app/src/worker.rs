@@ -57,7 +57,7 @@ use crate::onboarding_state::{
 };
 
 /// Default Private Base service identifier used for OS keychain and biometric adapters.
-pub const CIPHARX_SERVICE_NAME: &str = "com.basedatum.cipharx.vault";
+pub const CIPHARX_SERVICE_NAME: &str = "com.cipharx.vault";
 
 /// Snapshot of unlocked vault collections delivered from the background worker to the UI thread.
 pub struct UnlockedVaultSnapshot {
@@ -1057,6 +1057,7 @@ struct WorkerState {
     ipc_approvals: Arc<crate::desktop::ipc_server::IpcApprovalBridge>,
     ipc_server: Option<crate::desktop::ipc_server::IpcServerHandle>,
     ssh_agent: Option<crate::desktop::ssh_agent::DesktopSshAgentHandle>,
+    mcp_server: Option<crate::desktop::mcp_server::DesktopMcpServerHandle>,
     ctap_bridge: Arc<crate::desktop::ctap_prompt::CtapPromptBridge>,
 }
 
@@ -1098,6 +1099,7 @@ async fn run_worker_loop(
         ipc_approvals: Arc::new(crate::desktop::ipc_server::IpcApprovalBridge::new()),
         ipc_server: None,
         ssh_agent: None,
+        mcp_server: None,
         ctap_bridge: Arc::new(crate::desktop::ctap_prompt::CtapPromptBridge::new(
             inbox.clone(),
         )),
@@ -1114,6 +1116,9 @@ async fn run_worker_loop(
                 }
                 if let Some(mut ssh) = state.ssh_agent.take() {
                     ssh.stop(&inbox);
+                }
+                if let Some(mcp) = state.mcp_server.take() {
+                    mcp.stop(&inbox).await;
                 }
                 if let Some(task) = state.change_task.take() {
                     task.abort();
@@ -1225,6 +1230,9 @@ async fn run_worker_loop(
             }
             WorkerCommand::Lock => {
                 state.ipc_approvals.cancel_all();
+                if let Some(mcp) = state.mcp_server.take() {
+                    mcp.stop(&inbox).await;
+                }
                 state.pending_recovery_kit = None;
                 state.pending_qr_approval = None;
                 if let Some(task) = state.qr_request_task.take() {
@@ -1837,11 +1845,17 @@ async fn run_worker_loop(
                         state.adapters.biometric.as_ref(),
                     ) {
                         Ok(()) => {
+                            tracing::info!("biometric unlock enrolled successfully");
                             refresh_recovery_center_state(vault, &inbox);
                         }
-                        Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("Biometric enrollment failed: {err}"),
-                        }),
+                        Err(err) => {
+                            let message = crate::desktop::ctap_prompt::format_biometric_error(
+                                "Biometric enrollment",
+                                &err,
+                            );
+                            tracing::warn!(error = %err, formatted = %message, "biometric enrollment failed");
+                            inbox.push(WorkerEvent::Error { message });
+                        }
                     }
                 }
             }
@@ -1870,33 +1884,65 @@ async fn run_worker_loop(
                 };
                 let bridge = Arc::clone(&state.ctap_bridge);
                 let task_inbox = inbox.clone();
+                let vault_name = state.vault_name.clone();
                 tokio::spawn(async move {
                     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
                     {
                         let bridge_for_clear = Arc::clone(&bridge);
                         let v = Arc::clone(&vault);
                         let res = tokio::task::spawn_blocking(move || {
-                            let auth =
+                            let raw_auth =
                                 cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+                            let diag = Arc::new(
+                                crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
+                                    raw_auth,
+                                ),
+                            );
+                            let cred_id =
+                                crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
+                                    diag.as_ref(),
+                                    &rp_id,
+                                    &vault_name,
+                                )?;
+                            let gate_auth: Arc<
+                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                            > = diag.clone();
                             let gate = privatebase::PasskeyPrfKeyGate::new(
                                 "cipharx-fido2",
                                 "FIDO2 Hardware Security Key",
                                 rp_id,
-                                auth,
+                                gate_auth,
                             )
-                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                            .with_credential_id(cred_id);
                             UnlockController::enroll_passkey_prf(
                                 v.privatebase(),
                                 &gate,
                                 current_password.as_ref(),
                             )
                             .map(|_| ())
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| {
+                                let captured = diag.take_last_error();
+                                let formatted =
+                                    crate::desktop::ctap_prompt::format_passkey_enrollment_error(
+                                        &e,
+                                        captured.as_ref(),
+                                    );
+                                tracing::warn!(
+                                    error = %e,
+                                    captured_ctap_error = ?captured,
+                                    "Passkey PRF enrollment failed"
+                                );
+                                formatted
+                            })
                         })
                         .await;
                         bridge_for_clear.clear_prompt();
                         match res {
-                            Ok(Ok(())) => refresh_recovery_center_state(&vault, &task_inbox),
+                            Ok(Ok(())) => {
+                                tracing::info!("Passkey PRF security key enrolled successfully");
+                                refresh_recovery_center_state(&vault, &task_inbox);
+                            }
                             Ok(Err(msg)) => task_inbox.push(WorkerEvent::Error { message: msg }),
                             Err(err) => task_inbox.push(WorkerEvent::Error {
                                 message: format!("Passkey PRF enrollment task aborted: {err}"),
@@ -1908,7 +1954,7 @@ async fn run_worker_loop(
                         all(feature = "fido2", target_os = "linux")
                     )))]
                     {
-                        let _ = (vault, bridge, rp_id, current_password);
+                        let _ = (vault, bridge, rp_id, current_password, vault_name);
                         task_inbox.push(WorkerEvent::Error {
                             message: crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
                                 .to_owned(),
@@ -2213,12 +2259,18 @@ async fn run_worker_loop(
                         state.adapters.biometric.as_ref(),
                     ) {
                         Ok(()) => {
+                            tracing::info!("onboarding biometric unlock enrolled successfully");
                             inbox.push(WorkerEvent::OnboardingBiometricEnrolled);
                             refresh_recovery_center_state(vault, &inbox);
                         }
-                        Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("Biometric enrollment failed: {err}"),
-                        }),
+                        Err(err) => {
+                            let message = crate::desktop::ctap_prompt::format_biometric_error(
+                                "Biometric enrollment",
+                                &err,
+                            );
+                            tracing::warn!(error = %err, formatted = %message, "onboarding biometric enrollment failed");
+                            inbox.push(WorkerEvent::Error { message });
+                        }
                     }
                 }
             }
@@ -2238,33 +2290,63 @@ async fn run_worker_loop(
                 };
                 let bridge = Arc::clone(&state.ctap_bridge);
                 let task_inbox = inbox.clone();
+                let vault_name = state.vault_name.clone();
                 tokio::spawn(async move {
                     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
                     {
                         let bridge_for_clear = Arc::clone(&bridge);
                         let v = Arc::clone(&vault);
                         let res = tokio::task::spawn_blocking(move || {
-                            let auth =
+                            let raw_auth =
                                 cipharx_platform::unlock::fido2_prf_authenticator(None, bridge);
+                            let diag = Arc::new(
+                                crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
+                                    raw_auth,
+                                ),
+                            );
+                            let cred_id =
+                                crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
+                                    diag.as_ref(),
+                                    &rp_id,
+                                    &vault_name,
+                                )?;
+                            let gate_auth: Arc<
+                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                            > = diag.clone();
                             let gate = privatebase::PasskeyPrfKeyGate::new(
                                 "cipharx-fido2",
                                 "FIDO2 Hardware Security Key",
                                 rp_id,
-                                auth,
+                                gate_auth,
                             )
-                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
+                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                            .with_credential_id(cred_id);
                             UnlockController::enroll_passkey_prf(
                                 v.privatebase(),
                                 &gate,
                                 Some(&current_password),
                             )
                             .map(|_| ())
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| {
+                                let captured = diag.take_last_error();
+                                let formatted =
+                                    crate::desktop::ctap_prompt::format_passkey_enrollment_error(
+                                        &e,
+                                        captured.as_ref(),
+                                    );
+                                tracing::warn!(
+                                    error = %e,
+                                    captured_ctap_error = ?captured,
+                                    "onboarding Passkey PRF enrollment failed"
+                                );
+                                formatted
+                            })
                         })
                         .await;
                         bridge_for_clear.clear_prompt();
                         match res {
                             Ok(Ok(())) => {
+                                tracing::info!("onboarding Passkey PRF security key enrolled");
                                 task_inbox.push(WorkerEvent::OnboardingPasskeyEnrolled);
                                 refresh_recovery_center_state(&vault, &task_inbox);
                             }
@@ -2279,7 +2361,7 @@ async fn run_worker_loop(
                         all(feature = "fido2", target_os = "linux")
                     )))]
                     {
-                        let _ = (vault, bridge, rp_id, current_password);
+                        let _ = (vault, bridge, rp_id, current_password, vault_name);
                         task_inbox.push(WorkerEvent::Error {
                             message: crate::desktop::ctap_prompt::passkey_prf_unavailable_reason()
                                 .to_owned(),
@@ -2600,6 +2682,201 @@ async fn run_worker_loop(
                     DesktopCommand::StopSshAgent => {
                         if let Some(mut handle) = state.ssh_agent.take() {
                             handle.stop(&inbox);
+                        }
+                    }
+                    DesktopCommand::StartMcpServer { host, port } => {
+                        let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                running: false,
+                                bound_addr: None,
+                                endpoint_url: None,
+                                last_error: Some(
+                                    "Unlock a vault before starting the local MCP server."
+                                        .to_owned(),
+                                ),
+                            }));
+                            continue;
+                        };
+                        let bind_addr = match crate::desktop::mcp_server::validate_mcp_bind_input(
+                            &host,
+                            &port.to_string(),
+                        ) {
+                            Ok(addr) => addr,
+                            Err(err) => {
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                    running: false,
+                                    bound_addr: None,
+                                    endpoint_url: None,
+                                    last_error: Some(err),
+                                }));
+                                continue;
+                            }
+                        };
+                        if let Some(prev) = state.mcp_server.take() {
+                            prev.stop(&inbox).await;
+                        }
+                        let vault_key = state
+                            .vault_path
+                            .as_deref()
+                            .map(crate::desktop::mcp_server::vault_settings_key)
+                            .unwrap_or_else(|| state.vault_name.clone());
+                        match crate::desktop::mcp_server::load_or_create_bearer_token(
+                            &vault_key, false,
+                        ) {
+                            Ok((token, verifier)) => {
+                                let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                    token.expose_secret(),
+                                );
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                    token,
+                                    masked,
+                                }));
+                                match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
+                                    bind_addr,
+                                    vault,
+                                    state.vault_name.clone(),
+                                    verifier,
+                                    inbox.clone(),
+                                )
+                                .await
+                                {
+                                    Ok(handle) => {
+                                        state.mcp_server = Some(handle);
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "failed to start local HTTP MCP server");
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::McpServerStatus {
+                                                running: false,
+                                                bound_addr: None,
+                                                endpoint_url: None,
+                                                last_error: Some(err),
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "failed to load MCP bearer token");
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                    running: false,
+                                    bound_addr: None,
+                                    endpoint_url: None,
+                                    last_error: Some(err),
+                                }));
+                            }
+                        }
+                    }
+                    DesktopCommand::StopMcpServer => {
+                        if let Some(mcp) = state.mcp_server.take() {
+                            mcp.stop(&inbox).await;
+                        } else {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                running: false,
+                                bound_addr: None,
+                                endpoint_url: None,
+                                last_error: None,
+                            }));
+                        }
+                    }
+                    DesktopCommand::EnsureMcpToken => {
+                        let vault_key = state
+                            .vault_path
+                            .as_deref()
+                            .map(crate::desktop::mcp_server::vault_settings_key)
+                            .unwrap_or_else(|| state.vault_name.clone());
+                        match crate::desktop::mcp_server::load_or_create_bearer_token(
+                            &vault_key, false,
+                        ) {
+                            Ok((token, _verifier)) => {
+                                let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                    token.expose_secret(),
+                                );
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                    token,
+                                    masked,
+                                }));
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "failed to ensure MCP bearer token");
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                    running: state.mcp_server.is_some(),
+                                    bound_addr: state
+                                        .mcp_server
+                                        .as_ref()
+                                        .map(|h| h.bound_addr().to_string()),
+                                    endpoint_url: state
+                                        .mcp_server
+                                        .as_ref()
+                                        .map(|h| h.endpoint_url().to_owned()),
+                                    last_error: Some(err),
+                                }));
+                            }
+                        }
+                    }
+                    DesktopCommand::RotateMcpToken => {
+                        let vault_key = state
+                            .vault_path
+                            .as_deref()
+                            .map(crate::desktop::mcp_server::vault_settings_key)
+                            .unwrap_or_else(|| state.vault_name.clone());
+                        match crate::desktop::mcp_server::load_or_create_bearer_token(
+                            &vault_key, true,
+                        ) {
+                            Ok((token, verifier)) => {
+                                let masked = crate::desktop::mcp_server::mask_bearer_token(
+                                    token.expose_secret(),
+                                );
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpTokenReady {
+                                    token,
+                                    masked,
+                                }));
+                                if let Some(prev) = state.mcp_server.take() {
+                                    let prev_addr = prev.bound_addr();
+                                    prev.stop(&inbox).await;
+                                    if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                                        match crate::desktop::mcp_server::DesktopMcpServerHandle::start(
+                                            prev_addr,
+                                            vault,
+                                            state.vault_name.clone(),
+                                            verifier,
+                                            inbox.clone(),
+                                        )
+                                        .await
+                                        {
+                                            Ok(handle) => {
+                                                state.mcp_server = Some(handle);
+                                            }
+                                            Err(err) => {
+                                                tracing::warn!(error = %err, "failed to restart MCP server after token rotation");
+                                                inbox.push(WorkerEvent::Desktop(
+                                                    DesktopEvent::McpServerStatus {
+                                                        running: false,
+                                                        bound_addr: None,
+                                                        endpoint_url: None,
+                                                        last_error: Some(err),
+                                                    },
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "failed to rotate MCP bearer token");
+                                inbox.push(WorkerEvent::Desktop(DesktopEvent::McpServerStatus {
+                                    running: state.mcp_server.is_some(),
+                                    bound_addr: state
+                                        .mcp_server
+                                        .as_ref()
+                                        .map(|h| h.bound_addr().to_string()),
+                                    endpoint_url: state
+                                        .mcp_server
+                                        .as_ref()
+                                        .map(|h| h.endpoint_url().to_owned()),
+                                    last_error: Some(err),
+                                }));
+                            }
                         }
                     }
                     DesktopCommand::RespondIpcApproval {
@@ -2974,7 +3251,10 @@ async fn handle_unlock_biometric(
             }
         }
         Err(err) => {
-            let (message, rate_limited) = format_unlock_error(&err);
+            let message =
+                crate::desktop::ctap_prompt::format_biometric_error("Biometric unlock", &err);
+            tracing::warn!(error = %err, formatted = %message, "biometric unlock failed");
+            let (_, rate_limited) = format_unlock_error(&err);
             inbox.push(WorkerEvent::UnlockRejected {
                 message,
                 rate_limited,

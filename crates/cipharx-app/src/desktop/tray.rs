@@ -1,21 +1,27 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Native system tray integration (`rune::Tray` / `TraySpec` / `TrayEvent`) with Linux
-//! StatusNotifierItem host detection so closing the window never strands the user without a
-//! visible tray icon.
+//! Native system tray / menu bar integration (`rune::Tray` / `TraySpec` / `TrayEvent`) with
+//! synchronized Show/Hide window visibility management across macOS, Windows, and Linux.
 
 use std::cell::RefCell;
 
-use rune::{CloseResponse, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
+use rune::{
+    AppHandle, CloseResponse, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
+};
 
 use crate::desktop::shortcuts::parse_accelerator;
 use crate::desktop_state::{DesktopEvent, TrayActionKind};
 use crate::state::AppState;
 use crate::worker::{WorkerEvent, WorkerInbox};
 
-/// Stable desktop tray identifier (`Id` on Linux SNI, accessibility identifier on macOS).
-pub const TRAY_APP_ID: &str = "com.basedatum.cipharx.app";
+/// Stable per-platform desktop tray identifier matching `packaging/identity.toml`.
+#[cfg(target_os = "macos")]
+pub const TRAY_APP_ID: &str = "com.cipharx.macos";
+#[cfg(target_os = "windows")]
+pub const TRAY_APP_ID: &str = "com.cipharx.windows";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const TRAY_APP_ID: &str = "com.cipharx.linux";
 
 /// Display title and tooltip prefix for the CiphArx system tray icon.
 pub const TRAY_TITLE: &str = "CiphArx";
@@ -25,6 +31,37 @@ pub const TRAY_MENU_SHOW: &str = "cipharx.tray.show";
 pub const TRAY_MENU_QUICK_ACCESS: &str = "cipharx.tray.quick-access";
 pub const TRAY_MENU_LOCK: &str = "cipharx.tray.lock";
 pub const TRAY_MENU_QUIT: &str = "cipharx.tray.quit";
+
+/// Decision produced by the pure tray show/hide visibility state machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayWindowAction {
+    /// Restore, un-hide, un-minimize, focus, and bring the main window to the front.
+    Show,
+    /// Hide the main window while keeping the process resident in the menu bar / tray.
+    Hide,
+}
+
+/// Pure show/hide toggle decision from real window visibility and minimized state.
+///
+/// Hides only when the window is currently visible and not minimized; otherwise shows/restores it.
+#[must_use]
+pub const fn decide_tray_toggle(window_visible: bool, window_minimized: bool) -> TrayWindowAction {
+    if window_visible && !window_minimized {
+        TrayWindowAction::Hide
+    } else {
+        TrayWindowAction::Show
+    }
+}
+
+/// Canonical menu item label matching the real window state (`"Hide CiphArx"` only when visible
+/// and not minimized; `"Show CiphArx"` whenever hidden, minimized, or closed).
+#[must_use]
+pub const fn tray_toggle_label(window_visible: bool, window_minimized: bool) -> &'static str {
+    match decide_tray_toggle(window_visible, window_minimized) {
+        TrayWindowAction::Hide => "Hide CiphArx",
+        TrayWindowAction::Show => "Show CiphArx",
+    }
+}
 
 /// Build CiphArx's monochrome template tray icon from the canonical P2 Diamond Ring mark
 /// (`1x` 22x22 + `2x` 44x44 straight-RGBA bitmaps) with zero runtime file I/O.
@@ -38,10 +75,12 @@ pub fn build_tray_icon() -> TrayIcon {
         .template(true)
 }
 
-/// Build the native tray menu items reflecting whether the vault is currently unlocked.
+/// Build the native tray menu items reflecting lock state, window visibility, and shortcuts.
 #[must_use]
 pub fn build_tray_menu(
     vault_unlocked: bool,
+    window_visible: bool,
+    window_minimized: bool,
     quick_access_accel: &str,
     lock_accel: &str,
 ) -> Vec<TrayItem> {
@@ -56,8 +95,10 @@ pub fn build_tray_menu(
         lock_item = lock_item.key_equivalent(sc);
     }
 
+    let toggle_label = tray_toggle_label(window_visible, window_minimized);
+
     vec![
-        TrayItem::action(TRAY_MENU_SHOW, "Show CiphArx"),
+        TrayItem::action(TRAY_MENU_SHOW, toggle_label),
         quick_item,
         lock_item,
         TrayItem::Separator,
@@ -69,9 +110,9 @@ pub fn build_tray_menu(
 #[must_use]
 pub fn map_tray_event(event: &TrayEvent) -> Option<DesktopEvent> {
     match event {
-        TrayEvent::Activate { .. } => Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow)),
+        TrayEvent::Activate { .. } => Some(DesktopEvent::TrayAction(TrayActionKind::ToggleWindow)),
         TrayEvent::Menu(id) => match id.as_str() {
-            TRAY_MENU_SHOW => Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow)),
+            TRAY_MENU_SHOW => Some(DesktopEvent::TrayAction(TrayActionKind::ToggleWindow)),
             TRAY_MENU_QUICK_ACCESS => {
                 Some(DesktopEvent::TrayAction(TrayActionKind::OpenQuickAccess))
             }
@@ -84,15 +125,73 @@ pub fn map_tray_event(event: &TrayEvent) -> Option<DesktopEvent> {
     }
 }
 
+/// Observe real window visibility from the registered [`AppHandle`] when available, falling back
+/// to the state tracked in `state.desktop` during headless tests.
+pub fn refresh_window_visibility_from_os(state: &mut AppState) {
+    let live = ACTIVE_APP_HANDLE.with(|slot| {
+        slot.borrow().as_ref().map(|handle| {
+            let visible = handle.is_visible();
+            let minimized = handle.is_minimized().unwrap_or(false);
+            (visible, minimized)
+        })
+    });
+    if let Some((visible, minimized)) = live {
+        state.desktop.window_visible = visible;
+        state.desktop.window_minimized = minimized;
+    }
+}
+
+/// Show, un-hide (including macOS `Cmd+H`), un-minimize, recreate if closed, and focus the main
+/// CiphArx window, updating tray menu state to `"Hide CiphArx"`.
+pub fn show_main_window(state: &mut AppState, tx: &mut Tx) {
+    tracing::info!("tray: showing main CiphArx window");
+    ACTIVE_APP_HANDLE.with(|slot| {
+        if let Some(handle) = slot.borrow().as_ref() {
+            handle.unhide_app();
+            handle.open();
+        }
+    });
+    tx.unhide_app();
+    tx.focus_window("main");
+    state.desktop.window_visible = true;
+    state.desktop.window_minimized = false;
+    sync_active_tray_menu_for_state(state);
+}
+
+/// Hide the main CiphArx window while keeping the process resident in the tray, updating the tray
+/// menu label to `"Show CiphArx"`.
+pub fn hide_main_window(state: &mut AppState, _tx: &mut Tx) {
+    tracing::info!("tray: hiding main CiphArx window");
+    ACTIVE_APP_HANDLE.with(|slot| {
+        if let Some(handle) = slot.borrow().as_ref() {
+            handle.hide();
+        }
+    });
+    state.desktop.window_visible = false;
+    state.desktop.window_minimized = false;
+    sync_active_tray_menu_for_state(state);
+}
+
+/// Toggle the main window between shown and hidden based on its real OS visibility state.
+pub fn toggle_main_window(state: &mut AppState, tx: &mut Tx) {
+    refresh_window_visibility_from_os(state);
+    match decide_tray_toggle(state.desktop.window_visible, state.desktop.window_minimized) {
+        TrayWindowAction::Hide => hide_main_window(state, tx),
+        TrayWindowAction::Show => show_main_window(state, tx),
+    }
+}
+
 /// Window close-request handler (`App::on_close_request`).
 ///
-/// When a system tray host is visibly hosting our icon (`tray_host_shown == Some(true)`), closing
-/// the main window lets the app remain resident in the tray (`App::keep_running()`). When no tray
-/// host is shown (e.g. GNOME without AppIndicator or headless Linux), closing the window quits
-/// cleanly so the user is never stranded with an unreachable background process.
+/// When a system tray host is visibly hosting our icon and `keep_running_in_tray` is enabled,
+/// closing the main window hides it into the menu bar / tray (`CloseResponse::Defer` +
+/// `AppHandle::hide()`) so reopening via the tray or Dock restores it instantaneously and the
+/// menu item switches to `"Show CiphArx"`. When no tray host is shown (e.g., GNOME without
+/// AppIndicator) or keep-in-tray is disabled, closing the window locks the vault and quits cleanly.
 pub fn handle_close_request(state: &mut AppState, tx: &mut Tx) -> CloseResponse {
     if state.desktop.should_keep_running_in_tray() {
-        CloseResponse::Close
+        hide_main_window(state, tx);
+        CloseResponse::Defer
     } else {
         if state.session.is_unlocked() {
             state.lock(tx);
@@ -100,6 +199,32 @@ pub fn handle_close_request(state: &mut AppState, tx: &mut Tx) -> CloseResponse 
         tx.quit();
         CloseResponse::Close
     }
+}
+
+/// Window closed notification (`App::on_close`) keeping tray menu state accurate if the window
+/// was closed directly by the OS.
+pub fn handle_window_closed(state: &mut AppState, _tx: &mut Tx) {
+    state.desktop.window_visible = false;
+    state.desktop.window_minimized = false;
+    sync_active_tray_menu_for_state(state);
+}
+
+/// Window focus transition hook (`App::on_focus`) keeping tray Show/Hide label aligned with
+/// OS-initiated hide (`Cmd+H`), minimize, and activation transitions.
+pub fn handle_window_focus(state: &mut AppState, focused: bool, _tx: &mut Tx) {
+    if focused {
+        state.desktop.window_visible = true;
+        state.desktop.window_minimized = false;
+    } else {
+        refresh_window_visibility_from_os(state);
+    }
+    sync_active_tray_menu_for_state(state);
+}
+
+/// macOS Dock click / Finder reopen hook (`App::on_reopen`): always brings the main window back.
+pub fn handle_app_reopen(state: &mut AppState, _has_visible_windows: bool, tx: &mut Tx) -> bool {
+    show_main_window(state, tx);
+    true
 }
 
 /// Live OS system tray handle keeping CiphArx's tray icon and menu active.
@@ -121,10 +246,17 @@ impl DesktopTrayHandle {
     pub fn spawn(
         inbox: WorkerInbox,
         vault_unlocked: bool,
+        window_visible: bool,
         quick_access_accel: &str,
         lock_accel: &str,
     ) -> Result<Self, TrayError> {
-        let items = build_tray_menu(vault_unlocked, quick_access_accel, lock_accel);
+        let items = build_tray_menu(
+            vault_unlocked,
+            window_visible,
+            false,
+            quick_access_accel,
+            lock_accel,
+        );
         let spec = TraySpec::new(TRAY_APP_ID, TRAY_TITLE, build_tray_icon())
             .tooltip("CiphArx")
             .menu(items);
@@ -132,6 +264,11 @@ impl DesktopTrayHandle {
         let tray = Tray::new(spec, move |event| {
             if let Some(desktop_ev) = map_tray_event(&event) {
                 inbox.push(WorkerEvent::Desktop(desktop_ev));
+                ACTIVE_APP_HANDLE.with(|slot| {
+                    if let Some(handle) = slot.borrow().as_ref() {
+                        handle.wake();
+                    }
+                });
             }
         })?;
 
@@ -145,10 +282,19 @@ impl DesktopTrayHandle {
         self.tray.host_shown()
     }
 
-    /// Refresh the tray context menu to reflect current lock state and configured shortcuts.
-    pub fn sync_menu(&self, vault_unlocked: bool, quick_access_accel: &str, lock_accel: &str) {
+    /// Refresh the tray context menu to reflect current lock state, window visibility, and shortcuts.
+    pub fn sync_menu(
+        &self,
+        vault_unlocked: bool,
+        window_visible: bool,
+        window_minimized: bool,
+        quick_access_accel: &str,
+        lock_accel: &str,
+    ) {
         self.tray.set_menu(build_tray_menu(
             vault_unlocked,
+            window_visible,
+            window_minimized,
             quick_access_accel,
             lock_accel,
         ));
@@ -157,8 +303,12 @@ impl DesktopTrayHandle {
 
 thread_local! {
     /// Main-thread owner for the live OS system tray handle so `main.rs` never drops the tray
-    /// and lock/unlock or shortcut updates can invoke `DesktopTrayHandle::sync_menu` live.
+    /// and lock/unlock, window visibility, or shortcut updates can invoke `sync_menu` live.
     static ACTIVE_TRAY: RefCell<Option<DesktopTrayHandle>> = const { RefCell::new(None) };
+
+    /// Main-thread `AppHandle<AppState>` captured before `App::run()` so tray Show/Hide/Quit
+    /// actions can reliably un-hide (`Cmd+H`), un-minimize, recreate, hide, and wake the app.
+    static ACTIVE_APP_HANDLE: RefCell<Option<AppHandle<AppState>>> = const { RefCell::new(None) };
 }
 
 /// Register the live [`DesktopTrayHandle`] on the UI thread for the lifetime of the app.
@@ -168,18 +318,71 @@ pub fn install_active_tray(handle: DesktopTrayHandle) {
     });
 }
 
-/// Synchronize the live tray context menu (when a tray handle is installed on this thread).
-pub fn sync_active_tray_menu(vault_unlocked: bool, quick_access_accel: &str, lock_accel: &str) {
+/// Register the primary [`AppHandle<AppState>`] on the UI thread so tray actions control real
+/// window visibility (`open`, `hide`, `unhide_app`, `is_visible`, `is_minimized`).
+pub fn install_app_handle(handle: AppHandle<AppState>) {
+    ACTIVE_APP_HANDLE.with(|slot| {
+        *slot.borrow_mut() = Some(handle);
+    });
+}
+
+/// Synchronize the live tray context menu from [`AppState`] (vault lock state, real window
+/// visibility, and configured shortcuts).
+pub fn sync_active_tray_menu_for_state(state: &AppState) {
+    sync_active_tray_menu_with_visibility(
+        state.session.is_unlocked(),
+        state.desktop.window_visible,
+        state.desktop.window_minimized,
+        &state.desktop.shortcuts.quick_access_accelerator,
+        &state.desktop.shortcuts.lock_accelerator,
+    );
+}
+
+/// Synchronize the live tray context menu with explicit visibility flags.
+pub fn sync_active_tray_menu_with_visibility(
+    vault_unlocked: bool,
+    window_visible: bool,
+    window_minimized: bool,
+    quick_access_accel: &str,
+    lock_accel: &str,
+) {
     ACTIVE_TRAY.with(|slot| {
         if let Some(handle) = slot.borrow().as_ref() {
-            handle.sync_menu(vault_unlocked, quick_access_accel, lock_accel);
+            handle.sync_menu(
+                vault_unlocked,
+                window_visible,
+                window_minimized,
+                quick_access_accel,
+                lock_accel,
+            );
         }
     });
 }
 
-/// Drop any active tray handle registered on the current thread (for clean shutdown/tests).
+/// Backwards-compatible helper synchronizing the live tray context menu when visibility is
+/// unchanged (reads live visibility from `ACTIVE_APP_HANDLE` when available).
+pub fn sync_active_tray_menu(vault_unlocked: bool, quick_access_accel: &str, lock_accel: &str) {
+    let (visible, minimized) = ACTIVE_APP_HANDLE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|h| (h.is_visible(), h.is_minimized().unwrap_or(false)))
+            .unwrap_or((true, false))
+    });
+    sync_active_tray_menu_with_visibility(
+        vault_unlocked,
+        visible,
+        minimized,
+        quick_access_accel,
+        lock_accel,
+    );
+}
+
+/// Drop any active tray or app handle registered on the current thread (for clean shutdown/tests).
 pub fn clear_active_tray() {
     ACTIVE_TRAY.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+    ACTIVE_APP_HANDLE.with(|slot| {
         *slot.borrow_mut() = None;
     });
 }
@@ -220,5 +423,62 @@ mod tests {
                 "template tray bitmap must use pure white RGB channels"
             );
         }
+    }
+
+    #[test]
+    fn tray_visibility_state_machine_matches_real_window_state() {
+        // Visible & not minimized -> label says "Hide CiphArx", toggle hides.
+        assert_eq!(decide_tray_toggle(true, false), TrayWindowAction::Hide);
+        assert_eq!(tray_toggle_label(true, false), "Hide CiphArx");
+
+        // Hidden -> label says "Show CiphArx", toggle shows.
+        assert_eq!(decide_tray_toggle(false, false), TrayWindowAction::Show);
+        assert_eq!(tray_toggle_label(false, false), "Show CiphArx");
+
+        // Visible but minimized -> label says "Show CiphArx", toggle restores & focuses.
+        assert_eq!(decide_tray_toggle(true, true), TrayWindowAction::Show);
+        assert_eq!(tray_toggle_label(true, true), "Show CiphArx");
+
+        // Closed / hidden & minimized -> label says "Show CiphArx".
+        assert_eq!(decide_tray_toggle(false, true), TrayWindowAction::Show);
+        assert_eq!(tray_toggle_label(false, true), "Show CiphArx");
+    }
+
+    #[test]
+    fn tray_menu_label_reflects_visibility_and_activate_toggles() {
+        let shown_menu = build_tray_menu(
+            true,
+            true,
+            false,
+            "CmdOrCtrl+Shift+Space",
+            "CmdOrCtrl+Shift+L",
+        );
+        let first_shown = format!("{:?}", shown_menu[0]);
+        assert!(
+            first_shown.contains("Hide CiphArx"),
+            "visible window must show Hide CiphArx, got: {first_shown}"
+        );
+
+        let hidden_menu = build_tray_menu(
+            true,
+            false,
+            false,
+            "CmdOrCtrl+Shift+Space",
+            "CmdOrCtrl+Shift+L",
+        );
+        let first_hidden = format!("{:?}", hidden_menu[0]);
+        assert!(
+            first_hidden.contains("Show CiphArx"),
+            "hidden window must show Show CiphArx, got: {first_hidden}"
+        );
+
+        assert!(matches!(
+            map_tray_event(&TrayEvent::Menu(TRAY_MENU_SHOW.to_owned())),
+            Some(DesktopEvent::TrayAction(TrayActionKind::ToggleWindow))
+        ));
+        assert!(matches!(
+            map_tray_event(&TrayEvent::Menu(TRAY_MENU_QUIT.to_owned())),
+            Some(DesktopEvent::TrayAction(TrayActionKind::Quit))
+        ));
     }
 }

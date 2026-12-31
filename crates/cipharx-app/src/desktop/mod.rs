@@ -11,6 +11,7 @@
 
 pub mod ctap_prompt;
 pub mod ipc_server;
+pub mod mcp_server;
 pub mod quick_access;
 pub mod security;
 pub mod shortcuts;
@@ -60,7 +61,11 @@ pub fn configure_app_desktop_shell_with_shortcuts(
     } else {
         lock_accel.trim()
     };
-    let app = app.on_close_request(tray::handle_close_request);
+    let app = app
+        .on_close_request(tray::handle_close_request)
+        .on_close(tray::handle_window_closed)
+        .on_focus(tray::handle_window_focus)
+        .on_reopen(tray::handle_app_reopen);
     let app = shortcuts::register_global_shortcuts(app, quick_accel, lock_accel);
     shortcuts::register_native_menus(app)
 }
@@ -183,6 +188,27 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
                 unlocked.set_toast(msg, now, tx);
             }
         }
+        DesktopEvent::McpServerStatus {
+            running,
+            bound_addr,
+            endpoint_url,
+            last_error,
+        } => {
+            state.desktop.mcp_server.running = running;
+            state.desktop.mcp_server.bound_addr = bound_addr;
+            state.desktop.mcp_server.endpoint_url = endpoint_url;
+            state.desktop.mcp_server.last_error = last_error.clone();
+            if !running && last_error.is_some() {
+                state.desktop.mcp_server.enabled = false;
+            }
+            if let Some(err) = last_error {
+                tx.announce(err, LiveRegion::Assertive);
+            }
+        }
+        DesktopEvent::McpTokenReady { token, masked } => {
+            state.desktop.mcp_server.bearer_token = Some(token);
+            state.desktop.mcp_server.masked_token = masked;
+        }
         DesktopEvent::CtapPromptUpdated(prompt) => {
             let announcement = prompt.as_ref().map(|p| match &p.kind {
                 crate::desktop_state::CtapPromptKind::TouchKey { rp_id } => {
@@ -202,13 +228,20 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
         }
         DesktopEvent::TrayHostChanged { shown } => {
             state.desktop.tray_host_shown = Some(shown);
+            tray::sync_active_tray_menu_for_state(state);
         }
         DesktopEvent::TrayAction(action) => match action {
+            TrayActionKind::ToggleWindow => {
+                tray::toggle_main_window(state, tx);
+            }
             TrayActionKind::ShowWindow => {
-                tx.focus_window("main");
+                tray::show_main_window(state, tx);
+            }
+            TrayActionKind::HideWindow => {
+                tray::hide_main_window(state, tx);
             }
             TrayActionKind::OpenQuickAccess => {
-                tx.focus_window("main");
+                tray::show_main_window(state, tx);
                 quick_access::open(state, tx);
             }
             TrayActionKind::LockVault => {

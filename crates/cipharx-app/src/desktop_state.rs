@@ -25,12 +25,12 @@ pub const DEFAULT_AUTO_LOCK_IDLE_SECS: u64 = 300;
 /// Default Quick Access global shortcut accelerator string (Rune `App::global_shortcut_named`).
 pub const DEFAULT_QUICK_ACCESS_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 /// Stable desktop identifier for the Quick Access global shortcut.
-pub const QUICK_ACCESS_SHORTCUT_ID: &str = "com.basedatum.cipharx.quick-access";
+pub const QUICK_ACCESS_SHORTCUT_ID: &str = "com.cipharx.quick-access";
 
 /// Default global Lock Vault shortcut accelerator string.
 pub const DEFAULT_LOCK_SHORTCUT: &str = "CmdOrCtrl+Shift+L";
 /// Stable desktop identifier for the Lock Vault global shortcut.
-pub const LOCK_SHORTCUT_ID: &str = "com.basedatum.cipharx.lock-vault";
+pub const LOCK_SHORTCUT_ID: &str = "com.cipharx.lock-vault";
 
 /// Screen-capture protection capability reported honestly per OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,8 +411,85 @@ impl fmt::Debug for CtapPromptState {
     }
 }
 
-/// Aggregated desktop shell, security, tray, shortcut, Quick Access, IPC, and CTAP state on `AppState`.
-#[derive(Default)]
+/// Owned UI & runtime state for the Local HTTP MCP server card (`Settings -> Security`).
+pub struct McpServerUiState {
+    pub enabled: bool,
+    pub running: bool,
+    pub host_edit: TextEdit,
+    pub port_edit: TextEdit,
+    pub bound_addr: Option<String>,
+    pub endpoint_url: Option<String>,
+    pub last_error: Option<String>,
+    pub bearer_token: Option<SecretString>,
+    pub masked_token: String,
+}
+
+impl Default for McpServerUiState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            running: false,
+            host_edit: TextEdit::new(crate::desktop::mcp_server::DEFAULT_MCP_HTTP_HOST.to_owned()),
+            port_edit: TextEdit::new(crate::desktop::mcp_server::DEFAULT_MCP_HTTP_PORT.to_string()),
+            bound_addr: None,
+            endpoint_url: None,
+            last_error: None,
+            bearer_token: None,
+            masked_token: "Not generated".to_owned(),
+        }
+    }
+}
+
+impl McpServerUiState {
+    /// Clear in-memory bearer token and runtime status when the vault locks.
+    pub fn on_vault_locked(&mut self) {
+        self.running = false;
+        self.bound_addr = None;
+        self.endpoint_url = None;
+        self.bearer_token = None;
+    }
+
+    /// Current effective endpoint URL (live bound address if running, else configured preview).
+    #[must_use]
+    pub fn display_endpoint_url(&self) -> String {
+        if let Some(url) = &self.endpoint_url {
+            return url.clone();
+        }
+        let host = self.host_edit.text.trim();
+        let port = self.port_edit.text.trim();
+        if host.contains(':') && !host.starts_with('[') {
+            format!("http://[{host}]:{port}/mcp")
+        } else {
+            format!("http://{host}:{port}/mcp")
+        }
+    }
+}
+
+impl Drop for McpServerUiState {
+    fn drop(&mut self) {
+        self.bearer_token = None;
+    }
+}
+
+impl fmt::Debug for McpServerUiState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpServerUiState")
+            .field("enabled", &self.enabled)
+            .field("running", &self.running)
+            .field("host", &self.host_edit.text)
+            .field("port", &self.port_edit.text)
+            .field("bound_addr", &self.bound_addr)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("last_error", &self.last_error)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
+}
+
+/// Aggregated desktop shell, security, tray, shortcut, Quick Access, IPC, MCP, and CTAP state on `AppState`.
 pub struct DesktopState {
     pub security: DesktopSecurityState,
     pub clipboard_countdown: Option<ClipboardCountdownState>,
@@ -421,9 +498,34 @@ pub struct DesktopState {
     pub pending_ipc_approval: Option<IpcApprovalPrompt>,
     pub ctap_prompt: Option<CtapPromptState>,
     pub tray_host_shown: Option<bool>,
+    pub window_visible: bool,
+    pub window_minimized: bool,
+    pub keep_running_in_tray: bool,
     pub ipc_listening: bool,
     pub ssh_agent_listening: bool,
     pub ssh_agent_endpoint: Option<String>,
+    pub mcp_server: McpServerUiState,
+}
+
+impl Default for DesktopState {
+    fn default() -> Self {
+        Self {
+            security: DesktopSecurityState::default(),
+            clipboard_countdown: None,
+            shortcuts: ShortcutConfigState::default(),
+            quick_access: QuickAccessState::default(),
+            pending_ipc_approval: None,
+            ctap_prompt: None,
+            tray_host_shown: None,
+            window_visible: true,
+            window_minimized: false,
+            keep_running_in_tray: true,
+            ipc_listening: false,
+            ssh_agent_listening: false,
+            ssh_agent_endpoint: None,
+            mcp_server: McpServerUiState::default(),
+        }
+    }
 }
 
 impl DesktopState {
@@ -432,6 +534,7 @@ impl DesktopState {
         self.quick_access.clear_and_close();
         self.security.settings_modal_open = false;
         self.clipboard_countdown = None;
+        self.mcp_server.on_vault_locked();
         if self
             .pending_ipc_approval
             .as_ref()
@@ -448,7 +551,7 @@ impl DesktopState {
     /// (`tray_host_shown != Some(true)`).
     #[must_use]
     pub const fn should_keep_running_in_tray(&self) -> bool {
-        matches!(self.tray_host_shown, Some(true))
+        self.keep_running_in_tray && matches!(self.tray_host_shown, Some(true))
     }
 }
 
@@ -462,19 +565,30 @@ impl fmt::Debug for DesktopState {
             .field("pending_ipc_approval", &self.pending_ipc_approval)
             .field("ctap_prompt", &self.ctap_prompt)
             .field("tray_host_shown", &self.tray_host_shown)
+            .field("window_visible", &self.window_visible)
+            .field("window_minimized", &self.window_minimized)
+            .field("keep_running_in_tray", &self.keep_running_in_tray)
             .field("ipc_listening", &self.ipc_listening)
             .field("ssh_agent_listening", &self.ssh_agent_listening)
             .field("ssh_agent_endpoint", &self.ssh_agent_endpoint)
+            .field("mcp_server", &self.mcp_server)
             .finish()
     }
 }
 
-/// Off-UI-thread desktop commands (IPC approvals & CTAP user interaction replies).
+/// Off-UI-thread desktop commands (IPC approvals, Local MCP server, & CTAP user interaction replies).
 pub enum DesktopCommand {
     StartIpcServer,
     StopIpcServer,
     StartSshAgent,
     StopSshAgent,
+    StartMcpServer {
+        host: String,
+        port: u16,
+    },
+    StopMcpServer,
+    EnsureMcpToken,
+    RotateMcpToken,
     RespondIpcApproval {
         request_id: Uuid,
         approved: bool,
@@ -499,6 +613,14 @@ impl fmt::Debug for DesktopCommand {
             Self::StopIpcServer => f.write_str("StopIpcServer"),
             Self::StartSshAgent => f.write_str("StartSshAgent"),
             Self::StopSshAgent => f.write_str("StopSshAgent"),
+            Self::StartMcpServer { host, port } => f
+                .debug_struct("StartMcpServer")
+                .field("host", host)
+                .field("port", port)
+                .finish(),
+            Self::StopMcpServer => f.write_str("StopMcpServer"),
+            Self::EnsureMcpToken => f.write_str("EnsureMcpToken"),
+            Self::RotateMcpToken => f.write_str("RotateMcpToken"),
             Self::RespondIpcApproval {
                 request_id,
                 approved,
@@ -528,13 +650,15 @@ impl fmt::Debug for DesktopCommand {
 /// Action emitted by the native system tray menu or icon activation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayActionKind {
+    ToggleWindow,
     ShowWindow,
+    HideWindow,
     OpenQuickAccess,
     LockVault,
     Quit,
 }
 
-/// Events emitted by the IPC server, tray, or CTAP worker to the UI thread.
+/// Events emitted by the IPC server, Local MCP server, tray, or CTAP worker to the UI thread.
 #[allow(clippy::large_enum_variant)]
 pub enum DesktopEvent {
     IpcServerStatus {
@@ -555,6 +679,16 @@ pub enum DesktopEvent {
         listening: bool,
         endpoint_display: Option<String>,
         detail: Option<String>,
+    },
+    McpServerStatus {
+        running: bool,
+        bound_addr: Option<String>,
+        endpoint_url: Option<String>,
+        last_error: Option<String>,
+    },
+    McpTokenReady {
+        token: SecretString,
+        masked: String,
     },
     CtapPromptUpdated(Option<CtapPromptState>),
     TrayHostChanged {
@@ -600,6 +734,23 @@ impl fmt::Debug for DesktopEvent {
                 .field("endpoint_display", endpoint_display)
                 .field("detail", detail)
                 .finish(),
+            Self::McpServerStatus {
+                running,
+                bound_addr,
+                endpoint_url,
+                last_error,
+            } => f
+                .debug_struct("McpServerStatus")
+                .field("running", running)
+                .field("bound_addr", bound_addr)
+                .field("endpoint_url", endpoint_url)
+                .field("last_error", last_error)
+                .finish(),
+            Self::McpTokenReady { token: _, masked } => f
+                .debug_struct("McpTokenReady")
+                .field("token", &REDACTED)
+                .field("masked", masked)
+                .finish(),
             Self::CtapPromptUpdated(prompt) => {
                 f.debug_tuple("CtapPromptUpdated").field(prompt).finish()
             }
@@ -616,12 +767,15 @@ impl fmt::Debug for DesktopEvent {
 // Named Headless Rune Scenes (Contract Section 9.2)
 // ---------------------------------------------------------------------------
 
-/// Named Wave 3 desktop scenes appended to `state::SCENES` by the integrator.
+/// Named desktop scenes appended to `state::SCENES` by the integrator.
 pub const DESKTOP_SCENES: &[SceneEntry] = &[
     ("desktop-quick-access", scene_desktop_quick_access),
     ("desktop-security", scene_desktop_security),
     ("desktop-ctap-prompt", scene_desktop_ctap_prompt),
     ("desktop-ipc-approval", scene_desktop_ipc_approval),
+    ("settings-local-mcp", scene_settings_local_mcp),
+    ("settings-local-mcp-error", scene_settings_local_mcp_error),
+    ("sync-invite-qr", scene_sync_invite_qr),
 ];
 
 /// Scene `desktop-quick-access`: Unlocked dark workspace with the floating Quick Access overlay
@@ -701,4 +855,66 @@ pub fn scene_desktop_ipc_approval(state: &mut AppState) {
         sas_code: Some("482-917".to_owned()),
         cloud_warning: None,
     });
+}
+
+/// Scene `settings-local-mcp`: Unlocked Settings -> Security showing the Local MCP Server card
+/// running on loopback `127.0.0.1:7460` with a masked bearer token and client config actions.
+pub fn scene_settings_local_mcp(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let unlocked = demo_vault_state("Personal Vault");
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+    state.select_nav(crate::state::NavSection::Settings);
+    state.set_settings_section(crate::state::SettingsSection::Agents);
+    state.desktop = DesktopState::default();
+    state.desktop.mcp_server.enabled = true;
+    state.desktop.mcp_server.running = true;
+    state.desktop.mcp_server.bound_addr = Some("127.0.0.1:7460".to_owned());
+    state.desktop.mcp_server.endpoint_url = Some("http://127.0.0.1:7460/mcp".to_owned());
+    state.desktop.mcp_server.last_error = None;
+    state.desktop.mcp_server.bearer_token = Some(cipharx_crypto::secret::secret_string(
+        "pbseat_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+    ));
+    state.desktop.mcp_server.masked_token = "pbseat_••••••••••••AAAA".to_owned();
+}
+
+/// Scene `settings-local-mcp-error`: Unlocked Settings -> Security showing an inline non-loopback
+/// / port-in-use error callout on the Local MCP Server card.
+pub fn scene_settings_local_mcp_error(state: &mut AppState) {
+    scene_settings_local_mcp(state);
+    state.desktop.mcp_server.enabled = false;
+    state.desktop.mcp_server.running = false;
+    state.desktop.mcp_server.bound_addr = None;
+    state.desktop.mcp_server.endpoint_url = None;
+    state
+        .desktop
+        .mcp_server
+        .host_edit
+        .replace_text("0.0.0.0".to_owned());
+    state.desktop.mcp_server.last_error = Some(
+        "Address '0.0.0.0' is not loopback. Only 127.0.0.1, ::1, or localhost is allowed."
+            .to_owned(),
+    );
+}
+
+/// Scene `sync-invite-qr`: Unlocked Settings -> Sync & Devices showing a post-quantum multi-frame
+/// scannable device invite QR well with frame controls and copy action.
+pub fn scene_sync_invite_qr(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut unlocked = demo_vault_state("Personal Vault");
+    // Realistic ~4.8 KB post-quantum invite length (ML-DSA-65 + X-Wing payload) demonstrating
+    // multi-frame scannable QR framing.
+    let synthetic_pq_invite = "pqv2-".to_owned() + &"A1B2C3D4E5F6G7H8".repeat(300);
+    unlocked.pending_device_invite =
+        Some(cipharx_crypto::secret::secret_string(synthetic_pq_invite));
+    unlocked.pending_device_invite_frame = 0;
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+    state.select_nav(crate::state::NavSection::Settings);
+    state.set_settings_section(crate::state::SettingsSection::SyncAndDevices);
+    state.desktop = DesktopState::default();
 }

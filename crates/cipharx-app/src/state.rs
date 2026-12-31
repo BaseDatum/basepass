@@ -111,6 +111,7 @@ pub enum SettingsSection {
     #[default]
     Appearance,
     Security,
+    Agents,
     SyncAndDevices,
     ImportExport,
     About,
@@ -1199,6 +1200,7 @@ pub struct ZeroizingVaultState {
     pub sync_summary: Option<VaultSyncSummary>,
     pub sync_inspector_text: Option<String>,
     pub pending_device_invite: Option<SecretString>,
+    pub pending_device_invite_frame: usize,
     pub lan_pairing_offer: Option<LanPairingOffer>,
     pub pending_lan_confirmations: Vec<PendingPairingConfirmation>,
     pub known_peers: Vec<KnownPeerRecord>,
@@ -1258,6 +1260,7 @@ impl ZeroizingVaultState {
             sync_summary: None,
             sync_inspector_text: None,
             pending_device_invite: None,
+            pending_device_invite_frame: 0,
             lan_pairing_offer: None,
             pending_lan_confirmations: Vec::new(),
             known_peers: Vec::new(),
@@ -1519,6 +1522,7 @@ impl Drop for ZeroizingVaultState {
         self.sync_summary = None;
         self.sync_inspector_text = None;
         self.pending_device_invite = None;
+        self.pending_device_invite_frame = 0;
         self.lan_pairing_offer = None;
         self.pending_lan_confirmations.clear();
         self.known_peers.clear();
@@ -3475,16 +3479,29 @@ impl AppState {
                 }
                 self.onboarding_stage = OnboardingStage::Complete;
                 self.session = VaultSession::Unlocked(Box::new(st));
-                crate::desktop::tray::sync_active_tray_menu(
-                    true,
-                    &self.desktop.shortcuts.quick_access_accelerator,
-                    &self.desktop.shortcuts.lock_accelerator,
-                );
+                crate::desktop::tray::sync_active_tray_menu_for_state(self);
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::RefreshSyncStatus);
                     let _ = worker.send(WorkerCommand::FeatureViews(
                         crate::feature_views_state::FeatureViewsCommand::RefreshSharedVaults,
                     ));
+                    let _ = worker.send(WorkerCommand::Desktop(
+                        crate::desktop_state::DesktopCommand::EnsureMcpToken,
+                    ));
+                    if self.desktop.mcp_server.enabled {
+                        let host = self.desktop.mcp_server.host_edit.text.trim().to_owned();
+                        let port_text = self.desktop.mcp_server.port_edit.text.trim().to_owned();
+                        if let Ok(addr) =
+                            crate::desktop::mcp_server::validate_mcp_bind_input(&host, &port_text)
+                        {
+                            let _ = worker.send(WorkerCommand::Desktop(
+                                crate::desktop_state::DesktopCommand::StartMcpServer {
+                                    host: addr.ip().to_string(),
+                                    port: addr.port(),
+                                },
+                            ));
+                        }
+                    }
                 }
                 tx.instant();
                 tx.announce("Vault unlocked", LiveRegion::Polite);
@@ -3658,6 +3675,7 @@ impl AppState {
             WorkerEvent::DeviceInviteCreated { invite_token } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.pending_device_invite = Some(invite_token);
+                    unlocked.pending_device_invite_frame = 0;
                     unlocked.set_toast("Created single-use device invite", now, tx);
                 }
             }
@@ -3958,6 +3976,15 @@ pub const SCENES: &[SceneEntry] = &[
         "desktop-ipc-approval",
         crate::desktop_state::scene_desktop_ipc_approval,
     ),
+    (
+        "settings-local-mcp",
+        crate::desktop_state::scene_settings_local_mcp,
+    ),
+    (
+        "settings-local-mcp-error",
+        crate::desktop_state::scene_settings_local_mcp_error,
+    ),
+    ("sync-invite-qr", crate::desktop_state::scene_sync_invite_qr),
     (
         "views-watchtower",
         crate::feature_views_state::scene_views_watchtower,
