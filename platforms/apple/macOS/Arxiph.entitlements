@@ -2,14 +2,18 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <!--
-  macOS entitlements for Arxiph.app (com.arxiph.macos, Apple Team 8H548FVL95).
-  Required for:
-    - Touch ID Secure Enclave Data Protection Keychain (`keychain-access-groups`)
-    - Shared App Group container (`group.com.arxiph`)
-    - Localhost-only MCP / outbound proxy / protocol listeners (`network.server`)
-    - Private Base peer/relay sync (`network.client`)
-    - Associated Domains (`applinks:link.arxiph.com`, `webcredentials:arxiph.com`)
-    - Hardened Runtime (`codesign` with Hardened Runtime options)
+  macOS Developer ID entitlements for Arxiph.app (com.arxiph.macos, Apple Team 8H548FVL95).
+  Hardened Runtime is applied by codesign (see scripts/package-macos.sh).
+  Only these two entitlements are included because AMFI rejects restricted entitlements
+  (associated domains, keychain access groups, app groups) on a Developer ID signed bundle
+  unless it embeds a provisioning profile. They are deferred until a Developer ID
+  provisioning profile is embedded:
+    - com.apple.developer.associated-domains (applinks:link.arxiph.com, webcredentials:arxiph.com)
+    - keychain-access-groups (8H548FVL95.com.arxiph.shared)
+    - com.apple.security.application-groups (group.com.arxiph)
+  Network entitlements:
+    - Localhost-only MCP / outbound proxy / protocol listeners (network.server)
+    - Private Base peer/relay sync (network.client)
 -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -18,18 +22,5 @@
 	<true/>
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<key>com.apple.security.application-groups</key>
-	<array>
-		<string>group.com.arxiph</string>
-	</array>
-	<key>keychain-access-groups</key>
-	<array>
-		<string>$(AppIdentifierPrefix)com.arxiph.shared</string>
-	</array>
-	<key>com.apple.developer.associated-domains</key>
-	<array>
-		<string>applinks:link.arxiph.com</string>
-		<string>webcredentials:arxiph.com</string>
-	</array>
 </dict>
 </plist>

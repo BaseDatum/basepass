@@ -99,12 +99,21 @@ fn identity_toml_matches_apple_macos_and_ios_packaging() {
     assert!(mac_plist.contains("<string>arxiph</string>"));
     assert!(mac_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>"));
 
+    // Developer ID macOS entitlements: only network client/server may be active, because
+    // AMFI rejects restricted entitlements (app groups, keychain access groups, associated
+    // domains) on a Developer ID bundle that has no embedded provisioning profile. Those are
+    // deferred and documented in the XML comment.
     let mac_ent = read_text("platforms/apple/macOS/Arxiph.entitlements");
     assert_no_legacy_ids("platforms/apple/macOS/Arxiph.entitlements", &mac_ent, false);
-    assert!(mac_ent.contains(&format!("<string>{app_group}</string>")));
-    assert!(mac_ent.contains(&format!("<string>{kc_entitlement}</string>")));
-    assert!(mac_ent.contains(&format!("applinks:{share_domain}")));
+    assert!(mac_ent.contains("<key>com.apple.security.network.client</key>"));
     assert!(mac_ent.contains("<key>com.apple.security.network.server</key>"));
+    assert!(!mac_ent.contains("<key>com.apple.security.application-groups</key>"));
+    assert!(!mac_ent.contains("<key>keychain-access-groups</key>"));
+    assert!(!mac_ent.contains("<key>com.apple.developer.associated-domains</key>"));
+    assert!(mac_ent.contains(&format!("{app_group}")));
+    assert!(mac_ent.contains(&format!("{kc_resolved}")));
+    assert!(mac_ent.contains(&format!("applinks:{share_domain}")));
+    assert!(mac_ent.contains("provisioning profile"));
 
     // macOS packaging script
     let pkg_script = read_text("scripts/package-macos.sh");
