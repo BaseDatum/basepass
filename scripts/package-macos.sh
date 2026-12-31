@@ -297,8 +297,8 @@ else:
             match = None
             for have in granted_vals:
                 if isinstance(have, str) and isinstance(want, str):
-                    # Wildcard grants (e.g. "<TEAM_ID>.*") cover any matching group.
-                    if have.endswith(".*") and want.startswith(have[:-1]):
+                    # Wildcard grants ("*", "<TEAM_ID>.*", "applinks:*") cover any match.
+                    if have.endswith("*") and want.startswith(have[:-1]):
                         match = want
                         break
                     # macOS app groups are sometimes team-prefixed in the profile.
