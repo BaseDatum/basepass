@@ -40,6 +40,7 @@ cipharx-mcp = { path = "crates/cipharx-mcp" }
 cipharx-native-host = { path = "crates/cipharx-native-host" }
 cipharx-import = { path = "crates/cipharx-import" }
 cipharx-ssh = { path = "crates/cipharx-ssh" }
+cipharx-proxy = { path = "crates/cipharx-proxy" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
 privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ca2c17ea88770b0407b1c2e7233dbadd23a595bb", default-features = false }
