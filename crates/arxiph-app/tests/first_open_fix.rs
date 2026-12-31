@@ -57,7 +57,8 @@ fn poll_until(
 fn find_el(rt: &Runtime<AppState>, key: &str) -> bool {
     let suffix = format!("/{key}");
     rt.elements().into_iter().any(|el| {
-        !el.exiting && (el.key.as_deref() == Some(key) || el.path == key || el.path.ends_with(&suffix))
+        !el.exiting
+            && (el.key.as_deref() == Some(key) || el.path == key || el.path.ends_with(&suffix))
     })
 }
 
@@ -108,13 +109,11 @@ fn preserved_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn spawn_phone_runtime(
-    mut state: AppState,
-    db_path: PathBuf,
-) -> Runtime<AppState> {
+fn spawn_phone_runtime(mut state: AppState, db_path: PathBuf) -> Runtime<AppState> {
     state.desktop.security.auto_lock_enabled = false;
-    let worker = VaultWorkerHandle::spawn_with_keystore(state.inbox.clone(), KeystoreSelection::Memory)
-        .expect("spawn memory-keystore worker");
+    let worker =
+        VaultWorkerHandle::spawn_with_keystore(state.inbox.clone(), KeystoreSelection::Memory)
+            .expect("spawn memory-keystore worker");
     assert!(worker.send(WorkerCommand::OpenVault {
         path: db_path,
         vault_name: "Personal Vault".to_owned(),
@@ -170,7 +169,9 @@ async fn onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_si
             .onboarding()
             .is_some_and(|ob| ob.error_message.is_none()),
         "onboarding must not show an error: {:?}",
-        rt.state.onboarding().and_then(|ob| ob.error_message.clone())
+        rt.state
+            .onboarding()
+            .and_then(|ob| ob.error_message.clone())
     );
     assert!(!find_el(&rt, "onboarding/error"));
 
@@ -217,7 +218,10 @@ async fn onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_si
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.contains(".unreadable-") && n.ends_with(".privatebase-account.json"))
     });
-    assert!(preserved_account, "privatebase account sidecar must be preserved too");
+    assert!(
+        preserved_account,
+        "privatebase account sidecar must be preserved too"
+    );
 
     // The fresh vault is usable: continue through Step 3 master password creation to the
     // mandatory Recovery Kit step.
@@ -290,7 +294,10 @@ fn post_setup_unreadable_vault_shows_error_without_moving_file() {
         .locked()
         .and_then(|l| l.error_message.clone())
         .expect("lock error message");
-    assert!(message.contains("unable to open vault"), "message: {message}");
+    assert!(
+        message.contains("unable to open vault"),
+        "message: {message}"
+    );
 
     // The vault file is never moved or renamed once setup is complete.
     assert!(db_path.exists(), "vault file must stay in place");

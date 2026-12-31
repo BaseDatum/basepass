@@ -311,9 +311,8 @@ pub fn prepare_mobile_live_state(db_path: std::path::PathBuf) -> AppState {
         Ok(worker) => {
             mobile_bridge::register_active_worker(worker.clone());
             if state.desktop.security.recovery_platform_key_opt_in {
-                let _ = worker.send(worker::WorkerCommand::SetRecoveryPlatformKeyOptIn {
-                    enabled: true,
-                });
+                let _ = worker
+                    .send(worker::WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled: true });
             }
             let _ = worker.send(worker::WorkerCommand::OpenVault {
                 path: db_path,

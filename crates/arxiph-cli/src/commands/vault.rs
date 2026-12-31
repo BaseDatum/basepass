@@ -14,9 +14,9 @@ use crate::exit::{CliError, CommandOutput};
 use crate::session::{
     DEFAULT_SESSION_TTL_SECS, ENV_CX_SESSION, connect_desktop_ipc, decode_cx_session_token,
     default_privatebase_options, encode_cx_session_token, ensure_master_password_configured,
-    ipc_lock_desktop, ipc_unlock_desktop,
-    now_unix_secs, probe_desktop_ipc, resolve_master_password_for_cli, resolve_vault_path,
-    revoke_cx_session_token, style_dim, style_heading,
+    ipc_lock_desktop, ipc_unlock_desktop, now_unix_secs, probe_desktop_ipc,
+    resolve_master_password_for_cli, resolve_vault_path, revoke_cx_session_token, style_dim,
+    style_heading,
 };
 
 /// Arguments for `cx unlock`.

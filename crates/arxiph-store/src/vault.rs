@@ -56,8 +56,9 @@ pub use arxiph_core::project::{
     DEFAULT_LINK_BASE_URL, DEFAULT_LINK_HOST, DEFAULT_LINK_ORIGIN, DEFAULT_PRIVATEBASE_APP_ID,
     DEFAULT_PRIVATEBASE_APP_ID_BYTES, DEFAULT_PRIVATEBASE_ENVIRONMENT,
     DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, DEFAULT_PRIVATEBASE_REGION, DEFAULT_PRIVATEBASE_RELAY_URL,
-    ENV_LINK_HOST, ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT, ENV_PRIVATEBASE_PUBLISHABLE_KEY,
-    ENV_PRIVATEBASE_REGION, ENV_PRIVATEBASE_RELAY_URL, ENV_PRIVATEBASE_VD_ADDR,
+    ENV_LINK_HOST, ENV_PRIVATEBASE_APP_ID, ENV_PRIVATEBASE_ENVIRONMENT,
+    ENV_PRIVATEBASE_PUBLISHABLE_KEY, ENV_PRIVATEBASE_REGION, ENV_PRIVATEBASE_RELAY_URL,
+    ENV_PRIVATEBASE_VD_ADDR,
 };
 
 /// Public client-side Private Base project configuration for Arxiph.
@@ -491,7 +492,8 @@ impl ArxiphVault {
         ));
         let lock_sub = pb.subscribe_lock_state(listener);
 
-        let allow_unprotected = allows_unprotected(&desired_lock_config, insecure_allow_unprotected);
+        let allow_unprotected =
+            allows_unprotected(&desired_lock_config, insecure_allow_unprotected);
         // Outside the explicit test opt-out a disabled policy would leave the vault unlockable
         // forever once a password exists: always fall back to the default app lock.
         let desired_lock_config = if desired_lock_config.enabled || allow_unprotected {
@@ -633,8 +635,7 @@ impl ArxiphVault {
     /// Re-evaluate the unlock-method invariant after a gate was configured directly on the
     /// underlying [`PrivateBase`] handle (e.g. via `arxiph-platform`'s `UnlockController`).
     pub fn refresh_unlock_method_state(&self) {
-        let required =
-            !self.allow_unprotected && !self.pb.is_locked() && !self.has_unlock_method();
+        let required = !self.allow_unprotected && !self.pb.is_locked() && !self.has_unlock_method();
         self.setup_required.store(required, Ordering::Release);
         if required {
             self.clear_search_index();

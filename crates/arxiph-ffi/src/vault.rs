@@ -31,9 +31,7 @@ use arxiph_store::{
     VaultStore, default_lock_config,
 };
 use privatebase::sync_engine::EngineDatabaseAccess as _;
-use privatebase::{
-    BiometricPromptOptions, Options, PasskeyPrfKeyGate,
-};
+use privatebase::{BiometricPromptOptions, Options, PasskeyPrfKeyGate};
 
 use crate::adapters::{
     ForeignBiometricProvider, ForeignPasskeyAuthenticator, registered_platform_key_store,
@@ -359,8 +357,12 @@ impl FfiVaultHandle {
     /// iOS/Android autofill extensions remain below the `<25 MiB` RSS ceiling.
     #[uniffi::constructor]
     pub async fn open_mobile(db_path: String, vault_name: String) -> Result<Arc<Self>, FfiError> {
-        open_mobile_with_keystore(db_path, vault_name, privatebase::QuickstartKeystore::OsDefault)
-            .await
+        open_mobile_with_keystore(
+            db_path,
+            vault_name,
+            privatebase::QuickstartKeystore::OsDefault,
+        )
+        .await
     }
 
     /// Open or create a mobile-profile Arxiph vault at `db_path` with background Private Base
@@ -1486,7 +1488,10 @@ mod tests {
         .await
         .err()
         .expect("FFI must refuse an existing vault without an unlock method");
-        assert!(matches!(err, FfiError::UnlockMethodNotConfigured), "{err:?}");
+        assert!(
+            matches!(err, FfiError::UnlockMethodNotConfigured),
+            "{err:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1502,7 +1507,10 @@ mod tests {
         .await
         .expect("create fresh vault");
         assert!(handle.requires_master_password_setup());
-        assert!(handle.is_locked(), "a vault without unlock method is never unlocked");
+        assert!(
+            handle.is_locked(),
+            "a vault without unlock method is never unlocked"
+        );
         assert!(matches!(
             handle.lock(),
             Err(FfiError::UnlockMethodNotConfigured)

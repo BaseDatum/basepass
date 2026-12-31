@@ -26,7 +26,7 @@ use arxiph_core::ids::VaultId;
 use crate::{ArxiphVault, StoreError, VaultStore as _};
 
 pub use policy::{
-    TRAVEL_MODE_DDL, ensure_schema, TRAVEL_MODE_TABLE, VaultTravelPolicy, travel_mode_merge_rules,
+    TRAVEL_MODE_DDL, TRAVEL_MODE_TABLE, VaultTravelPolicy, ensure_schema, travel_mode_merge_rules,
     validate_travel_mode_table,
 };
 pub use purge::{

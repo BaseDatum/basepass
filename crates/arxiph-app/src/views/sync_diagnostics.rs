@@ -527,8 +527,7 @@ pub fn encode_device_invite_qr(invite: &SecretString) -> InviteQrPlan {
 
 /// Last encoded device invite plan, keyed by a BLAKE3 digest of the invite (never the token).
 type InviteQrCacheEntry = ([u8; 32], std::sync::Arc<InviteQrPlan>);
-static INVITE_QR_CACHE: std::sync::Mutex<Option<InviteQrCacheEntry>> =
-    std::sync::Mutex::new(None);
+static INVITE_QR_CACHE: std::sync::Mutex<Option<InviteQrCacheEntry>> = std::sync::Mutex::new(None);
 
 /// [`encode_device_invite_qr`] memoized for the invite currently on screen, so a view rebuilt
 /// every frame does not re-encode (and re-log) a 50 KB post-quantum invite into dozens of QR

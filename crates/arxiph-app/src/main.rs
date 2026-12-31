@@ -77,9 +77,8 @@ fn main() {
                     }
                 }
                 if state.desktop.security.recovery_platform_key_opt_in {
-                    let _ = worker.send(WorkerCommand::SetRecoveryPlatformKeyOptIn {
-                        enabled: true,
-                    });
+                    let _ =
+                        worker.send(WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled: true });
                 }
                 let _ = worker.send(WorkerCommand::OpenVault {
                     path: db_path,

@@ -69,7 +69,8 @@ async fn open_test_vault(tmp: &TempDir) -> Arc<ArxiphVault> {
         .lan_discovery(false)
         .network_enabled(false)
         .ephemeral(true);
-    let opts = VaultOpenOptions::new("personal").allow_unprotected_for_tests()
+    let opts = VaultOpenOptions::new("personal")
+        .allow_unprotected_for_tests()
         .with_profile(VaultProfile::Desktop)
         .with_privatebase_options(pb_opts);
     Arc::new(

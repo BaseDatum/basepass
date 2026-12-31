@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use arxiph_crypto::{ExposeSecret, SecretString};
+use device_keys::DeviceKeysError;
 use device_keys::{
     ARGON2ID_MOBILE_MEMORY_KIB, ARGON2ID_MOBILE_PARALLELISM, ARGON2ID_MOBILE_TIME_COST,
     ARGON2ID_STANDARD_MEMORY_KIB, ARGON2ID_STANDARD_PARALLELISM, ARGON2ID_STANDARD_TIME_COST,
 };
-use device_keys::DeviceKeysError;
 use privatebase::{KeyGate, KeyGateEnrollment, KeyGateKind};
 use zeroize::Zeroizing;
 
@@ -239,7 +239,10 @@ mod tests {
         let tracker = PinAttemptTracker::for_vault(&dir.path().join("v.db"));
         for i in 1..=MAX_PIN_ATTEMPTS {
             assert!(!tracker.is_exhausted());
-            assert_eq!(tracker.record_failure().expect("record"), MAX_PIN_ATTEMPTS - i);
+            assert_eq!(
+                tracker.record_failure().expect("record"),
+                MAX_PIN_ATTEMPTS - i
+            );
         }
         assert!(tracker.is_exhausted());
         tracker.reset().expect("reset");

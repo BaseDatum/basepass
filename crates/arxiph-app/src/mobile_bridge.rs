@@ -246,13 +246,19 @@ pub const SUSPEND_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// the worker acknowledges; call off the main thread inside a background task assertion.
 /// Returns `true` once the database handle is closed.
 pub fn request_suspend() -> bool {
-    send_and_wait(|ack| WorkerCommand::Suspend { ack: Some(ack) }, SUSPEND_ACK_TIMEOUT)
+    send_and_wait(
+        |ack| WorkerCommand::Suspend { ack: Some(ack) },
+        SUSPEND_ACK_TIMEOUT,
+    )
 }
 
 /// Reopen a vault closed by [`request_suspend`] (it reopens sealed, so the UI shows the lock
 /// screen). Blocks until the worker acknowledges.
 pub fn request_resume() -> bool {
-    send_and_wait(|ack| WorkerCommand::Resume { ack: Some(ack) }, SUSPEND_ACK_TIMEOUT)
+    send_and_wait(
+        |ack| WorkerCommand::Resume { ack: Some(ack) },
+        SUSPEND_ACK_TIMEOUT,
+    )
 }
 
 /// Returns `true` when the host registered a native camera QR scanner.

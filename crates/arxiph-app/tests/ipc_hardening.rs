@@ -975,9 +975,12 @@ async fn passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("passkey-hash-ipc.db");
     let vault = Arc::new(
-        ArxiphVault::open(&db_path, hermetic_unprotected_options("Passkey Hash IPC Vault"))
-            .await
-            .expect("open vault"),
+        ArxiphVault::open(
+            &db_path,
+            hermetic_unprotected_options("Passkey Hash IPC Vault"),
+        )
+        .await
+        .expect("open vault"),
     );
 
     let vault_slot = Arc::new(RwLock::new(Some(Arc::clone(&vault))));

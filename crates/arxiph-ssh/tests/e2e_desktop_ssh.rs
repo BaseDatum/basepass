@@ -225,7 +225,7 @@ async fn e2e_desktop_ssh_agent_ed25519_ecdsa_rsa_approval_denial_and_lock_fail_c
             VaultOpenOptions::new("W7 SSH E2E Vault")
                 .with_profile(VaultProfile::Desktop)
                 .with_lock_config(LockConfig::never())
-            .allow_unprotected_for_tests()
+                .allow_unprotected_for_tests()
                 .with_privatebase_options(pb_opts),
         )
         .await

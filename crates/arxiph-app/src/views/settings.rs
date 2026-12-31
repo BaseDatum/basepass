@@ -2471,7 +2471,9 @@ fn mount_security_prompt_dialog(
                                 u.security_prompt.error_message = Some(message);
                                 return;
                             }
-                            if arxiph_crypto::secret::ExposeSecret::expose_secret(&pin_secret) != confirm.as_str() {
+                            if arxiph_crypto::secret::ExposeSecret::expose_secret(&pin_secret)
+                                != confirm.as_str()
+                            {
                                 u.security_prompt.error_message =
                                     Some("The PINs do not match.".to_owned());
                                 return;

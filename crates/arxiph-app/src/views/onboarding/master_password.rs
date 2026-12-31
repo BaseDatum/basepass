@@ -191,7 +191,11 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         );
     }
 
-    let submit_label = match (ob.creating_vault, ob.password_required_only, entering_shared) {
+    let submit_label = match (
+        ob.creating_vault,
+        ob.password_required_only,
+        entering_shared,
+    ) {
         (true, true, true) => "Unlocking...",
         (true, true, false) => "Protecting Vault...",
         (true, false, _) => "Creating Encrypted Vault...",
@@ -241,7 +245,11 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             .pt(4.0)
             .items_center()
             .justify_end()
-            .child(if compact { submit_btn.w_full() } else { submit_btn })
+            .child(if compact {
+                submit_btn.w_full()
+            } else {
+                submit_btn
+            })
     } else if compact {
         col()
             .key("onboarding/password-footer")

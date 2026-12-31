@@ -462,7 +462,7 @@ async fn ssh_agent_server_end_to_end_approval_denial_lock_and_socket_permissions
             VaultOpenOptions::new("SSH Agent Test Vault")
                 .with_profile(VaultProfile::Desktop)
                 .with_lock_config(LockConfig::never())
-            .allow_unprotected_for_tests()
+                .allow_unprotected_for_tests()
                 .with_privatebase_options(pb_opts),
         )
         .await

@@ -997,8 +997,9 @@ async fn join_from_device_path_requires_master_password_without_creating_second_
     assert_eq!(sas.len(), 4);
     assert!(sas.iter().all(|w| !w.is_empty()));
     // Both devices show the same 4-word code derived from the request (never fixed text).
-    let expected_words = arxiph_store::invite_transfer::recovery_request_confirm_words(&request_uri)
-        .expect("confirmation words");
+    let expected_words =
+        arxiph_store::invite_transfer::recovery_request_confirm_words(&request_uri)
+            .expect("confirmation words");
     assert_eq!(
         rt_b.state.onboarding().and_then(|o| o.qr_sas_words.clone()),
         Some(expected_words)
@@ -1016,8 +1017,12 @@ async fn join_from_device_path_requires_master_password_without_creating_second_
         rt_b.state.onboarding_stage,
         rt_b.state.onboarding().map(|o| o.step),
         rt_b.state.onboarding().map(|o| o.password_required_only),
-        rt_b.state.onboarding().and_then(|o| o.error_message.clone()),
-        rt_b.state.onboarding().and_then(|o| o.status_message.clone()),
+        rt_b.state
+            .onboarding()
+            .and_then(|o| o.error_message.clone()),
+        rt_b.state
+            .onboarding()
+            .and_then(|o| o.status_message.clone()),
         rt_b.state.locked().and_then(|l| l.error_message.clone()),
     );
     assert!(!rt_b.state.session.is_unlocked());

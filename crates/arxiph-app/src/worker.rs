@@ -2131,8 +2131,7 @@ async fn run_worker_loop(
                             });
                             Vec::new()
                         });
-                    if participants.len() != seats.iter().filter(|s| s.status == "active").count()
-                    {
+                    if participants.len() != seats.iter().filter(|s| s.status == "active").count() {
                         continue;
                     }
 
@@ -2280,7 +2279,8 @@ async fn run_worker_loop(
             }
             WorkerCommand::RemovePin => {
                 if let Some(vault) = state.vault.as_ref() {
-                    match UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None) {
+                    match UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
+                    {
                         Ok(()) => {
                             if let Some(path) = state.vault_path.as_ref() {
                                 let _ = PinAttemptTracker::for_vault(path).reset();
@@ -3929,16 +3929,17 @@ async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Pa
     // (no secret is read).
     let placeholder_is_empty = match state.vault.as_ref() {
         None => true,
-        Some(v) => v
-            .privatebase()
-            .query("SELECT COUNT(*) FROM vault_items", ())
-            .ok()
-            .and_then(|res| {
-                res.rows
-                    .first()
-                    .and_then(|row| privatebase::QueryRowExt::as_i64(row, 0))
-            })
-            == Some(0),
+        Some(v) => {
+            v.privatebase()
+                .query("SELECT COUNT(*) FROM vault_items", ())
+                .ok()
+                .and_then(|res| {
+                    res.rows
+                        .first()
+                        .and_then(|row| privatebase::QueryRowExt::as_i64(row, 0))
+                })
+                == Some(0)
+        }
     };
     if !placeholder_is_empty {
         return false;
@@ -4119,8 +4120,7 @@ async fn publish_scan_status(
                 );
                 return;
             }
-            if let Err(err) =
-                join_vault_with_invite(state, path, token.as_str(), true, inbox).await
+            if let Err(err) = join_vault_with_invite(state, path, token.as_str(), true, inbox).await
             {
                 fail(format!("Could not join with this invite: {err}"));
             }
@@ -4261,16 +4261,20 @@ fn has_quarantined_sibling(path: &Path) -> bool {
         return false;
     };
     let prefix = format!("{name}.unreadable-");
-    fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })
-        .map(|entries| {
-            entries.filter_map(Result::ok).any(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with(&prefix))
-            })
+    fs::read_dir(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    })
+    .map(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(&prefix))
         })
-        .unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 /// Tear down every subscription and task bound to the open vault (watch streams, blob bridge,
@@ -4674,7 +4678,8 @@ async fn handle_unlock_password(
 
     match unlock_res {
         Ok(_) => {
-            if configured_new_vault && state.onboarding_stage == OnboardingStage::MasterPasswordRequired
+            if configured_new_vault
+                && state.onboarding_stage == OnboardingStage::MasterPasswordRequired
             {
                 // Joined/legacy vault: the account's Recovery Kit already exists, so creating the
                 // master password completes onboarding. Private Base removed the raw keystore
@@ -4759,7 +4764,10 @@ async fn handle_unlock_password(
             };
             state.pending_account_password = Some(password.clone());
             // Unlock with the previous local password; reconciliation rotates it to the new one.
-            Box::pin(handle_unlock_password(state, &previous, false, cmd_tx, inbox)).await;
+            Box::pin(handle_unlock_password(
+                state, &previous, false, cmd_tx, inbox,
+            ))
+            .await;
         }
         Err(err) => {
             let (message, rate_limited) = format_unlock_error(&err);
@@ -4840,8 +4848,9 @@ fn reconcile_account_password(
         return true;
     }
     inbox.push(WorkerEvent::UnlockRejected {
-        message: "Your master password was changed on another device. Enter the new master password."
-            .to_owned(),
+        message:
+            "Your master password was changed on another device. Enter the new master password."
+                .to_owned(),
         rate_limited: false,
     });
     false
@@ -4964,7 +4973,8 @@ fn reset_pin_after_password_unlock(state: &WorkerState, inbox: &WorkerInbox) {
     };
     let tracker = PinAttemptTracker::for_vault(path);
     if tracker.is_exhausted() && pin_gate_enrolled(vault) {
-        if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None) {
+        if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
+        {
             inbox.push(WorkerEvent::Error {
                 message: format!("Failed to remove disabled PIN: {err}"),
             });
@@ -5043,8 +5053,10 @@ async fn handle_unlock_pin(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
-    let (Some(vault), Some(path)) = (state.vault.as_ref().map(Arc::clone), state.vault_path.clone())
-    else {
+    let (Some(vault), Some(path)) = (
+        state.vault.as_ref().map(Arc::clone),
+        state.vault_path.clone(),
+    ) else {
         inbox.push(WorkerEvent::UnlockRejected {
             message: "No vault database is open.".to_owned(),
             rate_limited: false,

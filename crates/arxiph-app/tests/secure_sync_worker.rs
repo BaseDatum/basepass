@@ -107,7 +107,9 @@ fn suspend_closes_vault_database_and_resume_reopens_locked() {
     let worker = spawn_worker(&inbox);
 
     open_vault(&worker, &db);
-    let (opened, _) = wait_for(&inbox, Duration::from_secs(20), |e| opened_stage(e).is_some());
+    let (opened, _) = wait_for(&inbox, Duration::from_secs(20), |e| {
+        opened_stage(e).is_some()
+    });
     assert_eq!(
         opened_stage(&opened),
         Some((OnboardingStage::NotStarted, true)),
@@ -130,7 +132,10 @@ fn suspend_closes_vault_database_and_resume_reopens_locked() {
     let (suspended, before) = wait_for(&inbox, Duration::from_secs(10), |e| {
         matches!(e, WorkerEvent::VaultSuspended { .. })
     });
-    assert!(matches!(suspended, WorkerEvent::VaultSuspended { closed: true }));
+    assert!(matches!(
+        suspended,
+        WorkerEvent::VaultSuspended { closed: true }
+    ));
     assert!(
         before
             .iter()
@@ -152,13 +157,18 @@ fn suspend_closes_vault_database_and_resume_reopens_locked() {
     let (resuspended, _) = wait_for(&inbox, Duration::from_secs(20), |e| {
         matches!(e, WorkerEvent::VaultSuspended { .. })
     });
-    assert!(matches!(resuspended, WorkerEvent::VaultSuspended { closed: true }));
+    assert!(matches!(
+        resuspended,
+        WorkerEvent::VaultSuspended { closed: true }
+    ));
 
     // Resume: reopens sealed, so the UI is on the lock screen.
     assert!(send_with_ack(&worker, |ack| WorkerCommand::Resume {
         ack: Some(ack)
     }));
-    let (reopened, _) = wait_for(&inbox, Duration::from_secs(20), |e| opened_stage(e).is_some());
+    let (reopened, _) = wait_for(&inbox, Duration::from_secs(20), |e| {
+        opened_stage(e).is_some()
+    });
     assert_eq!(
         opened_stage(&reopened),
         Some((OnboardingStage::RecoveryKitPending, true)),
@@ -207,7 +217,9 @@ async fn joined_vault_requires_master_password_then_reopens_locked() {
         invite_token: secret_string(invite.expose_secret().to_owned()),
     }));
     let (opened, before) = tokio::task::block_in_place(|| {
-        wait_for(&inbox, Duration::from_secs(40), |e| opened_stage(e).is_some())
+        wait_for(&inbox, Duration::from_secs(40), |e| {
+            opened_stage(e).is_some()
+        })
     });
     assert_eq!(
         opened_stage(&opened),
@@ -233,7 +245,9 @@ async fn joined_vault_requires_master_password_then_reopens_locked() {
     let worker = spawn_worker(&inbox);
     open_vault(&worker, &db_b);
     let (opened, before) = tokio::task::block_in_place(|| {
-        wait_for(&inbox, Duration::from_secs(20), |e| opened_stage(e).is_some())
+        wait_for(&inbox, Duration::from_secs(20), |e| {
+            opened_stage(e).is_some()
+        })
     });
     assert_eq!(
         opened_stage(&opened),
@@ -257,18 +271,29 @@ async fn joined_vault_requires_master_password_then_reopens_locked() {
             .any(|e| matches!(e, WorkerEvent::MasterPasswordConfigured)),
         "MasterPasswordConfigured precedes Unlocked"
     );
-    assert_eq!(load_onboarding_stage(&db_b), Some(OnboardingStage::Complete));
+    assert_eq!(
+        load_onboarding_stage(&db_b),
+        Some(OnboardingStage::Complete)
+    );
     tokio::task::block_in_place(|| shutdown(&worker));
 
     // Reopen: locked, master password required.
-    assert_eq!(vault_initial_onboarding_stage(&db_b), OnboardingStage::Complete);
+    assert_eq!(
+        vault_initial_onboarding_stage(&db_b),
+        OnboardingStage::Complete
+    );
     let inbox = WorkerInbox::new();
     let worker = spawn_worker(&inbox);
     open_vault(&worker, &db_b);
     let (opened, before) = tokio::task::block_in_place(|| {
-        wait_for(&inbox, Duration::from_secs(20), |e| opened_stage(e).is_some())
+        wait_for(&inbox, Duration::from_secs(20), |e| {
+            opened_stage(e).is_some()
+        })
     });
-    assert_eq!(opened_stage(&opened), Some((OnboardingStage::Complete, true)));
+    assert_eq!(
+        opened_stage(&opened),
+        Some((OnboardingStage::Complete, true))
+    );
     assert!(!before.iter().any(|e| matches!(e, WorkerEvent::Unlocked(_))));
     assert!(worker.send(WorkerCommand::UnlockPassword {
         password: secret_string("wrong-password".to_owned()),

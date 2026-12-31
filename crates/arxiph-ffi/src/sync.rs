@@ -353,10 +353,8 @@ mod recovery_platform_key_tests {
         // Nothing is registered unless the host explicitly opts in, so a synced vault never
         // restores (or escrows) its key through the iCloud Keychain platform key store.
         assert!(registered_platform_key_store().is_none());
-        let opts = build_mobile_synced_open_options(
-            "Personal".to_owned(),
-            &FfiClientConfig::default(),
-        );
+        let opts =
+            build_mobile_synced_open_options("Personal".to_owned(), &FfiClientConfig::default());
         assert!(opts.privatebase_options.platform_key_store.is_none());
         assert!(opts.lock_config.enabled, "app lock is always enabled");
         assert!(opts.lock_config.lock_on_background);

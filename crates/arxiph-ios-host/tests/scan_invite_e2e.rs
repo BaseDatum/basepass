@@ -329,11 +329,13 @@ fn run_join() {
     // The joined phone never opens unlocked: it asks for the account master password, which
     // the desktop shared over sync.
     assert!(
-        poll_until(&mut rt, Duration::from_secs(60), |s| s.onboarding().is_some_and(|o| {
-            o.password_required_only
-                && o.account_password_shared
-                && o.step == OnboardingStep::MasterPassword
-        })),
+        poll_until(&mut rt, Duration::from_secs(60), |s| s
+            .onboarding()
+            .is_some_and(|o| {
+                o.password_required_only
+                    && o.account_password_shared
+                    && o.step == OnboardingStep::MasterPassword
+            })),
         "phone did not reach 'Enter your master password': {:?}",
         rt.state
             .onboarding()

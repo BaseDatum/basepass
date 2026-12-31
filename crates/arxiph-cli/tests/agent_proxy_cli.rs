@@ -24,7 +24,8 @@ async fn cx_env_check_resolves_references_and_never_prints_secret_values() {
         .ephemeral(true);
     let vault = ArxiphVault::open(
         &db_path,
-        VaultOpenOptions::new("work").allow_unprotected_for_tests()
+        VaultOpenOptions::new("work")
+            .allow_unprotected_for_tests()
             .with_profile(VaultProfile::Desktop)
             .with_privatebase_options(pb_opts),
     )

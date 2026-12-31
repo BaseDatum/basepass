@@ -72,7 +72,7 @@ async fn open_e2e_vault(tmp: &TempDir) -> Arc<ArxiphVault> {
     let opts = VaultOpenOptions::new("personal")
         .with_profile(VaultProfile::Desktop)
         .with_lock_config(LockConfig::never())
-            .allow_unprotected_for_tests()
+        .allow_unprotected_for_tests()
         .with_privatebase_options(pb_opts);
     let vault = ArxiphVault::open(tmp.path().join("personal.db"), opts)
         .await

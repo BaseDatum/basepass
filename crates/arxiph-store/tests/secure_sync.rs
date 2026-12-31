@@ -15,7 +15,9 @@ use arxiph_store::travel::TravelModeManager;
 use arxiph_store::{
     ArxiphVault, ItemFilter, StoreError, VaultOpenOptions, VaultProfile, VaultStore as _,
 };
-use privatebase::{KdfProfile, LockConfig, Options, PrivateBase, QueryRowExt as _, QuickstartKeystore};
+use privatebase::{
+    KdfProfile, LockConfig, Options, PrivateBase, QueryRowExt as _, QuickstartKeystore,
+};
 use tempfile::TempDir;
 
 const MASTER_PASSWORD: &str = "Secure-Sync-Master-Pass!2026";
@@ -62,7 +64,10 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
 async fn assert_never_unlocked(vault: &ArxiphVault) {
     assert!(vault.requires_unlock_method_setup());
     assert!(!vault.has_unlock_method());
-    assert!(vault.is_locked(), "a vault without unlock method must report locked");
+    assert!(
+        vault.is_locked(),
+        "a vault without unlock method must report locked"
+    );
     assert!(matches!(
         vault.list_items(&ItemFilter::default()).await,
         Err(StoreError::UnlockMethodNotConfigured)
@@ -103,7 +108,10 @@ async fn legacy_vault_without_unlock_method_is_never_unlocked() {
     assert!(!vault.is_locked());
     assert!(vault.list_items(&ItemFilter::default()).await.is_ok());
     assert!(vault.desired_lock_config().enabled);
-    assert!(vault.privatebase().lock_config().enabled, "app lock applied");
+    assert!(
+        vault.privatebase().lock_config().enabled,
+        "app lock applied"
+    );
     assert!(vault.close().await);
 
     // ...and every cold start opens locked until the password is entered.
@@ -288,9 +296,11 @@ async fn joined_device_uses_the_account_master_password_and_changes_propagate() 
     .await
     .expect("device B joins");
     assert_never_unlocked(&vault_b).await;
-    wait_until("account password envelope synced to B", Duration::from_secs(30), || {
-        matches!(vault_b.account_password_envelope(), Ok(Some(_)))
-    })
+    wait_until(
+        "account password envelope synced to B",
+        Duration::from_secs(30),
+        || matches!(vault_b.account_password_envelope(), Ok(Some(_))),
+    )
     .await;
 
     // B cannot pick its own password; A's password unlocks B.
@@ -318,14 +328,24 @@ async fn joined_device_uses_the_account_master_password_and_changes_propagate() 
     let new_password = SecretString::from("Changed-On-The-Mac!2027");
     vault_a
         .privatebase()
-        .change_master_password(MASTER_PASSWORD, arxiph_crypto::secret::ExposeSecret::expose_secret(&new_password))
+        .change_master_password(
+            MASTER_PASSWORD,
+            arxiph_crypto::secret::ExposeSecret::expose_secret(&new_password),
+        )
         .expect("A changes its local password");
     vault_a
         .publish_account_password(&new_password, KdfProfile::MobileLowMemory)
         .expect("A shares the new password");
-    wait_until("changed envelope synced to B", Duration::from_secs(30), || {
-        matches!(vault_b.verify_account_password(&new_password), Ok(Some(true)))
-    })
+    wait_until(
+        "changed envelope synced to B",
+        Duration::from_secs(30),
+        || {
+            matches!(
+                vault_b.verify_account_password(&new_password),
+                Ok(Some(true))
+            )
+        },
+    )
     .await;
     assert!(matches!(
         vault_b.verify_account_password(&SecretString::from(MASTER_PASSWORD)),
