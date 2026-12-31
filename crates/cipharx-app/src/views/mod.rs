@@ -4,6 +4,7 @@
 //! Pure Rune view tree for CiphArx: Faience eclipse lock screen, 3-pane vault workspace,
 //! Resend-style Secret Wells, BP-48 Agent Seats management, and unified Audit Trail.
 
+pub mod agent_secrets;
 pub mod attachments;
 pub mod audit;
 pub mod components;

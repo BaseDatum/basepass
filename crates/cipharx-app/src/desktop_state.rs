@@ -489,6 +489,163 @@ impl fmt::Debug for McpServerUiState {
     }
 }
 
+/// Active sub-view inside `Settings › Agents` so MCP, Proxy & Endpoints, and Connect Tools
+/// each fit cleanly above the fold on desktop, tablet, and phone viewports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AgentsSubTab {
+    #[default]
+    LocalMcp,
+    ProxyAndEndpoints,
+    ConnectTools,
+}
+
+/// UI state for the local outbound HTTP(S) proxy (`Settings › Agents`).
+pub struct OutboundProxyUiState {
+    pub enabled: bool,
+    pub running: bool,
+    pub host_edit: TextEdit,
+    pub port_edit: TextEdit,
+    pub bound_addr: Option<String>,
+    pub ca_pem_path: Option<String>,
+    pub last_error: Option<String>,
+    pub active_rules_count: usize,
+}
+
+impl Default for OutboundProxyUiState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            running: false,
+            host_edit: TextEdit::new(crate::desktop::agent_proxy::DEFAULT_PROXY_HOST.to_owned()),
+            port_edit: TextEdit::new(crate::desktop::agent_proxy::DEFAULT_PROXY_PORT.to_string()),
+            bound_addr: None,
+            ca_pem_path: None,
+            last_error: None,
+            active_rules_count: 0,
+        }
+    }
+}
+
+impl OutboundProxyUiState {
+    pub fn on_vault_locked(&mut self) {
+        self.running = false;
+        self.bound_addr = None;
+    }
+}
+
+impl fmt::Debug for OutboundProxyUiState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutboundProxyUiState")
+            .field("enabled", &self.enabled)
+            .field("running", &self.running)
+            .field("host", &self.host_edit.text)
+            .field("port", &self.port_edit.text)
+            .field("bound_addr", &self.bound_addr)
+            .field("ca_pem_path", &self.ca_pem_path)
+            .field("last_error", &self.last_error)
+            .finish()
+    }
+}
+
+/// UI row describing one fixed-port non-HTTP protocol endpoint (Redis, Postgres, mTLS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolEndpointUiRow {
+    pub id: String,
+    pub name: String,
+    pub protocol_label: String,
+    pub local_addr: String,
+    pub connection_uri: String,
+    pub upstream_target: String,
+    pub secret_ref: String,
+    pub enabled: bool,
+    pub listening: bool,
+    pub collision_error: Option<String>,
+}
+
+/// Connection status of a supported AI tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolConnectUiStatus {
+    NotConnected,
+    Connected,
+    ConfigChangedExternally,
+}
+
+/// UI row describing one AI tool's Connect / Disconnect state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolConnectUiRow {
+    pub slug: String,
+    pub display_name: String,
+    pub target_path: String,
+    pub cert_note: String,
+    pub status: ToolConnectUiStatus,
+    pub seat_label: Option<String>,
+}
+
+impl ToolConnectUiRow {
+    /// Default un-probed placeholder rows for all 6 supported AI tools (never reads owner HOME).
+    #[must_use]
+    pub fn default_tool_rows() -> Vec<Self> {
+        cipharx_proxy::connect::AgentTool::ALL
+            .into_iter()
+            .map(|tool| Self {
+                slug: tool.slug().to_owned(),
+                display_name: tool.display_name().to_owned(),
+                target_path: match tool {
+                    cipharx_proxy::connect::AgentTool::ClaudeCode => {
+                        "~/.claude/settings.json".to_owned()
+                    }
+                    cipharx_proxy::connect::AgentTool::Codex => "~/.codex/config.toml".to_owned(),
+                    cipharx_proxy::connect::AgentTool::Cursor => "~/.cursor/mcp.json".to_owned(),
+                    cipharx_proxy::connect::AgentTool::GeminiCli => {
+                        "~/.gemini/settings.json".to_owned()
+                    }
+                    cipharx_proxy::connect::AgentTool::OpenCode => {
+                        "~/.config/opencode/opencode.json".to_owned()
+                    }
+                    cipharx_proxy::connect::AgentTool::VsCode => {
+                        "~/Library/Application Support/Code/User/mcp.json".to_owned()
+                    }
+                },
+                cert_note: tool.cert_note().to_owned(),
+                status: ToolConnectUiStatus::NotConnected,
+                seat_label: None,
+            })
+            .collect()
+    }
+}
+
+/// Diff preview modal shown before writing any AI tool configuration file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectDiffPreviewModal {
+    pub tool_slug: String,
+    pub tool_name: String,
+    pub target_path: String,
+    pub diff_text: String,
+    pub cert_note: String,
+}
+
+/// Owner decision on an interactive Agent Secret Approval Prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentApprovalChoice {
+    ApproveOnce,
+    ApproveSession,
+    Deny,
+}
+
+/// Desktop approval prompt surfaced when a seat requests host-bound secret injection under
+/// `AskEachTime` or `AskOncePerSession`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSecretApprovalPrompt {
+    pub request_id: Uuid,
+    pub seat_id: String,
+    pub seat_label: String,
+    pub secret_name: String,
+    pub destination_host: String,
+    pub method: String,
+    pub path: String,
+    pub approval_mode_label: String,
+}
+
 /// Aggregated desktop shell, security, tray, shortcut, Quick Access, IPC, MCP, and CTAP state on `AppState`.
 pub struct DesktopState {
     pub security: DesktopSecurityState,
@@ -496,6 +653,8 @@ pub struct DesktopState {
     pub shortcuts: ShortcutConfigState,
     pub quick_access: QuickAccessState,
     pub pending_ipc_approval: Option<IpcApprovalPrompt>,
+    pub pending_agent_approval: Option<AgentSecretApprovalPrompt>,
+    pub pending_connect_diff: Option<ConnectDiffPreviewModal>,
     pub ctap_prompt: Option<CtapPromptState>,
     pub tray_host_shown: Option<bool>,
     pub window_visible: bool,
@@ -505,6 +664,10 @@ pub struct DesktopState {
     pub ssh_agent_listening: bool,
     pub ssh_agent_endpoint: Option<String>,
     pub mcp_server: McpServerUiState,
+    pub agents_sub_tab: AgentsSubTab,
+    pub outbound_proxy: OutboundProxyUiState,
+    pub protocol_endpoints: Vec<ProtocolEndpointUiRow>,
+    pub connect_tools: Vec<ToolConnectUiRow>,
 }
 
 impl Default for DesktopState {
@@ -515,6 +678,8 @@ impl Default for DesktopState {
             shortcuts: ShortcutConfigState::default(),
             quick_access: QuickAccessState::default(),
             pending_ipc_approval: None,
+            pending_agent_approval: None,
+            pending_connect_diff: None,
             ctap_prompt: None,
             tray_host_shown: None,
             window_visible: true,
@@ -524,6 +689,10 @@ impl Default for DesktopState {
             ssh_agent_listening: false,
             ssh_agent_endpoint: None,
             mcp_server: McpServerUiState::default(),
+            agents_sub_tab: AgentsSubTab::default(),
+            outbound_proxy: OutboundProxyUiState::default(),
+            protocol_endpoints: Vec::new(),
+            connect_tools: ToolConnectUiRow::default_tool_rows(),
         }
     }
 }
@@ -535,6 +704,12 @@ impl DesktopState {
         self.security.settings_modal_open = false;
         self.clipboard_countdown = None;
         self.mcp_server.on_vault_locked();
+        self.outbound_proxy.on_vault_locked();
+        self.pending_agent_approval = None;
+        self.pending_connect_diff = None;
+        for ep in &mut self.protocol_endpoints {
+            ep.listening = false;
+        }
         if self
             .pending_ipc_approval
             .as_ref()
@@ -572,6 +747,10 @@ impl fmt::Debug for DesktopState {
             .field("ssh_agent_listening", &self.ssh_agent_listening)
             .field("ssh_agent_endpoint", &self.ssh_agent_endpoint)
             .field("mcp_server", &self.mcp_server)
+            .field("outbound_proxy", &self.outbound_proxy)
+            .field("protocol_endpoints", &self.protocol_endpoints.len())
+            .field("connect_tools", &self.connect_tools.len())
+            .field("pending_agent_approval", &self.pending_agent_approval)
             .finish()
     }
 }
@@ -589,6 +768,27 @@ pub enum DesktopCommand {
     StopMcpServer,
     EnsureMcpToken,
     RotateMcpToken,
+    StartOutboundProxy {
+        host: String,
+        port: u16,
+    },
+    StopOutboundProxy,
+    ToggleProtocolEndpoint {
+        endpoint_id: String,
+    },
+    PlanConnectTool {
+        tool_slug: String,
+    },
+    ApplyConnectTool {
+        tool_slug: String,
+    },
+    DisconnectTool {
+        tool_slug: String,
+    },
+    RespondAgentApproval {
+        request_id: Uuid,
+        choice: AgentApprovalChoice,
+    },
     RespondIpcApproval {
         request_id: Uuid,
         approved: bool,
@@ -621,6 +821,33 @@ impl fmt::Debug for DesktopCommand {
             Self::StopMcpServer => f.write_str("StopMcpServer"),
             Self::EnsureMcpToken => f.write_str("EnsureMcpToken"),
             Self::RotateMcpToken => f.write_str("RotateMcpToken"),
+            Self::StartOutboundProxy { host, port } => f
+                .debug_struct("StartOutboundProxy")
+                .field("host", host)
+                .field("port", port)
+                .finish(),
+            Self::StopOutboundProxy => f.write_str("StopOutboundProxy"),
+            Self::ToggleProtocolEndpoint { endpoint_id } => f
+                .debug_struct("ToggleProtocolEndpoint")
+                .field("endpoint_id", endpoint_id)
+                .finish(),
+            Self::PlanConnectTool { tool_slug } => f
+                .debug_struct("PlanConnectTool")
+                .field("tool_slug", tool_slug)
+                .finish(),
+            Self::ApplyConnectTool { tool_slug } => f
+                .debug_struct("ApplyConnectTool")
+                .field("tool_slug", tool_slug)
+                .finish(),
+            Self::DisconnectTool { tool_slug } => f
+                .debug_struct("DisconnectTool")
+                .field("tool_slug", tool_slug)
+                .finish(),
+            Self::RespondAgentApproval { request_id, choice } => f
+                .debug_struct("RespondAgentApproval")
+                .field("request_id", request_id)
+                .field("choice", choice)
+                .finish(),
             Self::RespondIpcApproval {
                 request_id,
                 approved,
@@ -690,6 +917,22 @@ pub enum DesktopEvent {
         token: SecretString,
         masked: String,
     },
+    OutboundProxyStatus {
+        running: bool,
+        bound_addr: Option<String>,
+        ca_pem_path: Option<String>,
+        last_error: Option<String>,
+    },
+    ProtocolEndpointsUpdated(Vec<ProtocolEndpointUiRow>),
+    ConnectToolsUpdated(Vec<ToolConnectUiRow>),
+    ConnectDiffReady(ConnectDiffPreviewModal),
+    AgentApprovalRequested(AgentSecretApprovalPrompt),
+    ProxyAuditRecorded {
+        occurred_at_ms: u64,
+        seat_label: String,
+        action: String,
+        target_summary: String,
+    },
     CtapPromptUpdated(Option<CtapPromptState>),
     TrayHostChanged {
         shown: bool,
@@ -751,6 +994,45 @@ impl fmt::Debug for DesktopEvent {
                 .field("token", &REDACTED)
                 .field("masked", masked)
                 .finish(),
+            Self::OutboundProxyStatus {
+                running,
+                bound_addr,
+                ca_pem_path,
+                last_error,
+            } => f
+                .debug_struct("OutboundProxyStatus")
+                .field("running", running)
+                .field("bound_addr", bound_addr)
+                .field("ca_pem_path", ca_pem_path)
+                .field("last_error", last_error)
+                .finish(),
+            Self::ProtocolEndpointsUpdated(rows) => f
+                .debug_tuple("ProtocolEndpointsUpdated")
+                .field(&rows.len())
+                .finish(),
+            Self::ConnectToolsUpdated(rows) => f
+                .debug_tuple("ConnectToolsUpdated")
+                .field(&rows.len())
+                .finish(),
+            Self::ConnectDiffReady(modal) => {
+                f.debug_tuple("ConnectDiffReady").field(modal).finish()
+            }
+            Self::AgentApprovalRequested(prompt) => f
+                .debug_tuple("AgentApprovalRequested")
+                .field(prompt)
+                .finish(),
+            Self::ProxyAuditRecorded {
+                occurred_at_ms,
+                seat_label,
+                action,
+                target_summary,
+            } => f
+                .debug_struct("ProxyAuditRecorded")
+                .field("occurred_at_ms", occurred_at_ms)
+                .field("seat_label", seat_label)
+                .field("action", action)
+                .field("target_summary", target_summary)
+                .finish(),
             Self::CtapPromptUpdated(prompt) => {
                 f.debug_tuple("CtapPromptUpdated").field(prompt).finish()
             }
@@ -775,6 +1057,14 @@ pub const DESKTOP_SCENES: &[SceneEntry] = &[
     ("desktop-ipc-approval", scene_desktop_ipc_approval),
     ("settings-local-mcp", scene_settings_local_mcp),
     ("settings-local-mcp-error", scene_settings_local_mcp_error),
+    ("settings-agents-proxy", scene_settings_agents_proxy),
+    ("settings-agents-connect", scene_settings_agents_connect),
+    (
+        "settings-agents-diff-preview",
+        scene_settings_agents_diff_preview,
+    ),
+    ("agent-secret-approval", scene_agent_secret_approval),
+    ("workspace-audit-proxy", scene_workspace_audit_proxy),
     ("sync-invite-qr", scene_sync_invite_qr),
 ];
 
@@ -916,5 +1206,190 @@ pub fn scene_sync_invite_qr(state: &mut AppState) {
     state.session = VaultSession::Unlocked(Box::new(unlocked));
     state.select_nav(crate::state::NavSection::Settings);
     state.set_settings_section(crate::state::SettingsSection::SyncAndDevices);
+    state.desktop = DesktopState::default();
+}
+
+/// Scene `settings-agents-proxy`: `Settings › Agents` on the `Proxy & Endpoints` sub-tab
+/// showing the Local Outbound Proxy card (running on `127.0.0.1:7461` with local CA badge) and
+/// Fixed Protocol Endpoints (Postgres, Redis, mTLS + inline collision callout).
+pub fn scene_settings_agents_proxy(state: &mut AppState) {
+    scene_settings_agents_connect(state);
+    state.desktop.agents_sub_tab = AgentsSubTab::ProxyAndEndpoints;
+}
+
+/// Scene `settings-agents-connect`: `Settings › Agents` on the `Connect Tools` sub-tab showing
+/// all 6 AI tool Connect rows (Claude Code, Codex, Cursor, Gemini CLI, OpenCode, VS Code) using
+/// synthetic temp paths only.
+pub fn scene_settings_agents_connect(state: &mut AppState) {
+    scene_settings_local_mcp(state);
+    state.desktop.agents_sub_tab = AgentsSubTab::ConnectTools;
+    state.desktop.outbound_proxy.enabled = true;
+    state.desktop.outbound_proxy.running = true;
+    state.desktop.outbound_proxy.bound_addr = Some("127.0.0.1:7461".to_owned());
+    state.desktop.outbound_proxy.ca_pem_path =
+        Some("/tmp/cipharx-example/ca/cipharx-local-ca-a1b2c3d4.pem".to_owned());
+    state.desktop.outbound_proxy.active_rules_count = 3;
+
+    state.desktop.protocol_endpoints = vec![
+        ProtocolEndpointUiRow {
+            id: "ep-prod-db".to_owned(),
+            name: "prod-db".to_owned(),
+            protocol_label: "Postgres".to_owned(),
+            local_addr: "127.0.0.1:15432".to_owned(),
+            connection_uri: "postgres://127.0.0.1:15432/app".to_owned(),
+            upstream_target: "db.internal.example:5432".to_owned(),
+            secret_ref: "cx://Work/ProdPostgres/password".to_owned(),
+            enabled: true,
+            listening: true,
+            collision_error: None,
+        },
+        ProtocolEndpointUiRow {
+            id: "ep-prod-redis".to_owned(),
+            name: "prod-redis".to_owned(),
+            protocol_label: "Redis".to_owned(),
+            local_addr: "127.0.0.1:16379".to_owned(),
+            connection_uri: "redis://127.0.0.1:16379".to_owned(),
+            upstream_target: "cache.internal.example:6379".to_owned(),
+            secret_ref: "cx://Work/ProdRedis/password".to_owned(),
+            enabled: true,
+            listening: true,
+            collision_error: None,
+        },
+        ProtocolEndpointUiRow {
+            id: "ep-internal-mtls".to_owned(),
+            name: "internal-mtls".to_owned(),
+            protocol_label: "mTLS".to_owned(),
+            local_addr: "127.0.0.1:18443".to_owned(),
+            connection_uri: "tcp://127.0.0.1:18443".to_owned(),
+            upstream_target: "api.mesh.example:443".to_owned(),
+            secret_ref: "cx://Work/MeshCert/client-pem".to_owned(),
+            enabled: true,
+            listening: false,
+            collision_error: Some(
+                "Port 18443 on 127.0.0.1 is already in use by another process.".to_owned(),
+            ),
+        },
+    ];
+
+    let mut tools = ToolConnectUiRow::default_tool_rows();
+    for t in &mut tools {
+        t.target_path = t.target_path.replacen('~', "/tmp/cipharx-example-home", 1);
+    }
+    if let Some(claude) = tools.iter_mut().find(|t| t.slug == "claude-code") {
+        claude.status = ToolConnectUiStatus::Connected;
+        claude.seat_label = Some("Claude Code".to_owned());
+    }
+    if let Some(cursor) = tools.iter_mut().find(|t| t.slug == "cursor") {
+        cursor.status = ToolConnectUiStatus::ConfigChangedExternally;
+        cursor.seat_label = Some("Cursor".to_owned());
+    }
+    state.desktop.connect_tools = tools;
+}
+
+/// Scene `settings-agents-diff-preview`: `Settings › Agents` with the Connect Diff Preview Modal
+/// open before writing (showing redacted proxy/MCP tokens and unified diff).
+pub fn scene_settings_agents_diff_preview(state: &mut AppState) {
+    scene_settings_agents_connect(state);
+    state.desktop.pending_connect_diff = Some(ConnectDiffPreviewModal {
+        tool_slug: "codex".to_owned(),
+        tool_name: "Codex".to_owned(),
+        target_path: "/tmp/cipharx-example-home/.codex/config.toml".to_owned(),
+        diff_text: concat!(
+            "--- /tmp/cipharx-example-home/.codex/config.toml\n",
+            "+++ /tmp/cipharx-example-home/.codex/config.toml\n",
+            "@@ -1,2 +1,14 @@\n",
+            " model = \"o3\"\n",
+            "+# BEGIN CIPHARX MANAGED\n",
+            "+[mcp_servers.cipharx]\n",
+            "+url = \"http://127.0.0.1:7460/mcp\"\n",
+            "+Authorization = \"Bearer <cipharx-mcp-token>\"\n",
+            "+[shell_environment_policy.set]\n",
+            "+HTTPS_PROXY = \"http://seat:<seat-token>@127.0.0.1:7461\"\n",
+            "+SSL_CERT_FILE = \"/tmp/cipharx-example/ca/cipharx-local-ca.pem\"\n",
+            "+NODE_USE_ENV_PROXY = \"1\"\n",
+            "+# END CIPHARX MANAGED\n",
+        )
+        .to_owned(),
+        cert_note: cipharx_proxy::connect::AgentTool::Codex
+            .cert_note()
+            .to_owned(),
+    });
+}
+
+/// Scene `agent-secret-approval`: Unlocked dark workspace with the desktop Agent Secret Approval
+/// Prompt open (seat, secret name, destination host, method/path, Approve Once/Session/Deny).
+pub fn scene_agent_secret_approval(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+    state.desktop = DesktopState::default();
+    state.desktop.outbound_proxy.enabled = true;
+    state.desktop.outbound_proxy.running = true;
+    state.desktop.pending_agent_approval = Some(AgentSecretApprovalPrompt {
+        request_id: Uuid::from_bytes([0xa4; 16]),
+        seat_id: "seat-claude-code".to_owned(),
+        seat_label: "Claude Code".to_owned(),
+        secret_name: "OpenAI Production Key".to_owned(),
+        destination_host: "api.openai.com".to_owned(),
+        method: "POST".to_owned(),
+        path: "/v1/responses".to_owned(),
+        approval_mode_label: "Ask once per session".to_owned(),
+    });
+}
+
+/// Scene `workspace-audit-proxy`: Security › Audit showing metadata-only proxy injections,
+/// 403 host-mismatch blocks, owner approvals, and protocol endpoint authentications (zero secrets).
+pub fn scene_workspace_audit_proxy(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    let mut unlocked = demo_vault_state("Personal Vault");
+    let now_ms = unlocked.totp_now_unix_secs * 1_000;
+    unlocked.audit_entries.insert(
+        0,
+        cipharx_agent::AgentAuditEntry {
+            occurred_at_ms: now_ms.saturating_sub(15_000),
+            action: "proxy_blocked_403".to_owned(),
+            grant_id: "seat-claude-code".to_owned(),
+            label: "Claude Code".to_owned(),
+            target_summary: "evil.example · OpenAI Key (403 unbound host)".to_owned(),
+        },
+    );
+    unlocked.audit_entries.insert(
+        1,
+        cipharx_agent::AgentAuditEntry {
+            occurred_at_ms: now_ms.saturating_sub(42_000),
+            action: "proxy_inject".to_owned(),
+            grant_id: "seat-claude-code".to_owned(),
+            label: "Claude Code".to_owned(),
+            target_summary: "api.openai.com · OpenAI Key (POST /v1/responses)".to_owned(),
+        },
+    );
+    unlocked.audit_entries.insert(
+        2,
+        cipharx_agent::AgentAuditEntry {
+            occurred_at_ms: now_ms.saturating_sub(68_000),
+            action: "approval_granted".to_owned(),
+            grant_id: "seat-claude-code".to_owned(),
+            label: "Claude Code".to_owned(),
+            target_summary: "api.openai.com · OpenAI Key (session approved)".to_owned(),
+        },
+    );
+    unlocked.audit_entries.insert(
+        3,
+        cipharx_agent::AgentAuditEntry {
+            occurred_at_ms: now_ms.saturating_sub(120_000),
+            action: "endpoint_auth".to_owned(),
+            grant_id: "seat-codex".to_owned(),
+            label: "Codex".to_owned(),
+            target_summary: "db.internal.example · prod-db (SCRAM-SHA-256)".to_owned(),
+        },
+    );
+    unlocked.rebuild_audit_rows();
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+    state.select_nav(crate::state::NavSection::AuditTrail);
     state.desktop = DesktopState::default();
 }

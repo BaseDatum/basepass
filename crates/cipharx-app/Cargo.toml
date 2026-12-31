@@ -70,6 +70,7 @@ cipharx-import.workspace = true
 cipharx-ipc.workspace = true
 cipharx-mcp.workspace = true
 cipharx-platform.workspace = true
+cipharx-proxy.workspace = true
 cipharx-ssh.workspace = true
 cipharx-store.workspace = true
 cipharx-watchtower.workspace = true

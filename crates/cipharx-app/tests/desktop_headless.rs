@@ -122,6 +122,11 @@ fn all_desktop_scenes_render_cleanly_in_light_dark_and_increased_contrast() {
             "desktop-ipc-approval",
             "settings-local-mcp",
             "settings-local-mcp-error",
+            "settings-agents-proxy",
+            "settings-agents-connect",
+            "settings-agents-diff-preview",
+            "agent-secret-approval",
+            "workspace-audit-proxy",
             "sync-invite-qr",
         ]
     );

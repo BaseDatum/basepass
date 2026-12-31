@@ -43,11 +43,11 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, ext: &Cip
                         .color(k.c.text_strong),
                 )
                 .child(
-                    text("Metadata-only history of agent seat reads, proposals, grants, and vault unlocks.")
+                    text("Metadata-only history of agent seat reads, proxy injections, blocks, approvals, and vault unlocks.")
                         .key("audit/subtitle")
                         .font(k.ty.text_xsmall)
                         .color(k.c.text_muted)
-                        .truncate()
+                        .wrap()
                         .w_full(),
                 ),
         )
@@ -92,10 +92,10 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, ext: &Cip
         .key("audit/table")
         .name("Vault and Agent Seat Audit Trail")
         .zebra(true)
-        .column(TableColumn::new("time", "Time").width(84.0).min(72.0))
-        .column(TableColumn::new("actor", "Actor").flex(1.2).min(110.0))
-        .column(TableColumn::new("action", "Action").width(110.0).min(88.0))
-        .column(TableColumn::new("target", "Target").flex(1.6).min(120.0))
+        .column(TableColumn::new("time", "Time").width(76.0).min(72.0))
+        .column(TableColumn::new("actor", "Actor").width(152.0).min(144.0))
+        .column(TableColumn::new("action", "Action").width(160.0).min(154.0))
+        .column(TableColumn::new("target", "Target").flex(1.0).min(200.0))
         .cell(|s: &AppState, i, col_id| {
             let Some(row) = s.unlocked().and_then(|u| u.audit_rows.get(i)) else {
                 return Cell::text("");
@@ -114,7 +114,7 @@ pub fn view(state: &AppState, unlocked: &ZeroizingVaultState, k: &Kit, ext: &Cip
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .padding(16.0)
+            .padding(12.0)
             .child(
                 col()
                     .key("audit/table-card")
@@ -388,9 +388,10 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &CipharxExt)
                             .key("signing-alg")
                             .font(ext.secret_mono)
                             .color(k.c.text_strong)
-                            .truncate()
+                            .wrap()
                             .w_full(),
                     )
+                    .stacked(true)
                     .build(k),
                 )
                 .child(

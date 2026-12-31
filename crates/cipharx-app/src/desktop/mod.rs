@@ -9,6 +9,7 @@
 //! - Local post-quantum X-Wing IPC server & pairing/secret approval dialog (`ipc_server`)
 //! - Live FIDO2 CTAP2 hardware security key prompt bridge & lock-screen modal (`ctap_prompt`)
 
+pub mod agent_proxy;
 pub mod ctap_prompt;
 pub mod ipc_server;
 pub mod mcp_server;
@@ -124,6 +125,12 @@ pub fn mount_workspace_overlays(
     if state.desktop.pending_ipc_approval.is_some() {
         ipc_server::approval_dialog_view(state, k, ext, layer);
     }
+    if state.desktop.pending_agent_approval.is_some() {
+        crate::views::agent_secrets::agent_approval_dialog_view(state, k, ext, layer);
+    }
+    if state.desktop.pending_connect_diff.is_some() {
+        crate::views::agent_secrets::connect_diff_dialog_view(state, k, ext, layer);
+    }
     if state.desktop.clipboard_countdown.is_some() {
         security::clipboard_countdown_toast(state, k, ext, layer);
     }
@@ -208,6 +215,63 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
         DesktopEvent::McpTokenReady { token, masked } => {
             state.desktop.mcp_server.bearer_token = Some(token);
             state.desktop.mcp_server.masked_token = masked;
+        }
+        DesktopEvent::OutboundProxyStatus {
+            running,
+            bound_addr,
+            ca_pem_path,
+            last_error,
+        } => {
+            state.desktop.outbound_proxy.running = running;
+            state.desktop.outbound_proxy.bound_addr = bound_addr;
+            if ca_pem_path.is_some() {
+                state.desktop.outbound_proxy.ca_pem_path = ca_pem_path;
+            }
+            state.desktop.outbound_proxy.last_error = last_error.clone();
+            if !running && last_error.is_some() {
+                state.desktop.outbound_proxy.enabled = false;
+            }
+            if let Some(err) = last_error {
+                tx.announce(err, LiveRegion::Assertive);
+            }
+        }
+        DesktopEvent::ProtocolEndpointsUpdated(rows) => {
+            state.desktop.protocol_endpoints = rows;
+        }
+        DesktopEvent::ConnectToolsUpdated(rows) => {
+            state.desktop.connect_tools = rows;
+        }
+        DesktopEvent::ConnectDiffReady(modal) => {
+            state.desktop.pending_connect_diff = Some(modal);
+        }
+        DesktopEvent::AgentApprovalRequested(prompt) => {
+            let announcement = format!(
+                "Agent secret approval requested by {} for {} on {}",
+                prompt.seat_label, prompt.secret_name, prompt.destination_host
+            );
+            state.desktop.pending_agent_approval = Some(prompt);
+            tx.focus_window("main");
+            tx.announce(announcement, LiveRegion::Assertive);
+        }
+        DesktopEvent::ProxyAuditRecorded {
+            occurred_at_ms,
+            seat_label,
+            action,
+            target_summary,
+        } => {
+            if let Some(unlocked) = state.unlocked_mut() {
+                unlocked.audit_entries.insert(
+                    0,
+                    cipharx_agent::AgentAuditEntry {
+                        occurred_at_ms,
+                        action,
+                        grant_id: seat_label.clone(),
+                        label: seat_label,
+                        target_summary,
+                    },
+                );
+                unlocked.rebuild_audit_rows();
+            }
         }
         DesktopEvent::CtapPromptUpdated(prompt) => {
             let announcement = prompt.as_ref().map(|p| match &p.kind {
@@ -321,6 +385,18 @@ pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> b
         }
         if state.desktop.pending_ipc_approval.is_some() {
             ipc_server::respond_approval(state, false, tx);
+            return true;
+        }
+        if state.desktop.pending_agent_approval.is_some() {
+            crate::views::agent_secrets::respond_agent_approval(
+                state,
+                crate::desktop_state::AgentApprovalChoice::Deny,
+                tx,
+            );
+            return true;
+        }
+        if state.desktop.pending_connect_diff.is_some() {
+            state.desktop.pending_connect_diff = None;
             return true;
         }
         if state.desktop.security.settings_modal_open {

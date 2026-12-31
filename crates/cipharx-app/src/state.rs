@@ -3984,6 +3984,26 @@ pub const SCENES: &[SceneEntry] = &[
         "settings-local-mcp-error",
         crate::desktop_state::scene_settings_local_mcp_error,
     ),
+    (
+        "settings-agents-proxy",
+        crate::desktop_state::scene_settings_agents_proxy,
+    ),
+    (
+        "settings-agents-connect",
+        crate::desktop_state::scene_settings_agents_connect,
+    ),
+    (
+        "settings-agents-diff-preview",
+        crate::desktop_state::scene_settings_agents_diff_preview,
+    ),
+    (
+        "agent-secret-approval",
+        crate::desktop_state::scene_agent_secret_approval,
+    ),
+    (
+        "workspace-audit-proxy",
+        crate::desktop_state::scene_workspace_audit_proxy,
+    ),
     ("sync-invite-qr", crate::desktop_state::scene_sync_invite_qr),
     (
         "views-watchtower",

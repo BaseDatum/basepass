@@ -269,33 +269,38 @@ pub fn view(
                     .fill(k.c.layer_01)
                     .child(detail_el),
             ),
-        DesktopMainMode::SecondarySplit => row()
-            .key("workspace/panes")
-            .w_full()
-            .h_full()
-            .min_w(0.0)
-            .min_h(0.0)
-            .child(
-                col()
-                    .key("workspace/list")
-                    .grow(1.15)
-                    .min_w(0.0)
-                    .h_full()
-                    .min_h(0.0)
-                    .fill(k.c.layer_01)
-                    .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
-                    .child(main_pane),
-            )
-            .child(
-                col()
-                    .key("workspace/detail")
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h_full()
-                    .min_h(0.0)
-                    .fill(k.c.layer_01)
-                    .child(detail_el),
-            ),
+        DesktopMainMode::SecondarySplit => {
+            let wide_audit = unlocked.nav == NavSection::AuditTrail;
+            let detail_col = col()
+                .key("workspace/detail")
+                .h_full()
+                .min_h(0.0)
+                .fill(k.c.layer_01)
+                .child(detail_el);
+            let detail_col = if wide_audit {
+                detail_col.w(268.0)
+            } else {
+                detail_col.grow(1.0).min_w(0.0)
+            };
+            row()
+                .key("workspace/panes")
+                .w_full()
+                .h_full()
+                .min_w(0.0)
+                .min_h(0.0)
+                .child(
+                    col()
+                        .key("workspace/list")
+                        .grow(if wide_audit { 1.0 } else { 1.15 })
+                        .min_w(0.0)
+                        .h_full()
+                        .min_h(0.0)
+                        .fill(k.c.layer_01)
+                        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_muted)
+                        .child(main_pane),
+                )
+                .child(detail_col)
+        }
         DesktopMainMode::FullWidthSingle => col()
             .key("workspace/detail")
             .w_full()

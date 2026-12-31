@@ -66,6 +66,7 @@ pub struct PersistedAppSettings {
     pub virtual_device_endpoint: Option<String>,
     pub keep_running_in_tray: bool,
     pub vault_mcp_configs: BTreeMap<String, McpServerPersistedConfig>,
+    pub vault_proxy_configs: BTreeMap<String, McpServerPersistedConfig>,
 }
 
 impl Default for PersistedAppSettings {
@@ -86,6 +87,7 @@ impl Default for PersistedAppSettings {
             virtual_device_endpoint: None,
             keep_running_in_tray: true,
             vault_mcp_configs: BTreeMap::new(),
+            vault_proxy_configs: BTreeMap::new(),
         }
     }
 }
@@ -102,7 +104,9 @@ impl PersistedAppSettings {
     /// settings under `vault_path` while preserving other vaults' entries.
     #[must_use]
     pub fn from_app_state_for_vault(state: &AppState, vault_path: Option<&Path>) -> Self {
-        let mut existing = load_persisted_settings(&default_settings_path()).vault_mcp_configs;
+        let loaded_prev = load_persisted_settings(&default_settings_path());
+        let mut existing = loaded_prev.vault_mcp_configs;
+        let mut existing_proxy = loaded_prev.vault_proxy_configs;
         if let Some(vp) = vault_path {
             let key = crate::desktop::mcp_server::vault_settings_key(vp);
             let port = state
@@ -121,11 +125,37 @@ impl PersistedAppSettings {
                     crate::desktop::mcp_server::DEFAULT_MCP_HTTP_HOST.to_owned()
                 };
             existing.insert(
-                key,
+                key.clone(),
                 McpServerPersistedConfig {
                     enabled: state.desktop.mcp_server.enabled,
                     bind_host: safe_host,
                     bind_port: port,
+                },
+            );
+
+            let proxy_port = state
+                .desktop
+                .outbound_proxy
+                .port_edit
+                .text
+                .trim()
+                .parse::<u16>()
+                .unwrap_or(crate::desktop::agent_proxy::DEFAULT_PROXY_PORT);
+            let proxy_host = state.desktop.outbound_proxy.host_edit.text.trim();
+            let safe_proxy_host =
+                if crate::desktop::agent_proxy::validate_proxy_bind_strings(proxy_host, "7461")
+                    .is_ok()
+                {
+                    proxy_host.to_owned()
+                } else {
+                    crate::desktop::agent_proxy::DEFAULT_PROXY_HOST.to_owned()
+                };
+            existing_proxy.insert(
+                key,
+                McpServerPersistedConfig {
+                    enabled: state.desktop.outbound_proxy.enabled,
+                    bind_host: safe_proxy_host,
+                    bind_port: proxy_port,
                 },
             );
         }
@@ -146,6 +176,7 @@ impl PersistedAppSettings {
             virtual_device_endpoint: state.client_config.virtual_device.clone(),
             keep_running_in_tray: state.desktop.keep_running_in_tray,
             vault_mcp_configs: existing,
+            vault_proxy_configs: existing_proxy,
         }
     }
 
@@ -217,6 +248,26 @@ impl PersistedAppSettings {
                         .mcp_server
                         .port_edit
                         .replace_text(mcp_cfg.bind_port.to_string());
+                }
+            }
+            if let Some(proxy_cfg) = self.vault_proxy_configs.get(&key) {
+                state.desktop.outbound_proxy.enabled = proxy_cfg.enabled;
+                if crate::desktop::agent_proxy::validate_proxy_bind_strings(
+                    &proxy_cfg.bind_host,
+                    &proxy_cfg.bind_port.to_string(),
+                )
+                .is_ok()
+                {
+                    state
+                        .desktop
+                        .outbound_proxy
+                        .host_edit
+                        .replace_text(proxy_cfg.bind_host.clone());
+                    state
+                        .desktop
+                        .outbound_proxy
+                        .port_edit
+                        .replace_text(proxy_cfg.bind_port.to_string());
                 }
             }
         }
@@ -440,6 +491,14 @@ mod tests {
                     enabled: true,
                     bind_host: "127.0.0.1".to_owned(),
                     bind_port: 7460,
+                },
+            )]),
+            vault_proxy_configs: BTreeMap::from([(
+                "/tmp/personal.db".to_owned(),
+                McpServerPersistedConfig {
+                    enabled: true,
+                    bind_host: "127.0.0.1".to_owned(),
+                    bind_port: 7461,
                 },
             )]),
         };

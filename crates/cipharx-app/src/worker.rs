@@ -1058,6 +1058,7 @@ struct WorkerState {
     ipc_server: Option<crate::desktop::ipc_server::IpcServerHandle>,
     ssh_agent: Option<crate::desktop::ssh_agent::DesktopSshAgentHandle>,
     mcp_server: Option<crate::desktop::mcp_server::DesktopMcpServerHandle>,
+    agent_proxy: Option<crate::desktop::agent_proxy::DesktopAgentProxyRuntime>,
     ctap_bridge: Arc<crate::desktop::ctap_prompt::CtapPromptBridge>,
 }
 
@@ -1100,6 +1101,7 @@ async fn run_worker_loop(
         ipc_server: None,
         ssh_agent: None,
         mcp_server: None,
+        agent_proxy: None,
         ctap_bridge: Arc::new(crate::desktop::ctap_prompt::CtapPromptBridge::new(
             inbox.clone(),
         )),
@@ -1119,6 +1121,9 @@ async fn run_worker_loop(
                 }
                 if let Some(mcp) = state.mcp_server.take() {
                     mcp.stop(&inbox).await;
+                }
+                if let Some(proxy) = state.agent_proxy.take() {
+                    proxy.stop(&inbox);
                 }
                 if let Some(task) = state.change_task.take() {
                     task.abort();
@@ -1232,6 +1237,9 @@ async fn run_worker_loop(
                 state.ipc_approvals.cancel_all();
                 if let Some(mcp) = state.mcp_server.take() {
                     mcp.stop(&inbox).await;
+                }
+                if let Some(proxy) = state.agent_proxy.take() {
+                    proxy.stop(&inbox);
                 }
                 state.pending_recovery_kit = None;
                 state.pending_qr_approval = None;
@@ -2777,6 +2785,230 @@ async fn run_worker_loop(
                                 endpoint_url: None,
                                 last_error: None,
                             }));
+                        }
+                    }
+                    DesktopCommand::StartOutboundProxy { host, port } => {
+                        let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
+                                running: false,
+                                bound_addr: None,
+                                ca_pem_path: None,
+                                last_error: Some(
+                                    "Unlock a vault before starting the local outbound proxy."
+                                        .to_owned(),
+                                ),
+                            }));
+                            continue;
+                        };
+                        let bind_addr =
+                            match crate::desktop::agent_proxy::validate_proxy_bind_strings(
+                                &host,
+                                &port.to_string(),
+                            ) {
+                                Ok(addr) => addr,
+                                Err(err) => {
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::OutboundProxyStatus {
+                                            running: false,
+                                            bound_addr: None,
+                                            ca_pem_path: None,
+                                            last_error: Some(err),
+                                        },
+                                    ));
+                                    continue;
+                                }
+                            };
+                        if let Some(prev) = state.agent_proxy.take() {
+                            prev.stop(&inbox);
+                        }
+                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                        let vault_id = state
+                            .vault_path
+                            .as_deref()
+                            .map(crate::desktop::mcp_server::vault_settings_key)
+                            .unwrap_or_else(|| state.vault_name.clone());
+                        match crate::desktop::agent_proxy::DesktopAgentProxyRuntime::start(
+                            bind_addr,
+                            vault,
+                            &vault_id,
+                            &data_dir,
+                            inbox.clone(),
+                        )
+                        .await
+                        {
+                            Ok(rt) => {
+                                state.agent_proxy = Some(rt);
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "failed to start local outbound proxy");
+                                inbox.push(WorkerEvent::Desktop(
+                                    DesktopEvent::OutboundProxyStatus {
+                                        running: false,
+                                        bound_addr: None,
+                                        ca_pem_path: None,
+                                        last_error: Some(err),
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                    DesktopCommand::StopOutboundProxy => {
+                        if let Some(proxy) = state.agent_proxy.take() {
+                            proxy.stop(&inbox);
+                        } else {
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::OutboundProxyStatus {
+                                running: false,
+                                bound_addr: None,
+                                ca_pem_path: None,
+                                last_error: None,
+                            }));
+                        }
+                    }
+                    DesktopCommand::ToggleProtocolEndpoint { endpoint_id } => {
+                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                        let vault_id = state
+                            .vault_path
+                            .as_deref()
+                            .map(crate::desktop::mcp_server::vault_settings_key)
+                            .unwrap_or_else(|| state.vault_name.clone());
+                        if let Ok(mut configs) =
+                            cipharx_proxy::endpoints::ProtocolEndpointStore::load(
+                                &data_dir, &vault_id,
+                            )
+                        {
+                            if let Some(ep) = configs.iter_mut().find(|e| e.id == endpoint_id) {
+                                ep.enabled = !ep.enabled;
+                            }
+                            let _ = cipharx_proxy::endpoints::ProtocolEndpointStore::save(
+                                &data_dir, &vault_id, &configs,
+                            );
+                        }
+                    }
+                    DesktopCommand::PlanConnectTool { tool_slug } => {
+                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                        if let (Some(tool), Ok(paths)) = (
+                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                        ) {
+                            let mcp_url = state
+                                .mcp_server
+                                .as_ref()
+                                .map(|m| format!("http://{}/mcp", m.bound_addr()))
+                                .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
+                            let proxy_addr = state
+                                .agent_proxy
+                                .as_ref()
+                                .and_then(|p| p.bound_addr_string())
+                                .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
+                            let ca_path = state
+                                .agent_proxy
+                                .as_ref()
+                                .map(|p| p.ca_pem_path().to_path_buf())
+                                .unwrap_or_else(|| {
+                                    data_dir.join("ca").join("cipharx-local-ca.pem")
+                                });
+                            let placeholder_tok =
+                                cipharx_crypto::secret::secret_string("local-mcp-token".to_owned());
+                            match crate::desktop::agent_proxy::build_connect_plan(
+                                tool,
+                                &paths,
+                                &mcp_url,
+                                &placeholder_tok,
+                                &proxy_addr,
+                                &ca_path,
+                            ) {
+                                Ok(plan) => {
+                                    inbox.push(WorkerEvent::Desktop(
+                                        DesktopEvent::ConnectDiffReady(
+                                            crate::desktop_state::ConnectDiffPreviewModal {
+                                                tool_slug: tool.slug().to_owned(),
+                                                tool_name: tool.display_name().to_owned(),
+                                                target_path: plan
+                                                    .target_path
+                                                    .to_string_lossy()
+                                                    .into_owned(),
+                                                diff_text: plan.redacted_diff_preview,
+                                                cert_note: tool.cert_note().to_owned(),
+                                            },
+                                        ),
+                                    ));
+                                }
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "failed to plan tool connect");
+                                }
+                            }
+                        }
+                    }
+                    DesktopCommand::ApplyConnectTool { tool_slug } => {
+                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                        if let (Some(tool), Ok(paths)) = (
+                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                        ) {
+                            let vault_key = state
+                                .vault_path
+                                .as_deref()
+                                .map(crate::desktop::mcp_server::vault_settings_key)
+                                .unwrap_or_else(|| state.vault_name.clone());
+                            let mcp_tok = crate::desktop::mcp_server::load_or_create_bearer_token(
+                                &vault_key, false,
+                            )
+                            .map(|(t, _)| t)
+                            .unwrap_or_else(|_| {
+                                cipharx_crypto::secret::secret_string("local-mcp-token".to_owned())
+                            });
+                            let mcp_url = state
+                                .mcp_server
+                                .as_ref()
+                                .map(|m| format!("http://{}/mcp", m.bound_addr()))
+                                .unwrap_or_else(|| "http://127.0.0.1:7460/mcp".to_owned());
+                            let proxy_addr = state
+                                .agent_proxy
+                                .as_ref()
+                                .and_then(|p| p.bound_addr_string())
+                                .unwrap_or_else(|| "127.0.0.1:7461".to_owned());
+                            let ca_path = state
+                                .agent_proxy
+                                .as_ref()
+                                .map(|p| p.ca_pem_path().to_path_buf())
+                                .unwrap_or_else(|| {
+                                    data_dir.join("ca").join("cipharx-local-ca.pem")
+                                });
+                            if crate::desktop::agent_proxy::execute_connect(
+                                tool,
+                                &paths,
+                                &mcp_url,
+                                &mcp_tok,
+                                &proxy_addr,
+                                &ca_path,
+                            )
+                            .is_ok()
+                            {
+                                let rows =
+                                    crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
+                                inbox.push(WorkerEvent::Desktop(
+                                    DesktopEvent::ConnectToolsUpdated(rows),
+                                ));
+                            }
+                        }
+                    }
+                    DesktopCommand::DisconnectTool { tool_slug } => {
+                        let data_dir = crate::desktop::agent_proxy::app_data_dir();
+                        if let (Some(tool), Ok(paths)) = (
+                            crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
+                            crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
+                        ) && crate::desktop::agent_proxy::execute_disconnect(tool, &paths)
+                            .is_ok()
+                        {
+                            let rows = crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
+                            inbox.push(WorkerEvent::Desktop(DesktopEvent::ConnectToolsUpdated(
+                                rows,
+                            )));
+                        }
+                    }
+                    DesktopCommand::RespondAgentApproval { request_id, choice } => {
+                        if let Some(proxy) = &state.agent_proxy {
+                            proxy.resolve_approval(request_id, choice);
                         }
                     }
                     DesktopCommand::EnsureMcpToken => {

@@ -664,9 +664,88 @@ fn security_section(
 fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &CipharxExt) -> Vec<El> {
     let label_w = desktop_label_width(k);
     let has_worker = state.worker.is_some();
-    vec![build_local_mcp_card(
-        state, has_worker, compact, label_w, k, ext,
-    )]
+    let active_sub = state.desktop.agents_sub_tab;
+
+    let sub_bar = row()
+        .key("settings/agents-subtabs")
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .items_center()
+        .child(
+            Button::new("Local MCP")
+                .variant(
+                    if active_sub == crate::desktop_state::AgentsSubTab::LocalMcp {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                )
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::LocalMcp;
+                })
+                .build(k)
+                .key("settings/agents-sub-mcp"),
+        )
+        .child(
+            Button::new("Proxy & Endpoints")
+                .variant(
+                    if active_sub == crate::desktop_state::AgentsSubTab::ProxyAndEndpoints {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                )
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    s.desktop.agents_sub_tab =
+                        crate::desktop_state::AgentsSubTab::ProxyAndEndpoints;
+                })
+                .build(k)
+                .key("settings/agents-sub-proxy"),
+        )
+        .child(
+            Button::new("Connect Tools")
+                .variant(
+                    if active_sub == crate::desktop_state::AgentsSubTab::ConnectTools {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                )
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState| {
+                    s.desktop.agents_sub_tab = crate::desktop_state::AgentsSubTab::ConnectTools;
+                })
+                .build(k)
+                .key("settings/agents-sub-connect"),
+        );
+
+    match active_sub {
+        crate::desktop_state::AgentsSubTab::LocalMcp => vec![
+            sub_bar,
+            build_local_mcp_card(state, has_worker, compact, label_w, k, ext),
+        ],
+        crate::desktop_state::AgentsSubTab::ProxyAndEndpoints => vec![
+            sub_bar,
+            crate::views::agent_secrets::build_local_proxy_card(
+                state, has_worker, compact, label_w, k, ext,
+            ),
+            crate::views::agent_secrets::build_protocol_endpoints_card(
+                state, has_worker, compact, k, ext,
+            ),
+        ],
+        crate::desktop_state::AgentsSubTab::ConnectTools => vec![
+            sub_bar,
+            crate::views::agent_secrets::build_connect_tools_card(
+                state, has_worker, compact, k, ext,
+            ),
+        ],
+    }
 }
 
 fn build_unlock_enrollment_card(

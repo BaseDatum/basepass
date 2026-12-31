@@ -234,6 +234,11 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "desktop-ipc-approval",
         "settings-local-mcp",
         "settings-local-mcp-error",
+        "settings-agents-proxy",
+        "settings-agents-connect",
+        "settings-agents-diff-preview",
+        "agent-secret-approval",
+        "workspace-audit-proxy",
         "sync-invite-qr",
         // Wave 4 & Wave 10 views (6)
         "views-watchtower",
@@ -270,7 +275,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 48, "must preserve all 48 named scenes");
+    assert_eq!(actual_names.len(), 53, "must preserve all 53 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
