@@ -308,7 +308,9 @@ impl FfiVaultHandle {
         lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
 
         let privatebase_options = Options {
-            database_name: resolved_name.clone(),
+            // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
+            // derives the OS-keystore key slot from `(path, database_name)`.
+            database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
             lan_discovery: false,
             network_enabled: false,
             relay_presence_discovery: false,

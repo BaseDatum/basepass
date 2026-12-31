@@ -49,7 +49,9 @@ pub(crate) fn build_mobile_synced_open_options(
     lock_config.locked_sync_mode = LockedSyncMode::receive_and_park_default();
 
     let privatebase_options = Options {
-        database_name: vault_name.clone(),
+        // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
+        // derives the OS-keystore key slot from `(path, database_name)`.
+        database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
         lan_discovery: true,
         network_enabled: true,
         relay_presence_discovery: true,

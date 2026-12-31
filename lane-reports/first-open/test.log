@@ -1,0 +1,20 @@
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+   Compiling arxiph-app v0.1.0 (/Users/sky/Develop/skymoore/arxiph-first-open/crates/arxiph-app)
+warning: `arxiph-app` (bin "arxiph-app") generated 1 warning
+warning: `arxiph-app` (test "first_open_fix") generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.77s
+     Running tests/first_open_fix.rs (target/debug/build/arxiph-app/4f5bc201e03b84a8/out/first_open_fix-4f5bc201e03b84a8)
+
+running 2 tests
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+test post_setup_unreadable_vault_shows_error_without_moving_file ... ok
+test onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_silently ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.10s
+
+mbx[cache]: 0 hits, 0 misses, 1 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: 1.7 TiB logical of build debris has left the building.
+EXIT:0

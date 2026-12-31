@@ -209,6 +209,14 @@ impl PrivateBaseProjectConfig {
     }
 }
 
+/// Logical Private Base database name used for the app's single local vault.
+///
+/// Private Base derives the OS-keystore key slot from `(vault path, database name)`
+/// (`privatebase-{stem}-{database_name}-{hash(path)}`). Every UI/extension entry point that
+/// opens the local vault MUST use this same database name, or it looks up a different key
+/// slot, generates a fresh at-rest key, and fails to decrypt existing pages (`E2003`).
+pub const LOCAL_VAULT_DATABASE_NAME: &str = "main";
+
 /// Device resource profile selecting blob fetch policy and Argon2id KDF defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultProfile {
