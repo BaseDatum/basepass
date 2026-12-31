@@ -12,8 +12,8 @@ use super::geom::{Font, MARK_L, MARK_XS, MarkGeom, Run, Xf, num};
 use super::{Result, pal};
 
 pub const WORDMARK: &str = "Arxiph";
-/// Plain "Arxiph" wordmark (pending final wordmark accent ruling).
-const SPLIT: u32 = 6;
+/// Wordmark accent split: "Arx" in the accent colour, "iph" in the base colour.
+const SPLIT: u32 = 3;
 pub const TAGLINE: &str = "Passwords, sealed end to end.";
 /// CSS letter-spacing used by the UI wordmark (`.wm`), in em.
 const WORDMARK_TRACKING: f64 = -0.02;
@@ -87,9 +87,9 @@ fn text_paths(run: &Run, tone: Tone) -> String {
     } else {
         format!(
             "<path fill=\"{}\" d=\"{}\"/>\n<path fill=\"{}\" d=\"{}\"/>\n",
-            tone.fg,
-            join(&|c| c < SPLIT),
             tone.accent,
+            join(&|c| c < SPLIT),
+            tone.fg,
             join(&|c| c >= SPLIT),
         )
     }

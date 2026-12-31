@@ -14,7 +14,7 @@ Palette (from `design/ui-mock/basepass-ui-mock.html`, canonical tokens in `crate
 | Obsidian Ink | `#1a1612` | foreground on light |
 | Bone secondary | `#c4b59e` | tagline on dark |
 
-Type: Space Grotesk Bold (wordmark, CSS `letter-spacing: -0.02em`, plain "Arxiph" in the product UI; existing vector masters pending wordmark redraw) and Space Grotesk Medium (tagline). All text is outlined to paths; no font ships in this repository.
+Type: Space Grotesk Bold (wordmark, CSS `letter-spacing: -0.02em`; the vector masters set "Arx" in the accent colour and "iph" in the base colour, while the product UI shows plain "Arxiph") and Space Grotesk Medium (tagline). All text is outlined to paths; no font ships in this repository.
 
 ## Layout
 
@@ -32,7 +32,7 @@ Each family exists as `-dark` (for Dark Ink grounds), `-light` (for Bone grounds
 |---|---|
 | `mark-L-*.svg` | the mark at 64 px and up; the owner-approved geometry, unchanged (ring r21.5/19.5, disc r16, diamond r7 at 46.5,17.5, bead r4.6) |
 | `mark-XS-*.svg` | optical-size mark for 16-48 px: ring r24/20, disc r16, bead r4 at 48,16 (all on the 4-unit grid, so ring, ring gap and bead are whole pixels at 16 px); diamond r10, a little larger than a straight scale so the bead stays separated from the ring at 16 px |
-| `wordmark-*.svg` | wordmark vector master (needs redraw for "Arxiph"), 100 units/em, origin on the baseline |
+| `wordmark-*.svg` | "Arxiph" wordmark vector master ("Arx" accent, "iph" base), 100 units/em, origin on the baseline |
 | `lockup-horizontal-*.svg` | mark + wordmark; x-height is 46 % of the mark height and centred on it |
 | `lockup-stacked-*.svg` | mark centred above the wordmark |
 | `tagline-dark.svg` | "Passwords, sealed end to end." (used by the social card) |

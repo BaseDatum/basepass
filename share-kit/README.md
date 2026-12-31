@@ -10,12 +10,12 @@ Declarative branded viewer kit for Arxiph Send and Request links, conforming to 
 | :--- | :--- | :--- | ---: | ---: |
 | `theme.json` | `ThemeJson` | JSON | 2.2 KiB (2,285 B) | 32 KiB |
 | `kit.json` | `KitJson` | JSON (schema 1, authoring form) | 8.9 KiB (9,148 B) | 64 KiB |
-| `images/logo.png` | `Logo` | PNG (320×68 light-surface horizontal lockup) | 8.8 KiB (8,984 B) | 128 KiB |
-| `images/logo-dark.png` | `LogoDark` | PNG (320×68 dark-surface horizontal lockup) | 8.8 KiB (8,971 B) | 128 KiB |
+| `images/logo.png` | `Logo` | PNG (320×68 light-surface horizontal lockup) | 5.5 KiB (5,601 B) | 128 KiB |
+| `images/logo-dark.png` | `LogoDark` | PNG (320×68 dark-surface horizontal lockup) | 5.3 KiB (5,436 B) | 128 KiB |
 | `images/favicon.png` | `Favicon` | PNG (32×32) | 1.0 KiB (1,026 B) | 16 KiB |
 | `images/eclipse-mark.png` | `KitImage` | PNG (192×192) | 5.7 KiB (5,831 B) | 256 KiB |
-| `images/hero-lockup.png` | `KitImage` | PNG (1200×630) | 23.4 KiB (23,930 B) | 256 KiB |
-| **Total release** | `ViewerReleaseKind::Kit` | — | **~58.8 KiB (60,175 B)** | **1,536 KiB (1.5 MiB)** |
+| `images/hero-lockup.png` | `KitImage` | PNG (1200×630) | 23.7 KiB (24,258 B) | 256 KiB |
+| **Total release** | `ViewerReleaseKind::Kit` | — | **~52.3 KiB (53,585 B)** | **1,536 KiB (1.5 MiB)** |
 
 Typography policy: the kit ships **zero kit fonts** and renders strictly with system fonts (`theme.json` `"font": "system"`), staying immune to strict `font-src 'none'` CSP policies and avoiding external/bundled font dependencies. All palette and image names satisfy `^[a-z][a-z0-9_-]{0,31}$` without containing `"url"`, and every child node is strictly nested inside a `stack` or `grid`.
 
