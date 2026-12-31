@@ -1,0 +1,24 @@
+   Compiling rune-el v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-preview v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-runtime v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-host v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-runtime-a11y v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-runtime-paint v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-shell v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-devtools v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-headless v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling rune-kit-core v0.0.1 (https://github.com/anomalyco/rune.git?rev=9f5126a8ce8e92dda7b061b36487900e30b3219a#9f5126a8)
+   Compiling arxiph-theme v0.1.0 (/Users/sky/Develop/skymoore/arxiph-first-open/crates/arxiph-theme)
+   Compiling arxiph-app v0.1.0 (/Users/sky/Develop/skymoore/arxiph-first-open/crates/arxiph-app)
+mbx[progress]: 15s elapsed; 12 hits, 2 misses, 0 bypassed, 1 not looked up; ~1m 2s compiler work saved
+mbx[progress]: 30s elapsed; 12 hits, 2 misses, 0 bypassed, 2 not looked up; ~1m 2s compiler work saved
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `arxiph-app` (bin "arxiph-ios-sim") generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 32.79s
+mbx[cache]: 12 hits, 2 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 512.6 MiB stored locally
+mbx[savings]: 24747 cache hits and counting. rustc thinks it has been busy.
+EXIT:0

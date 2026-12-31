@@ -1,0 +1,34 @@
+   Compiling arxiph-app v0.1.0 (/Users/sky/Develop/skymoore/arxiph-first-open/crates/arxiph-app)
+mbx[progress]: 15s elapsed; 0 hits, 0 misses, 0 bypassed, 0 not looked up; ~0s compiler work saved
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `arxiph-app` (test "first_open_fix") generated 1 warning
+warning: `arxiph-app` (bin "arxiph-app") generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.87s
+     Running tests/first_open_fix.rs (target/debug/build/arxiph-app/4f5bc201e03b84a8/out/first_open_fix-4f5bc201e03b84a8)
+mbx[progress]: 30s elapsed; 0 hits, 1 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+
+running 1 test
+mbx[progress]: 45s elapsed; 0 hits, 1 misses, 0 bypassed, 2 not looked up; ~0s compiler work saved
+test onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_silently ... FAILED
+
+failures:
+
+---- onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_silently stdout ----
+
+thread 'onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_silently' (159997822) panicked at crates/arxiph-app/tests/first_open_fix.rs:149:5:
+onboarding must proceed after the unreadable vault is preserved (error=Some("unable to open vault: privatebase error (E2003): encrypted sqlite error: page/sidecar authentication failed"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    onboarding_preserves_unreadable_leftover_vault_and_opens_fresh_vault_silently
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 18.39s
+
+error: test failed, to rerun pass `-p arxiph-app --test first_open_fix`
+mbx[cache]: 0 hits, 1 misses, 2 not looked up, 3 incremental; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[savings]: disposed of 1.7 TiB logical without being asked. that is rather the point.
+EXIT:101

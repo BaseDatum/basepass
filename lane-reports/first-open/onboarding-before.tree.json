@@ -1,0 +1,1413 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    390.0,
+    844.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": false,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "onboarding/root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "onboarding/titlebar-drag",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/bar",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        67.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fdrag-left",
+      "role": "group",
+      "rect": [
+        67.0,
+        0.0,
+        101.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/drag-left"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Ftitle",
+      "role": "text",
+      "rect": [
+        168.55,
+        10.5,
+        52.89,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/title",
+      "text": "Arxiph",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        36.89,
+        16.0
+      ],
+      "baseline": 22.5,
+      "inkBounds": [
+        176.55,
+        10.5,
+        36.88,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        221.45,
+        0.0,
+        101.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fbalance",
+      "role": "group",
+      "rect": [
+        323.0,
+        0.0,
+        67.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/balance"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fdivider",
+      "role": "group",
+      "rect": [
+        0.0,
+        37.0,
+        390.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/titlebar-drag/divider"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        806.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/scroll",
+      "baseline": 230.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        806.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/viewport",
+      "baseline": 230.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard",
+      "role": "main",
+      "rect": [
+        12.0,
+        201.0,
+        366.0,
+        470.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 14.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "onboarding/card",
+      "label": "Arxiph Setup — Welcome",
+      "borderColor": "#332b24ff",
+      "baseline": 230.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator",
+      "role": "group",
+      "rect": [
+        30.0,
+        219.0,
+        330.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-indicator",
+      "baseline": 230.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots",
+      "role": "group",
+      "rect": [
+        30.0,
+        224.0,
+        92.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-dots",
+      "baseline": 230.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F1",
+      "role": "group",
+      "rect": [
+        30.0,
+        224.0,
+        20.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "onboarding/step-dot/1"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F2",
+      "role": "group",
+      "rect": [
+        56.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/2"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F3",
+      "role": "group",
+      "rect": [
+        68.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/3"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F4",
+      "role": "group",
+      "rect": [
+        80.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/4"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F5",
+      "role": "group",
+      "rect": [
+        92.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/5"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F6",
+      "role": "group",
+      "rect": [
+        104.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/6"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F7",
+      "role": "group",
+      "rect": [
+        116.0,
+        224.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/7"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-label",
+      "role": "text",
+      "rect": [
+        297.28,
+        219.0,
+        62.72,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-label",
+      "text": "Step 1 of 7",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        62.72,
+        16.0
+      ],
+      "baseline": 231.0,
+      "inkBounds": [
+        297.28,
+        219.0,
+        62.72,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror",
+      "role": "alert",
+      "rect": [
+        30.0,
+        247.0,
+        330.0,
+        106.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#eb5e6326",
+      "key": "onboarding/error",
+      "label": "Action Required",
+      "borderColor": "#eb5e63ff",
+      "baseline": 276.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror/icon",
+      "role": "group",
+      "rect": [
+        43.0,
+        258.0,
+        16.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "baseline": 276.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror/icon/#0",
+      "role": "icon",
+      "rect": [
+        43.0,
+        260.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "color": "#eb5e63ff"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror/body",
+      "role": "group",
+      "rect": [
+        69.0,
+        258.0,
+        278.0,
+        84.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "body",
+      "baseline": 272.5
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror/body/title",
+      "role": "text",
+      "rect": [
+        69.0,
+        258.0,
+        278.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "title",
+      "text": "Action Required",
+      "color": "#eb5e63ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        102.73,
+        20.0
+      ],
+      "baseline": 272.5,
+      "inkBounds": [
+        69.0,
+        258.0,
+        102.73,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Ferror/body/description",
+      "role": "text",
+      "rect": [
+        69.0,
+        282.0,
+        278.0,
+        60.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "description",
+      "text": "unable to open vault: privatebase error (E2003): encrypted sqlite error: page/sidecar authentication failed",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        247.55,
+        60.0
+      ],
+      "baseline": 296.5,
+      "inkBounds": [
+        69.0,
+        282.0,
+        251.35,
+        60.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome",
+      "role": "group",
+      "rect": [
+        30.0,
+        365.0,
+        330.0,
+        288.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-welcome",
+      "baseline": 439.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fbrand-mark",
+      "role": "icon",
+      "rect": [
+        161.0,
+        371.0,
+        68.0,
+        68.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/brand-mark",
+      "color": "#ffffffff"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fwordmark",
+      "role": "heading",
+      "rect": [
+        149.67,
+        455.0,
+        90.66,
+        36.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/wordmark",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 30.0,
+        "weight": 700.0,
+        "lineHeight": 36.0,
+        "tracking": -0.6,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        90.66,
+        36.0
+      ],
+      "baseline": 483.0,
+      "inkBounds": [
+        149.67,
+        455.0,
+        90.66,
+        36.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fwelcome-tagline",
+      "role": "text",
+      "rect": [
+        30.0,
+        507.0,
+        330.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/welcome-tagline",
+      "text": "Local-first, post-quantum encrypted passwords.\nNo account, no server.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        309.08,
+        40.0
+      ],
+      "baseline": 521.5,
+      "inkBounds": [
+        40.46,
+        507.0,
+        309.08,
+        40.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fpq-badge",
+      "role": "group",
+      "rect": [
+        121.55,
+        563.0,
+        146.9,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "onboarding/pq-badge",
+      "borderColor": "#332b24ff",
+      "baseline": 577.5
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fpq-badge/#!onboarding%2Fpq-badge%2Ficon",
+      "role": "icon",
+      "rect": [
+        128.55,
+        566.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/pq-badge/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fpq-badge/#!onboarding%2Fpq-badge%2Flabel",
+      "role": "text",
+      "rect": [
+        143.55,
+        565.0,
+        117.9,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/pq-badge/label",
+      "text": "X-Wing + ML-DSA-65",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        117.9,
+        14.0
+      ],
+      "baseline": 576.0,
+      "inkBounds": [
+        143.55,
+        565.0,
+        117.89,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fwelcome-continue-btn",
+      "role": "button",
+      "rect": [
+        55.0,
+        605.0,
+        280.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "onboarding/welcome-continue-btn",
+      "label": "Get Started",
+      "baseline": 631.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-welcome/#!onboarding%2Fwelcome-continue-btn/label",
+      "role": "text",
+      "rect": [
+        158.27,
+        617.0,
+        73.45,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Get Started",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        73.45,
+        20.0
+      ],
+      "baseline": 631.5,
+      "inkBounds": [
+        158.27,
+        617.0,
+        73.45,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      390.0,
+      844.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          390.0,
+          844.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              390.0,
+              844.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  0.0,
+                  0.0,
+                  390.0,
+                  38.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      0.0,
+                      0.0,
+                      390.0,
+                      37.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          168.6,
+                          10.5,
+                          52.9,
+                          16.0
+                        ],
+                        "key": "onboarding/titlebar-drag/title",
+                        "name": "Arxiph",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "onboarding/titlebar-drag/bar",
+                    "role": "group"
+                  }
+                ],
+                "key": "onboarding/titlebar-drag",
+                "role": "group"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  0.0,
+                  38.0,
+                  390.0,
+                  806.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      0.0,
+                      38.0,
+                      390.0,
+                      806.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          12.0,
+                          201.0,
+                          366.0,
+                          470.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              30.0,
+                              219.0,
+                              330.0,
+                              16.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  297.3,
+                                  219.0,
+                                  62.7,
+                                  16.0
+                                ],
+                                "key": "onboarding/step-label",
+                                "name": "Step 1 of 7",
+                                "role": "label"
+                              }
+                            ],
+                            "key": "onboarding/step-indicator",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              30.0,
+                              247.0,
+                              330.0,
+                              106.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  69.0,
+                                  258.0,
+                                  278.0,
+                                  84.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      69.0,
+                                      258.0,
+                                      278.0,
+                                      20.0
+                                    ],
+                                    "key": "title",
+                                    "name": "Action Required",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      69.0,
+                                      282.0,
+                                      278.0,
+                                      60.0
+                                    ],
+                                    "key": "description",
+                                    "name": "unable to open vault: privatebase error (E2003): encrypted sqlite error: page/sidecar authentication failed",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "body",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "onboarding/error",
+                            "name": "Action Required",
+                            "role": "alert",
+                            "states": [
+                              "live-assertive"
+                            ]
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              30.0,
+                              365.0,
+                              330.0,
+                              288.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  149.7,
+                                  455.0,
+                                  90.7,
+                                  36.0
+                                ],
+                                "key": "onboarding/wordmark",
+                                "name": "Arxiph",
+                                "role": "heading"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  30.0,
+                                  507.0,
+                                  330.0,
+                                  40.0
+                                ],
+                                "key": "onboarding/welcome-tagline",
+                                "name": "Local-first, post-quantum encrypted passwords.\nNo account, no server.",
+                                "role": "label"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  121.6,
+                                  563.0,
+                                  146.9,
+                                  18.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      143.6,
+                                      565.0,
+                                      117.9,
+                                      14.0
+                                    ],
+                                    "key": "onboarding/pq-badge/label",
+                                    "name": "X-Wing + ML-DSA-65",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "onboarding/pq-badge",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "click",
+                                  "focus",
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  55.0,
+                                  605.0,
+                                  280.0,
+                                  44.0
+                                ],
+                                "key": "onboarding/welcome-continue-btn",
+                                "name": "Get Started",
+                                "role": "default-button"
+                              }
+                            ],
+                            "key": "onboarding/step-welcome",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "onboarding/card",
+                        "name": "Arxiph Setup — Welcome",
+                        "role": "main"
+                      }
+                    ],
+                    "key": "onboarding/viewport",
+                    "role": "group"
+                  }
+                ],
+                "key": "onboarding/scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "onboarding/root",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}
