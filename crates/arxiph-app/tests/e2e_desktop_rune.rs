@@ -240,6 +240,9 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "agent-secret-approval",
         "workspace-audit-proxy",
         "sync-invite-qr",
+        "sync-invite-animated",
+        "sync-invite-progress",
+        "sync-invite-sas",
         // Wave 4 & Wave 10 views (6) + Post-quantum exposure & CNSA 2.0 security views (7)
         "views-watchtower",
         "quantum-exposure-dark",
@@ -273,6 +276,10 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "onboarding-welcome",
         "onboarding-choose",
         "onboarding-join",
+        "onboarding-join-scanning",
+        "onboarding-join-sas",
+        "onboarding-join-failed",
+        "onboarding-join-device-code",
         "onboarding-master-password",
         "onboarding-recovery-kit",
         "onboarding-biometrics",
@@ -282,7 +289,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 60, "must preserve all 60 named scenes");
+    assert_eq!(actual_names.len(), 67, "must preserve all 67 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {

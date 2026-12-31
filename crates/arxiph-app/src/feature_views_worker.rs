@@ -39,7 +39,7 @@ use crate::worker::{WorkerEvent, WorkerInbox};
 
 /// Resolve the device-local secret-free Travel Mode state manifest path beside the personal vault.
 fn travel_mode_state_path() -> PathBuf {
-    arxiph_platform::default_personal_vault_path().with_file_name("travel-mode.json")
+    crate::resolve_mobile_vault_path().with_file_name("travel-mode.json")
 }
 
 /// Wall-clock Unix milliseconds (used strictly inside the off-UI-thread worker).
@@ -1313,7 +1313,7 @@ pub async fn handle_feature_views_command(
                     }
                 };
                 let personal_id = vault.vault_id();
-                let base_dir = arxiph_platform::default_personal_vault_path()
+                let base_dir = crate::resolve_mobile_vault_path()
                     .parent()
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| PathBuf::from("."));

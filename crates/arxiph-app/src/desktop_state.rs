@@ -1226,7 +1226,6 @@ pub fn scene_sync_invite_qr(state: &mut AppState) {
     let synthetic_pq_invite = "pqv2-".to_owned() + &"A1B2C3D4E5F6G7H8".repeat(300);
     unlocked.pending_device_invite =
         Some(arxiph_crypto::secret::secret_string(synthetic_pq_invite));
-    unlocked.pending_device_invite_frame = 0;
     state.session = VaultSession::Unlocked(Box::new(unlocked));
     state.select_nav(crate::state::NavSection::Settings);
     state.set_settings_section(crate::state::SettingsSection::SyncAndDevices);

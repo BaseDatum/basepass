@@ -23,6 +23,7 @@ pub mod raw {
     use rune::Icon;
 
     pub static BOT: Icon = Icon { name: "lucide-bot", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></g>"# };
+    pub static CAMERA: Icon = Icon { name: "lucide-camera", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></g>"# };
     pub static CHECK: Icon = Icon { name: "lucide-check", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></g>"# };
     pub static CHEVRON_DOWN: Icon = Icon { name: "lucide-chevron-down", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"# };
     pub static CHEVRON_LEFT: Icon = Icon { name: "lucide-chevron-left", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></g>"# };
@@ -110,6 +111,7 @@ pub const GLYPHS: Glyphs = Glyphs {
 /// All canonical Lucide icons bundled in `arxiph-theme` (sorted by slug).
 pub const ALL: &[&Icon] = &[
     &raw::BOT,
+    &raw::CAMERA,
     &raw::CHECK,
     &raw::CHEVRON_DOWN,
     &raw::CHEVRON_LEFT,
@@ -214,6 +216,7 @@ pub fn named(slug: &str) -> Option<&'static Icon> {
         "pencil" => Some(&raw::PENCIL),
         "plus" => Some(&raw::PLUS),
         "qr-code" => Some(&raw::QR_CODE),
+        "camera" => Some(&raw::CAMERA),
         "refresh-cw" => Some(&raw::REFRESH_CW),
         "search" => Some(&raw::SEARCH),
         "send" => Some(&raw::SEND),

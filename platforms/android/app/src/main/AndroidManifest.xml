@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:name=".ArxiphApplication"
@@ -44,6 +46,12 @@
                 <data android:scheme="arxiph" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".scan.InviteScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Arxiph" />
 
         <activity
             android:name=".autofill.AutofillAuthActivity"

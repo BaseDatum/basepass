@@ -34,7 +34,7 @@ static INIT_ONCE: OnceLock<Option<PathBuf>> = OnceLock::new();
 /// Resolve the active log file path (`<data_dir>/logs/arxiph.log`), honoring `ARXIPH_DATA_DIR`.
 #[must_use]
 pub fn default_log_file_path() -> PathBuf {
-    let base = arxiph_platform::default_personal_vault_path();
+    let base = crate::resolve_mobile_vault_path();
     let data_dir = base
         .parent()
         .map(Path::to_path_buf)

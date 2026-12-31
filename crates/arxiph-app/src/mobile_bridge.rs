@@ -17,6 +17,9 @@ use arxiph_platform::unlock::{DesktopAdapterBundle, KeystoreBackendStatus};
 use privatebase::sync_engine::hosted_auth::PasskeyAuthenticator;
 use privatebase::{BiometricProvider, PlatformKeyStore, UnsupportedBiometricProvider};
 
+use arxiph_crypto::secret::secret_bytes;
+use arxiph_store::invite_transfer::ScanStatus;
+
 use crate::worker::{VaultWorkerHandle, WorkerCommand};
 
 /// Host-supplied native adapters and lifecycle callbacks registered by `arxiph-ios-host` (or a
@@ -40,7 +43,18 @@ pub struct MobileHostHooks {
     /// Native AutoFill identity sync hook invoked after unlock or item mutation so iOS
     /// `ASCredentialIdentityStore` stays synchronized with the vault.
     pub on_autofill_sync: Option<Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>>,
+    /// Present the native full-screen camera QR scanner (iOS AVFoundation / Android CameraX).
+    /// Decoded payloads come back through [`submit_scanned_payload`].
+    pub open_invite_scanner: Option<OpenScannerHook>,
+    /// Native scanner overlay update (progress bar, SAS hand-off, failure, close).
+    pub on_invite_scan_status: Option<ScanStatusHook>,
 }
+
+/// Host callback presenting the native camera scanner.
+pub type OpenScannerHook = Arc<dyn Fn() + Send + Sync>;
+
+/// Host callback mirroring invite scan status into the native scanner overlay.
+pub type ScanStatusHook = Arc<dyn Fn(&ScanStatus) + Send + Sync>;
 
 /// Non-secret credential metadata forwarded to native iOS `ASCredentialIdentityStore` after
 /// unlock or item CRUD. Never contains passwords, notes, or TOTP secrets.
@@ -192,4 +206,52 @@ pub fn request_handle_push_wake(payload_json: String) -> bool {
 /// Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker.
 pub fn request_bounded_sync(max_ms: u64) -> bool {
     send_worker_command(WorkerCommand::RunBoundedSync { max_ms })
+}
+
+/// Returns `true` when the host registered a native camera QR scanner.
+#[must_use]
+pub fn has_native_scanner() -> bool {
+    hooks_lock()
+        .read()
+        .ok()
+        .is_some_and(|g| g.open_invite_scanner.is_some())
+}
+
+/// Ask the host to present its native camera scanner. Returns `false` when none is registered.
+pub fn open_native_scanner() -> bool {
+    let hook = hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.open_invite_scanner.clone());
+    match hook {
+        Some(open) => {
+            open();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Forward a scan status to the native scanner overlay (no-op without a native scanner).
+pub fn notify_invite_scan(status: &ScanStatus) {
+    let hook = hooks_lock()
+        .read()
+        .ok()
+        .and_then(|g| g.on_invite_scan_status.clone());
+    if let Some(cb) = hook {
+        cb(status);
+    }
+}
+
+/// Scan entry point: feed one camera-decoded QR payload into the active worker's join flow.
+pub fn submit_scanned_payload(payload: Vec<u8>) -> bool {
+    send_worker_command(WorkerCommand::InviteScanSubmit {
+        payload: secret_bytes(payload),
+        pasted: false,
+    })
+}
+
+/// Cancel the active invite scan (native scanner closed by the user).
+pub fn cancel_invite_scan() -> bool {
+    send_worker_command(WorkerCommand::InviteScanCancel)
 }

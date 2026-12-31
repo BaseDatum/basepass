@@ -20,6 +20,7 @@ pub mod desktop;
 pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
+pub mod invite_scan_state;
 pub mod logging;
 pub mod mobile_bridge;
 pub mod onboarding_state;
@@ -248,11 +249,13 @@ pub fn build_app(initial: AppState) -> App<AppState> {
     crate::desktop::configure_app_desktop_shell_with_shortcuts(app, &quick_accel, &lock_accel)
 }
 
-/// Resolve the active mobile personal vault database path:
+/// Resolve the personal vault database path every app subsystem must use (vault, settings,
+/// Travel Mode manifest, logs):
 /// 1. Host-configured path via [`mobile_bridge::configured_vault_path`] (iOS App Group
-///    `group.com.arxiph/Vaults/Personal.sqlite3`),
+///    `group.com.arxiph/Vaults/Personal.sqlite3` or the app's Application Support fallback),
 /// 2. `ARXIPH_DATA_DIR/personal.db` (throwaway testing),
-/// 3. [`arxiph_platform::default_personal_vault_path()`].
+/// 3. [`arxiph_platform::default_personal_vault_path()`] (desktop only; on a phone it points
+///    outside the sandbox's writable containers, so mobile hosts must register hooks first).
 #[must_use]
 pub fn resolve_mobile_vault_path() -> std::path::PathBuf {
     if let Some(host_path) = mobile_bridge::configured_vault_path() {

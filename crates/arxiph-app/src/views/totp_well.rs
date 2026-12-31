@@ -44,7 +44,20 @@ pub fn qr_canvas_with_prefix(
     accessible_label: &str,
     k: &Kit,
 ) -> El {
-    let quiet: usize = 2;
+    qr_canvas_with_quiet(key_prefix, matrix, target_size_pt, 2, accessible_label, k)
+}
+
+/// [`qr_canvas_with_prefix`] with an explicit quiet zone in modules (4 is the ISO/IEC 18004
+/// minimum; camera scanners read dense animated frames more reliably with it).
+#[must_use]
+pub fn qr_canvas_with_quiet(
+    key_prefix: &str,
+    matrix: &QrMatrix,
+    target_size_pt: f32,
+    quiet: usize,
+    accessible_label: &str,
+    k: &Kit,
+) -> El {
     let total_modules = matrix.size().saturating_add(quiet.saturating_mul(2)).max(1);
     let module_pt = (target_size_pt / total_modules as f32).floor().max(2.0);
     let canvas_pt = module_pt * total_modules as f32;

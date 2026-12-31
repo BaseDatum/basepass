@@ -218,6 +218,25 @@ pub enum WorkerCommand {
         path: PathBuf,
         invite_token: SecretString,
     },
+    /// Feed one camera-decoded QR payload (or pasted invite text) into the join flow.
+    InviteScanSubmit {
+        payload: SecretBytes,
+        /// `true` for text the user pasted (errors are reported); camera frames that are not
+        /// invites are ignored silently.
+        pasted: bool,
+    },
+    /// Abandon the active invite scan (camera closed or Cancel pressed).
+    InviteScanCancel,
+    /// Internal loopback: phone-side back-channel event.
+    InviteScanLink(arxiph_store::invite_transfer::LinkEvent),
+    /// Internal loopback: desktop broadcast listener event.
+    InviteBroadcast(arxiph_store::invite_transfer::BroadcastEvent),
+    /// Desktop: release (`approve`) or refuse the invite key after comparing the SAS.
+    ConfirmInviteScan {
+        approve: bool,
+    },
+    /// Desktop: stop the animated invite broadcast and close its back-channel.
+    StopInviteBroadcast,
     CreateLanPairingOffer,
     ConfirmLanPairing {
         nonce: [u8; 16],
@@ -470,6 +489,19 @@ impl fmt::Debug for WorkerCommand {
                 .field("path", path)
                 .field("invite_token", &REDACTED)
                 .finish(),
+            Self::InviteScanSubmit { pasted, .. } => f
+                .debug_struct("InviteScanSubmit")
+                .field("payload", &REDACTED)
+                .field("pasted", pasted)
+                .finish(),
+            Self::InviteScanCancel => f.write_str("InviteScanCancel"),
+            Self::InviteScanLink(ev) => f.debug_tuple("InviteScanLink").field(ev).finish(),
+            Self::InviteBroadcast(ev) => f.debug_tuple("InviteBroadcast").field(ev).finish(),
+            Self::ConfirmInviteScan { approve } => f
+                .debug_struct("ConfirmInviteScan")
+                .field("approve", approve)
+                .finish(),
+            Self::StopInviteBroadcast => f.write_str("StopInviteBroadcast"),
             Self::CreateLanPairingOffer => f.write_str("CreateLanPairingOffer"),
             Self::ConfirmLanPairing { approve, .. } => f
                 .debug_struct("ConfirmLanPairing")
@@ -682,6 +714,20 @@ pub enum WorkerEvent {
     KnownPeersUpdated(Vec<KnownPeerRecord>),
     /// Single-use device enrolment invite generated.
     DeviceInviteCreated { invite_token: SecretString },
+    /// Animated invite QR stream ready (encoder holds only the encrypted invite).
+    InviteBroadcastReady {
+        encoder: Arc<arxiph_core::invite_qr::FountainEncoder>,
+    },
+    /// Live phone status for the desktop invite broadcast.
+    InviteBroadcastUpdate(arxiph_store::invite_transfer::BroadcastEvent),
+    /// The desktop owner confirmed (`approved`) or rejected the SAS.
+    InviteBroadcastConfirmed { approved: bool },
+    /// Phone-side invite scan progress / SAS / failure.
+    InviteScanUpdate(arxiph_store::invite_transfer::ScanStatus),
+    /// The phone joined the account from a scanned or pasted invite.
+    InviteScanJoined,
+    /// The invite scan was cancelled (camera closed or Cancel pressed).
+    InviteScanCancelled,
     /// Offline LAN pairing offer generated.
     LanPairingOfferCreated(Box<LanPairingOffer>),
     /// Pending LAN pairing confirmation requests refreshed.
@@ -856,6 +902,22 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("DeviceInviteCreated")
                 .field("invite_token", &REDACTED)
                 .finish(),
+            Self::InviteBroadcastReady { encoder } => f
+                .debug_struct("InviteBroadcastReady")
+                .field("encoder", encoder)
+                .finish(),
+            Self::InviteBroadcastUpdate(ev) => {
+                f.debug_tuple("InviteBroadcastUpdate").field(ev).finish()
+            }
+            Self::InviteBroadcastConfirmed { approved } => f
+                .debug_struct("InviteBroadcastConfirmed")
+                .field("approved", approved)
+                .finish(),
+            Self::InviteScanUpdate(status) => {
+                f.debug_tuple("InviteScanUpdate").field(status).finish()
+            }
+            Self::InviteScanJoined => f.write_str("InviteScanJoined"),
+            Self::InviteScanCancelled => f.write_str("InviteScanCancelled"),
             Self::LanPairingOfferCreated(_) => f.write_str("LanPairingOfferCreated(..)"),
             Self::LanPairingConfirmationsUpdated(list) => f
                 .debug_struct("LanPairingConfirmationsUpdated")
@@ -1130,6 +1192,12 @@ struct WorkerState {
     mcp_server: Option<crate::desktop::mcp_server::DesktopMcpServerHandle>,
     agent_proxy: Option<crate::desktop::agent_proxy::DesktopAgentProxyRuntime>,
     ctap_bridge: Arc<crate::desktop::ctap_prompt::CtapPromptBridge>,
+    /// Desktop: active animated invite broadcast + back-channel listener.
+    invite_broadcast: Option<arxiph_store::invite_transfer::InviteBroadcast>,
+    /// Phone: active camera / paste invite scan.
+    invite_scan: Option<arxiph_store::invite_transfer::InviteScanSession>,
+    /// Last scan status pushed to the UI (suppresses duplicate camera-frame updates).
+    last_scan_status: Option<arxiph_store::invite_transfer::ScanStatus>,
 }
 
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
@@ -1176,6 +1244,9 @@ async fn run_worker_loop(
         ctap_bridge: Arc::new(crate::desktop::ctap_prompt::CtapPromptBridge::new(
             inbox.clone(),
         )),
+        invite_broadcast: None,
+        invite_scan: None,
+        last_scan_status: None,
     };
 
     while let Some(cmd) = rx.recv().await {
@@ -1221,6 +1292,10 @@ async fn run_worker_loop(
                 if let Some(task) = state.qr_request_task.take() {
                     task.abort();
                 }
+                if let Some(b) = state.invite_broadcast.take() {
+                    b.close().await;
+                }
+                state.invite_scan = None;
                 state.onboarding_session_password = None;
                 if let Ok(mut slot) = state.shared_vault.write() {
                     *slot = None;
@@ -1239,6 +1314,10 @@ async fn run_worker_loop(
                 client_config,
             } => {
                 state.client_config = client_config;
+                // The configured local vault path is known from here on, even if opening the
+                // file fails: device-approval recovery, backup restore, and invite joins create
+                // the vault at this path and must never depend on a successful first open.
+                state.vault_path = Some(path.clone());
                 handle_open_vault(&mut state, path, vault_name, profile, &cmd_tx, &inbox).await;
             }
             WorkerCommand::UnlockPassword {
@@ -1326,6 +1405,9 @@ async fn run_worker_loop(
                 state.pending_qr_approval = None;
                 if let Some(task) = state.qr_request_task.take() {
                     task.abort();
+                }
+                if let Some(b) = state.invite_broadcast.take() {
+                    b.close().await;
                 }
                 state.onboarding_session_password = None;
                 state.blob_subscription = None;
@@ -1776,7 +1858,37 @@ async fn run_worker_loop(
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.create_device_invite() {
                         Ok(invite_token) => {
+                            if let Some(prev) = state.invite_broadcast.take() {
+                                prev.close().await;
+                            }
+                            let broadcast = arxiph_store::invite_transfer::InviteBroadcast::start(
+                                invite_token.expose_secret(),
+                                state.client_config.relay_endpoint.as_deref(),
+                            )
+                            .await;
                             inbox.push(WorkerEvent::DeviceInviteCreated { invite_token });
+                            match broadcast {
+                                Ok((broadcast, mut events)) => {
+                                    let loopback = cmd_tx.clone();
+                                    tokio::spawn(async move {
+                                        while let Some(ev) = events.recv().await {
+                                            if loopback.send(WorkerCommand::InviteBroadcast(ev)).is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                    });
+                                    inbox.push(WorkerEvent::InviteBroadcastReady {
+                                        encoder: broadcast.encoder(),
+                                    });
+                                    state.invite_broadcast = Some(broadcast);
+                                }
+                                Err(err) => inbox.push(WorkerEvent::Error {
+                                    message: format!(
+                                        "Animated invite QR unavailable ({err}); use Copy Invite instead."
+                                    ),
+                                }),
+                            }
                         }
                         Err(err) => inbox.push(WorkerEvent::Error {
                             message: format!("failed to create device invite: {err}"),
@@ -1785,46 +1897,54 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::JoinVaultWithInvite { path, invite_token } => {
-                let mut pb_opts =
-                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
-                        ARXIPH_SERVICE_NAME,
-                        state.keystore_selection.clone(),
-                    ));
-                if let Some(store) = state.adapters.platform_key_store.clone() {
-                    pb_opts = pb_opts.platform_key_store(store);
-                }
-                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
-                let open_opts = VaultOpenOptions::new(state.vault_name.clone())
-                    .with_profile(state.vault_profile)
-                    .with_privatebase_options(pb_opts);
-                match ArxiphVault::join_with_invite(&path, invite_token.expose_secret(), open_opts)
-                    .await
+                if let Err(err) = join_vault_with_invite(
+                    &mut state,
+                    path,
+                    invite_token.expose_secret(),
+                    false,
+                    &cmd_tx,
+                    &inbox,
+                )
+                .await
                 {
-                    Ok(joined) => {
-                        let vault = Arc::new(joined);
-                        state.vault_path = Some(path);
-                        state.vault = Some(Arc::clone(&vault));
-                        if let Ok(mut slot) = state.shared_vault.write() {
-                            *slot = Some(Arc::clone(&vault));
-                        }
-                        if !vault.is_locked() {
-                            let _ = vault.on_unlocked();
-                            attach_unlocked_subscriptions(&mut state, &cmd_tx, &inbox);
-                            if let Ok(snapshot) = load_snapshot(
-                                &vault,
-                                &state.vault_name,
-                                &state.watchtower,
-                                &state.client_config,
-                            )
-                            .await
-                            {
-                                inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
-                            }
-                        }
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("failed to join vault with invite: {err}"),
+                    });
+                }
+            }
+            WorkerCommand::InviteScanSubmit { payload, pasted } => {
+                handle_invite_scan_submit(&mut state, payload, pasted, &cmd_tx, &inbox).await;
+            }
+            WorkerCommand::InviteScanLink(ev) => {
+                if let Some(session) = state.invite_scan.as_mut() {
+                    let status = session.on_link_event(ev);
+                    publish_scan_status(&mut state, status, &cmd_tx, &inbox).await;
+                }
+            }
+            WorkerCommand::InviteScanCancel => {
+                state.invite_scan = None;
+                state.last_scan_status = None;
+                inbox.push(WorkerEvent::InviteScanCancelled);
+            }
+            WorkerCommand::InviteBroadcast(ev) => {
+                inbox.push(WorkerEvent::InviteBroadcastUpdate(ev));
+            }
+            WorkerCommand::ConfirmInviteScan { approve } => match state.invite_broadcast.as_ref() {
+                Some(broadcast) => match broadcast.confirm(approve).await {
+                    Ok(()) => {
+                        inbox.push(WorkerEvent::InviteBroadcastConfirmed { approved: approve })
                     }
                     Err(err) => inbox.push(WorkerEvent::Error {
-                        message: format!("failed to join vault with invite: {err}"),
+                        message: format!("Could not answer the phone: {err}"),
                     }),
+                },
+                None => inbox.push(WorkerEvent::Error {
+                    message: "No device invite is being shown.".to_owned(),
+                }),
+            },
+            WorkerCommand::StopInviteBroadcast => {
+                if let Some(b) = state.invite_broadcast.take() {
+                    b.close().await;
                 }
             }
             WorkerCommand::CreateLanPairingOffer => {
@@ -2393,41 +2513,10 @@ async fn run_worker_loop(
                     continue;
                 };
                 // On a brand-new first-run launch, `OpenVault` created an empty unconfigured
-                // placeholder database before the user chose "Join an existing vault". Safely
-                // release and remove that empty placeholder (only when unconfigured and holding
-                // zero vault items) so `PrivateBase::recover_request_with` does not trigger
-                // `E7504` (`RecoveryWouldReplaceLocalAccount`).
-                let has_lock_envelope =
-                    privatebase::sync_engine::app_lock::envelope_path_for(&target_path).exists();
-                if state.onboarding_stage == OnboardingStage::NotStarted && !has_lock_envelope {
-                    let placeholder_is_empty = match state.vault.as_ref() {
-                        None => true,
-                        Some(v) => v
-                            .list_items(&ItemFilter {
-                                include_trashed: true,
-                                ..ItemFilter::default()
-                            })
-                            .await
-                            .map(|items| items.is_empty())
-                            .unwrap_or(false),
-                    };
-                    if placeholder_is_empty {
-                        if let Some(task) = state.change_task.take() {
-                            task.abort();
-                        }
-                        state.watch_guard = None;
-                        state.pending_recovery_kit = None;
-                        if let Ok(mut slot) = state.shared_vault.write() {
-                            *slot = None;
-                        }
-                        if let Some(arc_vault) = state.vault.take()
-                            && let Ok(v) = Arc::try_unwrap(arc_vault)
-                        {
-                            v.close().await;
-                        }
-                        remove_empty_first_run_placeholder(&target_path);
-                    }
-                }
+                // placeholder database before the user chose "Join an existing vault". Release
+                // and remove it so `PrivateBase::recover_request_with` does not trigger `E7504`
+                // (`RecoveryWouldReplaceLocalAccount`).
+                let _ = release_first_run_placeholder(&mut state, &target_path).await;
                 let mut pb_opts =
                     privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
                         ARXIPH_SERVICE_NAME,
@@ -3638,6 +3727,205 @@ fn remove_empty_first_run_placeholder(db_path: &Path) {
         let mut sidecar = db_path.as_os_str().to_os_string();
         sidecar.push(suffix);
         let _ = fs::remove_file(PathBuf::from(sidecar));
+    }
+}
+
+/// Release and delete the empty, unconfigured first-run placeholder vault at `target_path` so a
+/// device-approval recovery or invite join can create the account there.
+///
+/// Returns `false` (leaving everything untouched) when the path holds a configured vault or any
+/// items, so a join can never overwrite real data.
+async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Path) -> bool {
+    let has_lock_envelope =
+        privatebase::sync_engine::app_lock::envelope_path_for(target_path).exists();
+    if state.onboarding_stage != OnboardingStage::NotStarted || has_lock_envelope {
+        return !target_path.exists();
+    }
+    let placeholder_is_empty = match state.vault.as_ref() {
+        None => true,
+        Some(v) => v
+            .list_items(&ItemFilter {
+                include_trashed: true,
+                ..ItemFilter::default()
+            })
+            .await
+            .map(|items| items.is_empty())
+            .unwrap_or(false),
+    };
+    if !placeholder_is_empty {
+        return false;
+    }
+    if let Some(task) = state.change_task.take() {
+        task.abort();
+    }
+    state.watch_guard = None;
+    state.pending_recovery_kit = None;
+    if let Ok(mut slot) = state.shared_vault.write() {
+        *slot = None;
+    }
+    if let Some(arc_vault) = state.vault.take()
+        && let Ok(v) = Arc::try_unwrap(arc_vault)
+    {
+        v.close().await;
+    }
+    remove_empty_first_run_placeholder(target_path);
+    true
+}
+
+/// Join an existing Private Base account at `path` with a single-use enrolment invite (the same
+/// API desktop **Create Device Invite** issues for). When `completes_onboarding` is set, the
+/// first-run flow is marked complete and [`WorkerEvent::InviteScanJoined`] precedes `Unlocked`.
+async fn join_vault_with_invite(
+    state: &mut WorkerState,
+    path: PathBuf,
+    invite_token: &str,
+    completes_onboarding: bool,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) -> Result<(), StoreError> {
+    let mut pb_opts = privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
+        ARXIPH_SERVICE_NAME,
+        state.keystore_selection.clone(),
+    ));
+    if let Some(store) = state.adapters.platform_key_store.clone() {
+        pb_opts = pb_opts.platform_key_store(store);
+    }
+    pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+    let open_opts = VaultOpenOptions::new(state.vault_name.clone())
+        .with_profile(state.vault_profile)
+        .with_privatebase_options(pb_opts);
+    let joined = ArxiphVault::join_with_invite(&path, invite_token, open_opts).await?;
+    let vault = Arc::new(joined);
+    crate::mobile_bridge::notify_backup_exclude(&path);
+    if completes_onboarding {
+        // Recovery Kits belong to the account; joining never creates a second kit.
+        state.onboarding_stage = OnboardingStage::Complete;
+        let _ = save_onboarding_stage(&path, OnboardingStage::Complete);
+        inbox.push(WorkerEvent::InviteScanJoined);
+    }
+    state.vault_path = Some(path);
+    state.vault = Some(Arc::clone(&vault));
+    if let Ok(mut slot) = state.shared_vault.write() {
+        *slot = Some(Arc::clone(&vault));
+    }
+    if !vault.is_locked() {
+        let _ = vault.on_unlocked();
+        attach_unlocked_subscriptions(state, cmd_tx, inbox);
+        if let Ok(snapshot) = load_snapshot(
+            &vault,
+            &state.vault_name,
+            &state.watchtower,
+            &state.client_config,
+        )
+        .await
+        {
+            inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+        }
+    }
+    Ok(())
+}
+
+fn failed_scan_status(message: impl Into<String>) -> arxiph_store::invite_transfer::ScanStatus {
+    arxiph_store::invite_transfer::ScanStatus {
+        phase: arxiph_store::invite_transfer::ScanPhase::Failed(message.into()),
+        ..Default::default()
+    }
+}
+
+/// Feed one scanned/pasted payload into the phone-side invite scan session.
+async fn handle_invite_scan_submit(
+    state: &mut WorkerState,
+    payload: SecretBytes,
+    pasted: bool,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    if pasted {
+        // A pasted code always starts a fresh attempt.
+        state.invite_scan = None;
+        state.last_scan_status = None;
+    }
+    let relay = state.client_config.relay_endpoint.clone();
+    let session = state
+        .invite_scan
+        .get_or_insert_with(|| arxiph_store::invite_transfer::InviteScanSession::new(relay));
+    match session.submit(payload.expose_secret()) {
+        Ok(status) => {
+            if let Some(mut events) = session.take_link_events() {
+                let loopback = cmd_tx.clone();
+                tokio::spawn(async move {
+                    while let Some(ev) = events.recv().await {
+                        if loopback.send(WorkerCommand::InviteScanLink(ev)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            publish_scan_status(state, status, cmd_tx, inbox).await;
+        }
+        Err(err) if pasted => {
+            state.invite_scan = None;
+            publish_scan_status(state, failed_scan_status(err.to_string()), cmd_tx, inbox).await;
+        }
+        Err(err) => {
+            // The camera also sees unrelated QR codes and stale frames; keep scanning.
+            tracing::debug!(error = %err, "ignored scanned QR payload");
+        }
+    }
+}
+
+/// Push a scan status to the UI and native scanner, and join once the invite is ready.
+async fn publish_scan_status(
+    state: &mut WorkerState,
+    status: arxiph_store::invite_transfer::ScanStatus,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    use arxiph_store::invite_transfer::ScanPhase;
+
+    if state.last_scan_status.as_ref() == Some(&status) {
+        return;
+    }
+    state.last_scan_status = Some(status.clone());
+    crate::mobile_bridge::notify_invite_scan(&status);
+    inbox.push(WorkerEvent::InviteScanUpdate(status.clone()));
+    match status.phase {
+        ScanPhase::Failed(_) => {
+            state.invite_scan = None;
+        }
+        ScanPhase::Ready => {
+            let Some(token) = state
+                .invite_scan
+                .as_mut()
+                .and_then(arxiph_store::invite_transfer::InviteScanSession::take_token)
+            else {
+                return;
+            };
+            state.invite_scan = None;
+            let fail = |msg: String| {
+                let failed = failed_scan_status(msg);
+                crate::mobile_bridge::notify_invite_scan(&failed);
+                inbox.push(WorkerEvent::InviteScanUpdate(failed));
+            };
+            let Some(path) = state.vault_path.clone() else {
+                fail("No local vault path is configured.".to_owned());
+                return;
+            };
+            if !release_first_run_placeholder(state, &path).await {
+                fail(
+                    "This device already holds a vault, so joining another account here would replace it."
+                        .to_owned(),
+                );
+                return;
+            }
+            if let Err(err) =
+                join_vault_with_invite(state, path, token.as_str(), true, cmd_tx, inbox).await
+            {
+                fail(format!("Could not join with this invite: {err}"));
+            }
+            state.last_scan_status = None;
+        }
+        ScanPhase::Scanning | ScanPhase::AwaitingConfirmation { .. } => {}
     }
 }
 

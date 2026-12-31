@@ -39,6 +39,19 @@ bool rune_ios_open_url(const char *url_utf8);
 
 typedef bool (*arxiph_ios_bool_fn)(void);
 
+/* Present the native full-screen camera QR scanner. */
+typedef void (*arxiph_ios_void_fn)(void);
+
+/* Scanner overlay update. phase: 0 scanning, 1 verified (text = 4 SAS words), 2 joining,
+ * 3 failed (text = message). link: 0 connecting, 1 connected, 2 unreachable (text = message). */
+typedef void (*arxiph_ios_scan_status_fn)(
+    uint32_t recovered,
+    uint32_t total,
+    uint32_t phase,
+    uint32_t link,
+    const char *text_utf8
+);
+
 typedef bool (*arxiph_ios_biometric_seal_fn)(
     const char *slot_utf8,
     const char *prompt_utf8,
@@ -90,6 +103,8 @@ typedef struct ArxiphIosNativeCallbacks {
     arxiph_ios_notify_str_fn on_autofill_sync;
     arxiph_ios_free_bytes_fn free_bytes;
     arxiph_ios_free_cstr_fn free_cstr;
+    arxiph_ios_void_fn open_invite_scanner;
+    arxiph_ios_scan_status_fn on_invite_scan_status;
 } ArxiphIosNativeCallbacks;
 
 /* Configure iOS App Group paths, Keychain access group, biometrics, passkeys, and AutoFill hooks.
@@ -116,6 +131,21 @@ bool arxiph_ios_rune_handle_push_wake(const char *payload_json_utf8);
 
 /* Trigger a bounded background catch-up sync (`sync_for_at_most`) on the active Rune worker. */
 bool arxiph_ios_rune_run_bounded_sync(uint64_t max_ms);
+
+/* Scan entry point: one QR payload decoded by the native camera (raw data-segment bytes or the
+ * UTF-8 of its string value). */
+bool arxiph_ios_rune_submit_scanned_qr(const uint8_t *bytes, size_t len);
+
+/* Scan entry point for binary symbols: error-corrected data codewords + symbol version
+ * (`CIQRCodeDescriptor.errorCorrectedPayload` / `.symbolVersion`). */
+bool arxiph_ios_rune_submit_scanned_qr_codewords(
+    const uint8_t *codewords,
+    size_t len,
+    uint8_t symbol_version
+);
+
+/* Cancel the active invite scan (scanner closed by the user). */
+bool arxiph_ios_rune_cancel_invite_scan(void);
 
 /* Return a static NUL-terminated crate version string. */
 const char *arxiph_ios_rune_version(void);

@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ids;
+pub mod invite_qr;
 pub mod item;
 pub mod uri;
 

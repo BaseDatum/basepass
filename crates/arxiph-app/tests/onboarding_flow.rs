@@ -965,6 +965,9 @@ async fn join_from_device_path_ends_in_workspace_without_creating_second_recover
     rt_b.click("onboarding/welcome-continue-btn");
     settle(&mut rt_b);
     rt_b.click("onboarding/choose-join-btn");
+    settle(&mut rt_b);
+    // Step 2b offers Scan Invite / Paste invite code; the device-approval QR is the secondary path.
+    rt_b.click("onboarding/join-show-code-btn");
 
     assert!(
         poll_until(&mut rt_b, Duration::from_secs(15), |s| {
@@ -1157,10 +1160,26 @@ fn existing_onboarded_vault_never_sees_onboarding_and_opens_normal_lock_screen()
 #[test]
 fn onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths() {
     type SceneSetup = fn(&mut AppState);
-    let scenes: [(&str, SceneSetup); 9] = [
+    let scenes: [(&str, SceneSetup); 13] = [
         ("onboarding-welcome", scene_onboarding_welcome),
         ("onboarding-choose", scene_onboarding_choose),
         ("onboarding-join", scene_onboarding_join),
+        (
+            "onboarding-join-scanning",
+            arxiph_app::invite_scan_state::scene_onboarding_join_scanning,
+        ),
+        (
+            "onboarding-join-sas",
+            arxiph_app::invite_scan_state::scene_onboarding_join_sas,
+        ),
+        (
+            "onboarding-join-failed",
+            arxiph_app::invite_scan_state::scene_onboarding_join_failed,
+        ),
+        (
+            "onboarding-join-device-code",
+            arxiph_app::invite_scan_state::scene_onboarding_join_device_code,
+        ),
         (
             "onboarding-master-password",
             scene_onboarding_master_password,

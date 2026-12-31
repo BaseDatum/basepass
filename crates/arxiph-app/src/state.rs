@@ -1217,7 +1217,8 @@ pub struct ZeroizingVaultState {
     pub sync_summary: Option<VaultSyncSummary>,
     pub sync_inspector_text: Option<String>,
     pub pending_device_invite: Option<SecretString>,
-    pub pending_device_invite_frame: usize,
+    /// Animated fountain-coded invite QR + phone back-channel status.
+    pub invite_broadcast: Option<crate::invite_scan_state::InviteBroadcastView>,
     pub lan_pairing_offer: Option<LanPairingOffer>,
     pub pending_lan_confirmations: Vec<PendingPairingConfirmation>,
     pub known_peers: Vec<KnownPeerRecord>,
@@ -1279,7 +1280,7 @@ impl ZeroizingVaultState {
             sync_summary: None,
             sync_inspector_text: None,
             pending_device_invite: None,
-            pending_device_invite_frame: 0,
+            invite_broadcast: None,
             lan_pairing_offer: None,
             pending_lan_confirmations: Vec::new(),
             known_peers: Vec::new(),
@@ -1542,7 +1543,7 @@ impl Drop for ZeroizingVaultState {
         self.sync_summary = None;
         self.sync_inspector_text = None;
         self.pending_device_invite = None;
-        self.pending_device_invite_frame = 0;
+        self.invite_broadcast = None;
         self.lan_pairing_offer = None;
         self.pending_lan_confirmations.clear();
         self.known_peers.clear();
@@ -1832,6 +1833,9 @@ impl AppState {
                     ob.qr_request_uri = None;
                     ob.qr_sas_words = None;
                     ob.join_request_pending = false;
+                    ob.scan.reset();
+                    ob.scan.wipe();
+                    ob.scan.show_device_code = false;
                     ob.step = OnboardingStep::ChoosePath;
                     cancel_qr = true;
                 }
@@ -1848,17 +1852,90 @@ impl AppState {
         }
         if cancel_qr && let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::CancelQrRecoveryRequest);
+            let _ = worker.send(WorkerCommand::InviteScanCancel);
         }
         tx.announce("Returned to previous onboarding step", LiveRegion::Polite);
     }
 
-    /// Start the Join-from-another-device flow (Step 2b) inside the guided onboarding frame.
+    /// Enter Step 2b (Join from another device). Starts nothing on the network: the owner picks
+    /// Scan invite, Paste invite code, or Show this device's code.
+    pub fn enter_onboarding_join(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            ob.step = OnboardingStep::JoinDevice;
+            ob.error_message = None;
+            ob.status_message = None;
+            ob.scan.reset();
+            ob.scan.show_device_code = false;
+            tx.announce("Join from another device", LiveRegion::Polite);
+        }
+    }
+
+    /// Step 2b primary action: open the native camera scanner.
+    pub fn start_invite_scan(&mut self, tx: &mut Tx) {
+        let opened = crate::mobile_bridge::open_native_scanner();
+        if let Some(ob) = self.onboarding_mut() {
+            ob.error_message = None;
+            if opened {
+                ob.scan.reset();
+                ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Scanning;
+                tx.announce(
+                    "Camera open. Point it at the moving QR code.",
+                    LiveRegion::Polite,
+                );
+            } else {
+                ob.error_message = Some(
+                    "This device has no camera scanner. Paste the invite code instead.".to_owned(),
+                );
+            }
+        }
+    }
+
+    /// Abandon the current scan / SAS wait and return to the Step 2b chooser.
+    pub fn cancel_invite_scan(&mut self, tx: &mut Tx) {
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::InviteScanCancel);
+        }
+        if let Some(ob) = self.onboarding_mut() {
+            ob.scan.reset();
+        }
+        tx.announce("Scan cancelled", LiveRegion::Polite);
+    }
+
+    /// Step 2b fallback: join with a pasted invite code (desktop **Copy Invite** output, a
+    /// `privatebase-pair://` URI, or any other form the scanner accepts).
+    pub fn submit_pasted_invite(&mut self, tx: &mut Tx) {
+        let Some(ob) = self.onboarding_mut() else {
+            return;
+        };
+        let text = ob.scan.paste_edit.text.trim().to_owned();
+        if text.is_empty() {
+            ob.error_message =
+                Some("Paste the invite code from your other device first.".to_owned());
+            tx.announce("Invite code required", LiveRegion::Assertive);
+            return;
+        }
+        ob.scan.wipe();
+        ob.error_message = None;
+        ob.scan.reset();
+        ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Joining;
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::InviteScanSubmit {
+                payload: arxiph_crypto::secret::secret_bytes(text.into_bytes()),
+                pasted: true,
+            });
+            tx.announce("Checking invite code", LiveRegion::Polite);
+        }
+    }
+
+    /// Step 2b secondary path: show this device's own approval QR for an unlocked device to
+    /// approve (zero-secret device-approval recovery).
     pub fn start_onboarding_join(&mut self, tx: &mut Tx) {
         if let Some(ob) = self.onboarding_mut() {
             ob.step = OnboardingStep::JoinDevice;
             ob.error_message = None;
             ob.status_message = None;
             ob.join_request_pending = true;
+            ob.scan.show_device_code = true;
         } else {
             return;
         }
@@ -3328,6 +3405,16 @@ impl AppState {
             changed = true;
         }
 
+        // 5b. Animated device-invite QR (10 fps) only while a live invite is cycling; workerless
+        // scenes keep the frame they were built with so snapshots stay deterministic.
+        if self.worker.is_some()
+            && let Some(unlocked) = self.unlocked_mut()
+            && let Some(view) = unlocked.invite_broadcast.as_mut()
+            && view.step(now, tx)
+        {
+            changed = true;
+        }
+
         // 6. Live wall-clock TOTP feeding (strictly skipped in headless/workerless scenes so
         // deterministic snapshots remain at `SCENE_UNIX_SECS` with 0% idle CPU).
         if self.worker.is_some()
@@ -3727,8 +3814,93 @@ impl AppState {
             WorkerEvent::DeviceInviteCreated { invite_token } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.pending_device_invite = Some(invite_token);
-                    unlocked.pending_device_invite_frame = 0;
+                    unlocked.invite_broadcast = None;
                     unlocked.set_toast("Created single-use device invite", now, tx);
+                }
+            }
+            WorkerEvent::InviteBroadcastReady { encoder } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    let mut view = crate::invite_scan_state::InviteBroadcastView::new(encoder);
+                    let _ = view.step(now, tx);
+                    unlocked.invite_broadcast = Some(view);
+                }
+            }
+            WorkerEvent::InviteBroadcastUpdate(ev) => {
+                if let Some(unlocked) = self.unlocked_mut()
+                    && let Some(view) = unlocked.invite_broadcast.as_mut()
+                {
+                    view.apply(&ev);
+                    match &ev {
+                        arxiph_store::invite_transfer::BroadcastEvent::PhoneConnected => {
+                            tx.announce("Phone connected; receiving invite", LiveRegion::Polite);
+                        }
+                        arxiph_store::invite_transfer::BroadcastEvent::SasReady { words } => {
+                            tx.announce(
+                                format!(
+                                    "Phone received the invite. Check that it shows {}",
+                                    words.join(" ")
+                                ),
+                                LiveRegion::Assertive,
+                            );
+                        }
+                        _ => {}
+                    }
+                    if view.is_animating() {
+                        let _ = view.step(now, tx);
+                    } else {
+                        tx.cancel_wake(crate::invite_scan_state::INVITE_QR_WAKE_KEY);
+                    }
+                }
+            }
+            WorkerEvent::InviteBroadcastConfirmed { approved } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    if let Some(view) = unlocked.invite_broadcast.as_mut() {
+                        view.phase = if approved {
+                            crate::invite_scan_state::BroadcastPhase::Linked
+                        } else {
+                            crate::invite_scan_state::BroadcastPhase::Rejected
+                        };
+                    }
+                    if approved {
+                        // The invite is spent; never leave it on screen or in memory.
+                        unlocked.pending_device_invite = None;
+                        unlocked.set_toast("Phone approved. It is joining your vault.", now, tx);
+                    } else {
+                        unlocked.set_toast("Rejected the phone. The invite stays unused.", now, tx);
+                    }
+                }
+            }
+            WorkerEvent::InviteScanUpdate(status) => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.scan.apply_status(&status);
+                    if let crate::invite_scan_state::PhoneScanPhase::AwaitingConfirmation(words) =
+                        &ob.scan.phase
+                    {
+                        tx.announce(
+                            format!(
+                                "Invite received. Check that your other device shows {}",
+                                words.join(" ")
+                            ),
+                            LiveRegion::Assertive,
+                        );
+                    }
+                }
+            }
+            WorkerEvent::InviteScanJoined => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Joined;
+                    ob.scan.wipe();
+                    ob.joined_existing_account = true;
+                    ob.error_message = None;
+                    ob.status_message =
+                        Some("Joined your account. Opening your vault...".to_owned());
+                    self.onboarding_stage = OnboardingStage::Complete;
+                    tx.announce("Joined your account", LiveRegion::Polite);
+                }
+            }
+            WorkerEvent::InviteScanCancelled => {
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.scan.reset();
                 }
             }
             WorkerEvent::LanPairingOfferCreated(offer) => {
@@ -4059,6 +4231,18 @@ pub const SCENES: &[SceneEntry] = &[
     ),
     ("sync-invite-qr", crate::desktop_state::scene_sync_invite_qr),
     (
+        "sync-invite-animated",
+        crate::invite_scan_state::scene_sync_invite_animated,
+    ),
+    (
+        "sync-invite-progress",
+        crate::invite_scan_state::scene_sync_invite_progress,
+    ),
+    (
+        "sync-invite-sas",
+        crate::invite_scan_state::scene_sync_invite_sas,
+    ),
+    (
         "views-watchtower",
         crate::feature_views_state::scene_views_watchtower,
     ),
@@ -4163,6 +4347,22 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "onboarding-join",
         crate::onboarding_state::scene_onboarding_join,
+    ),
+    (
+        "onboarding-join-scanning",
+        crate::invite_scan_state::scene_onboarding_join_scanning,
+    ),
+    (
+        "onboarding-join-sas",
+        crate::invite_scan_state::scene_onboarding_join_sas,
+    ),
+    (
+        "onboarding-join-failed",
+        crate::invite_scan_state::scene_onboarding_join_failed,
+    ),
+    (
+        "onboarding-join-device-code",
+        crate::invite_scan_state::scene_onboarding_join_device_code,
     ),
     (
         "onboarding-master-password",

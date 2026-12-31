@@ -96,7 +96,7 @@ impl PersistedAppSettings {
     /// Snapshot the current non-secret preferences from [`AppState`] and runtime clipboard config.
     #[must_use]
     pub fn from_app_state(state: &AppState) -> Self {
-        let vault_path = arxiph_platform::default_personal_vault_path();
+        let vault_path = crate::resolve_mobile_vault_path();
         Self::from_app_state_for_vault(state, Some(&vault_path))
     }
 

@@ -198,7 +198,8 @@ if [ -z "$BINDGEN_LIB" ] || [ "$PROFILE" = "release-small" ]; then
         BINDGEN_PROFILE="debug"
     fi
     log "building host arxiph-ffi cdylib for UniFFI Kotlin codegen (${BINDGEN_PROFILE})..."
-    host_build=(cargo build -p arxiph-ffi --lib)
+    # Same feature set as the Android `.so` so the Kotlin API matches (camera invite scanner).
+    host_build=(cargo build -p arxiph-ffi --lib --features sync)
     if [ "$BINDGEN_PROFILE" = "release" ]; then
         host_build+=(--release)
     fi

@@ -15,6 +15,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 arxiph-app = { path = "../arxiph-app" }
+arxiph-core.workspace = true
+arxiph-store.workspace = true
 arxiph-platform = { workspace = true, default-features = false }
 device-keys.workspace = true
 privatebase = { workspace = true, features = ["bundled", "full", "agents"] }
@@ -23,6 +25,12 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 zeroize.workspace = true
+
+[dev-dependencies]
+arxiph-crypto.workspace = true
+rune = { workspace = true, features = ["cpu-boot", "headless"] }
+tempfile = "3.27.0"
+tokio.workspace = true
 
 [lints]
 workspace = true

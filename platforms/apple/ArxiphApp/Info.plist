@@ -27,7 +27,9 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Arxiph uses Face ID to unlock your encrypted vault and authorize AutoFill.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Arxiph uses the camera to scan QR codes for device linking and two-factor authenticator setup.</string>
+	<string>Arxiph uses the camera to scan the invite your other device shows when you link this iPhone, and QR codes for two-factor authenticator setup.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Arxiph connects directly to your other device on this network to show linking progress and confirm the four-word code. Nothing passes through a server.</string>
 	<key>ArxiphAppGroup</key>
 	<string>$(ARXIPH_APP_GROUP)</string>
 	<key>ArxiphKeychainAccessGroup</key>

@@ -20,6 +20,7 @@ use rune::{El, FileDialogOptions, LiveRegion, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, Progress};
 
 use crate::desktop::security;
+use crate::invite_scan_state::{BroadcastPhase, InviteBroadcastView};
 use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::{PillTone, field_card, field_row, status_pill};
 use crate::views::totp_well;
@@ -619,14 +620,18 @@ fn build_device_linking_card(
                 ),
         );
 
-    if let Some(invite) = &unlocked.pending_device_invite {
-        let token_str = invite.expose_secret().to_owned();
-        let copy_token = token_str.clone();
-        let qr_size = if compact { 236.0 } else { 268.0 };
-        let plan = encode_device_invite_qr(invite);
-
+    if let Some(view) = &unlocked.invite_broadcast {
         let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
-        match plan {
+        invite_well = invite_well.child(build_invite_broadcast(view, has_worker, compact, k, ext));
+        if let Some(invite) = &unlocked.pending_device_invite {
+            invite_well = invite_well.child(build_copy_invite_row(invite, k));
+        }
+        card = card.child(invite_well.build(k, ext));
+    } else if let Some(invite) = &unlocked.pending_device_invite {
+        let qr_size = if compact { 236.0 } else { 268.0 };
+        let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
+        // Fallback when the animated broadcast could not start (no back-channel endpoint).
+        match encode_device_invite_qr(invite) {
             InviteQrPlan::Single {
                 matrix,
                 token_bytes,
@@ -665,153 +670,258 @@ fn build_device_linking_card(
                         .w_full(),
                     );
             }
-            InviteQrPlan::MultiFrame {
-                frames,
-                token_bytes,
-            } => {
-                let total = frames.len();
-                let active_idx = unlocked.pending_device_invite_frame % total;
-                let matrix = &frames[active_idx];
-                let qr = totp_well::qr_canvas_with_prefix(
-                    &format!("sync-invite-qr-f{active_idx}"),
-                    matrix,
-                    qr_size,
-                    &format!(
-                        "Private Base post-quantum device invite QR frame {} of {}",
-                        active_idx + 1,
-                        total
-                    ),
-                    k,
-                );
-                invite_well = invite_well
-                    .child(
-                        row()
-                            .key("sync-diag/invite-qr-wrap")
-                            .w_full()
-                            .justify_center()
-                            .child(qr),
-                    )
-                    .child(
-                        row()
-                            .key("sync-diag/invite-frame-controls")
-                            .w_full()
-                            .items_center()
-                            .justify_center()
-                            .gap(8.0)
-                            .flex_wrap()
-                            .child(
-                                Button::new("Previous Frame")
-                                    .variant(ButtonVariant::Outline)
-                                    .control_size(ControlSize::Small)
-                                    .press_on_return(true)
-                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                        if let Some(u) = s.unlocked_mut() {
-                                            u.pending_device_invite_frame =
-                                                (u.pending_device_invite_frame + total - 1) % total;
-                                            let n = u.pending_device_invite_frame + 1;
-                                            tx.announce(
-                                                format!("Invite QR frame {n} of {total}"),
-                                                LiveRegion::Polite,
-                                            );
-                                        }
-                                    })
-                                    .build(k)
-                                    .key("sync-diag/invite-prev-frame-btn"),
-                            )
-                            .child(
-                                status_pill(
-                                    "sync-diag/invite-frame-pill",
-                                    format!("Frame {} of {total}", active_idx + 1),
-                                    Some(&icons::raw::QR_CODE),
-                                    PillTone::Accent,
-                                    k,
-                                    ext,
-                                ),
-                            )
-                            .child(
-                                Button::new("Next Frame")
-                                    .variant(ButtonVariant::Outline)
-                                    .control_size(ControlSize::Small)
-                                    .press_on_return(true)
-                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                                        if let Some(u) = s.unlocked_mut() {
-                                            u.pending_device_invite_frame =
-                                                (u.pending_device_invite_frame + 1) % total;
-                                            let n = u.pending_device_invite_frame + 1;
-                                            tx.announce(
-                                                format!("Invite QR frame {n} of {total}"),
-                                                LiveRegion::Polite,
-                                            );
-                                        }
-                                    })
-                                    .build(k)
-                                    .key("sync-diag/invite-next-frame-btn"),
-                            ),
-                    )
-                    .child(
-                        text(format!(
-                            "Post-quantum invite ({token_bytes} bytes) exceeds a single QR code, so it is split into {total} scannable frames. Scan each frame in order or copy the invite token below."
-                        ))
-                        .key("sync-diag/invite-qr-meta")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
-                    );
-            }
-            InviteQrPlan::TooLarge {
-                token_bytes: _,
-                reason,
-            } => {
+            InviteQrPlan::MultiFrame { token_bytes, .. }
+            | InviteQrPlan::TooLarge { token_bytes, .. } => {
                 invite_well = invite_well.child(
                     Callout::warning()
-                        .title("Too Large for QR — Copy Instead")
-                        .description(reason)
+                        .title("Copy the Invite Instead")
+                        .description(format!(
+                            "This post-quantum invite ({token_bytes} bytes) needs the animated QR, which could not start on this network. Copy it and paste it on your phone."
+                        ))
                         .build(k)
                         .key("sync-diag/invite-too-large-callout"),
                 );
             }
         }
-        invite_well = invite_well.child(
+        invite_well = invite_well.child(build_copy_invite_row(invite, k));
+        card = card.child(invite_well.build(k, ext));
+    }
+
+    card.build(k, ext)
+}
+
+fn build_copy_invite_row(invite: &SecretString, k: &Kit) -> El {
+    let copy_token = invite.expose_secret().to_owned();
+    row()
+        .key("sync-diag/invite-copy-row")
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            text("Active single-use invite ready (concealed)")
+                .key("sync-diag/invite-ready-text")
+                .font(k.ty.small_medium)
+                .color(k.c.text_strong)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(
+            Button::new("Copy Invite")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::COPY)
+                .press_on_return(true)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    let secs = security::configured_clipboard_clear_secs();
+                    security::copy_secret_with_countdown(
+                        s,
+                        "Device invite token",
+                        &copy_token,
+                        secs,
+                        tx,
+                    );
+                })
+                .build(k)
+                .key("sync-diag/copy-invite-btn"),
+        )
+}
+
+/// Animated fountain-coded invite QR (10 fps) with the phone's live progress and the SAS
+/// confirmation, driven by the back-channel the phone opens from the first frame it reads.
+fn build_invite_broadcast(
+    view: &InviteBroadcastView,
+    has_worker: bool,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    // 97-module Version-20 frames + 4-module quiet zone: 3 pt modules (315 pt) on desktop.
+    let qr_size = if compact { 236.0 } else { 320.0 };
+    let mut col_el = col().key("sync-diag/invite-anim").w_full().gap(10.0);
+
+    let show_qr = matches!(
+        view.phase,
+        BroadcastPhase::WaitingForPhone | BroadcastPhase::Receiving | BroadcastPhase::Rejected
+    );
+    if show_qr && let Some(matrix) = &view.matrix {
+        col_el = col_el.child(
             row()
-                .key("sync-diag/invite-copy-row")
+                .key("sync-diag/invite-qr-wrap")
+                .w_full()
+                .justify_center()
+                .child(totp_well::qr_canvas_with_quiet(
+                    "sync-invite-qr",
+                    matrix,
+                    qr_size,
+                    4,
+                    "Animated device invite QR. Scan it with Arxiph on your phone.",
+                    k,
+                )),
+        );
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    let frac = if view.total == 0 {
+        0.0
+    } else {
+        (view.recovered as f32 / view.total as f32).clamp(0.0, 1.0)
+    };
+    let (headline, detail) = match &view.phase {
+        BroadcastPhase::WaitingForPhone => (
+            "Waiting for phone".to_owned(),
+            "On your phone choose Join from another device -> Scan Invite and hold the camera on this moving code.".to_owned(),
+        ),
+        BroadcastPhase::Receiving => (
+            format!("Phone receiving · {} of {}", view.recovered, view.total),
+            "Keep the phone steady; frames can arrive in any order.".to_owned(),
+        ),
+        BroadcastPhase::ConfirmSas(_) => (
+            "Compare the 4 words".to_owned(),
+            "Your phone received and verified the invite. Approve only if it shows exactly these words.".to_owned(),
+        ),
+        BroadcastPhase::Linked => (
+            "Phone approved".to_owned(),
+            "The phone is joining your vault and will sync over Private Base.".to_owned(),
+        ),
+        BroadcastPhase::Rejected => (
+            "Rejected".to_owned(),
+            "The invite was not released. Scan again with the right phone, or create a new invite.".to_owned(),
+        ),
+    };
+
+    let waiting = view.phase == BroadcastPhase::WaitingForPhone;
+    col_el = col_el
+        .child(
+            row()
+                .key("sync-diag/invite-progress-head")
                 .w_full()
                 .items_center()
                 .justify_between()
                 .gap(8.0)
                 .child(
-                    text("Active single-use invite ready (concealed)")
-                        .key("sync-diag/invite-ready-text")
+                    text(headline)
+                        .key("sync-diag/invite-progress-title")
                         .font(k.ty.small_medium)
                         .color(k.c.text_strong)
                         .truncate()
                         .grow(1.0)
                         .min_w(0.0),
                 )
+                .child(if view.is_animating() {
+                    status_pill(
+                        "sync-diag/invite-frame-pill",
+                        format!("Frame {}", view.seq),
+                        Some(&icons::raw::QR_CODE),
+                        PillTone::Muted,
+                        k,
+                        ext,
+                    )
+                } else {
+                    text("").key("sync-diag/invite-frame-pill").a11y_hidden()
+                }),
+        )
+        .child(
+            Progress::new(if waiting { None } else { Some(frac) })
+                .height(8.0)
+                .color(k.c.bg_accent)
+                .track_color(k.c.layer_03)
+                .build(k)
+                .key("sync-diag/invite-progress")
+                .label(if waiting {
+                    "Waiting for phone".to_owned()
+                } else {
+                    format!("Phone received {} of {} frames", view.recovered, view.total)
+                })
+                .w_full(),
+        )
+        .child(
+            text(detail)
+                .key("sync-diag/invite-progress-detail")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+
+    if let BroadcastPhase::ConfirmSas(words) = &view.phase {
+        let mut chips = row()
+            .key("sync-diag/invite-sas-words")
+            .w_full()
+            .justify_center()
+            .flex_wrap()
+            .gap(8.0);
+        for (idx, word) in words.iter().enumerate() {
+            chips = chips.child(
+                row()
+                    .key(format!("sync-diag/invite-sas-word/{idx}"))
+                    .px(12.0)
+                    .py(7.0)
+                    .radius(k.radius.md)
+                    .fill(k.c.bg_base)
+                    .border(1.0, k.c.border_strong)
+                    .child(
+                        text(word.clone())
+                            .key(format!("sync-diag/invite-sas-word-text/{idx}"))
+                            .font(ext.generator_mono)
+                            .color(k.c.text_accent)
+                            .nowrap(),
+                    ),
+            );
+        }
+        col_el = col_el.child(chips).child(
+            row()
+                .key("sync-diag/invite-sas-actions")
+                .w_full()
+                .justify_center()
+                .gap(8.0)
+                .flex_wrap()
                 .child(
-                    Button::new("Copy Invite")
-                        .variant(ButtonVariant::Outline)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::raw::COPY)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            let secs = security::configured_clipboard_clear_secs();
-                            security::copy_secret_with_countdown(
-                                s,
-                                "Device invite token",
-                                &copy_token,
-                                secs,
-                                tx,
-                            );
-                        })
-                        .build(k)
-                        .key("sync-diag/copy-invite-btn"),
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Words Match")
+                            .variant(ButtonVariant::Contrast)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::SHIELD_CHECK)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker
+                                        .send(WorkerCommand::ConfirmInviteScan { approve: true });
+                                    tx.announce("Approving phone", LiveRegion::Polite);
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Contrast,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/invite-sas-confirm-btn"),
+                )
+                .child(
+                    crate::views::components::scroll_safe_disabled(
+                        Button::new("Don't Match")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .icon(&icons::raw::X)
+                            .press_on_return(true)
+                            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                                if let Some(worker) = &s.worker {
+                                    let _ = worker
+                                        .send(WorkerCommand::ConfirmInviteScan { approve: false });
+                                    tx.announce("Rejected phone", LiveRegion::Polite);
+                                }
+                            }),
+                        !has_worker,
+                        ButtonVariant::Outline,
+                        k,
+                    )
+                    .build(k)
+                    .key("sync-diag/invite-sas-reject-btn"),
                 ),
         );
-        card = card.child(invite_well.build(k, ext));
     }
-
-    card.build(k, ext)
+    col_el
 }
 
 fn build_lan_pairing_card(

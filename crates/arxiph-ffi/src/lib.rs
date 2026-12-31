@@ -31,6 +31,8 @@ pub mod config;
 pub mod error;
 pub mod keychain;
 pub mod passkey;
+#[cfg(feature = "sync")]
+pub mod scan;
 pub mod sync;
 pub mod types;
 pub mod vault;

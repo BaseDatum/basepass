@@ -63,6 +63,8 @@ val robolectricVersion = providers.gradleProperty("robolectricVersion").orElse("
 val androidTestCoreVersion = providers.gradleProperty("androidTestCoreVersion").orElse("1.6.1").get()
 val androidTestRunnerVersion = providers.gradleProperty("androidTestRunnerVersion").orElse("1.6.2").get()
 val androidTestExtJunitVersion = providers.gradleProperty("androidTestExtJunitVersion").orElse("1.2.1").get()
+val cameraxVersion = providers.gradleProperty("cameraxVersion").orElse("1.4.2").get()
+val mlkitBarcodeVersion = providers.gradleProperty("mlkitBarcodeVersion").orElse("17.3.0").get()
 
 val defaultAndroidAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
@@ -391,6 +393,12 @@ dependencies {
     // Minimal AndroidX host UI primitives (standard framework BiometricPrompt used directly).
     implementation("androidx.core:core-ktx:$coreKtxVersion")
     implementation("androidx.appcompat:appcompat:$appcompatVersion")
+
+    // Camera invite scanner: CameraX preview/analysis + bundled ML Kit QR decoder (on-device).
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+    implementation("com.google.mlkit:barcode-scanning:$mlkitBarcodeVersion")
 
     // Unit & AndroidX instrumented test dependencies (consumed by W5-E2E-MOBILE & W6-CI-MATRIX).
     testImplementation("junit:junit:$junitVersion")

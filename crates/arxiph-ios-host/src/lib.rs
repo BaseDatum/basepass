@@ -12,8 +12,12 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 
-use arxiph_app::mobile_bridge::{AutoFillIdentitySummary, MobileHostHooks};
+use arxiph_app::mobile_bridge::{
+    AutoFillIdentitySummary, MobileHostHooks, OpenScannerHook, ScanStatusHook,
+};
+use arxiph_core::invite_qr::decode_qr_data_codewords;
 use arxiph_platform::keychain::configure_apple_keychain_group;
+use arxiph_store::invite_transfer::{LinkState, ScanPhase, ScanStatus};
 use device_keys::{
     BiometricAvailability, BiometricPlatformKind, BiometricPromptOptions, BiometricProvider,
     DeviceKeysError,
@@ -64,6 +68,17 @@ pub type ArxiphIosPasskeyJsonFn = extern "C" fn(
 /// Function pointer notifying Swift of a path or JSON payload.
 pub type ArxiphIosNotifyStrFn = extern "C" fn(value_utf8: *const c_char);
 
+/// Function pointer presenting the native full-screen camera QR scanner.
+pub type ArxiphIosVoidFn = extern "C" fn();
+
+/// Function pointer updating the native scanner overlay.
+///
+/// `phase`: 0 scanning, 1 verified (compare SAS; `text` = the 4 words separated by spaces),
+/// 2 joining, 3 failed (`text` = message). `link`: 0 connecting, 1 connected, 2 unreachable
+/// (`text` = message when phase is 0).
+pub type ArxiphIosScanStatusFn =
+    extern "C" fn(recovered: u32, total: u32, phase: u32, link: u32, text_utf8: *const c_char);
+
 /// Function pointer releasing a byte buffer allocated by Swift.
 pub type ArxiphIosFreeBytesFn = extern "C" fn(ptr: *mut u8, len: usize);
 
@@ -89,6 +104,8 @@ pub struct ArxiphIosNativeCallbacks {
     pub on_autofill_sync: Option<ArxiphIosNotifyStrFn>,
     pub free_bytes: Option<ArxiphIosFreeBytesFn>,
     pub free_cstr: Option<ArxiphIosFreeCstrFn>,
+    pub open_invite_scanner: Option<ArxiphIosVoidFn>,
+    pub on_invite_scan_status: Option<ArxiphIosScanStatusFn>,
 }
 
 static TRACING_INIT: Once = Once::new();
@@ -492,6 +509,24 @@ pub unsafe extern "C" fn arxiph_ios_rune_configure(callbacks: *const ArxiphIosNa
             },
         );
 
+    let open_invite_scanner: Option<OpenScannerHook> = cb
+        .open_invite_scanner
+        .map(|f| -> OpenScannerHook { Arc::new(f) });
+    let on_invite_scan_status: Option<ScanStatusHook> =
+        cb.on_invite_scan_status.map(|f| -> ScanStatusHook {
+            Arc::new(move |status: &ScanStatus| {
+                let (phase, link, text) = native_scan_status(status);
+                let c = CString::new(text).unwrap_or_default();
+                f(
+                    u32::try_from(status.recovered).unwrap_or(u32::MAX),
+                    u32::try_from(status.total).unwrap_or(u32::MAX),
+                    phase,
+                    link,
+                    c.as_ptr(),
+                );
+            })
+        });
+
     arxiph_app::mobile_bridge::register_hooks(MobileHostHooks {
         vault_path,
         biometric,
@@ -500,6 +535,8 @@ pub unsafe extern "C" fn arxiph_ios_rune_configure(callbacks: *const ArxiphIosNa
         platform_key_store: None,
         on_backup_exclude,
         on_autofill_sync,
+        open_invite_scanner,
+        on_invite_scan_status,
     });
 }
 
@@ -568,6 +605,67 @@ pub unsafe extern "C" fn arxiph_ios_rune_handle_push_wake(
 #[unsafe(no_mangle)]
 pub extern "C" fn arxiph_ios_rune_run_bounded_sync(max_ms: u64) -> bool {
     arxiph_app::mobile_bridge::request_bounded_sync(max_ms)
+}
+
+/// Map a scan status onto the C overlay callback's `(phase, link, text)` triple.
+fn native_scan_status(status: &ScanStatus) -> (u32, u32, String) {
+    let (link, link_text) = match &status.link {
+        LinkState::Idle | LinkState::Connecting => (0, String::new()),
+        LinkState::Connected => (1, String::new()),
+        LinkState::Unavailable(msg) => (2, msg.clone()),
+    };
+    match &status.phase {
+        ScanPhase::Scanning => (0, link, link_text),
+        ScanPhase::AwaitingConfirmation { words } => (1, link, words.join(" ")),
+        ScanPhase::Ready => (2, link, String::new()),
+        ScanPhase::Failed(msg) => (3, link, msg.clone()),
+    }
+}
+
+/// Scan entry point: deliver one QR payload decoded by the native camera scanner (the exact
+/// bytes of the symbol's data segments, or the UTF-8 of its string value).
+///
+/// # Safety
+/// `bytes` must point to `len` readable bytes (or be null with `len == 0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn arxiph_ios_rune_submit_scanned_qr(bytes: *const u8, len: usize) -> bool {
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    // SAFETY: Caller guarantees `bytes` points to `len` readable bytes.
+    let payload = unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec();
+    arxiph_app::mobile_bridge::submit_scanned_payload(payload)
+}
+
+/// Scan entry point for binary QR symbols: deliver the error-corrected data codewords
+/// (`CIQRCodeDescriptor.errorCorrectedPayload`) and symbol version; the payload bytes are
+/// extracted here so binary invite frames survive intact.
+///
+/// # Safety
+/// `codewords` must point to `len` readable bytes (or be null with `len == 0`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn arxiph_ios_rune_submit_scanned_qr_codewords(
+    codewords: *const u8,
+    len: usize,
+    symbol_version: u8,
+) -> bool {
+    if codewords.is_null() || len == 0 {
+        return false;
+    }
+    // SAFETY: Caller guarantees `codewords` points to `len` readable bytes.
+    let raw = unsafe { std::slice::from_raw_parts(codewords, len) };
+    match decode_qr_data_codewords(raw, symbol_version) {
+        Ok(payload) if !payload.is_empty() => {
+            arxiph_app::mobile_bridge::submit_scanned_payload(payload)
+        }
+        _ => false,
+    }
+}
+
+/// Cancel the active invite scan (the user closed the native scanner).
+#[unsafe(no_mangle)]
+pub extern "C" fn arxiph_ios_rune_cancel_invite_scan() -> bool {
+    arxiph_app::mobile_bridge::cancel_invite_scan()
 }
 
 /// Return a static NUL-terminated crate version string.

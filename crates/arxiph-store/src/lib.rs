@@ -17,6 +17,8 @@ pub mod emergency;
 pub mod error;
 pub mod folders;
 pub mod history;
+#[cfg(feature = "sync")]
+pub mod invite_transfer;
 pub mod items;
 #[cfg(feature = "full")]
 pub mod requests;

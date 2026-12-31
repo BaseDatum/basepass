@@ -29,11 +29,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.basedatum.arxiph.adapters.ArxiphAndroidBiometricProvider
 import com.basedatum.arxiph.adapters.ArxiphAndroidPasskeyAuthenticator
 import com.basedatum.arxiph.ffi.AndroidKeystoreInit
+import com.basedatum.arxiph.ffi.FfiInviteScanner
+import com.basedatum.arxiph.scan.InviteScanSessionHolder
+import com.basedatum.arxiph.scan.InviteScannerActivity
 import com.basedatum.arxiph.tokens.ArxiphPalette
 import com.basedatum.arxiph.tokens.ArxiphTokens
 import com.basedatum.arxiph.vault.FfiVaultGateway
@@ -506,6 +510,14 @@ class MainActivity : AppCompatActivity() {
                 strokeColor = borderControlColor,
             ) { performCreateDeviceInvite() },
         )
+        syncCard.addView(
+            styledButton(
+                label = "Scan Invite with Camera",
+                bgColor = primaryColor,
+                fgColor = primaryFgColor,
+                strokeColor = primaryColor,
+            ) { scanInviteLauncher.launch(Intent(this, InviteScannerActivity::class.java)) },
+        )
         inviteInput = styledEditText("Paste device invite token to join", isPassword = false, palette = palette).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -513,6 +525,14 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10) }
         }
         syncCard.addView(inviteInput)
+        syncCard.addView(
+            styledButton(
+                label = "Paste Invite from Clipboard",
+                bgColor = surfaceMutedColor,
+                fgColor = textColor,
+                strokeColor = borderControlColor,
+            ) { pasteInviteFromClipboard() },
+        )
         syncCard.addView(
             styledButton(
                 label = "Join Existing Vault with Invite",
@@ -1065,13 +1085,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Camera scan result: the decrypted invite stays in-process (never in the result Intent). */
+    private val scanInviteLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) {
+                refreshVaultStatus("Invite scan cancelled")
+                return@registerForActivityResult
+            }
+            val invite = InviteScanSessionHolder.takeInvite()
+            if (invite.isNullOrEmpty()) {
+                refreshVaultStatus("Invite scan did not produce an invite")
+                return@registerForActivityResult
+            }
+            joinWithInvite(invite)
+        }
+
+    private fun pasteInviteFromClipboard() {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) {
+            refreshVaultStatus("The clipboard is empty")
+            return
+        }
+        inviteInput.setText(text)
+    }
+
     private fun performJoinWithInvite() {
-        val invite = inviteInput.text?.toString()?.trim().orEmpty()
+        val pasted = inviteInput.text?.toString()?.trim().orEmpty()
         inviteInput.text?.clear()
-        if (invite.isEmpty()) {
+        if (pasted.isEmpty()) {
             refreshVaultStatus("Paste a device invite token first")
             return
         }
+        // Accept every form the desktop emits (raw token, privatebase-pair:// URI, ...).
+        val invite = runCatching {
+            val scanner = FfiInviteScanner(null)
+            scanner.submitPasted(pasted)
+            scanner.takeInvite()
+        }.getOrNull()
+        if (invite.isNullOrEmpty()) {
+            refreshVaultStatus("That is not a device invite")
+            return
+        }
+        joinWithInvite(invite)
+    }
+
+    private fun joinWithInvite(invite: String) {
         uiScope.launch {
             val outcome = runCatching {
                 VaultSessionManager.joinWithInvite(applicationContext, invite)

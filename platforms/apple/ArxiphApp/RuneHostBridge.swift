@@ -60,6 +60,7 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
     private var pendingApnsSandbox = false
 
     public let viewHandle = RuneViewHandle()
+    private weak var activeScanner: InviteScannerViewController?
 
     private init() {}
 
@@ -172,6 +173,21 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
                                 if let ptr {
                                     free(ptr)
                                 }
+                            },
+                            open_invite_scanner: {
+                                ArxiphRuneNativeBridge.shared.presentInviteScanner()
+                            },
+                            on_invite_scan_status: { recovered, total, phase, link, textC in
+                                let text = textC.map { String(cString: $0) } ?? ""
+                                ArxiphRuneNativeBridge.shared.updateInviteScan(
+                                    InviteScanOverlayStatus(
+                                        recovered: recovered,
+                                        total: total,
+                                        phase: InviteScanOverlayStatus.Phase(rawValue: phase) ?? .scanning,
+                                        link: InviteScanOverlayStatus.Link(rawValue: link) ?? .connecting,
+                                        text: text
+                                    )
+                                )
                             }
                         )
                         arxiph_ios_rune_configure(&callbacks)
@@ -202,8 +218,65 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
             if let tokenHex, !tokenHex.isEmpty {
                 _ = sendApnsTokenToWorker(tokenHex: tokenHex, sandbox: sandbox)
             }
+            #if DEBUG
+            presentInviteScannerPreviewIfRequested()
+            #endif
         }
         return raw
+    }
+
+    // MARK: - Invite Scanner
+
+    /// Present the native camera scanner above the Rune surface (Step 2b "Scan Invite").
+    fileprivate func presentInviteScanner(previewStatus: InviteScanOverlayStatus? = nil) {
+        DispatchQueue.main.async { [self] in
+            guard activeScanner == nil, let presenter = Self.topViewController() else { return }
+            let scanner = InviteScannerViewController(previewStatus: previewStatus)
+            scanner.onClose = { [weak self] in
+                self?.activeScanner = nil
+                self?.viewHandle.wake()
+            }
+            activeScanner = scanner
+            presenter.present(scanner, animated: true)
+        }
+    }
+
+    /// Mirror the Rust scan status into the scanner overlay (called on the vault worker thread).
+    fileprivate func updateInviteScan(_ status: InviteScanOverlayStatus) {
+        DispatchQueue.main.async { [self] in
+            activeScanner?.apply(status)
+            viewHandle.wake()
+        }
+    }
+
+    #if DEBUG
+    /// Simulator snapshot hook (`-ArxiphInviteScannerPreview`): show the scanner overlay with a
+    /// fixed progress state over a placeholder instead of the camera.
+    public func presentInviteScannerPreviewIfRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-ArxiphInviteScannerPreview") else { return }
+        presentInviteScanner(
+            previewStatus: InviteScanOverlayStatus(
+                recovered: 23,
+                total: 54,
+                phase: .scanning,
+                link: .connected,
+                text: ""
+            )
+        )
+    }
+    #endif
+
+    @MainActor
+    private static func topViewController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
 
     @discardableResult

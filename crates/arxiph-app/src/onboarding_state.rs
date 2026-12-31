@@ -315,6 +315,8 @@ pub struct OnboardingState {
     pub qr_request_uri: Option<String>,
     pub qr_sas_words: Option<[String; 4]>,
     pub join_request_pending: bool,
+    /// Camera scan / paste-invite join (primary Step 2b path).
+    pub scan: crate::invite_scan_state::PhoneScanView,
 
     // Step 5: Optional biometrics / hardware security key (default OFF)
     pub biometric_available: bool,
@@ -383,6 +385,7 @@ impl OnboardingState {
             qr_request_uri: None,
             qr_sas_words: None,
             join_request_pending: false,
+            scan: crate::invite_scan_state::PhoneScanView::default(),
             biometric_available,
             biometric_label,
             biometric_enabled: false,
@@ -492,6 +495,7 @@ impl OnboardingState {
         self.pending_vault = None;
         self.qr_request_uri = None;
         self.qr_sas_words = None;
+        self.scan.wipe();
     }
 }
 
@@ -527,14 +531,14 @@ impl fmt::Debug for OnboardingState {
 // Deterministic Headless Onboarding & Empty-Workspace Scenes
 // ---------------------------------------------------------------------------
 
-fn apply_dark_onboarding_theme(state: &mut AppState) {
+pub(crate) fn apply_dark_onboarding_theme(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
         dark: true,
         increased_contrast: false,
     }));
 }
 
-fn scene_onboarding_base() -> OnboardingState {
+pub(crate) fn scene_onboarding_base() -> OnboardingState {
     OnboardingState::new_welcome(
         true,
         "Touch ID".to_owned(),
@@ -559,12 +563,14 @@ pub fn scene_onboarding_choose(state: &mut AppState) {
     state.session = VaultSession::Onboarding(Box::new(ob));
 }
 
-/// Scene `onboarding-join`: Step 2b Join from another device (QR + 4-word SAS).
+/// Scene `onboarding-join`: Step 2b Join from another device (Scan invite / Paste invite code /
+/// Show this phone's code chooser).
 pub fn scene_onboarding_join(state: &mut AppState) {
     apply_dark_onboarding_theme(state);
     state.onboarding_stage = OnboardingStage::NotStarted;
     let mut ob = scene_onboarding_base();
     ob.step = OnboardingStep::JoinDevice;
+    ob.scan.camera_available = true;
     ob.qr_request_uri = Some(
         "privatebase-recover://v1/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v"
             .to_owned(),
