@@ -32,7 +32,7 @@ cipharx-crypto.workspace = true
 cipharx-store.workspace = true
 device-keys.workspace = true
 hex = "0.4.3"
-privatebase.workspace = true
+privatebase = { workspace = true, features = ["bundled", "agents"] }
 rmcp = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

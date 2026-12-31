@@ -18,7 +18,7 @@ workspace = true
 cipharx-core.workspace = true
 cipharx-crypto.workspace = true
 cipharx-store.workspace = true
-privatebase.workspace = true
+privatebase = { workspace = true, features = ["bundled"] }
 
 base64.workspace = true
 getrandom.workspace = true

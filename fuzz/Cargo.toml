@@ -23,7 +23,7 @@ cipharx-wasm = { path = "../crates/cipharx-wasm" }
 cipharx-win-plugin = { path = "../crates/cipharx-win-plugin" }
 ciborium = "0.2.2"
 libfuzzer-sys = "0.4.13"
-link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ffdfe13e91c6997ec4aaae5cc4c0161bc7dffbbe" }
+link-core = { git = "https://github.com/BaseDatum/privatebase.git", rev = "ca2c17ea88770b0407b1c2e7233dbadd23a595bb" }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
 

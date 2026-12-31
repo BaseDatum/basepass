@@ -54,6 +54,6 @@ widestring = "1.2.1"
 
 [dev-dependencies]
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
-privatebase.workspace = true
+privatebase = { workspace = true, features = ["bundled"] }
 tempfile = "3.27.0"
 uuid.workspace = true

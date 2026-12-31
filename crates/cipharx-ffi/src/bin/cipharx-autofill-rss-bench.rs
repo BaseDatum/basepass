@@ -45,6 +45,7 @@ use cipharx_store::{CipharxVault, VaultOpenOptions, VaultProfile, VaultStore};
 use encrypted_sqlite::{
     EncryptedSqliteError, Keystore, KeystoreBackendKind, LocalDbKey, WrappedLocalKey,
 };
+#[cfg(feature = "sync")]
 use privatebase::sync_engine::push_wake::Wake;
 use privatebase::{LockConfig, LockScope, LockedSyncMode, Options, QuickstartKeystore};
 use zeroize::{Zeroize as _, Zeroizing};
@@ -452,6 +453,7 @@ async fn open_mobile_handle(db_path: &Path) -> Result<Arc<FfiVaultHandle>, Strin
         lan_discovery: false,
         network_enabled: false,
         relay_presence_discovery: false,
+        #[cfg(feature = "sync")]
         wake: Wake::Off,
         relay_endpoint: None,
         virtual_device: None,

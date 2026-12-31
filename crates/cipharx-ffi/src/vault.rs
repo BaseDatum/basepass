@@ -312,6 +312,7 @@ impl FfiVaultHandle {
             lan_discovery: false,
             network_enabled: false,
             relay_presence_discovery: false,
+            #[cfg(feature = "sync")]
             wake: privatebase::sync_engine::push_wake::Wake::Off,
             platform_key_store: registered_platform_key_store(),
             ..Options::default()

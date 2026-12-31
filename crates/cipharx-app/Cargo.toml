@@ -72,7 +72,7 @@ cipharx-store.workspace = true
 cipharx-watchtower.workspace = true
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["rust-crypto"] }
 passkey-types = "0.6.1"
-privatebase.workspace = true
+privatebase = { workspace = true, features = ["bundled", "full"] }
 privatebase-native = { workspace = true, optional = true }
 tokio.workspace = true
 

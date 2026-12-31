@@ -35,7 +35,7 @@ cipharx-platform.workspace = true
 cipharx-store.workspace = true
 clap.workspace = true
 hex = "0.4.3"
-privatebase = { workspace = true, features = ["mcp"] }
+privatebase = { workspace = true, features = ["bundled", "mcp"] }
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
