@@ -34,9 +34,9 @@ use arxiph_platform::unlock::{
     resolve_quickstart_keystore_for,
 };
 use arxiph_store::{
-    ActivityEvent, ArxiphVault, ItemChangeEvent, ItemFilter, PasswordHistorySnapshot,
-    PrivateBaseProjectConfig, StoreError, TagRecord, VaultOpenOptions, VaultProfile, VaultStore,
-    VaultSyncSummary,
+    ActivityEvent, ArxiphVault, ItemChangeEvent, ItemFilter, LOCAL_VAULT_DATABASE_NAME,
+    PasswordHistorySnapshot, PrivateBaseProjectConfig, StoreError, TagRecord, VaultOpenOptions,
+    VaultProfile, VaultStore, VaultSyncSummary,
 };
 use arxiph_watchtower::{WatchtowerConfig, WatchtowerEngine, WatchtowerSummary};
 use privatebase::account::{EraseOptions, EraseOutcome};
@@ -2439,15 +2439,7 @@ async fn run_worker_loop(
                     });
                     continue;
                 };
-                let mut pb_opts =
-                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
-                        ARXIPH_SERVICE_NAME,
-                        state.keystore_selection.clone(),
-                    ));
-                if let Some(store) = state.adapters.platform_key_store.clone() {
-                    pb_opts = pb_opts.platform_key_store(store);
-                }
-                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+                let pb_opts = local_vault_privatebase_options(&state);
                 let recover = Recover::kit(kit_words.expose_secret())
                     .backup(backup_path)
                     .replace_local(true);
@@ -2517,15 +2509,7 @@ async fn run_worker_loop(
                 // and remove it so `PrivateBase::recover_request_with` does not trigger `E7504`
                 // (`RecoveryWouldReplaceLocalAccount`).
                 let _ = release_first_run_placeholder(&mut state, &target_path).await;
-                let mut pb_opts =
-                    privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
-                        ARXIPH_SERVICE_NAME,
-                        state.keystore_selection.clone(),
-                    ));
-                if let Some(store) = state.adapters.platform_key_store.clone() {
-                    pb_opts = pb_opts.platform_key_store(store);
-                }
-                pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+                let pb_opts = local_vault_privatebase_options(&state);
                 match PrivateBase::recover_request_with(&target_path, pb_opts).await {
                     Ok(req) => {
                         let request_code = req.qr_text().to_owned();
@@ -3783,14 +3767,7 @@ async fn join_vault_with_invite(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) -> Result<(), StoreError> {
-    let mut pb_opts = privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
-        ARXIPH_SERVICE_NAME,
-        state.keystore_selection.clone(),
-    ));
-    if let Some(store) = state.adapters.platform_key_store.clone() {
-        pb_opts = pb_opts.platform_key_store(store);
-    }
-    pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
+    let pb_opts = local_vault_privatebase_options(state);
     let open_opts = VaultOpenOptions::new(state.vault_name.clone())
         .with_profile(state.vault_profile)
         .with_privatebase_options(pb_opts);
@@ -3929,6 +3906,100 @@ async fn publish_scan_status(
     }
 }
 
+/// Sidecar/companion suffixes that belong to a local vault database file and must travel with
+/// it when the vault is preserved as `.unreadable-<timestamp>`.
+const VAULT_SIDECAR_SUFFIXES: &[&str] = &[
+    "-wal",
+    "-shm",
+    "-journal",
+    ".privatebase-account.json",
+    ".privatebase-recovery",
+    ".privatebase-kit-pending",
+    ".privatebase-auth",
+    ".privatebase-auth-seen",
+    ".privatebase-pending",
+    ".privatebase-lock",
+    ".privatebase-parked",
+    ".privatebase-messages",
+    ".arxiph-onboarding",
+];
+
+fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+/// Format `now` as a filesystem-safe UTC timestamp (`YYYYMMDDTHHMMSSZ`).
+fn utc_timestamp_compact(now: SystemTime) -> String {
+    let secs = i64::try_from(
+        now.duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    )
+    .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (hh, mm, ss) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}{month:02}{day:02}T{hh:02}{mm:02}{ss:02}Z")
+}
+
+/// Rename `db_path` and its existing sidecars to `<name>.unreadable-<timestamp>` (never
+/// deleting anything) and return the preserved database path.
+fn quarantine_unreadable_vault(db_path: &Path, now: SystemTime) -> std::io::Result<PathBuf> {
+    let stamp = utc_timestamp_compact(now);
+    let mut preserved = append_path_suffix(db_path, &format!(".unreadable-{stamp}"));
+    let mut attempt = 2_u32;
+    while preserved.exists() {
+        preserved = append_path_suffix(db_path, &format!(".unreadable-{stamp}-{attempt}"));
+        attempt = attempt.saturating_add(1);
+    }
+    fs::rename(db_path, &preserved)?;
+    for suffix in VAULT_SIDECAR_SUFFIXES {
+        let src = append_path_suffix(db_path, suffix);
+        if src.exists() {
+            let dst = append_path_suffix(&preserved, suffix);
+            if let Err(err) = fs::rename(&src, &dst) {
+                tracing::warn!(
+                    path = %src.display(),
+                    target = %dst.display(),
+                    error = %err,
+                    "failed to preserve unreadable vault sidecar"
+                );
+            }
+        }
+    }
+    Ok(preserved)
+}
+
+/// Build Private Base options for opening the local vault.
+///
+/// Pins [`LOCAL_VAULT_DATABASE_NAME`] so every entry point (Rune app worker and mobile FFI /
+/// AutoFill extension) derives the same OS-keystore key slot from `(path, database name)`.
+fn local_vault_privatebase_options(state: &WorkerState) -> privatebase::Options {
+    let mut pb_opts = privatebase::Options::default()
+        .database_name(LOCAL_VAULT_DATABASE_NAME)
+        .keystore(resolve_quickstart_keystore_for(
+            ARXIPH_SERVICE_NAME,
+            state.keystore_selection.clone(),
+        ));
+    if let Some(store) = state.adapters.platform_key_store.clone() {
+        pb_opts = pb_opts.platform_key_store(store);
+    }
+    state.client_config.apply_to_privatebase_options(pb_opts)
+}
+
 async fn handle_open_vault(
     state: &mut WorkerState,
     path: PathBuf,
@@ -3942,21 +4013,59 @@ async fn handle_open_vault(
     }
     state.watch_guard = None;
 
-    let existed_before_open = path.exists();
-    let mut pb_opts = privatebase::Options::default().keystore(resolve_quickstart_keystore_for(
-        ARXIPH_SERVICE_NAME,
-        state.keystore_selection.clone(),
-    ));
-    if let Some(store) = state.adapters.platform_key_store.clone() {
-        pb_opts = pb_opts.platform_key_store(store);
-    }
-    pb_opts = state.client_config.apply_to_privatebase_options(pb_opts);
-    let options = VaultOpenOptions::new(vault_name.clone())
-        .with_profile(profile)
-        .with_privatebase_options(pb_opts);
-
-    let vault = match ArxiphVault::open(&path, options).await {
+    let mut existed_before_open = path.exists();
+    // Setup never completed (fresh install or an abandoned pre-setup placeholder): a leftover
+    // vault that cannot be opened/decrypted must never block onboarding or surface an error.
+    // A completed setup keeps the failure visible on the unlock screen and never moves the file.
+    let onboarding_before_open = vault_initial_onboarding_stage(&path);
+    let vault = match ArxiphVault::open(
+        &path,
+        VaultOpenOptions::new(vault_name.clone())
+            .with_profile(profile)
+            .with_privatebase_options(local_vault_privatebase_options(state)),
+    )
+    .await
+    {
         Ok(v) => Arc::new(v),
+        Err(err)
+            if existed_before_open && onboarding_before_open == OnboardingStage::NotStarted =>
+        {
+            match quarantine_unreadable_vault(&path, SystemTime::now()) {
+                Ok(preserved) => {
+                    tracing::info!(
+                        path = %path.display(),
+                        preserved_as = %preserved.display(),
+                        error = %err,
+                        "preserved unreadable pre-onboarding vault; starting with a fresh vault"
+                    );
+                    existed_before_open = false;
+                    match ArxiphVault::open(
+                        &path,
+                        VaultOpenOptions::new(vault_name.clone())
+                            .with_profile(profile)
+                            .with_privatebase_options(local_vault_privatebase_options(state)),
+                    )
+                    .await
+                    {
+                        Ok(v) => Arc::new(v),
+                        Err(retry_err) => {
+                            inbox.push(WorkerEvent::Error {
+                                message: format!("unable to open vault: {retry_err}"),
+                            });
+                            return;
+                        }
+                    }
+                }
+                Err(rename_err) => {
+                    inbox.push(WorkerEvent::Error {
+                        message: format!(
+                            "unable to open vault: {err} (also failed to preserve unreadable vault file: {rename_err})"
+                        ),
+                    });
+                    return;
+                }
+            }
+        }
         Err(err) => {
             inbox.push(WorkerEvent::Error {
                 message: format!("unable to open vault: {err}"),

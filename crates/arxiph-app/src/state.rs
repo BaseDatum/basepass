@@ -4341,6 +4341,10 @@ pub const SCENES: &[SceneEntry] = &[
         crate::onboarding_state::scene_onboarding_welcome,
     ),
     (
+        "onboarding-welcome-unreadable",
+        crate::onboarding_state::scene_onboarding_welcome_unreadable,
+    ),
+    (
         "onboarding-choose",
         crate::onboarding_state::scene_onboarding_choose,
     ),

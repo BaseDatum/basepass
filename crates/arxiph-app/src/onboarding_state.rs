@@ -554,6 +554,19 @@ pub fn scene_onboarding_welcome(state: &mut AppState) {
     state.session = VaultSession::Onboarding(Box::new(scene_onboarding_base()));
 }
 
+/// Scene `onboarding-welcome-unreadable`: Step 1 Welcome with the pre-fix `E2003` unreadable
+/// leftover vault error callout (QA snapshot regression for first-open recovery).
+pub fn scene_onboarding_welcome_unreadable(state: &mut AppState) {
+    apply_dark_onboarding_theme(state);
+    state.onboarding_stage = OnboardingStage::NotStarted;
+    let mut ob = scene_onboarding_base();
+    ob.error_message = Some(
+        "unable to open vault: privatebase error (E2003): encrypted sqlite error: page/sidecar authentication failed"
+            .to_owned(),
+    );
+    state.session = VaultSession::Onboarding(Box::new(ob));
+}
+
 /// Scene `onboarding-choose`: Step 2 Create or Join chooser.
 pub fn scene_onboarding_choose(state: &mut AppState) {
     apply_dark_onboarding_theme(state);
