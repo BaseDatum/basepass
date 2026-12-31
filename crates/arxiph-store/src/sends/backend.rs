@@ -6,12 +6,14 @@
 //!
 //! Under SQ-321 (`privatebase@e8e67b90`), the Virtual Device is the sole payment authority:
 //! - Arxiph Sends never set any client-side offline-share entitlement flag.
-//! - [`PrivateBaseVdShareLinkBackend`] uses `LinkStoreConfig::VirtualDevice` when auto-reach
-//!   offline storage is requested, maps VD `payment_required` / `storage_expired_and_deleted`
-//!   refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to [`StoreError::SendPlanRequired`],
-//!   and maps all other VD store failures (`E7817` / `LINK_STORE_FAILED`) to
-//!   [`StoreError::Link`].
-//! - All VD-stored link creation, resolution, and revocation pass through [`VdShareLinkBackend`].
+//! - Default free Sends pass `LinkReach::Devices`, which serves directly from the user's own
+//!   devices without requiring a Virtual Device or mutating `LinkConfig::store`.
+//! - [`PrivateBaseVdShareLinkBackend`] uses `LinkStoreConfig::VirtualDevice` only when
+//!   `LinkReach::Auto` (opt-in offline storage) is requested, maps VD `payment_required` /
+//!   `storage_expired_and_deleted` refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to
+//!   [`StoreError::SendPlanRequired`], and maps all other VD store failures (`E7817` /
+//!   `LINK_STORE_FAILED`) to [`StoreError::Link`].
+//! - All Send link creation, resolution, and revocation pass through [`VdShareLinkBackend`].
 
 use std::fmt;
 use std::sync::Arc;

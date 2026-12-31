@@ -164,7 +164,8 @@ impl CliError {
             StoreError::Uri(err) => Self::usage(err.to_string()),
             StoreError::SendPlanRequired { code, .. } => Self::policy_denied(format!(
                 "Offline Sends stored on a Private Base Virtual Device require a paid plan \
-                 (E{code}). Upgrade your Private Base plan or configure an alternative link store."
+                 (E{code}). Drop `--offline` to send from your own devices for free, or upgrade \
+                 your Private Base Virtual Device plan."
             )),
             StoreError::PrivateBase { code, message } if code == 7200 || code == 7201 => {
                 Self::auth(format!("vault is locked (E{code}): {message}"))
@@ -272,5 +273,6 @@ mod tests {
         assert_eq!(plan.exit_code, CliExitCode::PlanOrPolicyDenied);
         assert!(plan.message.contains("E6012"));
         assert!(plan.message.contains("paid plan"));
+        assert!(plan.message.contains("--offline"));
     }
 }

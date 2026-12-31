@@ -32,20 +32,21 @@ use crate::views::responsive::{compact_button, compact_icon_button, compact_insp
 use crate::views::totp_well::qr_canvas;
 use crate::views_state::{
     MAX_ATTACHMENT_UPLOAD_BYTES, SendPasswordChoice, ViewsCommand, dispatch_views_command,
-    format_byte_size, submit_create_send,
+    fallback_send_from_devices, format_byte_size, submit_create_send, virtual_device_configured,
 };
 use crate::worker::{WorkerEvent, WorkerInbox};
 
-/// Render the Sends main pane and mount Create Send / QR modals into `layer` when open
-/// (Seam W3-S3 frozen signature).
+/// Render the Sends main pane and mount Create Send / QR modals into `layer` when open.
 #[must_use]
 pub fn main_view(
+    state: &AppState,
     unlocked: &ZeroizingVaultState,
     k: &Kit,
     ext: &ArxiphExt,
     layer: &mut Vec<El>,
 ) -> El {
     let sends_state = &unlocked.views.sends;
+    let vd_configured = virtual_device_configured(state, unlocked);
 
     let header = row()
         .key("sends/header")
@@ -119,15 +120,7 @@ pub fn main_view(
         .gap(10.0);
 
     if let Some(plan_msg) = &sends_state.plan_required_notice {
-        list_col = list_col.child(
-            Callout::warning()
-                .title("Offline Send Plan Required (E6012)")
-                .description(plan_msg.clone())
-                .icon(&icons::raw::SHIELD_ALERT)
-                .role("alert")
-                .build(k)
-                .key("sends/plan-callout"),
-        );
+        list_col = list_col.child(plan_required_callout(plan_msg, false, k));
     }
 
     if sends_state.sends.is_empty() {
@@ -173,7 +166,7 @@ pub fn main_view(
     }
 
     if sends_state.create_modal_open {
-        mount_create_send_modal(unlocked, k, layer);
+        mount_create_send_modal(unlocked, vd_configured, false, k, ext, layer);
     }
     if sends_state.qr_modal_open
         && let Some(created) = &sends_state.last_created
@@ -206,12 +199,14 @@ pub fn main_view(
 /// Send card tap or via `"responsive/open-inspector-btn"`.
 #[must_use]
 pub fn compact_main_view(
+    state: &AppState,
     unlocked: &ZeroizingVaultState,
     k: &Kit,
     ext: &ArxiphExt,
     layer: &mut Vec<El>,
 ) -> El {
     let sends_state = &unlocked.views.sends;
+    let vd_configured = virtual_device_configured(state, unlocked);
 
     let header = col()
         .key("sends/header")
@@ -287,15 +282,7 @@ pub fn compact_main_view(
         .gap(10.0);
 
     if let Some(plan_msg) = &sends_state.plan_required_notice {
-        list_col = list_col.child(
-            Callout::warning()
-                .title("Offline Send Plan Required (E6012)")
-                .description(plan_msg.clone())
-                .icon(&icons::raw::SHIELD_ALERT)
-                .role("alert")
-                .build(k)
-                .key("sends/plan-callout"),
-        );
+        list_col = list_col.child(plan_required_callout(plan_msg, true, k));
     }
 
     if sends_state.sends.is_empty() {
@@ -345,7 +332,7 @@ pub fn compact_main_view(
     }
 
     if sends_state.create_modal_open {
-        mount_create_send_modal(unlocked, k, layer);
+        mount_create_send_modal(unlocked, vd_configured, true, k, ext, layer);
     }
     if sends_state.qr_modal_open
         && let Some(created) = &sends_state.last_created
@@ -536,7 +523,29 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                     .color(k.c.text_muted)
                     .wrap()
                     .w_full(),
-            )
+            );
+
+        if created.availability != LinkAvailability::Anytime {
+            created_card = created_card.child(
+                row()
+                    .key("created-device-note")
+                    .w_full()
+                    .gap(6.0)
+                    .items_center()
+                    .child(icons::render(&icons::raw::MONITOR, 13.0, k.c.text_accent).key("icon"))
+                    .child(
+                        text("Opens only while one of your devices is online.")
+                            .key("text")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+        }
+
+        created_card = created_card
             .child(
                 row()
                     .key("created-actions")
@@ -814,8 +823,52 @@ fn send_card(
         )
 }
 
-fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut Vec<El>) {
+fn plan_required_callout(plan_msg: &str, compact: bool, k: &Kit) -> El {
+    let fallback_btn = if compact {
+        compact_button(
+            "Send from my devices instead",
+            ButtonVariant::Contrast,
+            Some(&icons::raw::MONITOR),
+            false,
+            k,
+            |s: &mut AppState, tx: &mut Tx| {
+                fallback_send_from_devices(s, tx);
+            },
+        )
+        .key("sends/plan-fallback-btn")
+    } else {
+        Button::new("Send from my devices instead")
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::MONITOR)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                fallback_send_from_devices(s, tx);
+            })
+            .build(k)
+            .key("sends/plan-fallback-btn")
+    };
+
+    Callout::warning()
+        .title("Offline Send Plan Required (E6012)")
+        .description(plan_msg.to_owned())
+        .icon(&icons::raw::SHIELD_ALERT)
+        .role("alert")
+        .action(fallback_btn)
+        .build(k)
+        .key("sends/plan-callout")
+}
+
+fn mount_create_send_modal(
+    unlocked: &ZeroizingVaultState,
+    vd_configured: bool,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+    layer: &mut Vec<El>,
+) {
     let sends = &unlocked.views.sends;
+    let effective_offline = vd_configured && sends.create_available_offline;
     let kind_idx = match sends.create_kind {
         SendKind::Text => 0,
         SendKind::Credential => 1,
@@ -935,7 +988,7 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
                     .label("Secret Text")
                     .control(
                         TextArea::new(&sends.create_text_edit)
-                            .rows(4)
+                            .rows(3)
                             .width(None)
                             .label("Secret Text")
                             .placeholder("Enter the sensitive text to share...")
@@ -1054,6 +1107,115 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
             );
         }
     }
+
+    let mut offline_sw_builder = Switch::new(effective_offline)
+        .key("sends/offline-switch")
+        .label("Available while I'm offline")
+        .hide_label()
+        .disabled(!vd_configured)
+        .on_toggle(|s: &mut AppState| {
+            if let Some(u) = s.unlocked_mut() {
+                u.views.sends.create_available_offline = !u.views.sends.create_available_offline;
+            }
+        });
+    if !vd_configured {
+        // Avoid Rune's offscreen `layer_opacity` dim wrapper on compact disabled switches inside
+        // scrollers; `Switch::standard()` uses flat disabled fill/border tokens instead.
+        offline_sw_builder = offline_sw_builder.standard();
+    }
+    let mut offline_sw = offline_sw_builder.build(k);
+    if compact {
+        offline_sw = offline_sw
+            .min_w(metrics::TOUCH_TARGET_MIN)
+            .min_h(metrics::TOUCH_TARGET_MIN);
+    }
+
+    let mut offline_row = row()
+        .key("sends/offline-row")
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .justify_between();
+    if compact {
+        offline_row = offline_row.min_h(metrics::TOUCH_TARGET_MIN);
+    }
+    offline_row = offline_row
+        .child(
+            text("Available while I'm offline")
+                .key("sends/offline-label")
+                .font(k.ty.ui_compact)
+                .color(if vd_configured {
+                    k.c.text_strong
+                } else {
+                    k.c.text_faint
+                })
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(offline_sw);
+
+    let mut availability_box = col()
+        .key("sends/availability-section")
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(6.0)
+        .radius(8.0)
+        .fill(ext.surface_well)
+        .border(1.0, card_border(k))
+        .child(offline_row);
+
+    if !vd_configured {
+        availability_box = availability_box.child(
+            text("Needs a Virtual Device (paid tier).")
+                .key("sends/offline-disabled-note")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_faint)
+                .wrap()
+                .w_full(),
+        );
+    }
+
+    if effective_offline {
+        availability_box = availability_box.child(
+            row()
+                .key("sends/availability-note")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(icons::render(&icons::raw::GLOBE, 13.0, k.c.text_accent).key("icon"))
+                .child(
+                    text("Stored encrypted on your Virtual Device so it opens even when your devices are offline.")
+                        .key("text")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
+    } else {
+        availability_box = availability_box.child(
+            row()
+                .key("sends/availability-note")
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(icons::render(&icons::raw::MONITOR, 13.0, k.c.text_accent).key("icon"))
+                .child(
+                    text("Opens only while one of your devices is online.")
+                        .key("text")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
+    }
+
+    form = form.child(availability_box);
 
     form = form.child(
         Field::new()
@@ -1179,8 +1341,8 @@ fn mount_create_send_modal(unlocked: &ZeroizingVaultState, k: &Kit, layer: &mut 
             "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
         )
         .open(true)
-        .width(540.0)
-        .height(600.0)
+        .width(if compact { 360.0 } else { 540.0 })
+        .height(if compact { 620.0 } else { 640.0 })
         .body_padded(true)
         .body_scrollable(true)
         .child(form)
@@ -1271,7 +1433,7 @@ fn mount_send_qr_modal(
     let (avail_label, avail_tone, avail_icon) = availability_pill(created.availability);
     let copy_url = created.url.expose_secret().to_owned();
 
-    let content = col()
+    let mut content = col()
         .key("sends/qr-body")
         .w_full()
         .items_center()
@@ -1296,18 +1458,30 @@ fn mount_send_qr_modal(
                     ext,
                 )),
         )
-        .child(qr_el)
-        .child(
-            Callout::info()
-                .title("End-to-End Encrypted Bearer Link")
-                .description(
-                    "Scan this vector QR code to open the Send in any browser. The decryption \
-                     key stays in the #1 URL fragment and never reaches any server.",
-                )
-                .icon(&icons::raw::SHIELD_CHECK)
-                .build(k)
-                .key("sends/qr-info"),
+        .child(qr_el);
+
+    if created.availability != LinkAvailability::Anytime {
+        content = content.child(
+            text("Opens only while one of your devices is online.")
+                .key("sends/qr-device-note")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
         );
+    }
+
+    content = content.child(
+        Callout::info()
+            .title("End-to-End Encrypted Bearer Link")
+            .description(
+                "Scan this vector QR code to open the Send in any browser. The decryption \
+                 key stays in the #1 URL fragment and never reaches any server.",
+            )
+            .icon(&icons::raw::SHIELD_CHECK)
+            .build(k)
+            .key("sends/qr-info"),
+    );
 
     let footer = row()
         .key("sends/qr-footer")

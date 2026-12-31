@@ -99,9 +99,9 @@ pub fn view(
         }
         NavSection::Sends => {
             if is_expanded {
-                sends::main_view(unlocked, k, ext, layer)
+                sends::main_view(state, unlocked, k, ext, layer)
             } else {
-                sends::compact_main_view(unlocked, k, ext, layer)
+                sends::compact_main_view(state, unlocked, k, ext, layer)
             }
         }
         NavSection::Requests => {

@@ -391,7 +391,11 @@ async fn vault_send_and_request_links_inherit_branded_viewer_base_and_refuse_edi
                     options.link_base, None,
                     "SendService must pass link_base: None so Private Base branded viewer applies"
                 );
-                options.reach = LinkReach::Devices;
+                assert_eq!(
+                    options.reach,
+                    LinkReach::Devices,
+                    "default SendService::create must use LinkReach::Devices"
+                );
                 self.pb
                     .share_link_with(target, options)
                     .await
@@ -442,6 +446,7 @@ async fn vault_send_and_request_links_inherit_branded_viewer_base_and_refuse_edi
                     password_mode: LinkPassword::None,
                     max_opens: None,
                     link_base: None,
+                    available_offline: false,
                 },
                 1_767_052_800_000,
             )

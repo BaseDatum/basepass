@@ -11,11 +11,13 @@
 
 #![forbid(unsafe_code)]
 
+use arxiph_app::responsive_state::PHONE_VIEWPORT_SIZE;
 use arxiph_app::state::{SCENE_UNIX_SECS, demo_vault_state};
 use arxiph_app::views_state::{
     MAX_INLINE_PREVIEW_BYTES, VIEWS_SCENES, ViewsCommand, ViewsEvent, apply_views_event,
     dispatch_views_command, scene_views_attachments, scene_views_generator, scene_views_requests,
-    scene_views_sends, scene_views_sends_qr, scene_views_totp, submit_create_send,
+    scene_views_sends, scene_views_sends_create_disabled, scene_views_sends_create_off,
+    scene_views_sends_create_on, scene_views_sends_qr, scene_views_totp, submit_create_send,
     switch_generator_mode,
 };
 use arxiph_app::{AppState, DEFAULT_WINDOW_SIZE, build_app};
@@ -23,6 +25,7 @@ use arxiph_core::generator::GeneratorConfig;
 use arxiph_core::ids::AttachmentId;
 use arxiph_crypto::secret::{ExposeSecret, REDACTED, secret_bytes};
 use arxiph_store::sends::SendStatus;
+use privatebase::LinkAvailability;
 use rune::{Env, Key, KeyEvent, Mods, PaintCommand, Runtime, SnapshotFrame};
 
 fn painted_texts(frame: &SnapshotFrame) -> Vec<String> {
@@ -77,6 +80,9 @@ fn all_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
         "views-attachments",
         "views-sends",
         "views-sends-qr",
+        "views-sends-create-off",
+        "views-sends-create-on",
+        "views-sends-create-disabled",
         "views-requests",
     ];
     let actual_names: Vec<&str> = VIEWS_SCENES.iter().map(|&(name, _)| name).collect();
@@ -423,7 +429,7 @@ fn sends_view_create_qr_revoke_and_e6012_plan_callout() {
                 .is_some_and(|rec| rec.status == SendStatus::Revoked)
     }));
 
-    // Verify E6012 SendPlanRequired event surfaces the plan callout.
+    // Verify E6012 SendPlanRequired event surfaces the plan callout with the fallback button.
     rt.update(|s, tx| {
         apply_views_event(
             s,
@@ -439,7 +445,171 @@ fn sends_view_create_qr_revoke_and_e6012_plan_callout() {
         rt.find("sends/plan-callout").is_some(),
         "E6012 SendPlanRequired must render sends/plan-callout"
     );
+    assert!(
+        rt.find("sends/plan-fallback-btn").is_some(),
+        "E6012 SendPlanRequired must render 'Send from my devices instead' fallback button"
+    );
     assert_clean_frame(&rt, size, "sends-plan-callout");
+}
+
+#[test]
+fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_mobile() {
+    let size = DEFAULT_WINDOW_SIZE;
+
+    // 1. Disabled state (no Virtual Device configured): switch is disabled, paid-tier reason +
+    //    free device-online note are shown, and submitting produces WhileYourDevicesAreOnline.
+    let mut state = AppState::default();
+    scene_views_sends_create_disabled(&mut state);
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    let disabled_snap = rt.frame_snapshot(1.0 / 60.0);
+    assert_clean_frame(&rt, size, "sends-create-disabled");
+    assert!(rt.find("sends/offline-switch").is_some());
+    assert!(rt.find("sends/offline-disabled-note").is_some());
+    assert!(rt.find("sends/availability-note").is_some());
+    let disabled_text = painted_texts(&disabled_snap).join(" ");
+    assert!(disabled_text.contains("Available while I'm offline"));
+    assert!(disabled_text.contains("Needs a Virtual Device (paid tier)."));
+    assert!(disabled_text.contains("Opens only while one of your devices is online."));
+
+    // Clicking the disabled switch must NOT enable offline mode.
+    rt.click("sends/offline-switch");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .unlocked()
+            .is_some_and(|u| !u.views.sends.create_available_offline),
+        "disabled offline switch must not toggle"
+    );
+
+    // Submitting produces a free peer-to-peer Send (WhileYourDevicesAreOnline).
+    rt.click("sends/create-submit-btn");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state
+            .unlocked()
+            .and_then(|u| u.views.sends.last_created.as_ref().map(|c| c.availability)),
+        Some(LinkAvailability::WhileYourDevicesAreOnline)
+    );
+    let created_snap = rt.frame_snapshot(1.0 / 60.0);
+    assert!(
+        painted_texts(&created_snap)
+            .join(" ")
+            .contains("Opens only while one of your devices is online."),
+        "free created Send inspector must show the device-online note"
+    );
+
+    // 2. Enabled OFF state (VD configured): default is off with free note; toggling turns ON.
+    let mut state_off = AppState::default();
+    scene_views_sends_create_off(&mut state_off);
+    let mut rt_off = build_app(state_off).headless_runtime(size, Env::new(true, 2.0));
+    rt_off.frame(0.0);
+    rt_off.settle_all();
+    let off_snap = rt_off.frame_snapshot(1.0 / 60.0);
+    assert_clean_frame(&rt_off, size, "sends-create-off");
+    assert!(rt_off.find("sends/offline-disabled-note").is_none());
+    assert!(
+        painted_texts(&off_snap)
+            .join(" ")
+            .contains("Opens only while one of your devices is online.")
+    );
+
+    // Toggle switch ON -> switches to offline Virtual Device mode.
+    rt_off.click("sends/offline-switch");
+    rt_off.frame(1.0 / 60.0);
+    assert!(
+        rt_off
+            .state
+            .unlocked()
+            .is_some_and(|u| u.views.sends.create_available_offline),
+        "enabled offline switch must toggle on"
+    );
+
+    // 3. Enabled ON state + E6012 refusal -> fallback button retries from devices and succeeds.
+    let mut state_on = AppState::default();
+    scene_views_sends_create_on(&mut state_on);
+    let mut rt_on = build_app(state_on).headless_runtime(size, Env::new(true, 2.0));
+    rt_on.frame(0.0);
+    rt_on.settle_all();
+    let on_snap = rt_on.frame_snapshot(1.0 / 60.0);
+    assert_clean_frame(&rt_on, size, "sends-create-on");
+    let on_text = painted_texts(&on_snap).join(" ");
+    assert!(on_text.contains("Virtual Device"));
+    assert!(
+        !on_text.contains("Opens only while one of your devices is online."),
+        "offline VD Send should not display the devices-only warning while switch is ON"
+    );
+
+    // Simulate worker returning E6012 after an offline submit attempt.
+    rt_on.update(|s, tx| {
+        if let Some(u) = s.unlocked_mut() {
+            u.views.sends.pending_fallback_request = Some(Box::new(
+                arxiph_store::sends::CreateSendRequest {
+                    name: "Offline Attempt".to_owned(),
+                    kind: arxiph_store::sends::SendKind::Text,
+                    source_item_id: None,
+                    text: Some(arxiph_crypto::secret::secret_string(
+                        "fallback-secret".to_owned(),
+                    )),
+                    username: None,
+                    password: None,
+                    notes: None,
+                    file_name: None,
+                    file_mime: None,
+                    file_bytes: None,
+                    hide_sender: false,
+                    expires: privatebase::Expiry::days(1),
+                    password_mode: privatebase::LinkPassword::None,
+                    max_opens: Some(1),
+                    link_base: None,
+                    available_offline: true,
+                },
+            ));
+        }
+        apply_views_event(
+            s,
+            ViewsEvent::SendPlanRequired {
+                message: "Virtual Device paid plan required (E6012).".to_owned(),
+            },
+            2.0,
+            tx,
+        );
+    });
+    rt_on.frame(1.0 / 60.0);
+    assert!(rt_on.find("sends/plan-callout").is_some());
+    assert!(rt_on.find("sends/plan-fallback-btn").is_some());
+    let plan_snap = rt_on.frame_snapshot(1.0 / 60.0);
+    assert!(
+        painted_texts(&plan_snap)
+            .join(" ")
+            .contains("Send from my devices instead")
+    );
+
+    // Click "Send from my devices instead" -> creates a free device-served Send preserving max_opens.
+    rt_on.click("sends/plan-fallback-btn");
+    rt_on.frame(1.0 / 60.0);
+    assert!(rt_on.state.unlocked().is_some_and(|u| {
+        u.views.sends.plan_required_notice.is_none()
+            && u.views.sends.last_created.as_ref().is_some_and(|c| {
+                c.record.name == "Offline Attempt"
+                    && c.record.max_opens == Some(1)
+                    && c.availability == LinkAvailability::WhileYourDevicesAreOnline
+            })
+    }));
+
+    // 4. Compact mobile viewport renders the Create Send modal with the offline switch cleanly.
+    let mut mobile_state = AppState::default();
+    scene_views_sends_create_disabled(&mut mobile_state);
+    let mut rt_mobile =
+        build_app(mobile_state).headless_runtime(PHONE_VIEWPORT_SIZE, Env::new(true, 2.0));
+    rt_mobile.frame(0.0);
+    rt_mobile.settle_all();
+    rt_mobile.frame(1.0 / 60.0);
+    assert!(rt_mobile.find("sends/create-modal").is_some());
+    assert!(rt_mobile.find("sends/offline-switch").is_some());
+    assert!(rt_mobile.find("sends/offline-disabled-note").is_some());
+    assert_clean_frame(&rt_mobile, PHONE_VIEWPORT_SIZE, "mobile-sends-create-disabled");
 }
 
 #[test]

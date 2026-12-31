@@ -9,13 +9,16 @@
 //! fragment key and optional BIP-39 / Argon2id password, and hard-deletes the ephemeral
 //! `send_payloads` row on revocation, expiry cleanup, or creation failure.
 //!
-//! ## Private Base SQ-321 Binding
-//! Under Private Base **SQ-321** (`privatebase@e8e67b90`), the Virtual Device is the sole payment
-//! authority for offline-stored share links:
-//! - This module never sets any client-side offline-share entitlement flag.
-//! - [`SendService`] communicates exclusively through [`VdShareLinkBackend`], mapping VD payment
-//!   refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to [`StoreError::SendPlanRequired`]
-//!   and store unavailability (`E7817` / `LINK_STORE_FAILED`) to [`StoreError::Link`].
+//! ## Free Peer-to-Peer Default & Private Base SQ-321 Virtual Device Opt-In
+//! Arxiph is completely free peer-to-peer; the only paid tier is the Private Base Virtual Device
+//! (offline/always-on storage):
+//! - By default (`available_offline: false`), [`SendService::create`] uses [`LinkReach::Devices`]
+//!   so Sends are served directly by the user's own devices with no Virtual Device required.
+//! - When `available_offline: true`, [`SendService::create`] requests [`LinkReach::Auto`] through
+//!   [`VdShareLinkBackend`], letting the Virtual Device act as the sole payment authority (SQ-321):
+//!   this module never sets any client-side offline-share entitlement flag, maps VD payment
+//!   refusals (`E6012` / `SHARE_OFFLINE_ENTITLEMENT_REQUIRED`) to [`StoreError::SendPlanRequired`],
+//!   and maps store unavailability (`E7817` / `LINK_STORE_FAILED`) to [`StoreError::Link`].
 
 pub mod backend;
 pub mod payload;
@@ -108,6 +111,11 @@ pub struct CreateSendRequest {
     pub password_mode: LinkPassword,
     pub max_opens: Option<u32>,
     pub link_base: Option<String>,
+    /// When `false` (default), the Send is free and served peer-to-peer from the user's own
+    /// devices (`LinkReach::Devices`) with no Virtual Device required. When `true`, the Send
+    /// requests offline storage on the Private Base Virtual Device (`LinkReach::Auto` /
+    /// `LinkStoreConfig::VirtualDevice`, paid tier).
+    pub available_offline: bool,
 }
 
 impl fmt::Debug for CreateSendRequest {
@@ -128,6 +136,7 @@ impl fmt::Debug for CreateSendRequest {
             .field("password_mode", &self.password_mode)
             .field("max_opens", &self.max_opens)
             .field("link_base", &self.link_base)
+            .field("available_offline", &self.available_offline)
             .finish()
     }
 }
@@ -215,10 +224,15 @@ impl<'a> SendService<'a> {
         Self { vault, backend }
     }
 
-    /// Copies explicitly selected fields/file into ephemeral `send_payloads` (NOT a secret column),
-    /// creates a `LinkMode::View` link (`live: false`), using VD atomic `max_opens` when VD is
-    /// configured or automatically falling back to `LinkReach::Devices` on raw S3/custom stores
-    /// when `max_opens.is_some()`.
+    /// Copies explicitly selected fields/file into ephemeral `send_payloads` (NOT a secret column)
+    /// and creates a `LinkMode::View` link (`live: false`).
+    ///
+    /// - When `req.available_offline` is `false` (default), creates a free peer-to-peer Send
+    ///   served by the user's own devices (`LinkReach::Devices`), enforcing `max_opens` on the
+    ///   serving device with no Virtual Device required.
+    /// - When `req.available_offline` is `true`, requests offline Virtual Device storage
+    ///   (`LinkReach::Auto`), using VD atomic `max_opens` when VD is configured or automatically
+    ///   falling back to `LinkReach::Devices` on raw S3/custom stores when `max_opens.is_some()`.
     pub async fn create(
         &self,
         req: CreateSendRequest,
@@ -303,10 +317,16 @@ impl<'a> SendService<'a> {
         drop(payload_json);
         insert_res.map_err(StoreError::from_privatebase)?;
 
-        // Decide LinkReach: raw S3/Custom stores cannot enforce atomic max_opens (E7805), so
-        // fall back to LinkReach::Devices automatically when max_opens is set.
+        // Decide LinkReach:
+        // - Default (`available_offline == false`): free peer-to-peer `LinkReach::Devices` so
+        //   Sends work with no Virtual Device configured (`max_opens` is enforced on-device).
+        // - Opt-in (`available_offline == true`): offline Virtual Device / store (`LinkReach::Auto`),
+        //   except raw S3/Custom stores cannot enforce atomic max_opens (E7805), so fall back to
+        //   `LinkReach::Devices` automatically when `max_opens` is set.
         let mut extra_warnings = Vec::new();
-        let initial_reach = if req.max_opens.is_some() {
+        let initial_reach = if !req.available_offline {
+            LinkReach::Devices
+        } else if req.max_opens.is_some() {
             match pb.link_config() {
                 Ok(cfg)
                     if matches!(
