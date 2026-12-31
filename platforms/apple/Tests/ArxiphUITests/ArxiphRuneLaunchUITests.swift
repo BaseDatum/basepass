@@ -302,5 +302,135 @@ final class ArxiphRuneLaunchUITests: XCTestCase {
             saveSnap("13-nav-drawer")
         }
     }
+
+    /// Drive a fresh install through onboarding (Create vault, master password, Recovery Kit,
+    /// skip optional steps) into the unlocked workspace.
+    /// Type one character at a time: under heavy host load the simulator drops keystrokes from
+    /// a single fast `typeText` burst.
+    private func typeSlowly(_ element: XCUIElement, _ text: String) {
+        for ch in text {
+            element.typeText(String(ch))
+            Thread.sleep(forTimeInterval: 0.08)
+        }
+    }
+
+    private func onboardToUnlockedVault(_ app: XCUIApplication, password: String, snapPrefix: String) {
+        let getStarted = app.buttons["Get Started"]
+        XCTAssertTrue(getStarted.waitForExistence(timeout: 20), "fresh install must open on Welcome")
+        getStarted.tap()
+        let createVaultCard = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Create a new vault")
+        ).firstMatch
+        XCTAssertTrue(createVaultCard.waitForExistence(timeout: 10))
+        createVaultCard.tap()
+        let pwField = app.textViews["Master password"]
+        XCTAssertTrue(pwField.waitForExistence(timeout: 10))
+        pwField.tap()
+        typeSlowly(pwField, password)
+        let confirmField = app.textViews["Confirm master password"]
+        XCTAssertTrue(confirmField.waitForExistence(timeout: 5))
+        confirmField.tap()
+        typeSlowly(confirmField, password)
+        // Submit with the keyboard's Return key (the button's press_on_return submit path).
+        confirmField.typeText("\n")
+
+        let confirmKitBtn = app.buttons["onboarding/confirm-kit-btn"]
+        if !confirmKitBtn.waitForExistence(timeout: 30) {
+            saveSnap("\(snapPrefix)-create-vault-stuck")
+            XCTFail("Recovery Kit step not reached, got:\n\(app.debugDescription)")
+            return
+        }
+        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label)
+        var wordsByPos: [Int: String] = [:]
+        for idx in 0..<(texts.count - 1) {
+            let trimmed = texts[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.count == 2, let num = Int(trimmed), (1...24).contains(num) {
+                let candidate = texts[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty && Int(candidate) == nil {
+                    wordsByPos[num] = candidate
+                }
+            }
+        }
+        let wordInputs = app.textViews.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Word #")
+        ).allElementsBoundByIndex
+        var filled = 0
+        var seen = Set<Int>()
+        for input in wordInputs {
+            let label = input.label
+            guard let hashIdx = label.firstIndex(of: "#"),
+                  let pos = Int(label[label.index(after: hashIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)),
+                  seen.insert(pos).inserted,
+                  let word = wordsByPos[pos]
+            else { continue }
+            tapReliably(input, in: app)
+            typeSlowly(input, word)
+            filled += 1
+            if filled == 3 { break }
+        }
+        XCTAssertEqual(filled, 3)
+        tapReliably(confirmKitBtn, in: app)
+        let skipBioBtn = app.buttons["onboarding/biometrics-skip-btn"]
+        XCTAssertTrue(skipBioBtn.waitForExistence(timeout: 15))
+        tapReliably(skipBioBtn, in: app)
+        let skipImportBtn = app.buttons["onboarding/import-skip-btn"]
+        XCTAssertTrue(skipImportBtn.waitForExistence(timeout: 10))
+        tapReliably(skipImportBtn, in: app)
+        XCTAssertTrue(
+            app.buttons["responsive/lock-btn"].waitForExistence(timeout: 15),
+            "onboarding must end in the unlocked workspace"
+        )
+        saveSnap("\(snapPrefix)-unlocked")
+    }
+
+    /// Background -> suspended -> foreground: the app must survive (the vault database is closed
+    /// while suspended, so iOS has no file lock to kill it for) and return to the lock screen.
+    func testBackgroundForegroundClosesVaultAndReturnsLocked() {
+        let app = XCUIApplication()
+        if ProcessInfo.processInfo.environment["ARXIPH_UITEST_ATTACH"] == "1" {
+            // Attach to an instance started with `simctl launch --stdout/--stderr` so the Rust
+            // worker's tracing output is captured.
+            app.activate()
+        } else {
+            app.launch()
+        }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        let password = "Arxiph-Suspend-Test-2026!"
+        onboardToUnlockedVault(app, password: password, snapPrefix: "01")
+
+        for cycle in 1...2 {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(
+                app.wait(for: .runningBackgroundSuspended, timeout: 30)
+                    || app.wait(for: .runningBackground, timeout: 5),
+                "app must enter the background"
+            )
+            Thread.sleep(forTimeInterval: 12)
+            XCTAssertNotEqual(app.state, .notRunning, "app must not be killed while suspended")
+            app.activate()
+            XCTAssertTrue(
+                app.wait(for: .runningForeground, timeout: 15),
+                "app must return to the foreground (cycle \(cycle))"
+            )
+            let unlockBtn = app.buttons["lock/unlock-btn"]
+            XCTAssertTrue(
+                unlockBtn.waitForExistence(timeout: 15),
+                "after background the vault must be locked (cycle \(cycle)), got:\n\(app.debugDescription)"
+            )
+            XCTAssertFalse(app.buttons["responsive/lock-btn"].exists, "workspace must not stay visible")
+            saveSnap("0\(cycle + 1)-after-background-locked")
+        }
+
+        let lockPwField = app.textViews["Master password"]
+        XCTAssertTrue(lockPwField.waitForExistence(timeout: 5))
+        tapReliably(lockPwField, in: app)
+        typeSlowly(lockPwField, password)
+        tapReliably(app.buttons["lock/unlock-btn"], in: app)
+        XCTAssertTrue(
+            app.buttons["responsive/lock-btn"].waitForExistence(timeout: 20),
+            "master password unlocks the reopened vault"
+        )
+        saveSnap("04-unlocked-after-resume")
+    }
     #endif
 }
