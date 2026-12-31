@@ -306,6 +306,22 @@ pub enum ProxyAuditAction {
     ApprovalGranted,
     ApprovalDenied,
     ProtocolAuthenticated,
+    /// Upstream TLS connection under Standard mode fell back to a classical key-exchange group
+    /// because the remote server did not offer ML-KEM.
+    ClassicalTlsFallback,
+    /// Upstream TLS connection was refused under CNSA 2.0 or per-endpoint `require_pq` because
+    /// the remote server did not offer the required ML-KEM key-exchange group.
+    BlockedClassicalTls,
+}
+
+/// Metadata record of an upstream host that negotiated a classical-only TLS key-exchange group
+/// (surfaced in the Security view's Quantum exposure section).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassicalTlsObservation {
+    pub host: String,
+    pub negotiated_group: String,
+    pub source: String,
+    pub observed_at_unix_secs: u64,
 }
 
 /// Metadata-only audit entry (NEVER stores raw secret values).
@@ -440,6 +456,8 @@ pub struct PolicyEngine {
     approval_handler: Arc<dyn ApprovalHandler>,
     audit: Arc<ProxyAuditLog>,
     clock_override: Mutex<Option<u64>>,
+    /// Deduplicated upstream hosts that negotiated classical-only TLS under Standard mode.
+    classical_tls_hosts: Mutex<BTreeMap<String, ClassicalTlsObservation>>,
 }
 
 impl PolicyEngine {
@@ -452,6 +470,7 @@ impl PolicyEngine {
             approval_handler,
             audit,
             clock_override: Mutex::new(None),
+            classical_tls_hosts: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -743,6 +762,74 @@ impl PolicyEngine {
             action,
             detail: detail.into(),
         });
+    }
+
+    /// Record the negotiated TLS 1.3 key-exchange group for an upstream connection.
+    ///
+    /// When the remote server only offered a classical group (no ML-KEM), logs a warning,
+    /// records a metadata-only [`ProxyAuditAction::ClassicalTlsFallback`] audit entry, and
+    /// stores the host in [`Self::classical_tls_observations`] for the Security view.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_negotiated_tls(
+        &self,
+        grant: &SeatGrant,
+        secret_name: &str,
+        host: &str,
+        method: &str,
+        path: &str,
+        source: &str,
+        group: rustls::NamedGroup,
+    ) {
+        let group_label = crate::tls::named_group_label(group);
+        let is_pq = crate::tls::is_pq_kx_group(group);
+        if is_pq {
+            tracing::debug!(
+                host = %host,
+                kx_group = %group_label,
+                source = %source,
+                "upstream TLS negotiated post-quantum key exchange"
+            );
+            return;
+        }
+
+        let norm_host = HostPattern::normalize_host(host);
+        tracing::warn!(
+            host = %norm_host,
+            kx_group = %group_label,
+            source = %source,
+            "upstream TLS negotiated classical key exchange (server did not offer ML-KEM)"
+        );
+        if let Ok(mut map) = self.classical_tls_hosts.lock() {
+            map.insert(
+                norm_host.clone(),
+                ClassicalTlsObservation {
+                    host: norm_host,
+                    negotiated_group: group_label.clone(),
+                    source: source.to_owned(),
+                    observed_at_unix_secs: self.now_unix_secs(),
+                },
+            );
+        }
+        self.record_audit(
+            grant,
+            secret_name,
+            host,
+            method,
+            path,
+            ProxyAuditAction::ClassicalTlsFallback,
+            format!(
+                "upstream TLS negotiated classical key exchange {group_label} (server did not offer ML-KEM)"
+            ),
+        );
+    }
+
+    /// Snapshot all upstream hosts observed negotiating classical-only TLS key exchange.
+    #[must_use]
+    pub fn classical_tls_observations(&self) -> Vec<ClassicalTlsObservation> {
+        self.classical_tls_hosts
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default()
     }
 }
 

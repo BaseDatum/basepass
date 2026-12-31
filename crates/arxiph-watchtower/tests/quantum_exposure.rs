@@ -13,10 +13,11 @@ use arxiph_core::totp::{TotpAlgorithm, TotpSecret};
 use arxiph_crypto::ItemType;
 use arxiph_crypto::secret::{SecretString, secret_bytes};
 use arxiph_watchtower::{
-    HardwareUnlockKeyInfo, PENDING_PRIVATE_BASE_LABEL, PrivateBasePqCapabilities,
-    QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE, QUANTUM_EXPOSURE_SECTION_TITLE,
-    QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureKind, audit_quantum_exposure,
-    audit_quantum_exposure_with_capabilities,
+    ClassicalUpstreamTlsInfo, HardwareUnlockKeyInfo, PENDING_PRIVATE_BASE_LABEL,
+    PrivateBasePqCapabilities, QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE,
+    QUANTUM_EXPOSURE_SECTION_TITLE, QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureKind,
+    audit_quantum_exposure, audit_quantum_exposure_with_capabilities,
+    audit_quantum_exposure_with_upstream_tls,
 };
 
 fn vault_id() -> VaultId {
@@ -262,4 +263,28 @@ fn platform_exceptions_are_driven_by_probed_private_base_capabilities() {
             .iter()
             .any(|e| e.id == "platform/pb-iroh-transport")
     );
+}
+
+#[test]
+fn classical_upstream_tls_observations_surface_in_quantum_exposure() {
+    let obs = vec![ClassicalUpstreamTlsInfo {
+        host: "api.legacy.example".to_owned(),
+        negotiated_group: "X25519".to_owned(),
+        source: "Outbound Proxy".to_owned(),
+    }];
+    let report = audit_quantum_exposure_with_upstream_tls(
+        &[],
+        &[],
+        &PrivateBasePqCapabilities::default(),
+        &obs,
+    );
+    let entry = report
+        .platform_exceptions
+        .iter()
+        .find(|e| matches!(e.kind, QuantumExposureKind::ClassicalUpstreamTls { .. }))
+        .expect("classical upstream TLS host must surface in Quantum exposure");
+    assert_eq!(entry.badge, QUANTUM_EXPOSURE_CLASSICAL_BADGE);
+    assert!(entry.title.contains("api.legacy.example"));
+    assert!(entry.algorithm_label.contains("X25519"));
+    assert!(entry.reason.contains("CNSA 2.0"));
 }

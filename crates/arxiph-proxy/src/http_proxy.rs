@@ -77,11 +77,22 @@ pub struct OutboundProxyConfig {
     /// Loopback bind socket address (`port == 0` allowed for ephemeral test binds).
     pub bind_addr: SocketAddr,
     /// Optional custom upstream TLS config (for hermetic loopback HTTPS test servers).
-    /// When `None`, uses standard `webpki-roots` root certificates.
+    /// When `None`, builds upstream TLS from `security_level`, `require_pq_hosts`, and
+    /// `extra_root_certs_der` (defaulting to `webpki-roots`).
     pub upstream_tls_config: Option<Arc<rustls::ClientConfig>>,
     /// Optional destination override map (`"host"` or `"host:port"` -> loopback `SocketAddr`)
     /// so tests can route logical hostnames like `api.openai.com` to in-process loopback servers.
     pub upstream_addr_overrides: HashMap<String, SocketAddr>,
+    /// Vault cryptographic security level governing upstream TLS (`Standard` offers PQ/hybrid
+    /// first with classical TLS 1.3 fallback logged as a warning; `Cnsa2` strictly refuses
+    /// classical-only and ML-KEM-768-only upstream servers).
+    pub security_level: arxiph_crypto::SecurityLevel,
+    /// Per-host `require_pq` toggle: hosts in this set refuse classical-only upstream TLS even
+    /// when `security_level` is `Standard`.
+    pub require_pq_hosts: HashSet<String>,
+    /// Optional custom DER-encoded root CA certificates for hermetic loopback HTTPS tests
+    /// (never touches any OS trust store).
+    pub extra_root_certs_der: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 impl std::fmt::Debug for OutboundProxyConfig {
@@ -93,6 +104,9 @@ impl std::fmt::Debug for OutboundProxyConfig {
                 &self.upstream_tls_config.is_some(),
             )
             .field("override_count", &self.upstream_addr_overrides.len())
+            .field("security_level", &self.security_level)
+            .field("require_pq_hosts", &self.require_pq_hosts)
+            .field("extra_root_certs_count", &self.extra_root_certs_der.len())
             .finish()
     }
 }
@@ -105,6 +119,9 @@ impl OutboundProxyConfig {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], port)),
             upstream_tls_config: None,
             upstream_addr_overrides: HashMap::new(),
+            security_level: arxiph_crypto::SecurityLevel::Standard,
+            require_pq_hosts: HashSet::new(),
+            extra_root_certs_der: Vec::new(),
         }
     }
 
@@ -112,6 +129,76 @@ impl OutboundProxyConfig {
     #[must_use]
     pub fn loopback_ephemeral() -> Self {
         Self::loopback(0)
+    }
+}
+
+#[derive(Clone)]
+struct UpstreamTlsRouter {
+    security_level: arxiph_crypto::SecurityLevel,
+    default_cfg: Arc<rustls::ClientConfig>,
+    strict_cfg: Arc<rustls::ClientConfig>,
+    require_pq_hosts: HashSet<String>,
+}
+
+impl UpstreamTlsRouter {
+    fn build(config: &OutboundProxyConfig) -> Result<Self, String> {
+        let require_pq_hosts: HashSet<String> = config
+            .require_pq_hosts
+            .iter()
+            .map(|h| HostPattern::normalize_host(h))
+            .collect();
+        if let Some(custom) = &config.upstream_tls_config {
+            return Ok(Self {
+                security_level: config.security_level,
+                default_cfg: Arc::clone(custom),
+                strict_cfg: Arc::clone(custom),
+                require_pq_hosts,
+            });
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        if config.extra_root_certs_der.is_empty() {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        } else {
+            for der in &config.extra_root_certs_der {
+                roots
+                    .add(der.clone())
+                    .map_err(|e| format!("failed to add custom upstream root cert: {e}"))?;
+            }
+        }
+        let default_policy =
+            crate::tls::UpstreamTlsPolicy::from_level(config.security_level, false);
+        let strict_policy = crate::tls::UpstreamTlsPolicy::from_level(config.security_level, true);
+        let default_cfg = Arc::new(crate::tls::upstream_client_config(
+            default_policy,
+            roots.clone(),
+            None,
+        )?);
+        let strict_cfg = Arc::new(crate::tls::upstream_client_config(
+            strict_policy,
+            roots,
+            None,
+        )?);
+        Ok(Self {
+            security_level: config.security_level,
+            default_cfg,
+            strict_cfg,
+            require_pq_hosts,
+        })
+    }
+
+    fn policy_for_host(&self, host: &str) -> crate::tls::UpstreamTlsPolicy {
+        let norm = HostPattern::normalize_host(host);
+        let require_pq = self.require_pq_hosts.contains(&norm);
+        crate::tls::UpstreamTlsPolicy::from_level(self.security_level, require_pq)
+    }
+
+    fn config_for_host(&self, host: &str) -> Arc<rustls::ClientConfig> {
+        let norm = HostPattern::normalize_host(host);
+        if self.require_pq_hosts.contains(&norm) {
+            Arc::clone(&self.strict_cfg)
+        } else {
+            Arc::clone(&self.default_cfg)
+        }
     }
 }
 
@@ -146,10 +233,7 @@ impl OutboundProxyHandle {
             ));
         }
 
-        let upstream_tls = match config.upstream_tls_config {
-            Some(cfg) => cfg,
-            None => default_upstream_tls_config()?,
-        };
+        let upstream_tls = Arc::new(UpstreamTlsRouter::build(&config)?);
 
         let listener = TcpListener::bind(config.bind_addr).await.map_err(|err| {
             format!(
@@ -229,13 +313,6 @@ impl Drop for OutboundProxyHandle {
         self.shutdown.notify_waiters();
         self.task.abort();
     }
-}
-
-fn default_upstream_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let cfg = crate::tls::pq_client_config(arxiph_crypto::SecurityLevel::Standard, roots, None)?;
-    Ok(Arc::new(cfg))
 }
 
 #[derive(Debug, Clone)]
@@ -472,7 +549,7 @@ async fn handle_client_connection(
     ca: Arc<LocalCa>,
     policy: Arc<PolicyEngine>,
     resolver: Arc<dyn SecretResolver>,
-    upstream_tls: Arc<rustls::ClientConfig>,
+    upstream_tls: Arc<UpstreamTlsRouter>,
     overrides: Arc<HashMap<String, SocketAddr>>,
 ) -> Result<(), String> {
     let Some(first_req) = read_http_message(&mut client, false).await? else {
@@ -602,7 +679,7 @@ async fn forward_http_request<W: AsyncWrite + Unpin>(
     use_upstream_tls: bool,
     policy: &PolicyEngine,
     resolver: &Arc<dyn SecretResolver>,
-    upstream_tls: &Arc<rustls::ClientConfig>,
+    upstream_tls: &UpstreamTlsRouter,
     overrides: &HashMap<String, SocketAddr>,
 ) -> Result<(), String> {
     let mut parts = req.start_line.split_whitespace();
@@ -846,11 +923,44 @@ async fn forward_http_request<W: AsyncWrite + Unpin>(
         let tcp = connect_upstream_tcp(host, port, overrides).await?;
         let server_name = ServerName::try_from(host.to_owned())
             .map_err(|e| format!("invalid TLS ServerName '{host}': {e}"))?;
-        let connector = TlsConnector::from(Arc::clone(upstream_tls));
-        let mut tls_up = connector
-            .connect(server_name, tcp)
-            .await
-            .map_err(|e| format!("upstream TLS connect to '{host}:{port}' failed: {e}"))?;
+        let effective_policy = upstream_tls.policy_for_host(host);
+        let connector = TlsConnector::from(upstream_tls.config_for_host(host));
+        let mut tls_up = match connector.connect(server_name, tcp).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                let msg = crate::tls::format_upstream_tls_error(host, effective_policy, &err);
+                if effective_policy.is_strict() {
+                    policy.record_audit(
+                        grant,
+                        "upstream_tls",
+                        host,
+                        &method,
+                        &path_only,
+                        ProxyAuditAction::BlockedClassicalTls,
+                        &msg,
+                    );
+                }
+                let _ =
+                    write_simple_http_response(client_writer, "502 Bad Gateway", &[], &msg).await;
+                return Err(msg);
+            }
+        };
+        if let Some(group) = tls_up
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name())
+        {
+            policy.record_negotiated_tls(
+                grant,
+                "upstream_tls",
+                host,
+                &method,
+                &path_only,
+                "Outbound Proxy",
+                group,
+            );
+        }
         write_http_message(&mut tls_up, &req).await?;
         read_http_message(&mut tls_up, true)
             .await?

@@ -340,6 +340,8 @@ impl DesktopAgentProxyRuntime {
                     ProxyAuditAction::ApprovalGranted => "approval_granted",
                     ProxyAuditAction::ApprovalDenied => "approval_denied",
                     ProxyAuditAction::ProtocolAuthenticated => "endpoint_auth",
+                    ProxyAuditAction::ClassicalTlsFallback => "proxy_classical_tls",
+                    ProxyAuditAction::BlockedClassicalTls => "proxy_tls_refused",
                 };
                 inbox_audit.push(WorkerEvent::Desktop(DesktopEvent::ProxyAuditRecorded {
                     occurred_at_ms: entry.timestamp_unix_secs.saturating_mul(1_000),
@@ -353,6 +355,9 @@ impl DesktopAgentProxyRuntime {
             }),
         ));
 
+        let security_level = vault
+            .security_level()
+            .unwrap_or(arxiph_crypto::SecurityLevel::Standard);
         let policy = Arc::new(PolicyEngine::new(approval_bridge.clone(), audit_log));
         let resolver = Arc::new(VaultSecretResolver::new(
             vault,
@@ -362,8 +367,8 @@ impl DesktopAgentProxyRuntime {
         let proxy = OutboundProxyHandle::start(
             OutboundProxyConfig {
                 bind_addr,
-                upstream_tls_config: None,
-                upstream_addr_overrides: Default::default(),
+                security_level,
+                ..OutboundProxyConfig::loopback(bind_addr.port())
             },
             Arc::clone(&ca),
             Arc::clone(&policy),
@@ -376,7 +381,10 @@ impl DesktopAgentProxyRuntime {
             &endpoint_configs,
             Arc::clone(&policy),
             Arc::clone(&resolver) as Arc<dyn SecretResolver>,
-            EndpointTlsOverrides::default(),
+            EndpointTlsOverrides {
+                security_level,
+                ..EndpointTlsOverrides::default()
+            },
         )
         .await;
 

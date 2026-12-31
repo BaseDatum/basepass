@@ -91,6 +91,10 @@ pub struct ProtocolEndpointConfig {
     pub database: Option<String>,
     pub seat_id: String,
     pub enabled: bool,
+    /// Per-endpoint toggle requiring post-quantum ML-KEM key exchange even when the vault is in
+    /// `Standard` mode (refuses classical-only upstream TLS peers when `true`).
+    #[serde(default)]
+    pub require_pq: bool,
 }
 
 impl ProtocolEndpointConfig {
@@ -460,7 +464,7 @@ async fn handle_redis_client(
     }
 
     if cfg.upstream_tls {
-        let mut up = connect_upstream_tls(cfg, tls, None).await?;
+        let mut up = connect_upstream_tls(cfg, tls, None, policy, &seat, "REDIS").await?;
         redis_auth_handshake(&mut up, auth_cmd.as_bytes()).await?;
         drop(auth_cmd);
         drop(secret);
@@ -623,7 +627,9 @@ async fn handle_postgres_client(
         if reply[0] != b'S' {
             return Err("Postgres upstream declined TLS".to_owned());
         }
-        let tls_cfg = build_client_tls_config(tls.security_level, &tls.extra_root_certs_der, None)?;
+        let tls_policy =
+            crate::tls::UpstreamTlsPolicy::from_level(tls.security_level, cfg.require_pq);
+        let tls_cfg = build_client_tls_config(tls_policy, &tls.extra_root_certs_der, None)?;
         let sni_host = tls
             .server_name_overrides
             .get(&cfg.id)
@@ -631,10 +637,40 @@ async fn handle_postgres_client(
             .unwrap_or(&cfg.upstream_host);
         let server_name = ServerName::try_from(sni_host.to_owned())
             .map_err(|e| format!("invalid SNI '{sni_host}': {e}"))?;
-        let mut up = TlsConnector::from(tls_cfg)
-            .connect(server_name, tcp)
-            .await
-            .map_err(|e| format!("Postgres upstream TLS handshake failed: {e}"))?;
+        let mut up = match TlsConnector::from(tls_cfg).connect(server_name, tcp).await {
+            Ok(stream) => stream,
+            Err(err) => {
+                let msg = crate::tls::format_upstream_tls_error(sni_host, tls_policy, &err);
+                if tls_policy.is_strict() {
+                    policy.record_audit(
+                        &seat,
+                        &cfg.name,
+                        &cfg.upstream_host,
+                        "POSTGRES",
+                        "TLS",
+                        ProxyAuditAction::BlockedClassicalTls,
+                        &msg,
+                    );
+                }
+                return Err(msg);
+            }
+        };
+        if let Some(group) = up
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name())
+        {
+            policy.record_negotiated_tls(
+                &seat,
+                &cfg.name,
+                &cfg.upstream_host,
+                "POSTGRES",
+                "TLS",
+                "Postgres Endpoint",
+                group,
+            );
+        }
         postgres_authenticate_upstream(
             &mut client,
             &mut up,
@@ -1015,7 +1051,7 @@ async fn handle_mtls_client(
     let (certs, key) = parse_mtls_identity(secret.expose_secret())?;
     drop(secret);
 
-    let mut up = connect_upstream_tls(cfg, tls, Some((certs, key))).await?;
+    let mut up = connect_upstream_tls(cfg, tls, Some((certs, key)), policy, &seat, "MTLS").await?;
     policy.record_audit(
         &seat,
         &cfg.name,
@@ -1055,12 +1091,12 @@ async fn connect_upstream_tls(
     cfg: &ProtocolEndpointConfig,
     tls: &EndpointTlsOverrides,
     client_identity: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
+    policy: &PolicyEngine,
+    seat: &SeatGrant,
+    method: &str,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
-    let tls_cfg = build_client_tls_config(
-        tls.security_level,
-        &tls.extra_root_certs_der,
-        client_identity,
-    )?;
+    let tls_policy = crate::tls::UpstreamTlsPolicy::from_level(tls.security_level, cfg.require_pq);
+    let tls_cfg = build_client_tls_config(tls_policy, &tls.extra_root_certs_der, client_identity)?;
     let tcp = TcpStream::connect((cfg.upstream_host.as_str(), cfg.upstream_port))
         .await
         .map_err(|e| format!("upstream TCP connect error: {e}"))?;
@@ -1071,14 +1107,45 @@ async fn connect_upstream_tls(
         .unwrap_or(&cfg.upstream_host);
     let server_name = ServerName::try_from(sni_host.to_owned())
         .map_err(|e| format!("invalid TLS ServerName '{sni_host}': {e}"))?;
-    TlsConnector::from(tls_cfg)
-        .connect(server_name, tcp)
-        .await
-        .map_err(|e| format!("upstream TLS connect error: {e}"))
+    let stream = match TlsConnector::from(tls_cfg).connect(server_name, tcp).await {
+        Ok(stream) => stream,
+        Err(err) => {
+            let msg = crate::tls::format_upstream_tls_error(sni_host, tls_policy, &err);
+            if tls_policy.is_strict() {
+                policy.record_audit(
+                    seat,
+                    &cfg.name,
+                    &cfg.upstream_host,
+                    method,
+                    "TLS",
+                    ProxyAuditAction::BlockedClassicalTls,
+                    &msg,
+                );
+            }
+            return Err(msg);
+        }
+    };
+    if let Some(group) = stream
+        .get_ref()
+        .1
+        .negotiated_key_exchange_group()
+        .map(|g| g.name())
+    {
+        policy.record_negotiated_tls(
+            seat,
+            &cfg.name,
+            &cfg.upstream_host,
+            method,
+            "TLS",
+            "Protocol Endpoint",
+            group,
+        );
+    }
+    Ok(stream)
 }
 
 fn build_client_tls_config(
-    security_level: arxiph_crypto::SecurityLevel,
+    tls_policy: crate::tls::UpstreamTlsPolicy,
     extra_roots: &[CertificateDer<'static>],
     client_identity: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
 ) -> Result<Arc<rustls::ClientConfig>, String> {
@@ -1092,6 +1159,6 @@ fn build_client_tls_config(
                 .map_err(|e| format!("failed to add root cert: {e}"))?;
         }
     }
-    let cfg = crate::tls::pq_client_config(security_level, roots, client_identity)?;
+    let cfg = crate::tls::upstream_client_config(tls_policy, roots, client_identity)?;
     Ok(Arc::new(cfg))
 }

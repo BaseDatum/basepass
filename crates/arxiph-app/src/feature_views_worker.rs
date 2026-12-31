@@ -290,7 +290,11 @@ pub async fn handle_feature_views_command(
                 now_unix_ms(),
                 &WatchtowerConfig::default(),
             );
-            let client = match HibpClient::new(HibpConfig::default()) {
+            let security_level = vault.security_level().unwrap_or_default();
+            let client = match HibpClient::new(HibpConfig {
+                security_level,
+                ..HibpConfig::default()
+            }) {
                 Ok(client) => client,
                 Err(err) => {
                     inbox.push(WorkerEvent::FeatureViews(
@@ -303,6 +307,30 @@ pub async fn handle_feature_views_command(
             };
             match client.audit_items(&items).await {
                 Ok(breached) => {
+                    if let Some(obs) = client.last_tls_observation()
+                        && !obs.is_post_quantum
+                    {
+                        let pb_posture = arxiph_store::probe_private_base_pq_posture();
+                        let pb_caps = arxiph_watchtower::PrivateBasePqCapabilities {
+                            ratchet_frame_pq: pb_posture.ratchet_frame_pq,
+                            relay_strict_pq_handshake: pb_posture.relay_strict_pq_handshake,
+                            iroh_strict_pq_transport: pb_posture.iroh_strict_pq_transport,
+                        };
+                        let upstream_warn = vec![arxiph_watchtower::ClassicalUpstreamTlsInfo {
+                            host: obs.host,
+                            negotiated_group: obs.negotiated_group,
+                            source: "Watchtower HIBP".to_owned(),
+                        }];
+                        let q_report = arxiph_watchtower::audit_quantum_exposure_with_upstream_tls(
+                            &items,
+                            &[],
+                            &pb_caps,
+                            &upstream_warn,
+                        );
+                        inbox.push(WorkerEvent::FeatureViews(
+                            FeatureViewsEvent::QuantumExposureUpdated(Box::new(q_report)),
+                        ));
+                    }
                     report.merge_findings(breached);
                     inbox.push(WorkerEvent::FeatureViews(
                         FeatureViewsEvent::WatchtowerUpdated(Box::new(report)),

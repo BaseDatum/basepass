@@ -12,14 +12,21 @@
 //!   strictly ignored.
 //! - **Local prefix deduplication:** [`HibpClient::audit_items`] groups vault passwords by
 //!   their 5-character prefix locally and sends at most one request per unique prefix.
-//! - **Post-quantum TLS:** Uses `reqwest` over `rustls` (`aws_lc_rs` + `prefer-post-quantum`,
-//!   preferring `X25519MLKEM768` hybrid key exchange; zero OpenSSL), disables HTTP redirects,
-//!   and rejects non-loopback `http://` base URLs.
+//! - **Post-quantum TLS 1.3:**
+//!   - Under [`SecurityLevel::Standard`] (with `require_pq = false`): offers hybrid/PQ ML-KEM
+//!     groups first (`SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`,
+//!     `MLKEM768`) and allows classical TLS 1.3 (`X25519`, `secp256r1`, `secp384r1`) fallback so
+//!     third-party endpoints without ML-KEM keep working. Records the negotiated key-exchange
+//!     group per HTTPS connection via [`HibpClient::last_tls_observation`] so classical fallback
+//!     is surfaced as a warning in Quantum exposure.
+//!   - Under [`SecurityLevel::Cnsa2`] (or per-endpoint `require_pq = true`): strictly refuses
+//!     classical-only servers with an actionable error naming the host and how to allow fallback.
 //! - **SHA-1 confinement:** This module is the **only** file in the entire workspace
 //!   permitted to import `sha1`. SHA-1 is mandated solely by the external HIBP v3 Range API
 //!   and is never used for any vault cryptography.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
@@ -46,6 +53,9 @@ pub const HIBP_USER_AGENT: &str = "Arxiph-Watchtower/0.1";
 
 const SHA1_PREFIX_HEX_LEN: usize = 5;
 const SHA1_SUFFIX_HEX_LEN: usize = 35;
+const MAX_HIBP_RANGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_HIBP_HEADER_BYTES: usize = 64 * 1024;
 
 /// Configuration for [`HibpClient`].
 #[derive(Debug, Clone)]
@@ -59,9 +69,13 @@ pub struct HibpConfig {
     pub user_agent: String,
     /// Total request timeout in seconds (default: `15`).
     pub timeout_secs: u64,
-    /// Post-quantum TLS 1.3 security level enforced for HTTPS connections (never falls back
-    /// silently to classical-only key exchange).
+    /// Post-quantum TLS 1.3 security level for HTTPS connections (`Standard` prefers ML-KEM
+    /// with classical TLS 1.3 fallback recorded as a warning; `Cnsa2` strictly requires
+    /// ML-KEM-1024 and refuses classical-only servers).
     pub security_level: SecurityLevel,
+    /// Per-endpoint strict PQ toggle: when `true`, refuses classical-only servers even under
+    /// [`SecurityLevel::Standard`].
+    pub require_pq: bool,
     /// Optional custom DER-encoded root CA certificates (for hermetic loopback HTTPS tests;
     /// never touches any OS trust store).
     pub extra_root_certs_der: Vec<Vec<u8>>,
@@ -74,6 +88,7 @@ impl Default for HibpConfig {
             user_agent: HIBP_USER_AGENT.to_owned(),
             timeout_secs: 15,
             security_level: SecurityLevel::Standard,
+            require_pq: false,
             extra_root_certs_der: Vec::new(),
         }
     }
@@ -88,6 +103,14 @@ pub struct HibpCheckResult {
     pub prevalence: u64,
 }
 
+/// Observed TLS 1.3 key-exchange metadata for the most recent HTTPS request made by [`HibpClient`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HibpTlsObservation {
+    pub host: String,
+    pub negotiated_group: String,
+    pub is_post_quantum: bool,
+}
+
 /// Returns `true` when the compiled `rustls` `aws_lc_rs` provider prefers hybrid
 /// post-quantum `X25519MLKEM768` as its first key-exchange group.
 #[cfg(not(target_arch = "wasm32"))]
@@ -98,20 +121,52 @@ pub fn pq_tls_key_exchange_preferred() -> bool {
         .is_some_and(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
 }
 
-/// Build a strict hybrid / post-quantum-only TLS 1.3 `rustls::ClientConfig` for HIBP range
-/// requests that refuses classical-only peers (zero silent fallback to bare X25519/P-256/P-384).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn build_strict_pq_tls_config(
+#[must_use]
+pub const fn is_pq_kx_group(group: rustls::NamedGroup) -> bool {
+    matches!(
+        group,
+        rustls::NamedGroup::X25519MLKEM768
+            | rustls::NamedGroup::secp256r1MLKEM768
+            | rustls::NamedGroup::secp384r1MLKEM1024
+            | rustls::NamedGroup::MLKEM768
+            | rustls::NamedGroup::MLKEM1024
+    )
+}
+
+/// Build an upstream TLS 1.3 `rustls::ClientConfig` for HIBP range requests:
+/// - `Standard` with `require_pq == false`: offers hybrid/PQ ML-KEM groups first and allows
+///   classical TLS 1.3 (`X25519`, `secp256r1`, `secp384r1`) fallback.
+/// - `Standard` with `require_pq == true`: hybrid/PQ ML-KEM groups only (refuses classical peers).
+/// - `Cnsa2`: `SECP384R1MLKEM1024` / `MLKEM1024` + `TLS13_AES_256_GCM_SHA384` only.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_upstream_hibp_tls_config(
     level: SecurityLevel,
+    require_pq: bool,
     extra_root_certs_der: &[Vec<u8>],
 ) -> Result<rustls::ClientConfig, WatchtowerError> {
-    use std::sync::Arc;
-
     use rustls::crypto::aws_lc_rs::{cipher_suite, kx_group};
     use rustls_pki_types::CertificateDer;
 
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     match level {
+        SecurityLevel::Standard if !require_pq => {
+            provider.kx_groups = vec![
+                kx_group::SECP384R1MLKEM1024,
+                kx_group::X25519MLKEM768,
+                kx_group::SECP256R1MLKEM768,
+                kx_group::MLKEM1024,
+                kx_group::MLKEM768,
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+            ];
+            provider.cipher_suites = vec![
+                cipher_suite::TLS13_AES_256_GCM_SHA384,
+                cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+                cipher_suite::TLS13_AES_128_GCM_SHA256,
+            ];
+        }
         SecurityLevel::Standard => {
             provider.kx_groups = vec![
                 kx_group::SECP384R1MLKEM1024,
@@ -148,11 +203,32 @@ pub fn build_strict_pq_tls_config(
         .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
 }
 
+/// Build a strict hybrid / post-quantum-only TLS 1.3 `rustls::ClientConfig` for HIBP range
+/// requests that refuses classical-only peers (zero fallback to bare X25519/P-256/P-384).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_strict_pq_tls_config(
+    level: SecurityLevel,
+    extra_root_certs_der: &[Vec<u8>],
+) -> Result<rustls::ClientConfig, WatchtowerError> {
+    build_upstream_hibp_tls_config(level, true, extra_root_certs_der)
+}
+
 /// Async client for opt-in Have I Been Pwned k-anonymity range queries.
 #[derive(Debug, Clone)]
 pub struct HibpClient {
     client: reqwest::Client,
     base_url: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    https_tls: Option<Arc<rustls::ClientConfig>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    user_agent: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    timeout_secs: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    security_level: SecurityLevel,
+    #[cfg(not(target_arch = "wasm32"))]
+    require_pq: bool,
+    last_tls: Arc<Mutex<Option<HibpTlsObservation>>>,
 }
 
 impl HibpClient {
@@ -195,14 +271,19 @@ impl HibpClient {
         let builder = reqwest::Client::builder().user_agent(config.user_agent.as_str());
 
         #[cfg(not(target_arch = "wasm32"))]
-        let builder = {
-            let tls_cfg =
-                build_strict_pq_tls_config(config.security_level, &config.extra_root_certs_der)?;
-            builder
+        let (builder, https_tls) = {
+            let tls_cfg = build_upstream_hibp_tls_config(
+                config.security_level,
+                config.require_pq,
+                &config.extra_root_certs_der,
+            )?;
+            let https_tls = require_https.then(|| Arc::new(tls_cfg.clone()));
+            let b = builder
                 .tls_backend_preconfigured(tls_cfg)
                 .https_only(require_https)
                 .timeout(Duration::from_secs(config.timeout_secs.max(1)))
-                .redirect(reqwest::redirect::Policy::none())
+                .redirect(reqwest::redirect::Policy::none());
+            (b, https_tls)
         };
 
         #[cfg(target_arch = "wasm32")]
@@ -215,7 +296,31 @@ impl HibpClient {
         Ok(Self {
             client,
             base_url: trimmed_base,
+            #[cfg(not(target_arch = "wasm32"))]
+            https_tls,
+            #[cfg(not(target_arch = "wasm32"))]
+            user_agent: config.user_agent,
+            #[cfg(not(target_arch = "wasm32"))]
+            timeout_secs: config.timeout_secs.max(1),
+            #[cfg(not(target_arch = "wasm32"))]
+            security_level: config.security_level,
+            #[cfg(not(target_arch = "wasm32"))]
+            require_pq: config.require_pq,
+            last_tls: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Return the negotiated TLS 1.3 key-exchange metadata from the most recent HTTPS request.
+    #[must_use]
+    pub fn last_tls_observation(&self) -> Option<HibpTlsObservation> {
+        self.last_tls.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Return `true` when the most recent HTTPS request fell back to classical TLS key exchange.
+    #[must_use]
+    pub fn used_classical_tls(&self) -> bool {
+        self.last_tls_observation()
+            .is_some_and(|obs| !obs.is_post_quantum)
     }
 
     /// Sends ONLY `GET {base_url}/range/{5-char-uppercase-SHA1-prefix}` with
@@ -289,6 +394,11 @@ impl HibpClient {
     }
 
     async fn fetch_range(&self, prefix: &str) -> Result<Vec<(String, u64)>, WatchtowerError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(tls_cfg) = &self.https_tls {
+            return self.fetch_range_https_direct(prefix, tls_cfg).await;
+        }
+
         let url = format!("{}/range/{prefix}", self.base_url);
         let response = self
             .client
@@ -307,7 +417,6 @@ impl HibpClient {
         }
 
         let mut response = response;
-        const MAX_HIBP_RANGE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
         if let Some(len) = response.content_length()
             && len > MAX_HIBP_RANGE_RESPONSE_BYTES as u64
         {
@@ -335,6 +444,201 @@ impl HibpClient {
 
         parse_range_response(&body)
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn fetch_range_https_direct(
+        &self,
+        prefix: &str,
+        tls_cfg: &Arc<rustls::ClientConfig>,
+    ) -> Result<Vec<(String, u64)>, WatchtowerError> {
+        use rustls_pki_types::ServerName;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpStream;
+        use tokio_rustls::TlsConnector;
+
+        let full_url = format!("{}/range/{prefix}", self.base_url);
+        let parsed = Url::parse(&full_url)
+            .map_err(|err| WatchtowerError::Http(format!("invalid hibp range url: {err}")))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| WatchtowerError::Http("hibp url missing host".to_owned()))?
+            .to_owned();
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let path_and_query = match parsed.query() {
+            Some(q) => format!("{}?{q}", parsed.path()),
+            None => parsed.path().to_owned(),
+        };
+
+        let server_name = ServerName::try_from(host.clone())
+            .map_err(|err| WatchtowerError::Http(format!("invalid TLS host '{host}': {err}")))?;
+        let timeout = Duration::from_secs(self.timeout_secs);
+        let security_level = self.security_level;
+        let require_pq = self.require_pq;
+
+        let body = tokio::time::timeout(timeout, async {
+            let tcp = TcpStream::connect((host.as_str(), port))
+                .await
+                .map_err(|err| {
+                    WatchtowerError::Http(format!("HIBP TCP connect to '{host}:{port}' failed: {err}"))
+                })?;
+
+            let mut tls = TlsConnector::from(Arc::clone(tls_cfg))
+                .connect(server_name, tcp)
+                .await
+                .map_err(|err| {
+                    let msg = format_hibp_tls_error(&host, security_level, require_pq, err);
+                    WatchtowerError::Http(msg)
+                })?;
+
+            if let Some(group) = tls
+                .get_ref()
+                .1
+                .negotiated_key_exchange_group()
+                .map(|g| g.name())
+            {
+                let obs = HibpTlsObservation {
+                    host: host.clone(),
+                    negotiated_group: format!("{group:?}"),
+                    is_post_quantum: is_pq_kx_group(group),
+                };
+                if let Ok(mut guard) = self.last_tls.lock() {
+                    *guard = Some(obs);
+                }
+            }
+
+            let host_header = if port == 443 {
+                host.clone()
+            } else {
+                format!("{host}:{port}")
+            };
+            let request = format!(
+                "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: {}\r\n{HIBP_ADD_PADDING_HEADER}: true\r\nConnection: close\r\n\r\n",
+                self.user_agent
+            );
+            tls.write_all(request.as_bytes())
+                .await
+                .map_err(|err| WatchtowerError::Http(format!("failed to send HIBP request: {err}")))?;
+            tls.flush()
+                .await
+                .map_err(|err| WatchtowerError::Http(format!("failed to flush HIBP request: {err}")))?;
+
+            let mut raw = Vec::with_capacity(4096);
+            let mut chunk = [0u8; 4096];
+            let max_total = MAX_HIBP_HEADER_BYTES + MAX_HIBP_RANGE_RESPONSE_BYTES + 1;
+            loop {
+                let n = tls
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|err| WatchtowerError::Http(format!("failed to read range body: {err}")))?;
+                if n == 0 {
+                    break;
+                }
+                if raw.len().saturating_add(n) > max_total {
+                    return Err(WatchtowerError::Http(format!(
+                        "hibp range response exceeds maximum allowed size of {MAX_HIBP_RANGE_RESPONSE_BYTES} bytes"
+                    )));
+                }
+                raw.extend_from_slice(&chunk[..n]);
+            }
+
+            let header_end = raw
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .ok_or_else(|| WatchtowerError::Http("malformed HTTP response from HIBP".to_owned()))?;
+            let header_str = std::str::from_utf8(&raw[..header_end])
+                .map_err(|_| WatchtowerError::Http("non-UTF-8 HTTP headers from HIBP".to_owned()))?;
+            let mut lines = header_str.split("\r\n");
+            let status_line = lines.next().unwrap_or_default();
+            let status_code: u16 = status_line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| WatchtowerError::Http("invalid HTTP status line from HIBP".to_owned()))?;
+            if !(200..300).contains(&status_code) {
+                return Err(WatchtowerError::Http(format!(
+                    "hibp range endpoint returned HTTP {status_code}"
+                )));
+            }
+
+            let is_chunked = lines.any(|line| {
+                line.split_once(':').is_some_and(|(k, v)| {
+                    k.trim().eq_ignore_ascii_case("transfer-encoding")
+                        && v.to_ascii_lowercase().contains("chunked")
+                })
+            });
+
+            let raw_body = &raw[header_end + 4..];
+            let body_bytes = if is_chunked {
+                decode_chunked_body(raw_body)?
+            } else {
+                raw_body.to_vec()
+            };
+            if body_bytes.len() > MAX_HIBP_RANGE_RESPONSE_BYTES {
+                return Err(WatchtowerError::Http(format!(
+                    "hibp range response exceeds maximum allowed size of {MAX_HIBP_RANGE_RESPONSE_BYTES} bytes"
+                )));
+            }
+            String::from_utf8(body_bytes)
+                .map_err(|err| WatchtowerError::Http(format!("invalid UTF-8 in range body: {err}")))
+        })
+        .await
+        .map_err(|_| WatchtowerError::Http(format!("HIBP request to '{host}' timed out")))??;
+
+        parse_range_response(&body)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn format_hibp_tls_error(
+    host: &str,
+    security_level: SecurityLevel,
+    require_pq: bool,
+    err: impl std::fmt::Display,
+) -> String {
+    match security_level {
+        SecurityLevel::Cnsa2 => format!(
+            "HIBP TLS to '{host}' was refused under CNSA 2.0 strict post-quantum mode (server may not offer ML-KEM-1024 key exchange): {err}. To allow classical TLS fallback for '{host}', switch the vault Security level to Standard (and ensure per-endpoint require_pq is off)."
+        ),
+        SecurityLevel::Standard if require_pq => format!(
+            "HIBP TLS to '{host}' was refused because require_pq is enabled (server may not offer ML-KEM key exchange): {err}. To allow classical TLS fallback for '{host}', disable require_pq."
+        ),
+        SecurityLevel::Standard => format!("range TLS request to '{host}' failed: {err}"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_chunked_body(raw: &[u8]) -> Result<Vec<u8>, WatchtowerError> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < raw.len() {
+        let Some(rel_end) = raw[cursor..].windows(2).position(|w| w == b"\r\n") else {
+            return Err(WatchtowerError::Http(
+                "truncated chunk size in HIBP response".to_owned(),
+            ));
+        };
+        let size_str = std::str::from_utf8(&raw[cursor..cursor + rel_end])
+            .map_err(|_| WatchtowerError::Http("invalid UTF-8 in chunk size".to_owned()))?;
+        let hex_part = size_str.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| WatchtowerError::Http(format!("invalid chunk size '{hex_part}'")))?;
+        cursor += rel_end + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        if cursor.saturating_add(chunk_len) > raw.len() {
+            return Err(WatchtowerError::Http(
+                "truncated chunk payload in HIBP response".to_owned(),
+            ));
+        }
+        if out.len().saturating_add(chunk_len) > MAX_HIBP_RANGE_RESPONSE_BYTES {
+            return Err(WatchtowerError::Http(format!(
+                "hibp range response exceeds maximum allowed size of {MAX_HIBP_RANGE_RESPONSE_BYTES} bytes"
+            )));
+        }
+        out.extend_from_slice(&raw[cursor..cursor + chunk_len]);
+        cursor = cursor.saturating_add(chunk_len + 2);
+    }
+    Ok(out)
 }
 
 /// Compute the 5-character uppercase hex SHA-1 prefix and zeroizing 35-character uppercase
@@ -442,6 +746,7 @@ mod tests {
         assert_eq!(cfg.base_url, HIBP_DEFAULT_BASE_URL);
         assert_eq!(cfg.user_agent, HIBP_USER_AGENT);
         assert_eq!(cfg.timeout_secs, 15);
+        assert!(!cfg.require_pq);
         assert_eq!(HIBP_DEFAULT_BASE_URL, "https://api.pwnedpasswords.com");
         assert_eq!(HIBP_ADD_PADDING_HEADER, "Add-Padding");
         assert_eq!(HIBP_USER_AGENT, "Arxiph-Watchtower/0.1");

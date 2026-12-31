@@ -18,7 +18,7 @@ workspace = true
 default = ["hibp"]
 # Enables the opt-in HIBP v3 Range API breach checker (rustls PQ TLS + isolated sha1).
 # Build with `--no-default-features` for a 100% offline, zero-network, wasm32-clean engine.
-hibp = ["dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:sha1"]
+hibp = ["dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:webpki-roots", "dep:sha1", "dep:tokio", "dep:tokio-rustls"]
 
 [dependencies]
 arxiph-core.workspace = true
@@ -39,6 +39,8 @@ sha1 = { version = "0.11.0", features = ["zeroize"], optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 rustls-pki-types = { version = "1.16.0", features = ["std"], optional = true }
+tokio = { workspace = true, optional = true }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
 webpki-roots = { version = "1.0.12", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

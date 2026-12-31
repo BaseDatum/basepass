@@ -53,6 +53,13 @@ pub enum QuantumExposureKind {
     PrivateBaseRatchetFrame,
     /// Private Base transport path awaiting strict hybrid-only enforcement upstream.
     PendingPrivateBaseTransport { path: String },
+    /// Third-party upstream HTTPS / TLS host that negotiated classical key exchange under Standard
+    /// mode (server did not offer ML-KEM).
+    ClassicalUpstreamTls {
+        host: String,
+        negotiated_group: String,
+        source: String,
+    },
 }
 
 /// One classical public-key dependency surfaced in the Quantum exposure section.
@@ -84,6 +91,15 @@ pub struct HardwareUnlockKeyInfo {
     pub id: String,
     pub label: String,
     pub rp_id: String,
+}
+
+/// Metadata for an upstream TLS host observed negotiating classical-only key exchange under
+/// `Standard` mode (e.g., from `arxiph-proxy` or `HibpClient`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassicalUpstreamTlsInfo {
+    pub host: String,
+    pub negotiated_group: String,
+    pub source: String,
 }
 
 /// Runtime/compile-time capabilities reported by the pinned Private Base SDK.
@@ -165,6 +181,19 @@ pub fn audit_quantum_exposure_with_capabilities(
     hardware_keys: &[HardwareUnlockKeyInfo],
     capabilities: &PrivateBasePqCapabilities,
 ) -> QuantumExposureReport {
+    audit_quantum_exposure_with_upstream_tls(items, hardware_keys, capabilities, &[])
+}
+
+/// Audit `items`, enrolled `hardware_keys`, probed [`PrivateBasePqCapabilities`], and any
+/// observed classical-only upstream TLS hosts (from `arxiph-proxy` or `HibpClient`) so they
+/// appear as warnings in the Quantum exposure section.
+#[must_use]
+pub fn audit_quantum_exposure_with_upstream_tls(
+    items: &[VaultItem],
+    hardware_keys: &[HardwareUnlockKeyInfo],
+    capabilities: &PrivateBasePqCapabilities,
+    classical_upstream_tls: &[ClassicalUpstreamTlsInfo],
+) -> QuantumExposureReport {
     let mut vault_items = Vec::new();
 
     for item in items {
@@ -244,7 +273,31 @@ pub fn audit_quantum_exposure_with_capabilities(
             .then_with(|| a.id.cmp(&b.id))
     });
 
-    let platform_exceptions = private_base_platform_exceptions_for(capabilities);
+    let mut platform_exceptions = private_base_platform_exceptions_for(capabilities);
+    for tls in classical_upstream_tls {
+        let host = tls.host.trim();
+        if host.is_empty() {
+            continue;
+        }
+        platform_exceptions.push(QuantumExposureEntry {
+            id: format!("upstream-tls/{}", host.to_ascii_lowercase()),
+            item_id: None,
+            title: format!("Upstream TLS: {host} ({})", tls.source),
+            algorithm_label: format!("TLS 1.3 {} (classical fallback)", tls.negotiated_group),
+            badge: QUANTUM_EXPOSURE_CLASSICAL_BADGE.to_owned(),
+            reason: format!(
+                "Server '{host}' did not offer ML-KEM key exchange; connected using classical {} under Standard mode. Switch to CNSA 2.0 or enable per-endpoint require_pq to refuse classical peers.",
+                tls.negotiated_group
+            ),
+            can_rotate: false,
+            rotate_label: None,
+            kind: QuantumExposureKind::ClassicalUpstreamTls {
+                host: host.to_owned(),
+                negotiated_group: tls.negotiated_group.clone(),
+                source: tls.source.clone(),
+            },
+        });
+    }
 
     QuantumExposureReport {
         vault_items,

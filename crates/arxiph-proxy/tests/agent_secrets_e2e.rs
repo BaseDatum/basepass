@@ -316,6 +316,7 @@ async fn proxy_injects_on_bound_host_blocks_403_unbound_tunnels_blindly_scrubs_a
             bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             upstream_tls_config: Some(upstream_client_tls),
             upstream_addr_overrides: overrides,
+            ..OutboundProxyConfig::loopback_ephemeral()
         },
         Arc::clone(&ca),
         Arc::clone(&policy),
@@ -754,6 +755,7 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
             database: None,
             seat_id: "seat-claude".to_owned(),
             enabled: true,
+            require_pq: false,
         },
         ProtocolEndpointConfig {
             id: "ep-pg".to_owned(),
@@ -769,6 +771,7 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
             database: Some("app".to_owned()),
             seat_id: "seat-claude".to_owned(),
             enabled: true,
+            require_pq: false,
         },
         ProtocolEndpointConfig {
             id: "ep-mtls".to_owned(),
@@ -784,6 +787,7 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
             database: None,
             seat_id: "seat-claude".to_owned(),
             enabled: true,
+            require_pq: false,
         },
         ProtocolEndpointConfig {
             id: "ep-collide-os".to_owned(),
@@ -799,6 +803,7 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
             database: None,
             seat_id: "seat-claude".to_owned(),
             enabled: true,
+            require_pq: false,
         },
         ProtocolEndpointConfig {
             id: "ep-collide-dup".to_owned(),
@@ -814,6 +819,7 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
             database: None,
             seat_id: "seat-claude".to_owned(),
             enabled: true,
+            require_pq: false,
         },
     ];
 

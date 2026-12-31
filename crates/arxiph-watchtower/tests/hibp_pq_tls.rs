@@ -1,9 +1,15 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Real loopback HTTPS integration tests proving that `HibpClient` enforces strict hybrid /
-//! post-quantum-only TLS 1.3 (refusing classical-only HTTPS peers with zero silent fallback) and
-//! succeeds over hybrid PQ (`X25519MLKEM768`) and CNSA 2.0 (`SECP384R1MLKEM1024`).
+//! Real loopback HTTPS integration tests verifying `HibpClient` TLS 1.3 behavior:
+//! - `SecurityLevel::Standard` (`require_pq = false`): prefers ML-KEM hybrid groups first, allows
+//!   classical-only HTTPS peers as fallback, and flags classical connections via
+//!   `HibpClient::last_tls_observation()` / `used_classical_tls()`.
+//! - `SecurityLevel::Standard` (`require_pq = true`): refuses classical-only HTTPS peers with an
+//!   actionable error naming the host and how to disable `require_pq`.
+//! - `SecurityLevel::Cnsa2`: strictly requires `SECP384R1MLKEM1024` / `MLKEM1024` +
+//!   `TLS_AES_256_GCM_SHA384` and refuses classical-only HTTPS peers naming the host and how to
+//!   switch to Standard.
 
 #![cfg(all(feature = "hibp", not(target_arch = "wasm32")))]
 
@@ -58,7 +64,7 @@ async fn spawn_hibp_https_server(server_cfg: Arc<ServerConfig>) -> std::net::Soc
 }
 
 #[tokio::test]
-async fn hibp_client_refuses_classical_only_https_and_accepts_pq_hybrid_and_cnsa2() {
+async fn hibp_client_allows_classical_fallback_with_flag_in_standard_and_refuses_in_cnsa2() {
     let (cert_der, key_der) = mint_loopback_cert();
     let root_bytes = cert_der.as_ref().to_vec();
 
@@ -73,26 +79,84 @@ async fn hibp_client_refuses_classical_only_https_and_accepts_pq_hybrid_and_cnsa
             .with_single_cert(vec![cert_der.clone()], key_der.clone_key())
             .unwrap(),
     );
-    let addr = spawn_hibp_https_server(classical_cfg).await;
 
-    let client = HibpClient::new(HibpConfig {
+    // 1a. Standard mode CONNECTS and flags classical fallback!
+    let addr = spawn_hibp_https_server(Arc::clone(&classical_cfg)).await;
+    let std_client = HibpClient::new(HibpConfig {
         base_url: format!("https://127.0.0.1:{}", addr.port()),
         security_level: SecurityLevel::Standard,
+        require_pq: false,
         extra_root_certs_der: vec![root_bytes.clone()],
         ..HibpConfig::default()
     })
-    .expect("construct HibpClient");
+    .expect("construct Standard HibpClient");
 
-    let err = client
+    let res = std_client
         .check_password(&SecretString::from("password".to_owned()))
         .await
-        .expect_err("HibpClient MUST refuse classical-only HTTPS server");
+        .expect("Standard HibpClient must allow classical fallback");
+    assert!(res.breached);
+    assert_eq!(res.prevalence, 9_545_824);
     assert!(
-        !err.to_string().is_empty(),
-        "handshake failure must surface a clear error"
+        std_client.used_classical_tls(),
+        "Standard HibpClient must flag classical TLS fallback"
+    );
+    let obs = std_client
+        .last_tls_observation()
+        .expect("TLS observation recorded");
+    assert_eq!(obs.host, "127.0.0.1");
+    assert!(
+        matches!(
+            obs.negotiated_group.as_str(),
+            "X25519" | "secp256r1" | "secp384r1"
+        ),
+        "expected classical TLS 1.3 group, got {}",
+        obs.negotiated_group
+    );
+    assert!(!obs.is_post_quantum);
+
+    // 1b. Per-endpoint `require_pq = true` REFUSES classical-only server with clear guidance.
+    let addr = spawn_hibp_https_server(Arc::clone(&classical_cfg)).await;
+    let req_pq_client = HibpClient::new(HibpConfig {
+        base_url: format!("https://127.0.0.1:{}", addr.port()),
+        security_level: SecurityLevel::Standard,
+        require_pq: true,
+        extra_root_certs_der: vec![root_bytes.clone()],
+        ..HibpConfig::default()
+    })
+    .expect("construct require_pq HibpClient");
+    let err = req_pq_client
+        .check_password(&SecretString::from("password".to_owned()))
+        .await
+        .expect_err("require_pq HibpClient MUST refuse classical-only server");
+    let err_msg = err.to_string();
+    assert!(
+        err_msg.contains("127.0.0.1") && err_msg.contains("require_pq"),
+        "error must name host and how to disable require_pq, got: {err_msg}"
     );
 
-    // 2. Hybrid X25519MLKEM768 server succeeds with Standard HibpClient.
+    // 1c. CNSA 2.0 mode REFUSES classical-only server with clear host + how-to-allow guidance.
+    let addr = spawn_hibp_https_server(classical_cfg).await;
+    let cnsa_refuse_client = HibpClient::new(HibpConfig {
+        base_url: format!("https://127.0.0.1:{}", addr.port()),
+        security_level: SecurityLevel::Cnsa2,
+        extra_root_certs_der: vec![root_bytes.clone()],
+        ..HibpConfig::default()
+    })
+    .expect("construct CNSA 2.0 HibpClient");
+    let err = cnsa_refuse_client
+        .check_password(&SecretString::from("password".to_owned()))
+        .await
+        .expect_err("CNSA 2.0 HibpClient MUST refuse classical-only server");
+    let err_msg = err.to_string();
+    assert!(
+        err_msg.contains("127.0.0.1")
+            && err_msg.contains("CNSA 2.0")
+            && err_msg.contains("Standard"),
+        "CNSA 2.0 refusal must name host and how to allow fallback, got: {err_msg}"
+    );
+
+    // 2. Hybrid X25519MLKEM768 server succeeds with Standard HibpClient (NOT flagged classical).
     let mut hybrid_provider = rustls::crypto::aws_lc_rs::default_provider();
     hybrid_provider.kx_groups = vec![kx_group::X25519MLKEM768];
     let hybrid_cfg = Arc::new(
@@ -118,6 +182,14 @@ async fn hibp_client_refuses_classical_only_https_and_accepts_pq_hybrid_and_cnsa
         .expect("Standard HibpClient succeeds over X25519MLKEM768");
     assert!(res.breached);
     assert_eq!(res.prevalence, 9_545_824);
+    assert!(!hybrid_client.used_classical_tls());
+    assert_eq!(
+        hybrid_client
+            .last_tls_observation()
+            .unwrap()
+            .negotiated_group,
+        "X25519MLKEM768"
+    );
 
     // 3. CNSA 2.0 SECP384R1MLKEM1024 + AES-256-GCM-SHA384 server succeeds with CNSA 2.0 client.
     let mut cnsa_provider = rustls::crypto::aws_lc_rs::default_provider();
@@ -146,4 +218,9 @@ async fn hibp_client_refuses_classical_only_https_and_accepts_pq_hybrid_and_cnsa
         .expect("CNSA 2.0 HibpClient succeeds over SECP384R1MLKEM1024");
     assert!(res.breached);
     assert_eq!(res.prevalence, 9_545_824);
+    assert!(!cnsa_client.used_classical_tls());
+    assert_eq!(
+        cnsa_client.last_tls_observation().unwrap().negotiated_group,
+        "secp384r1MLKEM1024"
+    );
 }

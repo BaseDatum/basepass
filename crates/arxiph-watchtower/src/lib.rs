@@ -32,14 +32,15 @@ pub use error::WatchtowerError;
 #[cfg(feature = "hibp")]
 pub use hibp::{
     HIBP_ADD_PADDING_HEADER, HIBP_DEFAULT_BASE_URL, HIBP_USER_AGENT, HibpCheckResult, HibpClient,
-    HibpConfig,
+    HibpConfig, HibpTlsObservation,
 };
 pub use offline::{
-    HardwareUnlockKeyInfo, IssueSeverity, PENDING_PRIVATE_BASE_LABEL, PrivateBasePqCapabilities,
-    QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE, QUANTUM_EXPOSURE_SECTION_TITLE,
-    QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureEntry, QuantumExposureKind, QuantumExposureReport,
-    WatchtowerConfig, WatchtowerEngine, WatchtowerFinding, WatchtowerIssueKind, WatchtowerReport,
-    WatchtowerSummary, audit_quantum_exposure, audit_quantum_exposure_with_capabilities,
-    check_passkey_adoption, collect_passkey_domains, private_base_platform_exceptions,
-    private_base_platform_exceptions_for,
+    ClassicalUpstreamTlsInfo, HardwareUnlockKeyInfo, IssueSeverity, PENDING_PRIVATE_BASE_LABEL,
+    PrivateBasePqCapabilities, QUANTUM_EXPOSURE_CLASSICAL_BADGE, QUANTUM_EXPOSURE_EMPTY_STATE,
+    QUANTUM_EXPOSURE_SECTION_TITLE, QUANTUM_EXPOSURE_TOOLTIP, QuantumExposureEntry,
+    QuantumExposureKind, QuantumExposureReport, WatchtowerConfig, WatchtowerEngine,
+    WatchtowerFinding, WatchtowerIssueKind, WatchtowerReport, WatchtowerSummary,
+    audit_quantum_exposure, audit_quantum_exposure_with_capabilities,
+    audit_quantum_exposure_with_upstream_tls, check_passkey_adoption, collect_passkey_domains,
+    private_base_platform_exceptions, private_base_platform_exceptions_for,
 };

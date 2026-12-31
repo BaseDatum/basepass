@@ -260,6 +260,42 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
             target_summary,
         } => {
             if let Some(unlocked) = state.unlocked_mut() {
+                if action == "proxy_classical_tls" {
+                    let host = target_summary
+                        .split("-> ")
+                        .nth(1)
+                        .and_then(|rest| rest.split_whitespace().nth(1))
+                        .unwrap_or("upstream")
+                        .to_owned();
+                    let entry_id = format!("upstream-tls/{}", host.to_ascii_lowercase());
+                    let entry = arxiph_watchtower::QuantumExposureEntry {
+                        id: entry_id.clone(),
+                        item_id: None,
+                        title: format!("Upstream TLS: {host} (Outbound Proxy)"),
+                        algorithm_label: "TLS 1.3 classical fallback".to_owned(),
+                        badge: arxiph_watchtower::QUANTUM_EXPOSURE_CLASSICAL_BADGE.to_owned(),
+                        reason: format!(
+                            "{target_summary}. Switch to CNSA 2.0 or enable per-endpoint require_pq to refuse classical peers."
+                        ),
+                        can_rotate: false,
+                        rotate_label: None,
+                        kind: arxiph_watchtower::QuantumExposureKind::ClassicalUpstreamTls {
+                            host,
+                            negotiated_group: "classical".to_owned(),
+                            source: "Outbound Proxy".to_owned(),
+                        },
+                    };
+                    let list = &mut unlocked
+                        .feature_views
+                        .watchtower
+                        .quantum_exposure
+                        .platform_exceptions;
+                    if let Some(existing) = list.iter_mut().find(|e| e.id == entry_id) {
+                        *existing = entry;
+                    } else {
+                        list.push(entry);
+                    }
+                }
                 unlocked.audit_entries.insert(
                     0,
                     arxiph_agent::AgentAuditEntry {
