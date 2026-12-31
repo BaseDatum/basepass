@@ -98,7 +98,15 @@ pub enum Command {
     /// Inject `{{ cx://... }}` placeholders in a template file or stdin.
     Inject(commands::inject::InjectArgs),
     /// Run a child command with `cx://` secrets injected via environment variables and masked output.
+    ///
+    /// Security caveat: A shell-capable AI agent given raw secret values through `cx run` can read
+    /// or exfiltrate them. Prefer `cx://` references via the CiphArx local outbound proxy, fixed
+    /// local protocol endpoints, `cx hook`, or `cx agent launch` so agents never see raw values.
     Run(commands::run_cmd::RunArgs),
+    /// Inspect `.env` files for `cx://` references and local protocol endpoints (`cx env check`).
+    Env(commands::env_hook::EnvArgs),
+    /// Print or evaluate direnv-style `.cipharx` shell hooks (`zsh`, `bash`, `fish`, `powershell`).
+    Hook(commands::env_hook::HookArgs),
     /// Audit vault security health offline (with optional `--hibp` k-anonymity breach scan).
     Health(commands::health::HealthArgs),
     /// Import items from Bitwarden, KeePass KDBX, 1Password 1PUX, Proton, Dashlane, browser CSV, CXF, or Private Base backup.
@@ -280,6 +288,8 @@ pub async fn dispatch_cli(cli: Cli) -> Result<CommandOutput, CliError> {
         Some(Command::Read(args)) => commands::secret_ref::run_read(args).await,
         Some(Command::Inject(args)) => commands::inject::run_inject(args).await,
         Some(Command::Run(args)) => commands::run_cmd::run_cmd(args).await,
+        Some(Command::Env(args)) => commands::env_hook::run_env_command(args).await,
+        Some(Command::Hook(args)) => commands::env_hook::run_hook_command(args),
         Some(Command::Health(args)) => commands::health::run_health(args).await,
         Some(Command::Import(args)) => commands::portability::run_import(args).await,
         Some(Command::Export(args)) => commands::portability::run_export(args).await,

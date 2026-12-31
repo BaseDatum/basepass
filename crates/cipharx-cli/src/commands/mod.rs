@@ -6,6 +6,7 @@
 
 pub mod completions;
 pub mod emergency;
+pub mod env_hook;
 pub mod generate;
 pub mod health;
 pub mod inject;

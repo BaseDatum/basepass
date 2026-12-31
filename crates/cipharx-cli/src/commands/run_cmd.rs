@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `cx run` child-process secret injection and streaming output masking (Wave 4 Seam W4-S2).
+//! `cx run` child-process secret injection and streaming output masking.
+//!
+//! ## Security Caveat (AI Agents)
+//! A shell-capable AI agent given raw secret values through `cx run` can read, transform, or
+//! exfiltrate them (for example via encoding, file writes, or outbound network calls).
+//! `cx run` is intended for scripts and CI-style one-offs. For AI coding agents, prefer `cx://`
+//! references injected on bound hosts by the CiphArx local outbound proxy, fixed local protocol
+//! endpoints, `cx hook`, or `cx agent launch` so the agent process never sees raw secret values.
 //!
 //! ## Security Invariants
 //! - Scans current process environment variables and optional `--env-file` dotenv files for

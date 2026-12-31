@@ -152,6 +152,24 @@ pub enum AgentCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Launch an agent command with CiphArx seat, local outbound proxy, local CA, and `.cipharx`
+    /// endpoint/reference variables configured (child MCP servers inherit this environment).
+    Launch {
+        /// Agent seat ID or label (sets `CIPHARX_SEAT`).
+        seat: String,
+        /// Local outbound proxy URL (default: `http://127.0.0.1:7461` or from `.cipharx`).
+        #[arg(long)]
+        proxy: Option<String>,
+        /// Path to the exported CiphArx local CA PEM certificate (never in system trust store).
+        #[arg(long)]
+        ca: Option<PathBuf>,
+        /// Optional `.cipharx` project manifest path (auto-discovered from current dir if omitted).
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Command and arguments to execute after `--`.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
     /// Pair `cipharx-mcp` with the running CiphArx desktop app over post-quantum X-Wing IPC.
     #[command(name = "pair-mcp")]
     PairMcp {
@@ -170,6 +188,22 @@ pub enum AgentCommand {
 
 /// Execute a `cx seats` / `cipharx agent` subcommand and return structured output.
 pub async fn run_agent_command(args: AgentArgs) -> Result<CommandOutput, CliError> {
+    if let AgentCommand::Launch {
+        seat,
+        proxy,
+        ca,
+        manifest,
+        command,
+    } = args.command
+    {
+        return run_agent_launch(
+            &seat,
+            proxy.as_deref(),
+            ca.as_deref(),
+            manifest.as_deref(),
+            &command,
+        );
+    }
     if let AgentCommand::PairMcp {
         seat_dir,
         ipc_credentials,
@@ -263,6 +297,94 @@ pub async fn run_pair_mcp(
     Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
 }
 
+/// Launch an agent process with CiphArx seat, local outbound proxy, local CA PEM variables,
+/// and `.cipharx` non-secret references/endpoints inherited by child MCP servers.
+pub fn run_agent_launch(
+    seat: &str,
+    proxy: Option<&str>,
+    ca: Option<&Path>,
+    manifest: Option<&Path>,
+    command: &[String],
+) -> Result<CommandOutput, CliError> {
+    let (program, program_args) = command
+        .split_first()
+        .ok_or_else(|| CliError::usage("cx agent launch requires a command after `--`"))?;
+
+    let mut env_vars = std::collections::BTreeMap::new();
+    let discovered = match manifest {
+        Some(path) => Some(path.to_path_buf()),
+        None => std::env::current_dir()
+            .ok()
+            .and_then(|cwd| cipharx_proxy::env_hook::find_cipharx_file(&cwd, None)),
+    };
+    if let Some(mpath) = discovered {
+        let raw = std::fs::read_to_string(&mpath).map_err(|err| {
+            CliError::general(format!(
+                "failed reading .cipharx manifest '{}': {err}",
+                mpath.display()
+            ))
+        })?;
+        let parsed = cipharx_proxy::env_hook::CipharxProjectManifest::parse(&raw)
+            .map_err(CliError::usage)?;
+        env_vars.extend(parsed.to_env_map());
+    }
+
+    env_vars.insert("CIPHARX_SEAT".to_owned(), seat.to_owned());
+    let effective_proxy = proxy.map(ToOwned::to_owned).unwrap_or_else(|| {
+        env_vars.get("HTTPS_PROXY").cloned().unwrap_or_else(|| {
+            format!(
+                "http://{}:{}",
+                cipharx_proxy::DEFAULT_PROXY_HOST,
+                cipharx_proxy::DEFAULT_PROXY_PORT
+            )
+        })
+    });
+    if let Some(ca_path) = ca {
+        env_vars.extend(cipharx_proxy::ca::proxy_and_ca_env_vars(
+            &effective_proxy,
+            ca_path,
+        ));
+    } else {
+        env_vars.insert("HTTPS_PROXY".to_owned(), effective_proxy.clone());
+        env_vars.insert("HTTP_PROXY".to_owned(), effective_proxy);
+        env_vars.insert("NODE_USE_ENV_PROXY".to_owned(), "1".to_owned());
+    }
+
+    let output = std::process::Command::new(program)
+        .args(program_args)
+        .envs(&env_vars)
+        .output()
+        .map_err(|err| CliError::general(format!("failed launching '{program}': {err}")))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches('\n')
+        .to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr)
+        .trim_end_matches('\n')
+        .to_owned();
+
+    if output.status.success() {
+        Ok(if stderr.is_empty() {
+            CommandOutput::stdout(stdout)
+        } else {
+            CommandOutput::with_notice(stdout, stderr)
+        })
+    } else {
+        let code = output.status.code().unwrap_or(1);
+        Err(CliError::new(
+            CliExitCode::GeneralError,
+            format!(
+                "launched command '{program}' exited with status {code}{}",
+                if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {stderr}")
+                }
+            ),
+        ))
+    }
+}
+
 fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
     match cmd {
         AgentCommand::Grant { vault, .. }
@@ -274,7 +396,7 @@ fn vault_path_for(cmd: &AgentCommand) -> Option<&Path> {
         | AgentCommand::Merge { vault, .. }
         | AgentCommand::Reject { vault, .. }
         | AgentCommand::Audit { vault, .. } => vault.as_deref(),
-        AgentCommand::PairMcp { .. } => None,
+        AgentCommand::PairMcp { .. } | AgentCommand::Launch { .. } => None,
     }
 }
 
@@ -449,6 +571,19 @@ pub async fn execute_agent_command(
             }
             Ok(CommandOutput::stdout(format_audit_entries(&entries)))
         }
+        AgentCommand::Launch {
+            seat,
+            proxy,
+            ca,
+            manifest,
+            command,
+        } => run_agent_launch(
+            &seat,
+            proxy.as_deref(),
+            ca.as_deref(),
+            manifest.as_deref(),
+            &command,
+        ),
         AgentCommand::PairMcp {
             seat_dir,
             ipc_credentials,
