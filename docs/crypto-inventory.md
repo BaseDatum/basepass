@@ -1,0 +1,69 @@
+# Arxiph Cryptography Inventory
+
+*Public security specification for `arxiph.com/security`. Reflects Arxiph built on Private Base (`a823511f`) with zero custom ciphers, zero custom KDFs, and zero custom combiners.*
+
+## Overview
+
+Arxiph is a local-first, zero-server password manager. Every vault item is encrypted on your device before it ever touches disk or sync, using audited post-quantum and 256-bit symmetric primitives.
+
+- **Default for new vaults:** **CNSA 2.0** (`ML-KEM-1024`, `ML-DSA-87`, `AES-256-GCM`, `XChaCha20-Poly1305`, `BLAKE3`, `Argon2id`).
+- **Standard profile (existing vaults & interoperability):** **Hybrid post-quantum** (`X-Wing = X25519 + ML-KEM-768`, RFC 10073 composite `ML-DSA-65 + Ed25519`).
+- **Passkeys:** Post-quantum **ML-DSA-65 (COSE `-49`)** and **ML-DSA-87 (COSE `-50`)** are **enabled by default** and chosen automatically whenever a website offers them.
+- **No silent downgrades:** On every TLS connection Arxiph controls directly (local outbound proxy, protocol endpoints, and opt-in HIBP breach checks), Arxiph requires TLS 1.3 with post-quantum key exchange and refuses classical-only servers.
+- **Honest exposure reporting:** Anything that still depends on classical public-key cryptography — whether due to a website, OpenSSH, hardware security keys, or upstream Private Base transport — is surfaced explicitly in **Quantum exposure** inside the app.
+
+---
+
+## Vault Security Levels
+
+| Setting | Key Encapsulation (Wrap) | Digital Signatures | Controlled TLS 1.3 Transport | Default |
+| :--- | :--- | :--- | :--- | :--- |
+| **CNSA 2.0** | Pure FIPS 203 `ML-KEM-1024` HPKE (`HKDF-SHA384` + `AES-256-GCM`, `alg_id 0x02`) | Pure FIPS 204 `ML-DSA-87` (`alg_id 0x12`) | `SECP384R1MLKEM1024` / `MLKEM1024`, `TLS_AES_256_GCM_SHA384` | **Default ON for new vaults** |
+| **Standard** | Hybrid HPKE `X-Wing` (`X25519 + ML-KEM-768`, `alg_id 0x01`) | RFC 10073 Composite `ML-DSA-65 + Ed25519` (`alg_id 0x01`) | `SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768` (no classical fallback) | Existing vaults until upgraded |
+
+- **Shared vaults** automatically enforce the **stricter** security level across all members (`CNSA 2.0` overrides `Standard`).
+- **Upgrading a vault's level** verifies that every enrolled device, agent seat, and shared-vault member supports the target level first. If any device or seat cannot meet it, Arxiph refuses the change and lists each one until re-enrolled. Once compatible, Arxiph rotates the vault item key, re-wraps every item key, and seals signed handoff envelopes at the new level.
+
+---
+
+## Algorithm Register
+
+### Post-Quantum & Grover-Safe Symmetric Primitives
+
+| Function | Algorithm | Security Level | Where Used |
+| :--- | :--- | :--- | :--- |
+| Vault & item symmetric encryption | `XChaCha20-Poly1305` (256-bit key, 192-bit random nonce) | **PQ-safe (128-bit Grover)** | Per-item keys, item payloads, attachments, local IPC frames |
+| Encrypted local database & sealed blobs | `AES-256-GCM-SIV` / `AES-256-GCM` | **PQ-safe (128-bit Grover)** | Encrypted SQLite pages, WAL frames, sealed blob chunks, CNSA 2.0 HPKE AEAD |
+| Key derivation & digests | `BLAKE3` (domain-separated `derive_key`) | **PQ-safe (128-bit Grover)** | Vault/item/attachment key hierarchy, export manifests, reuse grouping |
+| Master-password KDF | `Argon2id` (64 MiB desktop / 19 MiB mobile) | **PQ-safe (memory-hard)** | Local vault unlock |
+| Recipient key wrapping (CNSA 2.0) | `HPKE ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM` (`alg 0x02`) | **PQ (NIST Category 5)** | CNSA 2.0 vaults, device & agent-seat key handoffs |
+| Signatures (CNSA 2.0) | `ML-DSA-87` (FIPS 204, `alg 0x12`) | **PQ (NIST Category 5)** | CNSA 2.0 vault exports and key handoff attestations |
+| Website passkeys (PQ) | `ML-DSA-65` (`-49`), `ML-DSA-87` (`-50`), `ML-DSA-44` (`-48`) | **PQ (FIPS 204)** | Default-on WebAuthn passkeys whenever Relying Party advertises ML-DSA |
+| One-time codes (TOTP / HOTP) | `HMAC-SHA1` / `HMAC-SHA256` / `HMAC-SHA512` | **PQ-safe (symmetric MAC)** | 2FA code generation (symmetric — not vulnerable to Shor's algorithm) |
+| Protocol auth (AWS SigV4 / Postgres) | `HMAC-SHA256`, `PBKDF2-HMAC-SHA256` | **PQ-safe (symmetric)** | Local proxy SigV4 signing & Postgres SCRAM-SHA-256 |
+| Entropy source | OS CSPRNG (`getrandom`) | **PQ-safe** | All keys, nonces, credential IDs, password & passphrase generator |
+
+### Hybrid Post-Quantum Primitives
+
+| Function | Algorithm | Security Level | Where Used |
+| :--- | :--- | :--- | :--- |
+| Recipient key wrapping (Standard) | `HPKE X-Wing (X25519 + ML-KEM-768)` + `ChaCha20-Poly1305` (`alg 0x01`) | **Hybrid (NIST Category 3)** | Standard vaults, shared vault eviction handoffs, Emergency Access, Request links |
+| Signatures (Standard) | `RFC 10073 ML-DSA-65 + Ed25519` strict AND-gate (`alg 0x01`) | **Hybrid (NIST Category 3)** | Standard vault exports, `.pbevidence` packs, Emergency Access, Travel Mode, MCP receipts, Link Viewer releases |
+| Local IPC channel | Ephemeral `X-Wing` + `XChaCha20-Poly1305` | **Hybrid** | Desktop ↔ CLI, browser native host, MCP server, SSH agent, Windows passkey plugin |
+| Controlled HTTPS / TLS transport | `TLS 1.3` hybrid/PQ-only (`SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768`) | **Hybrid / PQ-only** | Local proxy upstream & MITM, protocol endpoints (mTLS/Postgres/Redis), opt-in HIBP range checks (refuses classical-only peers) |
+| Share message chain certificates | `ML-DSA-65 + Ed25519` | **Hybrid** | Private Base share message stream epoch certificates |
+
+### Named Classical Exceptions (Transparently Surfaced)
+
+Arxiph does not hide classical dependencies. Every remaining classical primitive exists because of an external protocol, hardware token, or an upstream Private Base component currently migrating to PQ-only:
+
+| Item | Algorithm | Why Classical | Surfaced in Quantum Exposure? |
+| :--- | :--- | :--- | :--- |
+| **Legacy website passkeys** | `ES256 (-7)`, `EdDSA (-8)`, `Ed25519 (-19)`, `ES384`, `ES512`, `RS256` | Website did not advertise ML-DSA during passkey registration | Yes (`Classical` badge + `Rotate` when PQ option exists) |
+| **SSH keys** | `Ed25519`, `ECDSA P-256/P-384/P-521`, `RSA >= 2048` (SHA-2 only) | OpenSSH `PROTOCOL.agent` / `SSHSIG` has no standardized PQ user signing key yet. Arxiph supports P-384 keygen to avoid accelerated P-256/Ed25519 migration. | Yes (`Classical` badge + `Rotate` for Ed25519/P-256/RSA) |
+| **FIDO2 hardware unlock keys** | `ECDSA P-256` (CTAP2) | Current hardware security keys do not ship ML-DSA firmware | Yes (`Classical` badge) |
+| **Local proxy CA certificate** | `ECDSA P-384` (`SHA-384`) | Loopback-only X.509 cert (never added to any OS trust store); paired strictly with PQ TLS 1.3 key exchange | Outside USG accelerated P-256 list; loopback-only |
+| **Opt-in HIBP breach check prefix** | `SHA-1` (first 5 hex chars only) | Required by external HIBP v3 Range API; `Add-Padding: true`, strict PQ TLS 1.3, suffix never leaves device | External hash prefix only (no public-key exposure) |
+| **Share message stream per-frame signatures** | `Ed25519` | Named Private Base ratchet exception under hybrid `ML-DSA-65 + Ed25519` chain certs | Yes — listed as a named exception |
+| **Private Base relay, Virtual Device & iroh P2P transport (`a823511f`)** | `classical (pending Private Base)` | TLS 1.3 prefers `X25519MLKEM768` but still permits classical fallback, and relay `HelloV4` / VD proofs / iroh `PeerId` use `Ed25519` until Private Base lands strict hybrid-only & PQ wire v6 | Yes — surfaced honestly as `classical (pending Private Base)` |
+| **OS keystores & third-party vault imports** | Platform keystore APIs; Bitwarden/KeePass/CXF formats | Local OS hardware wrapping and one-time read-only migration into Arxiph's PQ vault | Local OS / import boundary only |

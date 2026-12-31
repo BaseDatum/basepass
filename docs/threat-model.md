@@ -3,9 +3,9 @@
 
 # Arxiph Threat Model & Parser Hardening Register
 
-- **Status:** Canonical Wave 6 Threat Model (`BP-40 / T33`, Lane `W6-SECURITY`)
-- **Workspace Baseline:** `BaseDatum/arxiph` (`main` @ `adba072`, Wave 5 integrated at `e26e4d1`, Wave 6 contract `docs/contracts/wave-6.md`)
-- **Upstream Platform Pin:** `BaseDatum/privatebase` @ `f51b6f8f13e7f5fa72d1fa11e084b7a44e3af51c` (uniform across all 11 workspace crates; `mcp` feature off by default)
+- **Status:** Canonical Arxiph Threat Model (`BP-40 / T33`, updated through Post-Quantum Hardening)
+- **Workspace Baseline:** `BaseDatum/arxiph` (full crypto inventory in `docs/crypto-inventory.md`, external audit brief in `docs/audit-brief.md`)
+- **Upstream Platform Pin:** `BaseDatum/privatebase` @ `a823511f` (uniform across all 12 workspace crates; `mcp` feature off by default)
 - **GUI Engine Pin:** `anomalyco/rune` @ `9f5126a8ce8e92dda7b061b36487900e30b3219a` (isolated strictly to `arxiph-app` and `arxiph-theme`)
 - **Archival Baseline:** Consolidates and supersedes the Wave 5 static audit snapshot (`docs/security/threat-model.md`, preserved read-only for audit history) with post-Wave-5 remediation verification, Wave 6 dependency remediation (`W6-DEPS`), Apple 30 MiB RSS & Windows 11 CTAP2 plugin boundaries, and the 4-target `cargo-fuzz` parser hardening register (`fuzz/`).
 
@@ -290,23 +290,38 @@ Workspace lints (`Cargo.toml:19-26`) enforce `unsafe_op_in_unsafe_fn = "deny"`, 
 
 ## 12. Post-Quantum vs Classical Cryptography Register
 
+Canonical public inventory: [`docs/crypto-inventory.md`](crypto-inventory.md) (29 inventoried primitives across `crates/` and pinned `BaseDatum/privatebase@a823511f`: **14 post-quantum, 5 hybrid, 10 classical with documented external-standard or pending-upstream reasons; 0 unexplained classical paths in Arxiph**). External audit scope: [`docs/audit-brief.md`](audit-brief.md).
+
 ### 12.1 Post-Quantum & Hybrid Primitives (All Arxiph-Controlled Protocols)
 
-- **Key Agreement & Recipient Wrapping:** X-Wing (`X25519 + ML-KEM-768`, `draft-connolly-cfrg-xwing-kem-09`, non-contributory rejection) across local IPC (`KEM_ALG_XWING_V1 = 0x01`), shared vault key rotation, Emergency Access envelopes, and Request link responder sealing (`link_core::seal_collect_submission`).
-- **Arxiph-Authored & Developer-Authored Signatures:** RFC 10073 strict AND-gate composite `ML-DSA-65 + Ed25519` across shared vault rotation receipts, `.pbevidence` packs, Emergency Access lifecycle transitions, Travel Mode audit manifests, MCP audit receipts, and Branded Link Viewer releases.
-- **Symmetric / Hashing / KDF (Grover-Safe 256-bit):** `XChaCha20-Poly1305`, `AES-256-GCM-SIV`, `BLAKE3` (`zeroize`), `Argon2id` (`64 MiB` desktop / `19 MiB` mobile).
-- **Website Passkeys & Watchtower TLS:** `ML-DSA-65` (COSE `-49`) / `ML-DSA-44` (COSE `-48`) preferred whenever advertised by RP; `rustls` + `aws_lc_rs` + `X25519MLKEM768` PQ TLS for opt-in HIBP.
+- **Vault Security Level (`crates/arxiph-crypto/src/profile.rs`, `crates/arxiph-store/src/security_level.rs`):**
+  - **`CNSA 2.0` (Default for new vaults):** Pure FIPS 203 **ML-KEM-1024** HPKE recipient wrap (`RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm = 0x02`, HKDF-SHA384 + AES-256-GCM, 1,568 B encapsulation) and pure FIPS 204 **ML-DSA-87** signatures (`SignatureAlgorithm::MlDsa87 = 0x12`, 2,592 B verifying key, 4,627 B signature).
+  - **`Standard` (Hybrid):** **X-Wing** (`X25519 + ML-KEM-768`, `RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305 = 0x01`, `draft-connolly-cfrg-xwing-kem-09`, non-contributory rejection) and RFC 10073 strict AND-gate composite **`ML-DSA-65 + Ed25519`** (`SignatureAlgorithm::MlDsa65Ed25519 = 0x01`).
+  - Shared vaults merge `vault_meta.security_level` monotonically to the strictest level (`Ranked(["standard", "cnsa_2_0"])`). Upgrading a vault re-wraps item keys, re-signs audit metadata, and refuses with the list of incompatible devices/seats until re-enrolled.
+- **Local IPC & Request Sealing:** X-Wing (`KEM_ALG_XWING_V1 = 0x01`) across local desktop IPC (`arxiph-ipc`), Emergency Access envelopes, and Request link responder sealing (`link_core::seal_collect_submission`).
+- **Private Base Share Message Stream Certificates (`a823511f`):** Chain signing keys are certified by `ML-DSA-65 + Ed25519` hybrid chain certificates (`sealed_envelope::message_chain_cert`).
+- **Symmetric / Hashing / KDF (Grover-Safe 256-bit):** `XChaCha20-Poly1305`, `AES-256-GCM`, `AES-256-GCM-SIV`, `BLAKE3` (`zeroize`), `SHA-384`/`SHA-512`/`SHA-256`, `HKDF-SHA384`/`HKDF-SHA256`, `Argon2id` (`64 MiB` desktop / `19 MiB` mobile), OS CSPRNG (`getrandom`).
+- **Post-Quantum Website Passkeys (`crates/arxiph-core/src/passkey/authenticator.rs`):** `pq-passkeys` ON by default; `make_credential` actively prioritizes `ML-DSA-65 (-49)` -> `ML-DSA-87 (-50)` -> `ML-DSA-44 (-48)` ahead of classical COSE algorithms regardless of RP ordering, and records the selected algorithm on every passkey.
+- **Strict Hybrid-Only TLS 1.3 (`arxiph-proxy` & `arxiph-watchtower`):** All TLS connections Arxiph controls strip classical-only `kx_groups` and pin TLS 1.3 only — refusing classical-only peers with zero silent fallback (`Standard`: `SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768`; `CNSA 2.0`: `SECP384R1MLKEM1024`, `MLKEM1024` + `TLS13_AES_256_GCM_SHA384`).
 
-### 12.2 Approved Classical Exceptions (External-Standard / OS-Hardware Mandated)
+### 12.2 Approved Classical Exceptions & Pending Private Base Paths
 
-| Subsystem | Classical Primitive(s) | Mandating Standard / API | Containment |
+Every remaining classical primitive is either mandated by an external standard/OS API (and surfaced in **Quantum exposure** when it relies on classical public-key crypto) or explicitly flagged as a named/pending Private Base path:
+
+| Subsystem | Classical Primitive(s) | Classification & Mandating Standard / Status | Containment & Visibility |
 | :--- | :--- | :--- | :--- |
-| **Website & OS Passkeys** | `ES256 (-7)`, `EdDSA (-8)`, `Ed25519 (-19)`, `ES384 (-35)`, `ES512 (-36)`, `RS256 (-257)` | External RPs & OS brokers rarely advertise ML-DSA yet | `pq-passkeys` ON by default; upgrades to `-49`/`-48` whenever offered; badged `"Classical"` in UI; private keys stored inside PQ-encrypted vault |
-| **OpenSSH Agent & Git `SSHSIG`** | `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, RFC 8332 `rsa-sha2-256`/`rsa-sha2-512` | OpenSSH `PROTOCOL.agent`, `PROTOCOL.sshsig`, RFC 8332 | SHA-1 `ssh-rsa` & DSA strictly rejected; `rsa 0.10.0` + `crypto-bigint 0.7.12` eliminates Marvin Attack & timing bug |
-| **HIBP Range API** | `SHA-1` (first 5 hex chars only) | HIBP Pwned Passwords v3 Range API | Opt-in only; `Add-Padding: true`; `X25519MLKEM768` PQ TLS; 35-char suffix never leaves device |
-| **TOTP / HOTP** | `HMAC-SHA1`, `HMAC-SHA256`, `HMAC-SHA512` | RFC 6238 / RFC 4226 | Seeds stored encrypted in PQ vault; transient code generation only |
-| **Third-Party Import / Export** | Bitwarden EncString v2 (`PBKDF2-SHA256`/`Argon2id` + `AES-256-CBC` + `HMAC-SHA256`), KeePass KDBX4, 1PUX, Proton Pass, Dashlane, FIDO CXF | External vault interchange formats | Strictly in-memory zeroizing buffers; immediately re-encrypted into Arxiph PQ vault |
-| **OS Keystores & Packaging Hashes** | Apple Secure Enclave / Keychain, Android `AndroidKeyStore` AES-256-GCM, Windows Hello / TPM KSP, Linux Secret Service (DH + AES-CBC); `SHA-256` release/manifest/Git commit hashes | OS hardware wrapping APIs & package/release integrity formats | Defense-in-depth local wrap; vault ciphertext & sync remain protected by 256-bit AEAD + PQ primitives independently |
+| **Website & OS Passkeys** | `ES256 (-7)`, `EdDSA (-8)`, `Ed25519 (-19)`, `ES384 (-35)`, `ES512 (-36)`, `RS256 (-257)` | **Classical** — External RPs & OS brokers rarely advertise ML-DSA yet | `pq-passkeys` ON by default; prioritizes `-49`/`-50`/`-48` whenever offered; flagged `Classical` in Quantum exposure with `Rotate` action when PQ option exists; private keys stored inside PQ-encrypted vault |
+| **OpenSSH Agent & Git `SSHSIG`** | `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, RFC 8332 `rsa-sha2-256`/`rsa-sha2-512` | **Classical** — OpenSSH `PROTOCOL.agent`, `PROTOCOL.sshsig`, RFC 8332 (Ed25519 & P-256 on USG 2026-12-30 accelerated migration list) | SHA-1 `ssh-rsa` & DSA strictly rejected; `SshKeygenAlgorithm::EcdsaP384` added for P-384 rotation; all SSH keys flagged `Classical` in Quantum exposure |
+| **FIDO2 / CTAP2 Hardware Keys** | `ECDSA P-256` (`ES256`) | **Classical** — Current FIDO2/CTAP2 authenticator hardware | Surfaced as `Classical` in Quantum exposure; sole-factor refusal (`E2007`) and double-ceremony PRF verification enforced |
+| **Local Proxy CA (`arxiph-proxy`)** | `ECDSA P-384` (`PKCS_ECDSA_P384_SHA384`) loopback X.509 certs | **Classical leaf cert paired with strict PQ TLS 1.3 KX** — Local HTTP/mTLS clients require X.509 cert verification | Upgraded from P-256 to P-384 (compliant with USG P-384/P-521 exception); strictly loopback-only, ephemeral per-host certs, strict hybrid-only TLS 1.3 KX |
+| **HIBP Range API** | `SHA-1` (first 5 hex chars only) | **Classical hash** — HIBP Pwned Passwords v3 Range API | Opt-in only; `Add-Padding: true`; strict hybrid-only PQ TLS 1.3 (no classical fallback); 35-char suffix never leaves device |
+| **Third-Party Import / Export** | Bitwarden EncString v2, KeePass KDBX4, 1PUX, Proton Pass, Dashlane, FIDO CXF | **Classical** — External vault interchange formats | Strictly in-memory zeroizing buffers; immediately re-encrypted into Arxiph PQ vault |
+| **OS Keystores** | Apple Secure Enclave / Keychain, Android `AndroidKeyStore` AES-256-GCM, Windows Hello / TPM KSP, Linux Secret Service | **Classical OS API** — Hardware-backed local wrapping | Defense-in-depth local wrap; vault ciphertext & sync remain independently protected by 256-bit AEAD + PQ primitives |
+| **Private Base Share Message Ratchet (`a823511f`)** | Per-frame `Ed25519` (`sealed_envelope::message_frame`, 64 B sig) | **Classical (named exception)** — Owner-ruled exception while chain certs use `ML-DSA-65 + Ed25519` | Explicitly listed in Quantum exposure and `docs/crypto-inventory.md`; dynamically probed via `MESSAGE_FRAME_SIG_LEN` |
+| **Private Base Relay & Virtual Device (`a823511f`)** | TLS 1.3 `default_provider()` (prefers `X25519MLKEM768` but allows classical fallback) + `Ed25519` `HelloV4` / VD proofs | **`classical (pending Private Base)`** — Upstream relay wire v6 / strict hybrid-only TLS pending | Explicitly surfaced in Quantum exposure; warns (never fakes PQ-only) until Private Base exposes strict hybrid-only handshake |
+| **Private Base P2P (`iroh 1.7.0`, `a823511f`)** | QUIC TLS 1.3 (prefers `X25519MLKEM768` without strict refusal toggle) + `Ed25519` `PeerId` | **`classical (pending Private Base)`** — Upstream strict hybrid-only iroh transport pending | Explicitly surfaced in Quantum exposure; capability-probed so future re-pin flips status automatically |
+
+*Note: TOTP / HOTP (`HMAC-SHA1/256/512`), AWS SigV4 (`HMAC-SHA256`), and Postgres/Redis `SCRAM-SHA-256` (`PBKDF2-HMAC-SHA256`) are symmetric MAC/KDF primitives with no public-key quantum exposure and are NOT flagged in Quantum exposure.*
 
 ---
 
