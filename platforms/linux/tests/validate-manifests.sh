@@ -59,7 +59,7 @@ done
 pass "All POSIX maintainer/entrypoint scripts pass sh -n (${#SH_SCRIPTS[@]} files)"
 
 # 2. Desktop Entry validation
-DESKTOP_FILE="${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop"
+DESKTOP_FILE="${LINUX_DIR}/desktop/com.cipharx.linux.desktop"
 python3 - "${DESKTOP_FILE}" <<'PY'
 import sys
 from pathlib import Path
@@ -89,7 +89,7 @@ expected = {
     "Type": "Application",
     "Name": "CiphArx",
     "Exec": "cipharx-app %u",
-    "Icon": "com.basedatum.cipharx",
+    "Icon": "com.cipharx.linux",
     "Terminal": "false",
     "Categories": "Utility;Security;",
     "StartupWMClass": "cipharx-app",
@@ -105,20 +105,20 @@ for list_key in ("Categories", "Keywords", "MimeType"):
     if list_key in keys:
         assert keys[list_key].endswith(";"), f"{list_key} must end with ';'"
 PY
-pass "com.basedatum.cipharx.desktop required Desktop Entry v1.5 keys verified"
+pass "com.cipharx.linux.desktop required Desktop Entry v1.5 keys verified"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "${DESKTOP_FILE}"
-  pass "desktop-file-validate passed on com.basedatum.cipharx.desktop"
+  pass "desktop-file-validate passed on com.cipharx.linux.desktop"
 else
   printf '  [SKIP] desktop-file-validate not installed on host\n'
 fi
 
 # 3. AppStream metainfo XML validation
-METAINFO_FILE="${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml"
+METAINFO_FILE="${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml"
 if command -v xmllint >/dev/null 2>&1; then
   xmllint --noout "${METAINFO_FILE}"
-  pass "xmllint --noout passed on com.basedatum.cipharx.metainfo.xml"
+  pass "xmllint --noout passed on com.cipharx.linux.metainfo.xml"
 fi
 
 python3 - "${METAINFO_FILE}" <<'PY'
@@ -135,14 +135,14 @@ root = ET.fromstring(raw)
 assert root.tag == "component", f"unexpected root tag: {root.tag}"
 assert root.attrib.get("type") == "desktop-application", "component type must be desktop-application"
 
-assert root.findtext("id") == "com.basedatum.cipharx"
+assert root.findtext("id") == "com.cipharx.linux"
 assert root.findtext("name") == "CiphArx"
 assert root.findtext("metadata_license") == "CC0-1.0"
 assert root.findtext("project_license") == "Apache-2.0 OR MIT"
 
 launchable = root.find("launchable")
 assert launchable is not None and launchable.attrib.get("type") == "desktop-id"
-assert launchable.text == "com.basedatum.cipharx.desktop"
+assert launchable.text == "com.cipharx.linux.desktop"
 
 binaries = {el.text for el in root.findall("provides/binary")}
 expected_bins = {"cipharx-app", "cx", "cipharx", "cipharx-native-host"}
@@ -160,11 +160,11 @@ assert disp is not None and disp.attrib.get("compare") == "ge" and disp.text == 
 colors = {(el.attrib.get("scheme_preference"), el.text) for el in root.findall("branding/color")}
 assert ("light", "#0b5d63") in colors and ("dark", "#44c4c0") in colors, f"unexpected branding colors: {colors}"
 PY
-pass "com.basedatum.cipharx.metainfo.xml structure and AppStream fields verified"
+pass "com.cipharx.linux.metainfo.xml structure and AppStream fields verified"
 
 if command -v appstreamcli >/dev/null 2>&1; then
   appstreamcli validate --no-net "${METAINFO_FILE}"
-  pass "appstreamcli validate --no-net passed on com.basedatum.cipharx.metainfo.xml"
+  pass "appstreamcli validate --no-net passed on com.cipharx.linux.metainfo.xml"
 else
   printf '  [SKIP] appstreamcli not installed on host\n'
 fi
@@ -191,12 +191,12 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 sed \
   -e "s|@BINARY_PATH@|/usr/bin/cipharx-native-host|g" \
   -e "s|@CHROME_EXT_ID@|abcdefghijklmnopabcdefghijklmnop|g" \
-  "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" \
+  "${LINUX_DIR}/native-messaging/chromium/com.cipharx.native_host.json.in" \
   > "${TMP_DIR}/chromium.json"
 
 sed \
   -e "s|@BINARY_PATH@|/usr/bin/cipharx-native-host|g" \
-  "${LINUX_DIR}/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in" \
+  "${LINUX_DIR}/native-messaging/firefox/com.cipharx.native_host.json.in" \
   > "${TMP_DIR}/firefox.json"
 
 python3 -m json.tool "${TMP_DIR}/chromium.json" >/dev/null
@@ -208,17 +208,17 @@ import sys
 from pathlib import Path
 
 c = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert c["name"] == "com.basedatum.cipharx.native_host"
+assert c["name"] == "com.cipharx.native_host"
 assert c["type"] == "stdio"
 assert c["path"] == "/usr/bin/cipharx-native-host"
 assert c["allowed_origins"] == ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"]
 assert "allowed_extensions" not in c
 
 f = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-assert f["name"] == "com.basedatum.cipharx.native_host"
+assert f["name"] == "com.cipharx.native_host"
 assert f["type"] == "stdio"
 assert f["path"] == "/usr/bin/cipharx-native-host"
-assert f["allowed_extensions"] == ["cipharx@cipharx.com"]
+assert f["allowed_extensions"] == ["extension@cipharx.com"]
 assert "allowed_origins" not in f
 PY
 pass "Native-messaging JSON templates render to valid JSON with canonical IDs"
@@ -255,14 +255,14 @@ sysroot = Path(sys.argv[2])
 userhome = Path(sys.argv[3])
 
 sys_chromium = [
-    "etc/opt/chrome/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
-    "etc/chromium/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
-    "etc/opt/edge/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
-    "etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
+    "etc/opt/chrome/native-messaging-hosts/com.cipharx.native_host.json",
+    "etc/chromium/native-messaging-hosts/com.cipharx.native_host.json",
+    "etc/opt/edge/native-messaging-hosts/com.cipharx.native_host.json",
+    "etc/BraveSoftware/Brave-Browser/native-messaging-hosts/com.cipharx.native_host.json",
 ]
 sys_firefox = [
-    "usr/lib/mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
-    "usr/lib64/mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
+    "usr/lib/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
+    "usr/lib64/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
 ]
 
 # Default install without Chrome extension ID omits Chromium manifests and installs Firefox.
@@ -270,32 +270,32 @@ for rel in sys_chromium:
     assert not (sysroot_default / rel).exists(), f"unexpected Chromium manifest without ID: {rel}"
 for rel in sys_firefox:
     data = json.loads((sysroot_default / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.basedatum.cipharx.native_host"
+    assert data["name"] == "com.cipharx.native_host"
     assert data["path"] == "/usr/bin/cipharx-native-host"
-    assert data["allowed_extensions"] == ["cipharx@cipharx.com"]
+    assert data["allowed_extensions"] == ["extension@cipharx.com"]
 
 for rel in sys_chromium:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.basedatum.cipharx.native_host"
+    assert data["name"] == "com.cipharx.native_host"
     assert data["type"] == "stdio"
     assert data["path"] == "/usr/bin/cipharx-native-host"
     assert data["allowed_origins"] == ["chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/"]
 
 for rel in sys_firefox:
     data = json.loads((sysroot / rel).read_text(encoding="utf-8"))
-    assert data["name"] == "com.basedatum.cipharx.native_host"
+    assert data["name"] == "com.cipharx.native_host"
     assert data["type"] == "stdio"
     assert data["path"] == "/usr/bin/cipharx-native-host"
-    assert data["allowed_extensions"] == ["cipharx@cipharx.com"]
+    assert data["allowed_extensions"] == ["extension@cipharx.com"]
 
 usr_chromium = [
-    ".config/google-chrome/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
-    ".config/chromium/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
-    ".config/microsoft-edge/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
-    ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+    ".config/google-chrome/NativeMessagingHosts/com.cipharx.native_host.json",
+    ".config/chromium/NativeMessagingHosts/com.cipharx.native_host.json",
+    ".config/microsoft-edge/NativeMessagingHosts/com.cipharx.native_host.json",
+    ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
 ]
 usr_firefox = [
-    ".mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
+    ".mozilla/native-messaging-hosts/com.cipharx.native_host.json",
 ]
 for rel in usr_chromium:
     data = json.loads((userhome / rel).read_text(encoding="utf-8"))
@@ -305,7 +305,7 @@ for rel in usr_chromium:
 for rel in usr_firefox:
     data = json.loads((userhome / rel).read_text(encoding="utf-8"))
     assert data["path"] == "/opt/cipharx/cipharx-native-host"
-    assert data["allowed_extensions"] == ["cipharx@cipharx.com"]
+    assert data["allowed_extensions"] == ["extension@cipharx.com"]
 PY
 
 bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
@@ -313,12 +313,12 @@ bash "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   --destdir "${TMP_DIR}/userhome" \
   --uninstall >/dev/null
 
-[ ! -e "${TMP_DIR}/userhome/.mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json" ] || \
+[ ! -e "${TMP_DIR}/userhome/.mozilla/native-messaging-hosts/com.cipharx.native_host.json" ] || \
   fail "uninstall did not remove user Firefox manifest"
 pass "install-native-messaging.sh hermetic --system (--libdir lib64), --user, and --uninstall verified"
 
 # 6. Flatpak YAML manifest & sandbox check
-FLATPAK_FILE="${LINUX_DIR}/flatpak/com.basedatum.cipharx.yml"
+FLATPAK_FILE="${LINUX_DIR}/flatpak/com.cipharx.linux.yml"
 python3 - "${FLATPAK_FILE}" <<'PY'
 import sys
 from pathlib import Path
@@ -361,7 +361,7 @@ try:
 except ModuleNotFoundError:
     doc = parse_minimal_yaml(raw)
 
-assert doc["id"] == "com.basedatum.cipharx"
+assert doc["id"] == "com.cipharx.linux"
 assert doc["runtime"] == "org.freedesktop.Platform"
 assert str(doc["runtime-version"]) == "24.08"
 assert doc["sdk"] == "org.freedesktop.Sdk"
@@ -397,7 +397,7 @@ for line in raw.splitlines():
     for bad in ("--filesystem=host", "--device=all"):
         assert bad not in stripped, f"forbidden Flatpak flag in manifest body: {bad}"
 PY
-pass "flatpak/com.basedatum.cipharx.yml verified (minimal sandbox, zero host/all-device escapes)"
+pass "flatpak/com.cipharx.linux.yml verified (minimal sandbox, zero host/all-device escapes)"
 
 # 7. Debian control.in & RPM cipharx.spec.in checks
 python3 - "${LINUX_DIR}/deb/control.in" "${LINUX_DIR}/rpm/cipharx.spec.in" "${REPO_ROOT}" <<'PY'
@@ -438,7 +438,7 @@ for req in (
     "%description",
     "%install",
     "%files",
-    "%{_libdir}/mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json",
+    "%{_libdir}/mozilla/native-messaging-hosts/com.cipharx.native_host.json",
     "%{_udevrulesdir}/70-cipharx-fido2.rules",
 ):
     assert req in rpm_spec, f"rpm/cipharx.spec.in missing required entry: {req}"

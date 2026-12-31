@@ -467,15 +467,9 @@ fn desktop_installer_manifest_lifecycle_and_windows_reg_script() {
 
     let reg = render_windows_reg_script(&installed);
     assert!(reg.contains("Windows Registry Editor Version 5.00"));
-    assert!(reg.contains(
-        r"Software\Google\Chrome\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-    ));
-    assert!(reg.contains(
-        r"Software\Microsoft\Edge\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-    ));
-    assert!(
-        reg.contains(r"Software\Mozilla\NativeMessagingHosts\com.basedatum.cipharx.native_host")
-    );
+    assert!(reg.contains(r"Software\Google\Chrome\NativeMessagingHosts\com.cipharx.native_host"));
+    assert!(reg.contains(r"Software\Microsoft\Edge\NativeMessagingHosts\com.cipharx.native_host"));
+    assert!(reg.contains(r"Software\Mozilla\NativeMessagingHosts\com.cipharx.native_host"));
 
     let removed = uninstall_manifests(BrowserTarget::ALL, Some(dir.path())).unwrap();
     assert_eq!(removed.len(), 5);
@@ -483,18 +477,18 @@ fn desktop_installer_manifest_lifecycle_and_windows_reg_script() {
     let uninstall_reg = render_windows_uninstall_reg_script(BrowserTarget::ALL);
     assert!(uninstall_reg.starts_with("Windows Registry Editor Version 5.00\r\n"));
     assert!(uninstall_reg.contains(
-        "[-HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+        "[-HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
     ));
     assert!(uninstall_reg.contains(
-        "[-HKEY_CURRENT_USER\\Software\\Chromium\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+        "[-HKEY_CURRENT_USER\\Software\\Chromium\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
     ));
     assert!(uninstall_reg.contains(
-        "[-HKEY_CURRENT_USER\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+        "[-HKEY_CURRENT_USER\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
     ));
     assert!(uninstall_reg.contains(
-        "[-HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+        "[-HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
     ));
     assert!(uninstall_reg.contains(
-        "[-HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+        "[-HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
     ));
 }

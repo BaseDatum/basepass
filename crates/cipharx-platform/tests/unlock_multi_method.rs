@@ -681,7 +681,7 @@ fn desktop_adapters_process_hardening_and_keychain_smoke() {
 
     // Keychain validation rejects unexpanded Xcode placeholders on every platform.
     let err = configure_apple_keychain_group(
-        "$(AppIdentifierPrefix)com.basedatum.cipharx.shared",
+        "$(AppIdentifierPrefix)com.cipharx.shared",
         KeychainSharingRole::Owner,
     )
     .expect_err("unexpanded Xcode placeholder must fail validation");

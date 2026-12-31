@@ -133,7 +133,7 @@ describe("NativeHostClient & Protocol Envelopes", () => {
     });
 
     const info = await client.hostInfo();
-    assert.equal(connectedHost, "com.basedatum.cipharx.native_host");
+    assert.equal(connectedHost, "com.cipharx.native_host");
     assert.equal(info.kem_alg_id, 0x01);
     assert.equal(info.aead_alg_id, 0x01);
     assert.equal(info.paired, false);

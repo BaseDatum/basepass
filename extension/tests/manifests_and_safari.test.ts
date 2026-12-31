@@ -62,7 +62,7 @@ describe("MV3 Browser Manifests & Safari Web Extension Skeleton", () => {
 
     const firefox = readManifest("firefox");
     assert.deepEqual(firefox.background.scripts, ["background.js"]);
-    assert.equal(firefox.browser_specific_settings?.gecko?.id, "cipharx@cipharx.com");
+    assert.equal(firefox.browser_specific_settings?.gecko?.id, "extension@cipharx.com");
     assert.equal(firefox.browser_specific_settings?.gecko?.strict_min_version, "128.0");
 
     const edge = readManifest("edge");
@@ -95,16 +95,16 @@ describe("MV3 Browser Manifests & Safari Web Extension Skeleton", () => {
 
     const swift = fs.readFileSync(swiftPath, "utf8");
     assert.match(swift, /NSExtensionRequestHandling/);
-    assert.match(swift, /group\.com\.basedatum\.cipharx\.vault/);
-    assert.match(swift, /com\.basedatum\.cipharx\.native_host/);
+    assert.match(swift, /group\.com\.cipharx/);
+    assert.match(swift, /com\.cipharx\.native_host/);
 
     const plist = fs.readFileSync(plistPath, "utf8");
     assert.match(plist, /com\.apple\.Safari\.web-extension/);
 
     const entitlements = fs.readFileSync(entitlementsPath, "utf8");
     assert.match(entitlements, /com\.apple\.security\.app-sandbox/);
-    assert.match(entitlements, /group\.com\.basedatum\.cipharx\.vault/);
-    assert.match(entitlements, /\$\(AppIdentifierPrefix\)com\.basedatum\.cipharx\.shared/);
+    assert.match(entitlements, /group\.com\.cipharx/);
+    assert.match(entitlements, /\$\(AppIdentifierPrefix\)com\.cipharx\.shared/);
 
     const pbxproj = fs.readFileSync(pbxprojPath, "utf8");
     assert.match(pbxproj, /CipharxSafariExtension\.appex/);

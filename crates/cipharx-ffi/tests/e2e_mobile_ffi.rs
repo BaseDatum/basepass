@@ -1222,17 +1222,14 @@ fn mobile_keychain_platform_store_and_client_config_invariants() {
     assert_eq!(resolved, cfg);
 
     // 2. Apple App Group & Keychain Access Group constants and validation.
-    assert_eq!(APPLE_APP_GROUP_ID, "group.com.basedatum.cipharx.vault");
-    assert_eq!(
-        APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX,
-        "com.basedatum.cipharx.shared"
-    );
+    assert_eq!(APPLE_APP_GROUP_ID, "group.com.cipharx");
+    assert_eq!(APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX, "com.cipharx.shared");
 
     for invalid_group in [
         "",
         "   ",
-        "$(AppIdentifierPrefix)com.basedatum.cipharx.shared",
-        "$(TEAM_ID).com.basedatum.cipharx.shared",
+        "$(AppIdentifierPrefix)com.cipharx.shared",
+        "$(TEAM_ID).com.cipharx.shared",
         "nodot",
         ".leading.dot",
         "trailing.dot.",

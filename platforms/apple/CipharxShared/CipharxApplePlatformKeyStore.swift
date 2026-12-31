@@ -13,11 +13,11 @@ import Security
 /// for restore-only Private Base platform recovery keys (`G06`).
 ///
 /// Uses `kSecAttrSynchronizable = kCFBooleanTrue` and `kSecAttrAccessibleAfterFirstUnlock`
-/// under service `com.basedatum.cipharx.recovery.platform-key`. Secret bytes are never logged.
+/// under service `com.cipharx.recovery.platform-key`. Secret bytes are never logged.
 public final class CipharxApplePlatformKeyStore: FfiPlatformKeyStore, @unchecked Sendable {
-    public static let defaultService = "com.basedatum.cipharx.recovery.platform-key"
+    public static let defaultService = "com.cipharx.recovery.platform-key"
     private static let availabilityProbeAccount = "__cipharx_availability_probe__"
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "platform-keystore")
+    private static let logger = Logger(subsystem: "com.cipharx.ios", category: "platform-keystore")
 
     private let service: String
     private let accessGroup: String?

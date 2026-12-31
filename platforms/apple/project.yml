@@ -15,7 +15,7 @@
 name: Cipharx
 
 options:
-  bundleIdPrefix: com.basedatum.cipharx
+  bundleIdPrefix: com.cipharx
   deploymentTarget:
     iOS: "17.0"
     macOS: "14.0"
@@ -123,7 +123,10 @@ targets:
       base:
         PRODUCT_NAME: CipharxCredentialProvider
         PRODUCT_MODULE_NAME: CipharxCredentialProvider
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).app.credential-provider"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(CIPHARX_BUNDLE_ID_PREFIX).macos.autofill"
+        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).ios.autofill"
         INFOPLIST_FILE: CipharxCredentialProvider/Info.plist
         CODE_SIGN_ENTITLEMENTS: CipharxCredentialProvider/CipharxCredentialProvider.entitlements
         APPLICATION_EXTENSION_API_ONLY: "YES"
@@ -172,7 +175,10 @@ targets:
       base:
         PRODUCT_NAME: CipharxApp
         PRODUCT_MODULE_NAME: CipharxApp
-        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).app"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=iphonesimulator*]": "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
+        "PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]": "$(CIPHARX_BUNDLE_ID_PREFIX).macos"
+        PRODUCT_BUNDLE_IDENTIFIER: "$(CIPHARX_BUNDLE_ID_PREFIX).ios"
         INFOPLIST_FILE: CipharxApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: CipharxApp/CipharxApp.entitlements
         "LD_RUNPATH_SEARCH_PATHS[sdk=iphoneos*]":

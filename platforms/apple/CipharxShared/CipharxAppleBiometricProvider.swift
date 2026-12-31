@@ -21,13 +21,13 @@ public final class CipharxAppleBiometricProvider: FfiBiometricProvider, @uncheck
     private static let blobVersion: UInt8 = 0x01
     private static let expectedSecretLength = 32
 
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "biometric")
+    private static let logger = Logger(subsystem: "com.cipharx.ios", category: "biometric")
 
     private let serviceName: String
     private let accessGroup: String?
 
     public init(
-        serviceName: String = "com.basedatum.cipharx.biometric",
+        serviceName: String = "com.cipharx.biometric",
         accessGroup: String? = nil
     ) {
         self.serviceName = serviceName

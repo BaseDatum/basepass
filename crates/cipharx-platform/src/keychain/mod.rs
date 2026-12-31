@@ -14,11 +14,11 @@ use privatebase::{
 use crate::unlock::UnlockError;
 
 /// Canonical macOS/iOS App Group identifier shared with CiphArx app extensions.
-pub const MACOS_APP_GROUP_ID: &str = "group.com.basedatum.cipharx.vault";
+pub const MACOS_APP_GROUP_ID: &str = "group.com.cipharx";
 
 /// Canonical CiphArx Apple Keychain Access Group suffix (full entitlement:
-/// `$(AppIdentifierPrefix)com.basedatum.cipharx.shared`).
-pub const APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX: &str = "com.basedatum.cipharx.shared";
+/// `$(AppIdentifierPrefix)com.cipharx.shared`).
+pub const APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX: &str = "com.cipharx.shared";
 
 /// Configure the process-wide Apple Keychain access group for Private Base before opening any
 /// database.
@@ -61,10 +61,8 @@ mod tests {
 
     #[test]
     fn canonical_suffix_matches_contract_literal() {
-        assert_eq!(
-            APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX,
-            "com.basedatum.cipharx.shared"
-        );
+        assert_eq!(APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX, "com.cipharx.shared");
+        assert_eq!(MACOS_APP_GROUP_ID, "group.com.cipharx");
     }
 
     #[test]
@@ -75,8 +73,8 @@ mod tests {
             ".leading.dot",
             "trailing.dot.",
             "double..dot",
-            "$(AppIdentifierPrefix)com.basedatum.cipharx.shared",
-            "TEAMID.com.basedatum.cipharx shared",
+            "$(AppIdentifierPrefix)com.cipharx.shared",
+            "8H548FVL95.com.cipharx shared",
         ] {
             let err = configure_apple_keychain_group(invalid, KeychainSharingRole::Owner)
                 .expect_err("invalid access group must be rejected");
@@ -88,7 +86,7 @@ mod tests {
     #[test]
     fn non_apple_targets_report_unsupported_cleanly() {
         let err = configure_apple_keychain_group(
-            "TEAM123456.com.basedatum.cipharx.shared",
+            "8H548FVL95.com.cipharx.shared",
             KeychainSharingRole::Reader,
         )
         .expect_err("non-Apple platform must refuse Apple keychain sharing");

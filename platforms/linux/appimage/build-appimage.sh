@@ -148,37 +148,37 @@ for bin in "${BINARIES[@]}"; do
 done
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" \
-  "${APPDIR}/com.basedatum.cipharx.desktop"
+  "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" \
+  "${APPDIR}/com.cipharx.linux.desktop"
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" \
-  "${APPDIR}/usr/share/applications/com.basedatum.cipharx.desktop"
+  "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" \
+  "${APPDIR}/usr/share/applications/com.cipharx.linux.desktop"
 
 install -m 0644 \
-  "${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml" \
-  "${APPDIR}/usr/share/metainfo/com.basedatum.cipharx.metainfo.xml"
+  "${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml" \
+  "${APPDIR}/usr/share/metainfo/com.cipharx.linux.metainfo.xml"
 
 install -m 0644 \
   "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
-  "${APPDIR}/com.basedatum.cipharx.svg"
-ln -s "com.basedatum.cipharx.svg" "${APPDIR}/.DirIcon"
+  "${APPDIR}/com.cipharx.linux.svg"
+ln -s "com.cipharx.linux.svg" "${APPDIR}/.DirIcon"
 
 for size in "${ICON_SIZES[@]}"; do
   install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/${size}/apps"
   install -m 0644 \
     "${ICON_SRC_ROOT}/${size}/apps/cipharx.png" \
-    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/com.basedatum.cipharx.png"
+    "${APPDIR}/usr/share/icons/hicolor/${size}/apps/com.cipharx.linux.png"
 done
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/scalable/apps"
 install -m 0644 \
   "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/com.basedatum.cipharx.svg"
+  "${APPDIR}/usr/share/icons/hicolor/scalable/apps/com.cipharx.linux.svg"
 
 install -d -m 0755 "${APPDIR}/usr/share/icons/hicolor/symbolic/apps"
 install -m 0644 \
   "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" \
-  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/com.basedatum.cipharx-symbolic.svg"
+  "${APPDIR}/usr/share/icons/hicolor/symbolic/apps/com.cipharx.linux-symbolic.svg"
 
 install -m 0644 \
   "${LINUX_DIR}/udev/70-cipharx-fido2.rules" \
@@ -188,17 +188,17 @@ install -m 0755 \
   "${LINUX_DIR}/native-messaging/install-native-messaging.sh" \
   "${APPDIR}/usr/share/cipharx/native-messaging/install-native-messaging.sh"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/chromium/com.cipharx.native_host.json.in" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/chromium/com.cipharx.native_host.json.in"
 install -m 0644 \
-  "${LINUX_DIR}/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in" \
-  "${APPDIR}/usr/share/cipharx/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in"
+  "${LINUX_DIR}/native-messaging/firefox/com.cipharx.native_host.json.in" \
+  "${APPDIR}/usr/share/cipharx/native-messaging/firefox/com.cipharx.native_host.json.in"
 
 install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-APACHE"
 install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${APPDIR}/usr/share/licenses/cipharx/LICENSE-MIT"
 
 if command -v appstreamcli >/dev/null 2>&1; then
-  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/com.basedatum.cipharx.metainfo.xml"
+  appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/com.cipharx.linux.metainfo.xml"
 fi
 
 mkdir -p "${OUT_DIR}"

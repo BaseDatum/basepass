@@ -411,7 +411,7 @@ mod tests {
                 Some(NATIVE_HOST_MANIFEST_FILENAME)
             );
             let content = fs::read_to_string(&entry.manifest_path).unwrap();
-            assert!(content.contains("com.basedatum.cipharx.native_host"));
+            assert!(content.contains("com.cipharx.native_host"));
         }
 
         let removed = run_browser_uninstall(

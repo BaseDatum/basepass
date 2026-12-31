@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Top-level UniFFI functions for crate version reporting, Apple Keychain Access Group
-//! sharing (`group.com.basedatum.cipharx.vault` / `com.basedatum.cipharx.shared`), and platform recovery key
+//! sharing (`group.com.cipharx` / `com.cipharx.shared`), and platform recovery key
 //! store registration.
 
 // UniFFI 0.31 `#[derive(uniffi::Enum)]`, `#[derive(uniffi::Record)]`, and `#[uniffi::export]`
@@ -19,7 +19,7 @@ use crate::error::FfiError;
 /// Canonical Apple App Group identifier shared by the main app and AutoFill extensions.
 pub use cipharx_platform::keychain::MACOS_APP_GROUP_ID as APPLE_APP_GROUP_ID;
 
-/// Canonical Apple Keychain Access Group suffix (`$(AppIdentifierPrefix)com.basedatum.cipharx.shared`).
+/// Canonical Apple Keychain Access Group suffix (`$(AppIdentifierPrefix)com.cipharx.shared`).
 pub use cipharx_platform::keychain::APPLE_KEYCHAIN_ACCESS_GROUP_SUFFIX;
 
 /// Role a process assumes when sharing Apple Keychain items through a named access group.
@@ -53,7 +53,7 @@ impl From<KeychainSharingRole> for FfiKeychainSharingRole {
 /// [`current_apple_keychain_sharing`] (matching Private Base `9b335402` FFI parity).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiAppleKeychainSharing {
-    /// Resolved Apple Keychain access group identifier (for example `"ABCDE12345.com.basedatum.cipharx.shared"`).
+    /// Resolved Apple Keychain access group identifier (for example `"ABCDE12345.com.cipharx.shared"`).
     pub access_group: String,
     /// Whether this process acts as the [`FfiKeychainSharingRole::Owner`] or a [`FfiKeychainSharingRole::Reader`].
     pub role: FfiKeychainSharingRole,
@@ -80,7 +80,7 @@ pub fn cipharx_ffi_version() -> String {
 /// Must be called once at process startup in both the main Apple app
 /// ([`FfiKeychainSharingRole::Owner`]) and any AutoFill/Credential Provider extension
 /// ([`FfiKeychainSharingRole::Reader`]) with the resolved Team ID prefix
-/// (for example `"ABCDE12345.com.basedatum.cipharx.shared"`).
+/// (for example `"ABCDE12345.com.cipharx.shared"`).
 ///
 /// Returns [`FfiError::Platform`] on invalid/unexpanded access group strings, conflicting
 /// reconfiguration, or non-Apple platforms.
@@ -138,7 +138,7 @@ mod tests {
         assert!(matches!(empty_err, FfiError::Platform { .. }));
 
         let xcconfig_err = configure_apple_keychain_sharing(
-            "$(AppIdentifierPrefix)com.basedatum.cipharx.shared".to_owned(),
+            "$(AppIdentifierPrefix)com.cipharx.shared".to_owned(),
             FfiKeychainSharingRole::Reader,
         )
         .expect_err("unexpanded Xcode variable must fail");
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn non_apple_targets_reject_apple_keychain_sharing() {
         let err = configure_apple_keychain_sharing(
-            "ABCDE12345.com.basedatum.cipharx.shared".to_owned(),
+            "ABCDE12345.com.cipharx.shared".to_owned(),
             FfiKeychainSharingRole::Reader,
         )
         .expect_err("non-Apple targets must refuse Apple Keychain sharing");
@@ -162,14 +162,13 @@ mod tests {
 
     #[test]
     fn apple_keychain_sharing_record_converts_both_roles() {
-        let group =
-            privatebase::KeychainAccessGroup::new("ABCDE12345.com.basedatum.cipharx.shared")
-                .expect("valid access group");
+        let group = privatebase::KeychainAccessGroup::new("ABCDE12345.com.cipharx.shared")
+            .expect("valid access group");
         let owner = FfiAppleKeychainSharing::from(AppleKeychainSharing::owner(group.clone()));
         assert_eq!(
             owner,
             FfiAppleKeychainSharing {
-                access_group: "ABCDE12345.com.basedatum.cipharx.shared".to_owned(),
+                access_group: "ABCDE12345.com.cipharx.shared".to_owned(),
                 role: FfiKeychainSharingRole::Owner,
             }
         );
@@ -178,7 +177,7 @@ mod tests {
         assert_eq!(
             reader,
             FfiAppleKeychainSharing {
-                access_group: "ABCDE12345.com.basedatum.cipharx.shared".to_owned(),
+                access_group: "ABCDE12345.com.cipharx.shared".to_owned(),
                 role: FfiKeychainSharingRole::Reader,
             }
         );

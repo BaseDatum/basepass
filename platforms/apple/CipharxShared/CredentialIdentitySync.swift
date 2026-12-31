@@ -37,7 +37,7 @@ public struct PasskeyIdentityDescriptor: Equatable, Hashable, Sendable {
 /// Operates exclusively on non-secret metadata (`CredentialCandidate` / `PasskeyIdentityDescriptor`);
 /// plaintext passwords, TOTP secrets, and passkey private keys never enter `ASCredentialIdentityStore`.
 public enum CredentialIdentitySync {
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "identity-sync")
+    private static let logger = Logger(subsystem: "com.cipharx.ios.autofill", category: "identity-sync")
 
     #if canImport(AuthenticationServices)
     /// Convert non-secret `CredentialCandidate` entries into `ASPasswordCredentialIdentity` records.

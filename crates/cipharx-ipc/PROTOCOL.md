@@ -26,7 +26,7 @@ Every vault RPC is protected by three independent security layers:
      `0600` (`fchmod` prior to `bind` via `interprocess::os::unix::local_socket::ListenerOptionsExt::mode`,
      plus post-bind `0600`).
    - **macOS:** Unix domain socket inside the App Group container
-     `~/Library/Group Containers/group.com.basedatum.cipharx.vault/ipc.sock` when present (or
+     `~/Library/Group Containers/group.com.cipharx/ipc.sock` when present (or
      `~/Library/Application Support/cipharx/ipc.sock` for unsigned dev builds, with a
      length guard for macOS's 104-byte `sun_path` limit), parent directory mode `0700`,
      socket mode `0600`.

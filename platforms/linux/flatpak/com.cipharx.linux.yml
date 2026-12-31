@@ -13,7 +13,7 @@
 #     rather than punching holes into browser config directories, or run `cx browser install`
 #     with the native host package on the host system.
 
-id: com.basedatum.cipharx
+id: com.cipharx.linux
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'
 sdk: org.freedesktop.Sdk
@@ -45,17 +45,17 @@ modules:
       - install -Dm755 target/release/cx /app/bin/cx
       - install -Dm755 target/release/cipharx /app/bin/cipharx
       - install -Dm755 target/release/cipharx-native-host /app/bin/cipharx-native-host
-      - install -Dm644 platforms/linux/desktop/com.basedatum.cipharx.desktop /app/share/applications/com.basedatum.cipharx.desktop
-      - install -Dm644 platforms/linux/desktop/com.basedatum.cipharx.metainfo.xml /app/share/metainfo/com.basedatum.cipharx.metainfo.xml
+      - install -Dm644 platforms/linux/desktop/com.cipharx.linux.desktop /app/share/applications/com.cipharx.linux.desktop
+      - install -Dm644 platforms/linux/desktop/com.cipharx.linux.metainfo.xml /app/share/metainfo/com.cipharx.linux.metainfo.xml
       - |
         for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
           install -Dm644 "assets/brand/out/linux/hicolor/${size}/apps/cipharx.png" \
-            "/app/share/icons/hicolor/${size}/apps/com.basedatum.cipharx.png"
+            "/app/share/icons/hicolor/${size}/apps/com.cipharx.linux.png"
         done
-      - install -Dm644 assets/brand/out/linux/hicolor/scalable/apps/cipharx.svg /app/share/icons/hicolor/scalable/apps/com.basedatum.cipharx.svg
-      - install -Dm644 assets/brand/out/linux/hicolor/symbolic/apps/cipharx-symbolic.svg /app/share/icons/hicolor/symbolic/apps/com.basedatum.cipharx-symbolic.svg
-      - install -Dm644 LICENSE-APACHE /app/share/licenses/com.basedatum.cipharx/LICENSE-APACHE
-      - install -Dm644 LICENSE-MIT /app/share/licenses/com.basedatum.cipharx/LICENSE-MIT
+      - install -Dm644 assets/brand/out/linux/hicolor/scalable/apps/cipharx.svg /app/share/icons/hicolor/scalable/apps/com.cipharx.linux.svg
+      - install -Dm644 assets/brand/out/linux/hicolor/symbolic/apps/cipharx-symbolic.svg /app/share/icons/hicolor/symbolic/apps/com.cipharx.linux-symbolic.svg
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/com.cipharx.linux/LICENSE-APACHE
+      - install -Dm644 LICENSE-MIT /app/share/licenses/com.cipharx.linux/LICENSE-MIT
     sources:
       # Local checkout source for offline/dev flatpak-builder runs via build-flatpak.sh.
       # For fully air-gapped CI/store builds, vendor crates with flatpak-cargo-generator

@@ -1,5 +1,5 @@
 {
-  "name": "com.basedatum.cipharx.native_host",
+  "name": "com.cipharx.native_host",
   "description": "CiphArx native messaging host",
   "path": "@BINARY_PATH@",
   "type": "stdio",

@@ -15,7 +15,7 @@
  */
 
 /** Canonical WebExtension Native Messaging host identifier. */
-export const NATIVE_HOST_NAME = "com.basedatum.cipharx.native_host" as const;
+export const NATIVE_HOST_NAME = "com.cipharx.native_host" as const;
 
 /** CiphArx local IPC protocol version (`cipharx_ipc::PROTOCOL_VERSION`). */
 export const IPC_PROTOCOL_VERSION = 1 as const;

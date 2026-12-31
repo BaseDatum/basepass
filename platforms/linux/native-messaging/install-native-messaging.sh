@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 #
 # Install or uninstall CiphArx Linux WebExtension native messaging manifests
-# (`com.basedatum.cipharx.native_host.json`) for Chromium-family browsers and Firefox.
+# (`com.cipharx.native_host.json`) for Chromium-family browsers and Firefox.
 #
 # Supports:
 #   --system                Install to system-wide browser host directories
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MANIFEST_NAME="com.basedatum.cipharx.native_host.json"
+MANIFEST_NAME="com.cipharx.native_host.json"
 CHROMIUM_TEMPLATE="${SCRIPT_DIR}/chromium/${MANIFEST_NAME}.in"
 FIREFOX_TEMPLATE="${SCRIPT_DIR}/firefox/${MANIFEST_NAME}.in"
 

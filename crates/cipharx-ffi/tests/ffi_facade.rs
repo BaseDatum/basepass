@@ -490,7 +490,7 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
     register_platform_key_store(None);
     assert!(matches!(
         configure_apple_keychain_sharing(
-            "$(AppIdentifierPrefix)com.basedatum.cipharx.shared".to_owned(),
+            "$(AppIdentifierPrefix)com.cipharx.shared".to_owned(),
             FfiKeychainSharingRole::Reader
         ),
         Err(FfiError::Platform { .. })

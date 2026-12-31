@@ -353,6 +353,9 @@ foreach ($binName in $StagedBinaries) {
 
 [xml]$manifestXml = Get-Content -Path $ManifestSrc -Raw -Encoding UTF8
 $manifestXml.Package.Identity.ProcessorArchitecture = $Arch
+if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_PUBLISHER)) {
+    $manifestXml.Package.Identity.Publisher = $env:CIPHARX_WIN_PUBLISHER
+}
 $manifestXml.Save((Join-Path $StageDir "AppxManifest.xml"))
 
 # Stage all manifest-referenced logo assets deterministically (never modifying assets/).
@@ -406,37 +409,54 @@ try {
 }
 
 if ($Sign) {
-    $Publisher = "CN=BaseDatum Dev"
+    $Publisher = if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_PUBLISHER)) {
+        $env:CIPHARX_WIN_PUBLISHER
+    } else {
+        "CN=CiphArx Dev"
+    }
     $SignTool = Find-WindowsSdkTool -ToolName "signtool.exe"
 
-    $cert = Get-ChildItem -Path "Cert:\CurrentUser\My" |
-        Where-Object { $_.Subject -eq $Publisher -and $_.HasPrivateKey } |
-        Sort-Object NotAfter -Descending |
-        Select-Object -First 1
+    if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_CERT_THUMBPRINT)) {
+        $signArgs = @("sign", "/fd", "SHA256", "/sha1", $env:CIPHARX_WIN_CERT_THUMBPRINT, "/s", "My")
+        if (-not [string]::IsNullOrWhiteSpace($env:CIPHARX_WIN_TIMESTAMP_URL)) {
+            $signArgs += @("/tr", $env:CIPHARX_WIN_TIMESTAMP_URL, "/td", "SHA256")
+        }
+        $signArgs += $MsixPath
+        Write-Host "Signing $MsixPath with CIPHARX_WIN_CERT_THUMBPRINT..."
+        & $SignTool @signArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "signtool.exe failed with exit code $LASTEXITCODE"
+        }
+    } else {
+        $cert = Get-ChildItem -Path "Cert:\CurrentUser\My" |
+            Where-Object { $_.Subject -eq $Publisher -and $_.HasPrivateKey } |
+            Sort-Object NotAfter -Descending |
+            Select-Object -First 1
 
-    if (-not $cert) {
-        Write-Host "Creating local self-signed dev certificate for $Publisher (never commit to git)..."
-        $cert = New-SelfSignedCertificate `
-            -Type Custom `
-            -Subject $Publisher `
-            -KeyUsage DigitalSignature `
-            -FriendlyName "CiphArx Dev MSIX Signing (Local Only)" `
-            -CertStoreLocation "Cert:\CurrentUser\My" `
-            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+        if (-not $cert) {
+            Write-Host "Creating local self-signed dev certificate for $Publisher (never commit to git)..."
+            $cert = New-SelfSignedCertificate `
+                -Type Custom `
+                -Subject $Publisher `
+                -KeyUsage DigitalSignature `
+                -FriendlyName "CiphArx Dev MSIX Signing (Local Only)" `
+                -CertStoreLocation "Cert:\CurrentUser\My" `
+                -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+        }
+
+        Write-Host "Signing $MsixPath with thumbprint $($cert.Thumbprint) ..."
+        & $SignTool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $MsixPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "signtool.exe failed with exit code $LASTEXITCODE"
+        }
+
+        $CertDir = Split-Path -Parent $MsixPath
+        Write-Host ""
+        Write-Host "To trust this dev cert locally (elevated PowerShell):" -ForegroundColor Yellow
+        Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\Cipharx-Dev.cer`""
+        Write-Host "  Import-Certificate -FilePath `"$CertDir\Cipharx-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
+        Write-Host "  Add-AppxPackage -Path `"$MsixPath`""
     }
-
-    Write-Host "Signing $MsixPath with thumbprint $($cert.Thumbprint) ..."
-    & $SignTool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $MsixPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "signtool.exe failed with exit code $LASTEXITCODE"
-    }
-
-    $CertDir = Split-Path -Parent $MsixPath
-    Write-Host ""
-    Write-Host "To trust this dev cert locally (elevated PowerShell):" -ForegroundColor Yellow
-    Write-Host "  Export-Certificate -Cert Cert:\CurrentUser\My\$($cert.Thumbprint) -FilePath `"$CertDir\Cipharx-Dev.cer`""
-    Write-Host "  Import-Certificate -FilePath `"$CertDir\Cipharx-Dev.cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
-    Write-Host "  Add-AppxPackage -Path `"$MsixPath`""
 }
 
 Write-Host "Dev MSIX created and verified ($((Get-Item $MsixPath).Length) bytes): $MsixPath" -ForegroundColor Green

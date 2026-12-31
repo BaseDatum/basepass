@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
+<!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>CiphArx</string>
+	<key>CFBundleExecutable</key>
+	<string>cipharx-app</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.cipharx.macos</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>CiphArx</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@CIPHARX_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@CIPHARX_BUILD_NUMBER@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<!-- Normal Dock + Menu Bar app by default; window close hides into the menu bar when enabled. -->
+	<key>LSUIElement</key>
+	<false/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>CiphArx uses the camera to scan QR codes when linking devices or adding two-factor authenticator secrets.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>CiphArx uses Touch ID to unlock your encrypted vault and authorize local secrets access.</string>
+	<key>CipharxAppGroup</key>
+	<string>group.com.cipharx</string>
+	<key>CipharxKeychainAccessGroup</key>
+	<string>8H548FVL95.com.cipharx.shared</string>
+	<!-- Non-exempt end-to-end vault cryptography (ML-KEM-768 / ChaCha20-Poly1305); see packaging/PUBLISHING.md. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.cipharx.macos.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cipharx</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

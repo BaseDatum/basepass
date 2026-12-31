@@ -2,12 +2,12 @@
 <!-- SPDX-FileCopyrightText: 2026 BaseDatum -->
 <!-- SPDX-License-Identifier: Apache-2.0 OR MIT -->
 <component type="desktop-application">
-  <id>com.basedatum.cipharx</id>
+  <id>com.cipharx.linux</id>
   <name>CiphArx</name>
   <summary>Post-quantum end-to-end encrypted password and passkey manager</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0 OR MIT</project_license>
-  <developer id="com.basedatum.cipharx">
+  <developer id="com.cipharx.linux">
     <name>BaseDatum</name>
   </developer>
   <description>
@@ -25,7 +25,7 @@
       <li>Built-in SSH agent, Git commit signing, and companion cx / cipharx CLI</li>
     </ul>
   </description>
-  <launchable type="desktop-id">com.basedatum.cipharx.desktop</launchable>
+  <launchable type="desktop-id">com.cipharx.linux.desktop</launchable>
   <provides>
     <binary>cipharx-app</binary>
     <binary>cx</binary>

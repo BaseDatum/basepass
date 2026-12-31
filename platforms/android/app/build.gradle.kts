@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// CiphArx Android application module (`com.basedatum.cipharx`).
+// CiphArx Android application module (`com.cipharx.android`, Kotlin namespace `com.basedatum.cipharx`).
 //
 // Packages:
 //   - UniFFI 0.31 Kotlin bindings (`target/bindings/kotlin/com/basedatum/cipharx/ffi/cipharx_ffi.kt`)
@@ -36,7 +36,18 @@ plugins {
     id("com.android.application")
 }
 
-val appVersionName = providers.gradleProperty("cipharxVersion").orElse("0.1.0").get()
+fun readWorkspaceCargoVersion(): String {
+    val cargoToml = layout.projectDirectory.file("../../../Cargo.toml").asFile
+    if (cargoToml.isFile) {
+        val match = Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(cargoToml.readText())
+        if (match != null) {
+            return match.groupValues[1]
+        }
+    }
+    return "0.1.0"
+}
+
+val appVersionName = providers.gradleProperty("cipharxVersion").orElse(readWorkspaceCargoVersion()).get()
 val appVersionCode = providers.gradleProperty("cipharxVersionCode").orElse("1").get().toInt()
 
 val jnaVersion = providers.gradleProperty("jnaVersion").orElse("5.17.0").get()
@@ -233,7 +244,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.basedatum.cipharx"
+        applicationId = "com.cipharx.android"
         minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode

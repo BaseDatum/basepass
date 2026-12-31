@@ -66,7 +66,7 @@ pub const ENV_PB_QUICKSTART_KEYSTORE: &str = "PRIVATEBASE_QUICKSTART_KEYSTORE";
 pub const CX_SESSION_PREFIX: &str = "cx_sess_v2.";
 
 /// OS keystore service identifier isolating ephemeral CLI session keys.
-pub const CX_SESSION_KEYSTORE_SERVICE: &str = "com.basedatum.cipharx.cli-session";
+pub const CX_SESSION_KEYSTORE_SERVICE: &str = "com.cipharx.cli-session";
 
 /// Canonical label identifying CLI session token AEAD domain separation (`W10-LABELS`).
 pub const CX_SESSION_TOKEN_DOMAIN_LABEL: &str = "CiphArx v1 cli-session-token";

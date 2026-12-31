@@ -1,14 +1,16 @@
 {
   "webcredentials": {
     "apps": [
-      "<TEAM_ID>.com.basedatum.cipharx.app"
+      "8H548FVL95.com.cipharx.ios",
+      "8H548FVL95.com.cipharx.macos"
     ]
   },
   "applinks": {
     "details": [
       {
         "appIDs": [
-          "<TEAM_ID>.com.basedatum.cipharx.app"
+          "8H548FVL95.com.cipharx.ios",
+          "8H548FVL95.com.cipharx.macos"
         ],
         "components": [
           {

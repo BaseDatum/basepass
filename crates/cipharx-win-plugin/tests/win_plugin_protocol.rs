@@ -1303,8 +1303,8 @@ fn windows_appx_manifest_matches_clsid_and_contract_requirements() {
     let xml = std::fs::read_to_string(&manifest_path).unwrap();
 
     assert!(xml.contains(CIPHARX_PLUGIN_CLSID_STR));
-    assert!(xml.contains("Name=\"basedatum.cipharx\""));
-    assert!(xml.contains("Publisher=\"CN=BaseDatum Dev\""));
+    assert!(xml.contains("Name=\"com.cipharx.windows\""));
+    assert!(xml.contains("Publisher=\"CN=CiphArx Dev\""));
     assert!(xml.contains("Version=\"0.1.0.0\""));
     assert!(xml.contains("ProcessorArchitecture=\"x64\""));
     assert!(xml.contains("MinVersion=\"10.0.26100.0\""));

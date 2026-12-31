@@ -21,7 +21,7 @@ import AppKit
 /// and full-vault `ASCredentialIdentityStore` AutoFill sync). Never logs secrets.
 @MainActor
 public final class AppSessionModel: ObservableObject {
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "app-session")
+    private static let logger = Logger(subsystem: "com.cipharx.ios", category: "app-session")
     private static let defaultPasskeyGateId = "cipharx.apple.passkey.prf.v1"
     private static let defaultPasskeyRpId = "cipharx.com"
 
@@ -594,7 +594,7 @@ public final class AppSessionModel: ObservableObject {
 
     private func applyPendingApnsRegistrationIfReady() async {
         guard let coordinator, let tokenHex = pendingApnsTokenHex, !tokenHex.isEmpty else { return }
-        let bundleId = Bundle.main.bundleIdentifier ?? "com.basedatum.cipharx.app"
+        let bundleId = Bundle.main.bundleIdentifier ?? "com.cipharx.ios"
         let cfg = VaultWakeConfig(
             channel: "apns",
             token: tokenHex,

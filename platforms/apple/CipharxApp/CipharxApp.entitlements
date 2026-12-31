@@ -10,19 +10,16 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.basedatum.cipharx.vault</string>
+		<string>group.com.cipharx</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.basedatum.cipharx.shared</string>
+		<string>$(AppIdentifierPrefix)com.cipharx.shared</string>
 	</array>
-	<!--
-	Associated Domains placeholder (configure Signing.local.xcconfig and uncomment
-	when provisioning Apple Team ID + web/.well-known/apple-app-site-association):
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>$(CIPHARX_ASSOCIATED_DOMAIN)</string>
+		<string>applinks:link.cipharx.com</string>
+		<string>webcredentials:cipharx.com</string>
 	</array>
-	-->
 </dict>
 </plist>

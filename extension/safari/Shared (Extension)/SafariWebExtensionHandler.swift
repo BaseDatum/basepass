@@ -29,12 +29,12 @@ import CipharxSafariBridge
 ///   plaintext vault RPCs over `ipc.sock`.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static let logger = Logger(
-        subsystem: "com.basedatum.cipharx.safari.extension",
+        subsystem: "com.cipharx.macos.safari-extension",
         category: "NativeBridge"
     )
 
-    static let nativeHostName = "com.basedatum.cipharx.native_host"
-    static let appGroupIdentifier = "group.com.basedatum.cipharx.vault"
+    static let nativeHostName = "com.cipharx.native_host"
+    static let appGroupIdentifier = "group.com.cipharx"
     static let defaultSocketFilename = "ipc.sock"
     static let pairingCredentialsFilename = "native-host-pairing.json"
     static let protocolVersion = 1

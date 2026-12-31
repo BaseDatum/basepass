@@ -271,22 +271,22 @@ actor MockCipharxVaultClient: CipharxVaultClient {
 /// `CipharxTokens`, and `CipharxVaultClient` lifecycle invariants.
 final class CipharxSharedTests: XCTestCase {
     func testAppGroupAndKeychainConstantsMatchContract() {
-        XCTAssertEqual(CipharxAppGroupConfig.appGroupIdentifier, "group.com.basedatum.cipharx.vault")
-        XCTAssertEqual(CipharxAppGroupConfig.keychainAccessGroupSuffix, "com.basedatum.cipharx.shared")
+        XCTAssertEqual(CipharxAppGroupConfig.appGroupIdentifier, "group.com.cipharx")
+        XCTAssertEqual(CipharxAppGroupConfig.keychainAccessGroupSuffix, "com.cipharx.shared")
     }
 
     func testValidateResolvedAccessGroupRejectsPlaceholdersAndMalformedIdentifiers() {
         let invalidCandidates = [
             "",
             "   ",
-            "$(AppIdentifierPrefix)com.basedatum.cipharx.shared",
-            "$(TEAM_ID).com.basedatum.cipharx.shared",
+            "$(AppIdentifierPrefix)com.cipharx.shared",
+            "$(TEAM_ID).com.cipharx.shared",
             "nodot",
             ".leading.dot",
             "trailing.dot.",
             "double..dot",
-            "ABCDE12345.com.basedatum.cipharx shared",
-            "*.com.basedatum.cipharx.shared",
+            "8H548FVL95.com.cipharx shared",
+            "*.com.cipharx.shared",
         ]
         for candidate in invalidCandidates {
             XCTAssertFalse(
@@ -296,7 +296,7 @@ final class CipharxSharedTests: XCTestCase {
         }
 
         XCTAssertTrue(
-            CipharxAppGroupConfig.validateResolvedAccessGroup("ABCDE12345.com.basedatum.cipharx.shared")
+            CipharxAppGroupConfig.validateResolvedAccessGroup("8H548FVL95.com.cipharx.shared")
         )
     }
 

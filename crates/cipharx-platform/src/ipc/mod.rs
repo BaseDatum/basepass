@@ -128,7 +128,7 @@ impl IpcEndpoint {
 ///
 /// - **Linux:** `$XDG_RUNTIME_DIR/cipharx/ipc.sock`, falling back to
 ///   `$XDG_STATE_HOME/cipharx/ipc.sock` or `$HOME/.local/state/cipharx/ipc.sock`.
-/// - **macOS:** `~/Library/Group Containers/group.com.basedatum.cipharx.vault/ipc.sock` if the
+/// - **macOS:** `~/Library/Group Containers/group.com.cipharx/ipc.sock` if the
 ///   App Group container directory exists (signed app builds), otherwise
 ///   `~/Library/Application Support/cipharx/ipc.sock` (unsigned dev builds), with a
 ///   fallback under `$TMPDIR/cipharx-<uid>/ipc.sock` if a long home path would exceed

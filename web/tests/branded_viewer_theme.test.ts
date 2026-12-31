@@ -199,39 +199,46 @@ describe("Private Base Branded Link Viewer Theme Release & .well-known Templates
     assert.doesNotMatch(script, /pb_sec_|BEGIN PRIVATE KEY/i);
   });
 
-  it("validates .well-known templates with explicit signing placeholders", () => {
-    const aasaRaw = fs.readFileSync(
-      path.join(WEB_ROOT, "well-known/apple-app-site-association.template.json"),
-      "utf8",
-    );
-    const aasa = JSON.parse(aasaRaw) as {
-      webcredentials: { apps: string[] };
-      applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
-    };
-    assert.deepEqual(aasa.webcredentials.apps, ["<TEAM_ID>.com.basedatum.cipharx.app"]);
-    assert.equal(aasa.applinks.details[0]?.appIDs[0], "<TEAM_ID>.com.basedatum.cipharx.app");
-    assert.ok(
-      aasa.applinks.details[0]?.components.some((c) => c["/"] === "/s/b/*"),
-      "AASA must include /s/b/* branded viewer path",
-    );
+  it("validates .well-known files and templates against canonical CiphArx identity", () => {
+    for (const rel of [
+      "well-known/apple-app-site-association",
+      "well-known/apple-app-site-association.template.json",
+    ]) {
+      const aasaRaw = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
+      const aasa = JSON.parse(aasaRaw) as {
+        webcredentials: { apps: string[] };
+        applinks: { details: Array<{ appIDs: string[]; components: Array<{ "/": string }> }> };
+      };
+      assert.deepEqual(aasa.webcredentials.apps, [
+        "8H548FVL95.com.cipharx.ios",
+        "8H548FVL95.com.cipharx.macos",
+      ]);
+      assert.deepEqual(aasa.applinks.details[0]?.appIDs, [
+        "8H548FVL95.com.cipharx.ios",
+        "8H548FVL95.com.cipharx.macos",
+      ]);
+      assert.ok(
+        aasa.applinks.details[0]?.components.some((c) => c["/"] === "/s/b/*"),
+        "AASA must include /s/b/* branded viewer path",
+      );
+    }
 
-    const assetLinksRaw = fs.readFileSync(
-      path.join(WEB_ROOT, "well-known/assetlinks.json.template"),
-      "utf8",
-    );
-    const assetLinks = JSON.parse(assetLinksRaw) as Array<{
-      relation: string[];
-      target: { namespace: string; package_name: string; sha256_cert_fingerprints: string[] };
-    }>;
-    assert.equal(assetLinks.length, 1);
-    assert.deepEqual(assetLinks[0]?.relation, [
-      "delegate_permission/common.handle_all_urls",
-      "delegate_permission/common.get_login_creds",
-    ]);
-    assert.equal(assetLinks[0]?.target.namespace, "android_app");
-    assert.equal(assetLinks[0]?.target.package_name, "com.basedatum.cipharx");
-    assert.deepEqual(assetLinks[0]?.target.sha256_cert_fingerprints, [
-      "<SHA256_CERT_FINGERPRINT>",
-    ]);
+    for (const rel of ["well-known/assetlinks.json", "well-known/assetlinks.json.template"]) {
+      const assetLinksRaw = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
+      const assetLinks = JSON.parse(assetLinksRaw) as Array<{
+        relation: string[];
+        target: { namespace: string; package_name: string; sha256_cert_fingerprints: string[] };
+      }>;
+      assert.equal(assetLinks.length, 1);
+      assert.deepEqual(assetLinks[0]?.relation, [
+        "delegate_permission/common.handle_all_urls",
+        "delegate_permission/common.get_login_creds",
+      ]);
+      assert.equal(assetLinks[0]?.target.namespace, "android_app");
+      assert.equal(assetLinks[0]?.target.package_name, "com.cipharx.android");
+      assert.deepEqual(assetLinks[0]?.target.sha256_cert_fingerprints, [
+        "<SHA256_CERT_FINGERPRINT>",
+      ]);
+    }
   });
 });

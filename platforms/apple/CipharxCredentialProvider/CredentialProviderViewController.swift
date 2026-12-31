@@ -20,7 +20,7 @@ import AppKit
 /// and configures Apple Keychain sharing in `.reader` mode to stay well below iOS AutoFill
 /// memory limits (`< 25-30 MiB` RSS). Never logs passwords, TOTP codes, or passkey private keys.
 public final class CredentialProviderViewController: ASCredentialProviderViewController {
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "credential-provider")
+    private static let logger = Logger(subsystem: "com.cipharx.ios.autofill", category: "credential-provider")
 
     private let viewModel = CredentialProviderViewModel()
     private var appGroupConfig: CipharxAppGroupConfig?

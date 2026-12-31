@@ -19,14 +19,14 @@
   IgnorableNamespaces="uap rescap com">
 
   <Identity
-    Name="basedatum.cipharx"
-    Publisher="CN=BaseDatum Dev"
+    Name="com.cipharx.windows"
+    Publisher="CN=CiphArx Dev"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>CiphArx</DisplayName>
-    <PublisherDisplayName>BaseDatum</PublisherDisplayName>
+    <PublisherDisplayName>CiphArx</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 

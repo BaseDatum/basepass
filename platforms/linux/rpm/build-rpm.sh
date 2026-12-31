@@ -159,8 +159,8 @@ for bin in "${BINARIES[@]}"; do
   install -m 0755 "${BIN_DIR}/${bin}" "${PAYLOAD}/bin/${bin}"
 done
 
-install -m 0644 "${LINUX_DIR}/desktop/com.basedatum.cipharx.desktop" "${PAYLOAD}/desktop/"
-install -m 0644 "${LINUX_DIR}/desktop/com.basedatum.cipharx.metainfo.xml" "${PAYLOAD}/desktop/"
+install -m 0644 "${LINUX_DIR}/desktop/com.cipharx.linux.desktop" "${PAYLOAD}/desktop/"
+install -m 0644 "${LINUX_DIR}/desktop/com.cipharx.linux.metainfo.xml" "${PAYLOAD}/desktop/"
 install -m 0644 "${LINUX_DIR}/udev/70-cipharx-fido2.rules" "${PAYLOAD}/udev/"
 
 for size in "${ICON_SIZES[@]}"; do
@@ -172,8 +172,8 @@ install -m 0644 "${ICON_SRC_ROOT}/scalable/apps/cipharx.svg" "${PAYLOAD}/icons/s
 install -m 0644 "${ICON_SRC_ROOT}/symbolic/apps/cipharx-symbolic.svg" "${PAYLOAD}/icons/symbolic/apps/cipharx-symbolic.svg"
 
 install -m 0755 "${LINUX_DIR}/native-messaging/install-native-messaging.sh" "${PAYLOAD}/native-messaging/"
-install -m 0644 "${LINUX_DIR}/native-messaging/chromium/com.basedatum.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/chromium/"
-install -m 0644 "${LINUX_DIR}/native-messaging/firefox/com.basedatum.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/firefox/"
+install -m 0644 "${LINUX_DIR}/native-messaging/chromium/com.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/chromium/"
+install -m 0644 "${LINUX_DIR}/native-messaging/firefox/com.cipharx.native_host.json.in" "${PAYLOAD}/native-messaging/firefox/"
 
 install -m 0644 "${REPO_ROOT}/LICENSE-APACHE" "${PAYLOAD}/LICENSE-APACHE"
 install -m 0644 "${REPO_ROOT}/LICENSE-MIT" "${PAYLOAD}/LICENSE-MIT"

@@ -23,8 +23,8 @@ pub mod bridge;
 pub mod framing;
 pub mod manifest;
 
-/// Canonical WebExtension native messaging host identifier (`com.basedatum.cipharx.native_host`).
-pub const NATIVE_HOST_NAME: &str = "com.basedatum.cipharx.native_host";
+/// Canonical WebExtension native messaging host identifier (`com.cipharx.native_host`).
+pub const NATIVE_HOST_NAME: &str = "com.cipharx.native_host";
 
 /// Maximum allowed WebExtension native messaging frame payload length (1 MiB).
 pub const MAX_NATIVE_FRAME_BYTES: usize = 1024 * 1024;

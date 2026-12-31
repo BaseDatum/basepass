@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Single source of truth for all CiphArx publishing & packaging identities across
+# macOS, iOS, Android, Linux, Windows, browser extensions, web, and CLI.
+#
+# Every platform manifest, Info.plist, entitlements file, Gradle config, .desktop,
+# AppStream metainfo, Flatpak manifest, MSIX manifest, extension manifest, and
+# .well-known file is validated against this file by `cargo test -p cipharx-platform --test packaging_identity`.
+
+[product]
+name = "CiphArx"
+domain = "cipharx.com"
+share_domain = "link.cipharx.com"
+url_scheme = "cipharx"
+cli_binary = "cx"
+app_binary = "cipharx-app"
+mcp_binary = "cipharx-mcp"
+native_host_binary = "cipharx-native-host"
+vault_service_name = "com.cipharx.vault"
+
+[apple]
+team_id = "8H548FVL95"
+macos_bundle_id = "com.cipharx.macos"
+macos_extension_prefix = "com.cipharx.macos."
+macos_safari_extension_bundle_id = "com.cipharx.macos.safari-extension"
+ios_bundle_id = "com.cipharx.ios"
+ios_autofill_bundle_id = "com.cipharx.ios.autofill"
+ios_extension_prefix = "com.cipharx.ios."
+ios_background_sync_task_id = "com.cipharx.ios.sync"
+app_group = "group.com.cipharx"
+keychain_access_group_suffix = "com.cipharx.shared"
+keychain_access_group_entitlement = "$(AppIdentifierPrefix)com.cipharx.shared"
+keychain_access_group_resolved = "8H548FVL95.com.cipharx.shared"
+associated_domains = [
+    "applinks:link.cipharx.com",
+    "webcredentials:cipharx.com",
+]
+# CiphArx uses standard HTTPS/TLS plus open-source end-to-end encryption (Private Base /
+# ChaCha20-Poly1305 / ML-KEM-768 / ML-DSA-65). Set `ITSAppUsesNonExemptEncryption = true`
+# (and submit the annual BIS self-classification / French encryption declaration as required
+# before App Store release; see packaging/PUBLISHING.md).
+its_app_uses_non_exempt_encryption = true
+
+[android]
+application_id = "com.cipharx.android"
+app_link_host = "link.cipharx.com"
+
+[linux]
+app_id = "com.cipharx.linux"
+desktop_file = "com.cipharx.linux.desktop"
+metainfo_file = "com.cipharx.linux.metainfo.xml"
+flatpak_manifest = "com.cipharx.linux.yml"
+
+[windows]
+msix_identity = "com.cipharx.windows"
+publisher_placeholder = "CN=CiphArx Dev"
+passkey_com_clsid = "6e8b9c42-4f1a-4b7d-9a2e-3c5d7e9f1b04"
+
+[extension]
+firefox_gecko_id = "extension@cipharx.com"
+native_host_id = "com.cipharx.native_host"
+chrome_key_placeholder = "<CHROME_EXTENSION_PUBLIC_KEY>"

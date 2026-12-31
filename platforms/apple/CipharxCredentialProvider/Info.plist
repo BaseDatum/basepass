@@ -28,6 +28,9 @@
 	<string>$(CIPHARX_APP_GROUP)</string>
 	<key>CipharxKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(CIPHARX_KEYCHAIN_ACCESS_GROUP_SUFFIX)</string>
+	<!-- Non-exempt end-to-end vault cryptography; see packaging/PUBLISHING.md. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

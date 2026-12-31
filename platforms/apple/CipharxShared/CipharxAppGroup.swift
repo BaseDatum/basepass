@@ -14,13 +14,13 @@ import AppKit
 /// Shared Apple App Group and Keychain Access Group resolution (Frozen Seam W5-S1).
 public struct CipharxAppGroupConfig: Sendable, Equatable {
     /// Canonical Apple App Group identifier shared between `CipharxApp` and extensions.
-    public static let appGroupIdentifier = "group.com.basedatum.cipharx.vault"
+    public static let appGroupIdentifier = "group.com.cipharx"
 
     /// Canonical iOS `BGAppRefreshTask` identifier for bounded background sync (`syncForAtMostMs`).
-    public static let backgroundSyncTaskIdentifier = "com.basedatum.cipharx.sync"
+    public static let backgroundSyncTaskIdentifier = "com.cipharx.ios.sync"
 
-    /// Canonical Keychain Access Group suffix (`$(AppIdentifierPrefix)com.basedatum.cipharx.shared`).
-    public static let keychainAccessGroupSuffix = "com.basedatum.cipharx.shared"
+    /// Canonical Keychain Access Group suffix (`$(AppIdentifierPrefix)com.cipharx.shared`).
+    public static let keychainAccessGroupSuffix = "com.cipharx.shared"
 
     /// Info.plist key carrying the resolved Keychain Access Group string.
     public static let infoPlistKeychainAccessGroupKey = "CipharxKeychainAccessGroup"
@@ -52,7 +52,7 @@ public struct CipharxAppGroupConfig: Sendable, Equatable {
     }
 
     /// Validate that a candidate Keychain access group string is a concrete, resolved identifier
-    /// (for example `"ABCDE12345.com.basedatum.cipharx.shared"`) matching Rust `KeychainAccessGroup::new`.
+    /// (for example `"8H548FVL95.com.cipharx.shared"`) matching Rust `KeychainAccessGroup::new`.
     ///
     /// Rejects empty strings, whitespace, wildcards (`*`), unexpanded Xcode build variables
     /// (`$(AppIdentifierPrefix)...`), missing team prefix dot, leading/trailing dots, and `..`.
@@ -199,7 +199,7 @@ public struct CipharxAppGroupConfig: Sendable, Equatable {
 
 /// Process-wide startup bootstrap for `CipharxApp` (`.owner`) and `CipharxCredentialProvider` (`.reader`).
 public enum CipharxBootstrap {
-    private static let logger = Logger(subsystem: "com.basedatum.cipharx", category: "bootstrap")
+    private static let logger = Logger(subsystem: "com.cipharx.ios", category: "bootstrap")
     private static let lock = NSLock()
     private static var configuredRole: FfiKeychainSharingRole?
 

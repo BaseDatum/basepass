@@ -22,7 +22,7 @@ RUN_IOS_SIM=0
 PROFILE="debug"
 LAUNCH_SCENE="responsive-phone-list"
 IOS_MIN_VERSION="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
-BUNDLE_ID="com.basedatum.cipharx.rune.sim"
+BUNDLE_ID="com.cipharx.ios.rune-sim"
 
 SIM_UDID=""
 SIM_CREATED=0

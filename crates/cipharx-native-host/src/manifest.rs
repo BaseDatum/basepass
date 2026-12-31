@@ -3,7 +3,7 @@
 
 //! WebExtension Native Messaging Host manifest rendering and installation.
 //!
-//! Generates `com.basedatum.cipharx.native_host.json` for Chromium-family browsers (Chrome, Chromium,
+//! Generates `com.cipharx.native_host.json` for Chromium-family browsers (Chrome, Chromium,
 //! Brave, Edge) and Firefox, installs them into each OS's canonical user-level directory
 //! (or an isolated `override_root` for hermetic tests), and provides Windows HKCU registry
 //! helpers (`.reg` generation cross-platform + safe `reg.exe` registration on Windows).
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::NATIVE_HOST_NAME;
 
 /// Canonical manifest filename installed for every supported browser.
-pub const NATIVE_HOST_MANIFEST_FILENAME: &str = "com.basedatum.cipharx.native_host.json";
+pub const NATIVE_HOST_MANIFEST_FILENAME: &str = "com.cipharx.native_host.json";
 
 /// Human-readable description written into native messaging manifests.
 pub const NATIVE_HOST_DESCRIPTION: &str = "CiphArx native messaging host";
@@ -36,7 +36,7 @@ pub const DEV_CHROME_EXTENSION_ID: &str = "bapebapebapebapebapebapebapebape";
 ///
 /// Overridable via [`ManifestInstallConfig::firefox_extension_ids`] or the
 /// `CIPHARX_FIREFOX_EXTENSION_IDS` environment variable in `cx browser install`.
-pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "cipharx@cipharx.com";
+pub const DEFAULT_FIREFOX_EXTENSION_ID: &str = "extension@cipharx.com";
 
 /// Supported desktop browser targets for WebExtension native messaging registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,21 +80,13 @@ impl BrowserTarget {
     #[must_use]
     pub const fn windows_registry_key(self) -> &'static str {
         match self {
-            Self::Chrome => {
-                r"Software\Google\Chrome\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-            }
-            Self::Chromium => {
-                r"Software\Chromium\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-            }
+            Self::Chrome => r"Software\Google\Chrome\NativeMessagingHosts\com.cipharx.native_host",
+            Self::Chromium => r"Software\Chromium\NativeMessagingHosts\com.cipharx.native_host",
             Self::Brave => {
-                r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.basedatum.cipharx.native_host"
+                r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.cipharx.native_host"
             }
-            Self::Edge => {
-                r"Software\Microsoft\Edge\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-            }
-            Self::Firefox => {
-                r"Software\Mozilla\NativeMessagingHosts\com.basedatum.cipharx.native_host"
-            }
+            Self::Edge => r"Software\Microsoft\Edge\NativeMessagingHosts\com.cipharx.native_host",
+            Self::Firefox => r"Software\Mozilla\NativeMessagingHosts\com.cipharx.native_host",
         }
     }
 }
@@ -300,39 +292,39 @@ pub fn render_manifest_for_browser(browser: BrowserTarget, cfg: &ManifestInstall
 ///
 /// - On Linux and macOS, the path is relative to `$HOME` (or `override_root`).
 /// - On Windows, the path is relative to `%LOCALAPPDATA%` (or `override_root`), giving each
-///   browser its own `com.basedatum.cipharx.native_host.json` referenced by its HKCU registry key.
+///   browser its own `com.cipharx.native_host.json` referenced by its HKCU registry key.
 #[must_use]
 pub fn manifest_relative_path(browser: BrowserTarget, os: ManifestOs) -> PathBuf {
     match (os, browser) {
-        (ManifestOs::Linux, BrowserTarget::Chrome) => PathBuf::from(
-            ".config/google-chrome/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
-        ),
-        (ManifestOs::Linux, BrowserTarget::Chromium) => PathBuf::from(
-            ".config/chromium/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
-        ),
+        (ManifestOs::Linux, BrowserTarget::Chrome) => {
+            PathBuf::from(".config/google-chrome/NativeMessagingHosts/com.cipharx.native_host.json")
+        }
+        (ManifestOs::Linux, BrowserTarget::Chromium) => {
+            PathBuf::from(".config/chromium/NativeMessagingHosts/com.cipharx.native_host.json")
+        }
         (ManifestOs::Linux, BrowserTarget::Brave) => PathBuf::from(
-            ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::Linux, BrowserTarget::Edge) => PathBuf::from(
-            ".config/microsoft-edge/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            ".config/microsoft-edge/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::Linux, BrowserTarget::Firefox) => {
-            PathBuf::from(".mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json")
+            PathBuf::from(".mozilla/native-messaging-hosts/com.cipharx.native_host.json")
         }
         (ManifestOs::MacOs, BrowserTarget::Chrome) => PathBuf::from(
-            "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::MacOs, BrowserTarget::Chromium) => PathBuf::from(
-            "Library/Application Support/Chromium/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            "Library/Application Support/Chromium/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::MacOs, BrowserTarget::Brave) => PathBuf::from(
-            "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::MacOs, BrowserTarget::Edge) => PathBuf::from(
-            "Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            "Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::MacOs, BrowserTarget::Firefox) => PathBuf::from(
-            "Library/Application Support/Mozilla/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+            "Library/Application Support/Mozilla/NativeMessagingHosts/com.cipharx.native_host.json",
         ),
         (ManifestOs::Windows, browser) => PathBuf::from("CiphArx")
             .join("NativeMessagingHosts")
@@ -664,76 +656,74 @@ mod tests {
         assert_eq!(
             manifest_relative_path(BrowserTarget::Chrome, ManifestOs::Linux),
             PathBuf::from(
-                ".config/google-chrome/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                ".config/google-chrome/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Chromium, ManifestOs::Linux),
-            PathBuf::from(
-                ".config/chromium/NativeMessagingHosts/com.basedatum.cipharx.native_host.json"
-            )
+            PathBuf::from(".config/chromium/NativeMessagingHosts/com.cipharx.native_host.json")
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Brave, ManifestOs::Linux),
             PathBuf::from(
-                ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Edge, ManifestOs::Linux),
             PathBuf::from(
-                ".config/microsoft-edge/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                ".config/microsoft-edge/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Firefox, ManifestOs::Linux),
-            PathBuf::from(".mozilla/native-messaging-hosts/com.basedatum.cipharx.native_host.json")
+            PathBuf::from(".mozilla/native-messaging-hosts/com.cipharx.native_host.json")
         );
 
         // macOS paths
         assert_eq!(
             manifest_relative_path(BrowserTarget::Chrome, ManifestOs::MacOs),
             PathBuf::from(
-                "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Chromium, ManifestOs::MacOs),
             PathBuf::from(
-                "Library/Application Support/Chromium/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                "Library/Application Support/Chromium/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Brave, ManifestOs::MacOs),
             PathBuf::from(
-                "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Edge, ManifestOs::MacOs),
             PathBuf::from(
-                "Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                "Library/Application Support/Microsoft Edge/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
         assert_eq!(
             manifest_relative_path(BrowserTarget::Firefox, ManifestOs::MacOs),
             PathBuf::from(
-                "Library/Application Support/Mozilla/NativeMessagingHosts/com.basedatum.cipharx.native_host.json",
+                "Library/Application Support/Mozilla/NativeMessagingHosts/com.cipharx.native_host.json",
             )
         );
 
         // Windows HKCU registry keys
         assert_eq!(
             BrowserTarget::Chrome.windows_registry_key(),
-            r"Software\Google\Chrome\NativeMessagingHosts\com.basedatum.cipharx.native_host"
+            r"Software\Google\Chrome\NativeMessagingHosts\com.cipharx.native_host"
         );
         assert_eq!(
             BrowserTarget::Edge.windows_registry_key(),
-            r"Software\Microsoft\Edge\NativeMessagingHosts\com.basedatum.cipharx.native_host"
+            r"Software\Microsoft\Edge\NativeMessagingHosts\com.cipharx.native_host"
         );
         assert_eq!(
             BrowserTarget::Firefox.windows_registry_key(),
-            r"Software\Mozilla\NativeMessagingHosts\com.basedatum.cipharx.native_host"
+            r"Software\Mozilla\NativeMessagingHosts\com.cipharx.native_host"
         );
     }
 
@@ -815,19 +805,19 @@ mod tests {
             InstalledManifest {
                 browser: BrowserTarget::Chrome,
                 manifest_path: PathBuf::from(
-                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\chrome\com.basedatum.cipharx.native_host.json",
+                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\chrome\com.cipharx.native_host.json",
                 ),
             },
             InstalledManifest {
                 browser: BrowserTarget::Edge,
                 manifest_path: PathBuf::from(
-                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\edge\com.basedatum.cipharx.native_host.json",
+                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\edge\com.cipharx.native_host.json",
                 ),
             },
             InstalledManifest {
                 browser: BrowserTarget::Firefox,
                 manifest_path: PathBuf::from(
-                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\firefox\com.basedatum.cipharx.native_host.json",
+                    r"C:\Users\Alice\AppData\Local\CiphArx\NativeMessagingHosts\firefox\com.cipharx.native_host.json",
                 ),
             },
         ];
@@ -835,16 +825,16 @@ mod tests {
         let script = render_windows_reg_script(&entries);
         assert!(script.starts_with("Windows Registry Editor Version 5.00\r\n"));
         assert!(script.contains(
-            "[HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+            "[HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
         ));
         assert!(script.contains(
-            "[HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+            "[HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
         ));
         assert!(script.contains(
-            "[HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\com.basedatum.cipharx.native_host]\r\n"
+            "[HKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\com.cipharx.native_host]\r\n"
         ));
         assert!(script.contains(
-            r#"@="C:\\Users\\Alice\\AppData\\Local\\CiphArx\\NativeMessagingHosts\\chrome\\com.basedatum.cipharx.native_host.json""#
+            r#"@="C:\\Users\\Alice\\AppData\\Local\\CiphArx\\NativeMessagingHosts\\chrome\\com.cipharx.native_host.json""#
         ));
     }
 

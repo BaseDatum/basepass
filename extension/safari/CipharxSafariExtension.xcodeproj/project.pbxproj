@@ -161,7 +161,8 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Shared (Extension)/CipharxSafariExtension.entitlements";
 				INFOPLIST_FILE = "Shared (Extension)/Info.plist";
-				PRODUCT_BUNDLE_IDENTIFIER = com.basedatum.cipharx.app.safari-extension;
+				DEVELOPMENT_TEAM = 8H548FVL95;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cipharx.macos.safari-extension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
@@ -174,7 +175,8 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = "Shared (Extension)/CipharxSafariExtension.entitlements";
 				INFOPLIST_FILE = "Shared (Extension)/Info.plist";
-				PRODUCT_BUNDLE_IDENTIFIER = com.basedatum.cipharx.app.safari-extension;
+				DEVELOPMENT_TEAM = 8H548FVL95;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cipharx.macos.safari-extension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";

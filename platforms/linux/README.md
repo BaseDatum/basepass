@@ -13,14 +13,14 @@ USB FIDO2 CTAP2 `udev` rules, and WebExtension native messaging host manifests f
 
 ## Canonical Identifiers & Packaged Binaries
 
-- **Reverse-DNS Application ID:** `com.basedatum.cipharx`
-- **Native Messaging Host ID:** `com.basedatum.cipharx.native_host` (`type: "stdio"`)
+- **Reverse-DNS Application ID:** `com.cipharx.linux`
+- **Native Messaging Host ID:** `com.cipharx.native_host` (`type: "stdio"`)
 - **Packaged Binaries:**
   - `cipharx-app` — Rune GPU desktop application (`crates/cipharx-app`)
   - `cx` and `cipharx` — Command-line interface (`crates/cipharx-cli`)
   - `cipharx-native-host` — WebExtension native messaging bridge (`crates/cipharx-native-host`)
 - **Read-Only Brand Icons:** Copied from `assets/brand/out/linux/hicolor/{16x16..512x512,scalable,symbolic}/apps/`
-  and installed under `com.basedatum.cipharx.{png,svg}` and `com.basedatum.cipharx-symbolic.svg`.
+  and installed under `com.cipharx.linux.{png,svg}` and `com.cipharx.linux-symbolic.svg`.
 - **Zero Server Component:** CiphArx is 100% client-side over Private Base
   (`pb_pub_live_9d8f2bccd9bfd2dbf0d1155d3b82892e`, project `16b298ce987a15b1100107555f7a8ca2`).
   No backend daemon, custom relay, or server unit is packaged.
@@ -29,16 +29,16 @@ USB FIDO2 CTAP2 `udev` rules, and WebExtension native messaging host manifests f
 
 | Path | Purpose |
 | --- | --- |
-| `desktop/com.basedatum.cipharx.desktop` | freedesktop Desktop Entry v1.5 launcher (`cipharx-app %u`, `x-scheme-handler/cipharx`) |
-| `desktop/com.basedatum.cipharx.metainfo.xml` | AppStream `desktop-application` metadata (`oars-1.1`, Faience `#0b5d63`/`#44c4c0` branding) |
+| `desktop/com.cipharx.linux.desktop` | freedesktop Desktop Entry v1.5 launcher (`cipharx-app %u`, `x-scheme-handler/cipharx`) |
+| `desktop/com.cipharx.linux.metainfo.xml` | AppStream `desktop-application` metadata (`oars-1.1`, Faience `#0b5d63`/`#44c4c0` branding) |
 | `udev/70-cipharx-fido2.rules` | Seat-local `TAG+="uaccess"` udev rules for USB FIDO2 CTAP2 `/dev/hidraw*` security keys |
-| `native-messaging/chromium/com.basedatum.cipharx.native_host.json.in` | Chromium-family (Chrome, Chromium, Brave, Edge) native messaging manifest template |
-| `native-messaging/firefox/com.basedatum.cipharx.native_host.json.in` | Firefox native messaging manifest template (`cipharx@cipharx.com`) |
+| `native-messaging/chromium/com.cipharx.native_host.json.in` | Chromium-family (Chrome, Chromium, Brave, Edge) native messaging manifest template |
+| `native-messaging/firefox/com.cipharx.native_host.json.in` | Firefox native messaging manifest template (`extension@cipharx.com`) |
 | `native-messaging/install-native-messaging.sh` | System (`--system` / `--destdir`) and per-user (`--user`) native messaging installer |
 | `deb/{control.in,postinst,prerm,build-deb.sh}` | Unsigned Debian/Ubuntu `.deb` (`amd64` / `arm64`) staging and build script |
 | `rpm/{cipharx.spec.in,build-rpm.sh}` | Unsigned Fedora/RHEL/openSUSE `.rpm` (`x86_64` / `aarch64`) spec and build script |
 | `appimage/{AppRun,build-appimage.sh}` | Unsigned portable `AppImage` (`x86_64` / `aarch64`) staging and build script |
-| `flatpak/{com.basedatum.cipharx.yml,build-flatpak.sh}` | Minimal-sandbox Flatpak manifest (`org.freedesktop.Platform//24.08`) and local bundle builder |
+| `flatpak/{com.cipharx.linux.yml,build-flatpak.sh}` | Minimal-sandbox Flatpak manifest (`org.freedesktop.Platform//24.08`) and local bundle builder |
 | `tests/validate-manifests.sh` | Cross-platform (macOS + Linux) manifest, XML, JSON, YAML, shell, and hermetic installer validator |
 
 ## Building Linux Binaries
@@ -96,7 +96,7 @@ bash platforms/linux/flatpak/build-flatpak.sh \
 
 #### Flatpak Sandbox & Native Messaging Note
 
-`flatpak/com.basedatum.cipharx.yml` enforces a strict minimal sandbox:
+`flatpak/com.cipharx.linux.yml` enforces a strict minimal sandbox:
 - **Allowed:** `--share=ipc`, `--share=network`, `--socket=fallback-x11`, `--socket=wayland`,
   `--device=dri`, `--talk-name=org.freedesktop.secrets`, `--talk-name=org.freedesktop.portal.Desktop`.
 - **Forbidden:** No broad host filesystem access and no raw all-device access.
