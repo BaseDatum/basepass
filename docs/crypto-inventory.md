@@ -1,10 +1,12 @@
 # Arxiph Cryptography Inventory
 
-*Public security specification for `arxiph.com/security`. Reflects Arxiph built on Private Base (`a823511f`) with zero custom ciphers, zero custom KDFs, and zero custom combiners.*
+*Public security specification for `arxiph.com/security`. Reflects Arxiph built on Private Base (`9f0ea853`) with zero custom ciphers, zero custom KDFs, and zero custom combiners.*
 
 ## Overview
 
 Arxiph is a local-first, zero-server password manager. Every vault item is encrypted on your device before it ever touches disk or sync, using audited post-quantum and 256-bit symmetric primitives.
+
+- **Inventoried primitives:** **38 inventoried primitives** across `crates/` and pinned `BaseDatum/privatebase@9f0ea853` (**16 post-quantum, 9 hybrid, 13 classical** with documented external-standard or pending-upstream reasons; 0 unexplained classical paths in Arxiph).
 
 - **Default for new vaults:** **CNSA 2.0** (`ML-KEM-1024`, `ML-DSA-87`, `AES-256-GCM`, `XChaCha20-Poly1305`, `BLAKE3`, `Argon2id`).
 - **Standard profile (existing vaults & interoperability):** **Hybrid post-quantum** (`X-Wing = X25519 + ML-KEM-768`, RFC 10073 composite `ML-DSA-65 + Ed25519`).
@@ -42,6 +44,8 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 | One-time codes (TOTP / HOTP) | `HMAC-SHA1` / `HMAC-SHA256` / `HMAC-SHA512` | **PQ-safe (symmetric MAC)** | 2FA code generation (symmetric — not vulnerable to Shor's algorithm) |
 | Protocol auth (AWS SigV4 / Postgres) | `HMAC-SHA256`, `PBKDF2-HMAC-SHA256` | **PQ-safe (symmetric)** | Local proxy SigV4 signing & Postgres SCRAM-SHA-256 |
 | Entropy source | OS CSPRNG (`getrandom`) | **PQ-safe** | All keys, nonces, credential IDs, password & passphrase generator |
+| Security code (60 digits) and QR | `BLAKE3` derive-key over both contact fingerprints | **Post-quantum (hash)** | Contacts verify modal |
+| Contact link ciphertext | `XChaCha20-Poly1305`, key `BLAKE3` derive-key from 32-byte link entropy | **Post-quantum (symmetric)** | Settings › Account contact link |
 
 ### Hybrid Post-Quantum Primitives
 
@@ -52,6 +56,10 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 | Local IPC channel | Ephemeral `X-Wing` + `XChaCha20-Poly1305` | **Hybrid** | Desktop ↔ CLI, browser native host, MCP server, SSH agent, Windows passkey plugin |
 | Controlled HTTPS / TLS transport | `TLS 1.3` PQ/hybrid (`SECP384R1MLKEM1024`, `X25519MLKEM768`, `SECP256R1MLKEM768`, `MLKEM1024`, `MLKEM768`) | **Hybrid / PQ (strict in CNSA 2.0 & loopback)** | Local loopback MITM server stays PQ-only. Upstream proxy, protocol endpoints, and HIBP refuse classical-only servers in CNSA 2.0 or per-endpoint `require_pq`; Standard mode prefers ML-KEM first and flags classical TLS 1.3 fallback (`X25519`/`P-256`/`P-384`) in audit & Quantum exposure |
 | Share message chain certificates | `ML-DSA-65 + Ed25519` | **Hybrid** | Private Base share message stream epoch certificates |
+| Contact identity signatures (cards, bindings, requests, accepts, envelopes) | Composite `Ed25519 + ML-DSA-65` (Private Base `sealed-envelope`) | **Hybrid** | Handles & contacts (`privatebase::contacts`) |
+| Sealing to a contact (requests, accepts, envelopes, share offers) | `X-Wing` HPKE + `XChaCha20-Poly1305` | **Hybrid** | Handles & contacts |
+| Handle transparency log tree heads and config | Composite `Ed25519 + ML-DSA-65` | **Hybrid** | Directory answers verified by Private Base |
+| Directory TLS | TLS 1.3 `X25519MLKEM768` only (`FirstPartyPqOnlyTls13`) | **Hybrid** | Handle directory and hosted auth |
 
 ### Named Classical Exceptions (Transparently Surfaced)
 
@@ -67,3 +75,6 @@ Arxiph does not hide classical dependencies. Every remaining classical primitive
 | **Share message stream per-frame signatures** | `Ed25519` | Named Private Base ratchet exception under hybrid `ML-DSA-65 + Ed25519` chain certs | Yes — listed as a named exception |
 | **Private Base relay, Virtual Device & iroh P2P transport (`a823511f`)** | `classical (pending Private Base)` | TLS 1.3 prefers `X25519MLKEM768` but still permits classical fallback, and relay `HelloV4` / VD proofs / iroh `PeerId` use `Ed25519` until Private Base lands strict hybrid-only & PQ wire v6 | Yes — surfaced honestly as `classical (pending Private Base)` |
 | **OS keystores & third-party vault imports** | Platform keystore APIs; Bitwarden/KeePass/CXF formats | Local OS hardware wrapping and one-time read-only migration into Arxiph's PQ vault | Local OS / import boundary only |
+| **Handle labels (Private Base)** | `ECVRF-EDWARDS25519-SHA512-TAI` | No standard PQ VRF; protects only privacy of the handle set in the public log, never which key a handle maps to | No (not user key material) — listed here |
+| **Lookup and connect tokens (Private Base)** | RFC 9474 blind RSA | Quota metering only; unlinkability is unconditional, forgery only abuses quota | No — listed here |
+| **Private Base sign-in passkey** | WebAuthn `ES256`/`EdDSA` | Platform authenticators do not offer ML-DSA; authenticates the directory session only, not vault data | Yes — shown as "Sign-in passkey: classical" in Quantum Exposure when signed in with a passkey |
