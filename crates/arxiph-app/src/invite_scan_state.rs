@@ -348,3 +348,66 @@ pub fn scene_sync_invite_sas(state: &mut AppState) {
         });
     });
 }
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    fn status(recovered: usize, total: usize, link: LinkState, phase: ScanPhase) -> ScanStatus {
+        ScanStatus {
+            recovered,
+            total,
+            link,
+            phase,
+        }
+    }
+
+    fn words() -> [String; 4] {
+        ["orbit", "velvet", "harbor", "quiet"].map(str::to_owned)
+    }
+
+    #[test]
+    fn joiner_advances_scanned_connecting_words_joining() {
+        let mut view = PhoneScanView::default();
+        view.apply_status(&status(3, 54, LinkState::Connecting, ScanPhase::Scanning));
+        assert_eq!(view.phase, PhoneScanPhase::Scanning);
+        assert_eq!((view.recovered, view.total), (3, 54));
+        view.apply_status(&status(31, 54, LinkState::Connected, ScanPhase::Scanning));
+        assert_eq!(view.link, LinkState::Connected);
+        view.apply_status(&status(
+            54,
+            54,
+            LinkState::Connected,
+            ScanPhase::AwaitingConfirmation { words: words() },
+        ));
+        assert_eq!(view.phase, PhoneScanPhase::AwaitingConfirmation(words()));
+        view.apply_status(&status(54, 54, LinkState::Connected, ScanPhase::Ready));
+        assert_eq!(view.phase, PhoneScanPhase::Joining);
+    }
+
+    #[test]
+    fn inviter_advances_waiting_receiving_words_and_stays_linked() {
+        let mut view = demo_broadcast();
+        assert_eq!(view.phase, BroadcastPhase::WaitingForPhone);
+        view.apply(&BroadcastEvent::PhoneConnected);
+        assert_eq!(view.phase, BroadcastPhase::Receiving);
+        view.apply(&BroadcastEvent::Progress {
+            recovered: 40,
+            total: 54,
+        });
+        assert_eq!((view.recovered, view.total), (40, 54));
+        view.apply(&BroadcastEvent::SasReady { words: words() });
+        assert_eq!(view.phase, BroadcastPhase::ConfirmSas(words()));
+        assert!(
+            !view.is_animating(),
+            "the QR stops once the words are shown"
+        );
+        view.phase = BroadcastPhase::Linked;
+        view.apply(&BroadcastEvent::PhoneLeft);
+        assert_eq!(
+            view.phase,
+            BroadcastPhase::Linked,
+            "a paired phone leaving keeps Linked"
+        );
+    }
+}

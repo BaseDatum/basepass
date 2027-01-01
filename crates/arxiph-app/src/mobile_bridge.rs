@@ -11,6 +11,7 @@
 //! desktop code paths execute unchanged.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -284,8 +285,44 @@ pub fn has_native_scanner() -> bool {
         .is_some_and(|g| g.open_invite_scanner.is_some())
 }
 
+/// Who consumes payloads from the native camera scanner that is currently open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ScanTarget {
+    /// UI-routed scans (contacts add / verify): delivered through the UI inbox.
+    Ui = 0,
+    /// Step 2b device-invite join: delivered straight to the vault worker.
+    DeviceInvite = 1,
+}
+
+static SCAN_TARGET: AtomicU8 = AtomicU8::new(ScanTarget::Ui as u8);
+
+fn scan_target() -> ScanTarget {
+    if SCAN_TARGET.load(Ordering::Acquire) == ScanTarget::DeviceInvite as u8 {
+        ScanTarget::DeviceInvite
+    } else {
+        ScanTarget::Ui
+    }
+}
+
+/// Ask the host to present its native camera scanner for the Step 2b device-invite join.
+///
+/// The scanner is a full-screen native view above the Rune surface; while it is up iOS detaches
+/// the Rune view from its window, and a detached Rune view latches wakes without running
+/// `poll`. Invite frames therefore go straight to the worker (see [`submit_scanned_payload`])
+/// instead of waiting in the UI inbox until the scanner closes.
+pub fn open_native_scanner_for_invite() -> bool {
+    SCAN_TARGET.store(ScanTarget::DeviceInvite as u8, Ordering::Release);
+    open_native_scanner_inner()
+}
+
 /// Ask the host to present its native camera scanner. Returns `false` when none is registered.
 pub fn open_native_scanner() -> bool {
+    SCAN_TARGET.store(ScanTarget::Ui as u8, Ordering::Release);
+    open_native_scanner_inner()
+}
+
+fn open_native_scanner_inner() -> bool {
     let hook = hooks_lock()
         .read()
         .ok()
@@ -317,13 +354,68 @@ pub fn submit_scanned_payload(payload: Vec<u8>) -> bool {
     let Some(worker) = handle else {
         return false;
     };
-    worker.inbox().push(WorkerEvent::ScannedPayload {
-        payload: secret_bytes(payload),
-    });
-    true
+    route_scanned_payload(&worker, scan_target(), payload)
+}
+
+/// Deliver one scanned payload for `target`: invite frames go to the worker directly (it needs
+/// no UI state and keeps running while the Rune view is covered by the scanner); UI-routed
+/// scans go through the inbox.
+fn route_scanned_payload(worker: &VaultWorkerHandle, target: ScanTarget, payload: Vec<u8>) -> bool {
+    match target {
+        ScanTarget::DeviceInvite => worker.send(WorkerCommand::InviteScanSubmit {
+            payload: secret_bytes(payload),
+            pasted: false,
+        }),
+        ScanTarget::Ui => {
+            worker.inbox().push(WorkerEvent::ScannedPayload {
+                payload: secret_bytes(payload),
+            });
+            true
+        }
+    }
 }
 
 /// Cancel the active invite scan (native scanner closed by the user).
 pub fn cancel_invite_scan() -> bool {
     send_worker_command(WorkerCommand::InviteScanCancel)
+}
+
+#[cfg(test)]
+mod scan_routing_tests {
+    use super::*;
+    use crate::worker::WorkerInbox;
+
+    #[test]
+    fn invite_frames_reach_the_worker_without_the_ui_poll() {
+        let inbox = WorkerInbox::new();
+        let (worker, mut rx) = VaultWorkerHandle::for_test(inbox.clone());
+        assert!(route_scanned_payload(
+            &worker,
+            ScanTarget::DeviceInvite,
+            vec![1, 2, 3]
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(WorkerCommand::InviteScanSubmit { pasted: false, .. })
+        ));
+        let mut events = Vec::new();
+        assert!(
+            !inbox.drain_into(&mut events),
+            "nothing waits in the UI inbox"
+        );
+    }
+
+    #[test]
+    fn ui_routed_scans_still_go_through_the_inbox() {
+        let inbox = WorkerInbox::new();
+        let (worker, mut rx) = VaultWorkerHandle::for_test(inbox.clone());
+        assert!(route_scanned_payload(&worker, ScanTarget::Ui, vec![9]));
+        assert!(rx.try_recv().is_err());
+        let mut events = Vec::new();
+        assert!(inbox.drain_into(&mut events));
+        assert!(matches!(
+            events.as_slice(),
+            [WorkerEvent::ScannedPayload { .. }]
+        ));
+    }
 }

@@ -2096,7 +2096,7 @@ impl AppState {
 
     /// Step 2b primary action: open the native camera scanner.
     pub fn start_invite_scan(&mut self, tx: &mut Tx) {
-        let opened = crate::mobile_bridge::open_native_scanner();
+        let opened = crate::mobile_bridge::open_native_scanner_for_invite();
         if let Some(ob) = self.onboarding_mut() {
             ob.error_message = None;
             if opened {

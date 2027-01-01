@@ -69,7 +69,10 @@ final class InviteScannerViewController: UIViewController, AVCaptureMetadataOutp
     init(previewStatus: InviteScanOverlayStatus? = nil) {
         self.previewStatus = previewStatus
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
+        // `.overFullScreen` keeps the presenting Rune view in the window: with `.fullScreen`
+        // UIKit removes it after the transition, and a detached Rune view latches wakes without
+        // running `poll`, so the join progress behind the scanner froze until it was closed.
+        modalPresentationStyle = .overFullScreen
     }
 
     @available(*, unavailable)

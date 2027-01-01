@@ -133,23 +133,16 @@ pub fn view(
 
     if let Some(status) = &ob.status_message {
         card = card.child(
-            row()
-                .key("onboarding/status-row")
-                .w_full()
-                .justify_center()
-                .child(
-                    components::status_pill(
-                        "onboarding/status",
-                        status.clone(),
-                        Some(&icons::raw::CIRCLE_CHECK),
-                        PillTone::Success,
-                        k,
-                        ext,
-                    )
-                    .role("status")
-                    .live_region(LiveRegion::Polite)
-                    .max_w_full(),
-                ),
+            components::status_banner(
+                "onboarding/status",
+                status.clone(),
+                Some(&icons::raw::CIRCLE_CHECK),
+                PillTone::Success,
+                k,
+                ext,
+            )
+            .role("status")
+            .live_region(LiveRegion::Polite),
         );
     }
 

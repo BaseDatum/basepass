@@ -1255,6 +1255,13 @@ impl VaultWorkerHandle {
         }
     }
 
+    /// Handle whose commands land in the returned receiver instead of a worker thread.
+    #[cfg(test)]
+    pub(crate) fn for_test(inbox: WorkerInbox) -> (Self, mpsc::UnboundedReceiver<WorkerCommand>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (Self::with_command_channel(tx, inbox), rx)
+    }
+
     /// Access the shared worker event inbox.
     #[must_use]
     pub fn inbox(&self) -> &WorkerInbox {
