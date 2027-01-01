@@ -452,7 +452,7 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PA
 /// `privatebase_link_members`, `privatebase_request_links`, …) and replay remote changes that
 /// parked before they existed.
 ///
-/// Private Base (pinned rev 9f0ea85) creates these synced tables only when this device first
+/// Private Base (pinned rev 88a9953) creates these synced tables only when this device first
 /// creates or publishes a link (`sync_engine::links::registry::ensure_link_tables`). A device
 /// that joined an account whose other devices already made Sends or Request links therefore
 /// receives changes for a table it does not have: every column change parks in

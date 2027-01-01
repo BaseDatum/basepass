@@ -4455,14 +4455,12 @@ const LEGACY_LOCAL_VAULT_DATABASE_NAME: &str = "Personal";
 /// Kept while a quarantined `<path>.unreadable-*` vault exists, because that preserved file may
 /// only decrypt with the legacy key.
 fn delete_stale_legacy_key_slot(vault: &ArxiphVault, path: &Path) {
-    let legacy = privatebase::sync_engine::account_recovery::recover::default_key_slot_for(
+    let legacy = privatebase::sync_engine::key_slot::default_key_slot(
         path,
         LEGACY_LOCAL_VAULT_DATABASE_NAME,
     );
-    let current = privatebase::sync_engine::account_recovery::recover::default_key_slot_for(
-        path,
-        LOCAL_VAULT_DATABASE_NAME,
-    );
+    let current =
+        privatebase::sync_engine::key_slot::default_key_slot(path, LOCAL_VAULT_DATABASE_NAME);
     if legacy == current || has_quarantined_sibling(path) {
         return;
     }

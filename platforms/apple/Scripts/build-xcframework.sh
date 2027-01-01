@@ -295,7 +295,8 @@ main() {
     # Using `debug` for the host bindgen dylib preserves UniFFI metadata symbols (even when slice
     # profiles strip symbols) and avoids redundant host release compilation.
     local host_profile="debug"
-    local host_build_cmd=(cargo build -p arxiph-ffi --lib)
+    # Same feature set as the device/simulator staticlibs so the Swift API matches them.
+    local host_build_cmd=(cargo build -p arxiph-ffi --lib --features sync)
     log "building host arxiph-ffi dylib for UniFFI bindgen (host_profile=${host_profile}, slice_profile=${PROFILE})..."
     (
         cd "$REPO_ROOT"

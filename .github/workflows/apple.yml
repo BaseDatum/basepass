@@ -68,9 +68,10 @@ jobs:
       - name: Cross-check arxiph-ffi for iOS device & Simulator and enforce mobile isolation
         run: |
           set -euo pipefail
-          cargo check -p arxiph-ffi --target aarch64-apple-ios
-          cargo check -p arxiph-ffi --target aarch64-apple-ios-sim
-          TREE="$(cargo tree -p arxiph-ffi --target aarch64-apple-ios)"
+          # Same feature set as the shipped iOS staticlib (build-xcframework.sh).
+          cargo check -p arxiph-ffi --features sync --target aarch64-apple-ios
+          cargo check -p arxiph-ffi --features sync --target aarch64-apple-ios-sim
+          TREE="$(cargo tree -p arxiph-ffi --features sync --target aarch64-apple-ios)"
           for forbidden in rune rune-kit-core rune-headless rmcp axum interprocess arxiph-ipc arboard inquire arxiph-agent arxiph-import arxiph-watchtower arxiph-mcp arxiph-ssh ssh-agent-lib ssh-key ctap-hid-fido2 arxiph-win-plugin; do
             if printf '%s\n' "$TREE" | grep -Eq "(^|[[:space:]])${forbidden}[[:space:]]v"; then
               echo "Forbidden desktop/MCP crate '${forbidden}' detected in arxiph-ffi iOS dependency tree!" >&2
