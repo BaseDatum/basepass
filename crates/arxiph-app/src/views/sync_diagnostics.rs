@@ -658,8 +658,8 @@ fn build_device_linking_card(
         let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
         // Fallback when the animated broadcast could not start (no back-channel endpoint).
         let plan = cached_device_invite_qr(invite);
-        match &*plan {
-            &InviteQrPlan::Single {
+        match *plan {
+            InviteQrPlan::Single {
                 ref matrix,
                 token_bytes,
                 encoded_bytes,
@@ -697,8 +697,8 @@ fn build_device_linking_card(
                         .w_full(),
                     );
             }
-            &(InviteQrPlan::MultiFrame { token_bytes, .. }
-            | InviteQrPlan::TooLarge { token_bytes, .. }) => {
+            InviteQrPlan::MultiFrame { token_bytes, .. }
+            | InviteQrPlan::TooLarge { token_bytes, .. } => {
                 invite_well = invite_well.child(
                     Callout::warning()
                         .title("Copy the Invite Instead")

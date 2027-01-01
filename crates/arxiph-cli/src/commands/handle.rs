@@ -27,8 +27,6 @@ use crate::session::{
     style_dim, style_heading, style_warn,
 };
 
-/// Environment variable overriding the handle directory base URL in CLI commands.
-
 /// Top-level arguments for `arx handle <subcommand>`.
 #[derive(Debug, Args)]
 pub struct HandleArgs {

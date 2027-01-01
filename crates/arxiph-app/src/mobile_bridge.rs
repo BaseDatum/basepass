@@ -23,6 +23,11 @@ use arxiph_store::invite_transfer::ScanStatus;
 
 use crate::worker::{VaultWorkerHandle, WorkerCommand, WorkerEvent};
 
+/// Native backup-exclusion callback (see [`MobileHostHooks::on_backup_exclude`]).
+pub type BackupExcludeHook = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Native AutoFill identity sync callback (see [`MobileHostHooks::on_autofill_sync`]).
+pub type AutoFillSyncHook = Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>;
+
 /// Host-supplied native adapters and lifecycle callbacks registered by `arxiph-ios-host` (or a
 /// future Android Rune host) before mounting the Rune view.
 #[derive(Default, Clone)]
@@ -40,10 +45,10 @@ pub struct MobileHostHooks {
     pub platform_key_store: Option<Arc<dyn PlatformKeyStore>>,
     /// Native backup-exclusion hook invoked after opening or creating a vault so the SQLite file
     /// and Private Base sidecars are marked `isExcludedFromBackup = true`.
-    pub on_backup_exclude: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    pub on_backup_exclude: Option<BackupExcludeHook>,
     /// Native AutoFill identity sync hook invoked after unlock or item mutation so iOS
     /// `ASCredentialIdentityStore` stays synchronized with the vault.
-    pub on_autofill_sync: Option<Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>>,
+    pub on_autofill_sync: Option<AutoFillSyncHook>,
     /// Present the native full-screen camera QR scanner (iOS AVFoundation / Android CameraX).
     /// Decoded payloads come back through [`submit_scanned_payload`].
     pub open_invite_scanner: Option<OpenScannerHook>,

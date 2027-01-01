@@ -105,7 +105,7 @@ fn delivery_access_mode_is_use_only() {
     assert!(AGENT_DELIVERY_ACCESS_MODE.is_use_only());
     assert!(!AGENT_DELIVERY_ACCESS_MODE.allows_reveal());
     assert_eq!(AGENT_DELIVERY_EXPIRES_IN_SECS, 7 * 86_400);
-    assert!(AGENT_DELIVERY_EXPIRES_IN_SECS <= AGENT_GRANT_MAX_TTL_SECS);
+    const _: () = assert!(AGENT_DELIVERY_EXPIRES_IN_SECS <= AGENT_GRANT_MAX_TTL_SECS);
     assert!(!requires_cloud_disclosure(
         AGENT_DELIVERY_ACCESS_MODE,
         &AgentPlacement::OnDevice,

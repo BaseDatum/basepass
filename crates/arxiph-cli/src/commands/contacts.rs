@@ -13,13 +13,12 @@ use arxiph_core::handles::{
     security_code_groups,
 };
 use arxiph_crypto::secret::ExposeSecret as _;
+use arxiph_store::ArxiphVault;
 use arxiph_store::contacts::directory::LookupCache;
 use arxiph_store::contacts::{
-    ConnectRequestSummary, ContactStatus, ContactSummary, ContactsAuth, ContactsService,
-    ContactsSetup, InboxEntry, InboxEntryKind, InboxService, LookupStatus, LookupView, TrustState,
-    configure_contacts,
+    ConnectRequestSummary, ContactStatus, ContactSummary, ContactsService, InboxEntry,
+    InboxEntryKind, InboxService, LookupStatus, LookupView, TrustState, configure_contacts,
 };
-use arxiph_store::{ArxiphVault, PrivateBaseProjectConfig};
 use clap::{Args, Subcommand};
 
 use crate::commands::handle::cli_error_from_contacts;
@@ -28,8 +27,6 @@ use crate::session::{
     now_unix_ms, open_and_unlock_vault, prompt_confirm, read_secret_from_stdin, resolve_vault_path,
     stdin_is_interactive, style_dim, style_heading,
 };
-
-/// Environment variable overriding the Private Base handle directory base URL (tests/staging).
 
 /// Top-level arguments for `arx contacts <subcommand>` (alias: `arx contact`).
 #[derive(Debug, Args)]

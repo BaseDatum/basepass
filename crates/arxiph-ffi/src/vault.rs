@@ -1486,8 +1486,7 @@ mod tests {
             QuickstartKeystore::InMemoryTest,
         )
         .await
-        .err()
-        .expect("FFI must refuse an existing vault without an unlock method");
+        .expect_err("FFI must refuse an existing vault without an unlock method");
         assert!(
             matches!(err, FfiError::UnlockMethodNotConfigured),
             "{err:?}"

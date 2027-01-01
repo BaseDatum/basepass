@@ -34,6 +34,8 @@ use rune::{Color, Env, Key, KeyEvent, Mods, PaintCommand, Runtime, SnapshotFrame
 const NO_VD_NOTE_TAIL: &str = "Without a Virtual Device nothing is stored for them.";
 
 type SceneCase = (&'static str, fn(&mut AppState), (f32, f32));
+/// (scene name, builder, keys that must be on screen)
+type PhoneCase = (&'static str, fn(&mut AppState), &'static [&'static str]);
 
 const CONTACTS_SCENES: &[SceneCase] = &[
     (
@@ -319,7 +321,7 @@ fn phone_contacts_scenes_fit_390_width() {
     );
 
     let safe_insets = [47.0, 0.0, 34.0, 0.0];
-    let phone_cases: [(&str, fn(&mut AppState), &[&str]); 4] = [
+    let phone_cases: [PhoneCase; 4] = [
         (
             "responsive-phone-contacts",
             scene_responsive_phone_contacts,

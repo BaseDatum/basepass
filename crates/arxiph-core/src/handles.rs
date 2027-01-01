@@ -183,7 +183,9 @@ pub fn security_code_groups(code: &str) -> Vec<String> {
         return Vec::new();
     }
     digits
-        .chunks_exact(SECURITY_CODE_GROUP)
+        .as_chunks::<SECURITY_CODE_GROUP>()
+        .0
+        .iter()
         .map(|chunk| String::from_utf8(chunk.to_vec()).unwrap_or_default())
         .collect()
 }
@@ -218,7 +220,8 @@ pub fn contact_link_https(link: &str) -> Option<String> {
 
     let payload_b64 = if let Some(rest) = trimmed.strip_prefix(CONTACT_LINK_APP_URI_PREFIX) {
         rest
-    } else if let Some(after_scheme) = trimmed.strip_prefix("https://") {
+    } else {
+        let after_scheme = trimmed.strip_prefix("https://")?;
         let (before_hash, fragment) = after_scheme.split_once('#')?;
         if fragment.contains('#') {
             return None;
@@ -232,8 +235,6 @@ pub fn contact_link_https(link: &str) -> Option<String> {
             return None;
         }
         fragment
-    } else {
-        return None;
     };
 
     if payload_b64.is_empty()
