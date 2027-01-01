@@ -212,7 +212,7 @@ log "generating UniFFI 0.31 Kotlin bindings into ${BINDINGS_DIR}..."
 mkdir -p "$BINDINGS_DIR"
 (
     cd "$REPO_ROOT"
-    cargo run -p arxiph-ffi --features bindgen-cli --bin arxiph-bindgen -- \
+    cargo run -p arxiph-ffi --features bindgen-cli,sync --bin arxiph-bindgen -- \
         generate \
         --library "$BINDGEN_LIB" \
         --crate arxiph_ffi \

@@ -58,7 +58,7 @@ usage() {
 Usage: platforms/apple/Scripts/build-xcframework.sh [OPTIONS]
 
 Builds the multi-slice Rune-free, mcp-free `arxiph-ffi` XCFramework and UniFFI Swift bindings:
-  1. Builds host `libarxiph_ffi.dylib` and runs `arxiph-bindgen` (`--features bindgen-cli`)
+  1. Builds host `libarxiph_ffi.dylib` and runs `arxiph-bindgen` (`--features bindgen-cli,sync`)
      with `crates/arxiph-ffi/uniffi.toml` to emit:
        - platforms/apple/Generated/Swift/ArxiphFFI.swift
        - ArxiphFFIFFI.h + ArxiphFFIFFI.modulemap
@@ -315,7 +315,7 @@ main() {
     (
         cd "$REPO_ROOT"
         unset SDKROOT
-        cargo run -p arxiph-ffi --features bindgen-cli --bin arxiph-bindgen -- \
+        cargo run -p arxiph-ffi --features bindgen-cli,sync --bin arxiph-bindgen -- \
             generate \
             --library "$host_dylib" \
             --crate arxiph_ffi \
