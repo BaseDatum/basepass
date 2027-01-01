@@ -34,7 +34,7 @@ use crate::state::AppState;
 use crate::views::components::{self, PillTone};
 
 /// Display title style for onboarding step headings (`24/30`, Space Grotesk 600).
-pub(super) const STEP_TITLE_STYLE: TextStyle = TextStyle::new(24.0, 600.0)
+pub(crate) const STEP_TITLE_STYLE: TextStyle = TextStyle::new(24.0, 600.0)
     .family(DISPLAY)
     .lh(30.0)
     .tracking(-0.48);

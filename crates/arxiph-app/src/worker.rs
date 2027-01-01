@@ -250,6 +250,13 @@ pub enum WorkerCommand {
     },
     /// Desktop: stop the animated invite broadcast and close its back-channel.
     StopInviteBroadcast,
+    /// Share this device's master password with the account (Argon2id envelope), then create
+    /// the device invite. Sent after [`WorkerEvent::AccountPasswordNeededForInvite`].
+    CreateDeviceInviteWithPassword {
+        password: SecretString,
+    },
+    /// Internal loopback: sample a joined device's first-sync progress.
+    FirstSyncTick,
     CreateLanPairingOffer,
     ConfirmLanPairing {
         nonce: [u8; 16],
@@ -539,6 +546,10 @@ impl fmt::Debug for WorkerCommand {
                 .field("approve", approve)
                 .finish(),
             Self::StopInviteBroadcast => f.write_str("StopInviteBroadcast"),
+            Self::CreateDeviceInviteWithPassword { .. } => {
+                f.write_str("CreateDeviceInviteWithPassword")
+            }
+            Self::FirstSyncTick => f.write_str("FirstSyncTick"),
             Self::CreateLanPairingOffer => f.write_str("CreateLanPairingOffer"),
             Self::ConfirmLanPairing { approve, .. } => f
                 .debug_struct("ConfirmLanPairing")
@@ -739,6 +750,14 @@ pub enum WorkerEvent {
     /// Whether another device already shared the account master password (a joined device then
     /// enters it instead of creating one).
     AccountPasswordStatus { shared: bool },
+    /// Live first-sync progress of a freshly joined device.
+    FirstSyncProgress(arxiph_store::FirstSyncProgress),
+    /// The selected item has not fully synced yet (transient; reloaded on the next refresh).
+    ItemPendingSync { item_id: ItemId },
+    /// This device has a master password that was never shared with the account (set before
+    /// account-wide passwords existed and unlocked without typing it since): confirm it once
+    /// before inviting a device, so the new device uses the same password.
+    AccountPasswordNeededForInvite,
     /// Device PIN enrolled (`true`) or removed (`false`).
     PinEnrollmentChanged { enrolled: bool },
     /// Recovery Kit reset-lock succeeded; vault is ready to unlock or unlocked.
@@ -918,6 +937,12 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("AccountPasswordStatus")
                 .field("shared", shared)
                 .finish(),
+            Self::FirstSyncProgress(p) => f.debug_tuple("FirstSyncProgress").field(p).finish(),
+            Self::ItemPendingSync { item_id } => f
+                .debug_struct("ItemPendingSync")
+                .field("item_id", item_id)
+                .finish(),
+            Self::AccountPasswordNeededForInvite => f.write_str("AccountPasswordNeededForInvite"),
             Self::PinUnlockAvailability { available } => f
                 .debug_struct("PinUnlockAvailability")
                 .field("available", available)
@@ -1283,6 +1308,14 @@ impl VaultWorkerHandle {
         }
     }
 
+    /// The vault this worker currently has open (integration tests seed and inspect data
+    /// through it; the UI never touches the vault directly).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn open_vault_handle(&self) -> Option<Arc<ArxiphVault>> {
+        self.open_vault.read().ok().and_then(|slot| slot.clone())
+    }
+
     /// Returns `true` once the background worker loop has exited and closed its command channel.
     #[must_use]
     pub fn is_closed(&self) -> bool {
@@ -1362,6 +1395,28 @@ struct WorkerState {
     /// Previous local password, held only while the lock screen asks for the new account
     /// password changed on another device.
     pending_previous_password: Option<SecretString>,
+    /// Loopback to this worker (timers and background tasks send internal commands).
+    loopback: mpsc::UnboundedSender<WorkerCommand>,
+    /// First-sync watch of a freshly joined device (see [`start_first_sync_watch`]).
+    first_sync: Option<FirstSyncWatch>,
+    /// Master password created on a joined device before its first sync confirmed whether the
+    /// account already has one. Not published; resolved by [`resolve_provisional_password`].
+    provisional_account_password: Option<SecretString>,
+}
+
+/// Ticker state for a joined device's first sync.
+struct FirstSyncWatch {
+    stop: Arc<AtomicBool>,
+    last: Option<arxiph_store::FirstSyncProgress>,
+    caught_up: bool,
+    /// This device joined an existing account (so at least the inviting device exists).
+    joined: bool,
+}
+
+impl Drop for FirstSyncWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
 }
 
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
@@ -1429,6 +1484,9 @@ async fn run_worker_loop(
         recovery_platform_key_opt_in: false,
         pending_account_password: None,
         pending_previous_password: None,
+        loopback: cmd_tx.clone(),
+        first_sync: None,
+        provisional_account_password: None,
     };
 
     loop {
@@ -1681,6 +1739,12 @@ async fn run_worker_loop(
                             inbox.push(WorkerEvent::VaultLocked {
                                 reason: "Vault locked".to_owned(),
                             });
+                        }
+                        // First sync still delivering this item's key or payload: not an
+                        // error; the UI reloads it on the next refresh.
+                        Err(StoreError::NotYetSynced(what)) => {
+                            tracing::debug!(%what, "item not fully synced yet");
+                            inbox.push(WorkerEvent::ItemPendingSync { item_id });
                         }
                         Err(err) => inbox.push(WorkerEvent::Error {
                             message: format!("failed to load item: {err}"),
@@ -2062,7 +2126,32 @@ async fn run_worker_loop(
                     }
                 }
             }
+            WorkerCommand::CreateDeviceInviteWithPassword { password } => {
+                let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+                    continue;
+                };
+                match share_account_password(&vault, &password) {
+                    Ok(()) => {
+                        if let Some(path) = state.vault_path.as_ref() {
+                            cache_current_account_password(&vault, path);
+                        }
+                        let _ = cmd_tx.send(WorkerCommand::CreateDeviceInvite);
+                    }
+                    Err(message) => inbox.push(WorkerEvent::Error { message }),
+                }
+            }
+            WorkerCommand::FirstSyncTick => {
+                first_sync_tick(&mut state, &inbox);
+            }
             WorkerCommand::CreateDeviceInvite => {
+                // The new device must adopt this account's master password: never invite while
+                // this device's password was never shared (set before account-wide passwords).
+                if let Some(vault) = state.vault.as_ref()
+                    && needs_account_password_before_invite(vault)
+                {
+                    inbox.push(WorkerEvent::AccountPasswordNeededForInvite);
+                    continue;
+                }
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.create_device_invite() {
                         Ok(invite_token) => {
@@ -2825,6 +2914,12 @@ async fn run_worker_loop(
                                         OnboardingStage::MasterPasswordRequired,
                                     ) {
                                         tracing::warn!(error = %err, "failed to persist onboarding stage after device approval");
+                                    }
+                                    if let Err(err) = write_private_file_atomic(
+                                        &joined_marker_path(&target_path),
+                                        b"1",
+                                    ) {
+                                        tracing::warn!(error = %err, "failed to record the joined-device marker");
                                     }
                                     task_inbox.push(WorkerEvent::QrRecoveryCompleted {
                                         device_id_hex: "recovered".to_owned(),
@@ -4025,6 +4120,7 @@ fn remove_empty_first_run_placeholder(db_path: &Path) {
         ".privatebase-pending",
         ".privatebase-lock",
         ".arxiph-onboarding",
+        ".arxiph-joined",
     ] {
         let mut sidecar = db_path.as_os_str().to_os_string();
         sidecar.push(suffix);
@@ -4132,9 +4228,13 @@ async fn join_vault_with_invite(
         biometric_label: biometric_platform_label(&state.adapters),
         keystore_status: state.adapters.keystore_status,
     });
-    if stage == OnboardingStage::MasterPasswordRequired {
-        watch_account_password_arrival(&vault, inbox);
+    install_item_watches(state, &vault, inbox);
+    if let Some(path) = state.vault_path.as_ref()
+        && let Err(err) = write_private_file_atomic(&joined_marker_path(path), b"1")
+    {
+        tracing::warn!(error = %err, "failed to record the joined-device marker");
     }
+    start_first_sync_watch(state, true);
     if !vault.is_locked() {
         // Only reachable for a joined vault that already carries an unlock method.
         vault.on_unlocked()?;
@@ -4264,6 +4364,7 @@ const VAULT_SIDECAR_SUFFIXES: &[&str] = &[
     ".privatebase-parked",
     ".privatebase-messages",
     ".arxiph-onboarding",
+    ".arxiph-joined",
 ];
 
 fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -4591,60 +4692,7 @@ async fn handle_open_vault(
     };
     crate::mobile_bridge::notify_backup_exclude(&path);
 
-    // Wire live Private Base `watch()` reactive stream off the UI thread.
-    if let Ok(watch) = vault.watch_items_query() {
-        let refresh_tx = cmd_tx.clone();
-        let refresh_flag = Arc::clone(&state.refresh_pending);
-        let watch_inbox = inbox.clone();
-        let guard = watch.on_event(move |event| match event {
-            WatchEvent::Rows(_) => {
-                schedule_refresh(&refresh_tx, &refresh_flag);
-            }
-            WatchEvent::Locked => {
-                watch_inbox.push(WorkerEvent::VaultLocked {
-                    reason: "Vault locked".to_owned(),
-                });
-            }
-            WatchEvent::Failed(failure) => {
-                watch_inbox.push(WorkerEvent::Error {
-                    message: format!("live query paused (E{}): {}", failure.code, failure.message),
-                });
-            }
-        });
-        state.watch_guard = Some(guard);
-    }
-
-    // Wire `ArxiphVault::subscribe_changes()` broadcast updates.
-    if let Ok(mut rx_changes) = vault.subscribe_changes() {
-        let refresh_tx = cmd_tx.clone();
-        let refresh_flag = Arc::clone(&state.refresh_pending);
-        let change_inbox = inbox.clone();
-        state.change_task = Some(tokio::spawn(async move {
-            loop {
-                match rx_changes.recv().await {
-                    Ok(ItemChangeEvent::VaultLocked) => {
-                        change_inbox.push(WorkerEvent::VaultLocked {
-                            reason: "Vault locked".to_owned(),
-                        });
-                    }
-                    Ok(
-                        ItemChangeEvent::VaultUnlocked
-                        | ItemChangeEvent::ItemsChanged { .. }
-                        | ItemChangeEvent::FoldersChanged
-                        | ItemChangeEvent::TagsChanged
-                        | ItemChangeEvent::ActivityRecorded,
-                    ) => {
-                        schedule_refresh(&refresh_tx, &refresh_flag);
-                    }
-                    Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        schedule_refresh(&refresh_tx, &refresh_flag);
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }));
-    }
+    install_item_watches(state, &vault, inbox);
 
     let has_unlock_gate = vault.has_unlock_method();
     let onboarding_stage =
@@ -4693,7 +4741,13 @@ async fn handle_open_vault(
     });
     publish_pin_availability(state, inbox);
     if onboarding_stage == OnboardingStage::MasterPasswordRequired {
-        watch_account_password_arrival(&vault, inbox);
+        // A joined device relaunched before its password was set still waits for its peers;
+        // a legacy single-device vault has none to wait for.
+        let joined = state
+            .vault_path
+            .as_deref()
+            .is_some_and(|p| joined_marker_path(p).exists());
+        start_first_sync_watch(state, joined);
     }
 
     if !is_locked && !is_first_run && onboarding_stage == OnboardingStage::Complete {
@@ -4816,6 +4870,12 @@ async fn handle_unlock_password(
                 // database key once the password envelope was durable.
                 state.onboarding_stage = OnboardingStage::Complete;
                 state.onboarding_session_password = None;
+                // Created before first sync confirmed the account has no password yet: keep it
+                // unpublished until it does (see `resolve_provisional_password`).
+                let first_sync_done = state.first_sync.as_ref().is_none_or(|w| w.caught_up);
+                if !first_sync_done && matches!(vault.account_password_envelope(), Ok(None)) {
+                    state.provisional_account_password = Some(password.clone());
+                }
                 if let Some(path) = state.vault_path.as_ref()
                     && let Err(err) = save_onboarding_stage(path, OnboardingStage::Complete)
                 {
@@ -4930,6 +4990,11 @@ fn reconcile_account_password(
         }
     };
     let Some(envelope) = envelope else {
+        if state.provisional_account_password.is_some() {
+            // Joined device still in first sync: publishing now could overwrite the account's
+            // real password before it arrives.
+            return true;
+        }
         // No device shared the account password yet: this device's password becomes it.
         match vault.publish_account_password(password, profile) {
             Ok(()) => cache_current_account_password(vault, &path),
@@ -4990,6 +5055,14 @@ fn reconcile_account_password(
 /// Device-local cache of the synced account password envelope (`<db>.arxiph-account-password`),
 /// sealed under a key held in this device's OS keystore, so the lock screen can recognise a
 /// password changed on another device while the database is sealed.
+/// `<db>.arxiph-joined`: this vault was joined from another device (see
+/// [`start_first_sync_watch`]).
+fn joined_marker_path(db_path: &Path) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(".arxiph-joined");
+    os.into()
+}
+
 fn account_password_cache_path(db_path: &Path) -> PathBuf {
     let mut os = db_path.as_os_str().to_os_string();
     os.push(".arxiph-account-password");
@@ -5051,32 +5124,212 @@ fn cache_current_account_password(vault: &ArxiphVault, db_path: &Path) {
     }
 }
 
-/// Report whether the account master password envelope is present, and keep polling (without
-/// keeping the vault alive) until it syncs in from another device, so a joined device switches
-/// from "create" to "enter your master password".
-fn watch_account_password_arrival(vault: &Arc<ArxiphVault>, inbox: &WorkerInbox) {
-    let shared = matches!(vault.account_password_envelope(), Ok(Some(_)));
-    inbox.push(WorkerEvent::AccountPasswordStatus { shared });
-    if shared {
+/// Keep the item list live: Private Base `watch()` on `vault_items` plus the store's change
+/// broadcast schedule a refresh whenever remote rows arrive. Installed once per vault handle,
+/// on open **and** on join (a joined device would otherwise show its first-sync list frozen
+/// until the next re-open).
+fn install_item_watches(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox: &WorkerInbox) {
+    if state.watch_guard.is_some() || state.change_task.is_some() {
         return;
     }
-    let weak = Arc::downgrade(vault);
-    let inbox = inbox.clone();
-    tokio::spawn(async move {
-        for _ in 0..240 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let Some(vault) = weak.upgrade() else {
-                return;
-            };
-            if !vault.requires_unlock_method_setup() {
-                return;
+    // Wire live Private Base `watch()` reactive stream off the UI thread.
+    if let Ok(watch) = vault.watch_items_query() {
+        let refresh_tx = state.loopback.clone();
+        let refresh_flag = Arc::clone(&state.refresh_pending);
+        let watch_inbox = inbox.clone();
+        let guard = watch.on_event(move |event| match event {
+            WatchEvent::Rows(_) => {
+                schedule_refresh(&refresh_tx, &refresh_flag);
             }
-            if matches!(vault.account_password_envelope(), Ok(Some(_))) {
-                inbox.push(WorkerEvent::AccountPasswordStatus { shared: true });
+            WatchEvent::Locked => {
+                watch_inbox.push(WorkerEvent::VaultLocked {
+                    reason: "Vault locked".to_owned(),
+                });
+            }
+            WatchEvent::Failed(failure) => {
+                watch_inbox.push(WorkerEvent::Error {
+                    message: format!("live query paused (E{}): {}", failure.code, failure.message),
+                });
+            }
+        });
+        state.watch_guard = Some(guard);
+    }
+
+    // Wire `ArxiphVault::subscribe_changes()` broadcast updates.
+    if let Ok(mut rx_changes) = vault.subscribe_changes() {
+        let refresh_tx = state.loopback.clone();
+        let refresh_flag = Arc::clone(&state.refresh_pending);
+        let change_inbox = inbox.clone();
+        state.change_task = Some(tokio::spawn(async move {
+            loop {
+                match rx_changes.recv().await {
+                    Ok(ItemChangeEvent::VaultLocked) => {
+                        change_inbox.push(WorkerEvent::VaultLocked {
+                            reason: "Vault locked".to_owned(),
+                        });
+                    }
+                    Ok(
+                        ItemChangeEvent::VaultUnlocked
+                        | ItemChangeEvent::ItemsChanged { .. }
+                        | ItemChangeEvent::FoldersChanged
+                        | ItemChangeEvent::TagsChanged
+                        | ItemChangeEvent::ActivityRecorded,
+                    ) => {
+                        schedule_refresh(&refresh_tx, &refresh_flag);
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        schedule_refresh(&refresh_tx, &refresh_flag);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
+    }
+}
+
+/// Start (or restart) sampling a joined device's first sync: item counts, peer catch-up, and
+/// whether the account master password arrived. Drives the "Syncing from your other device…"
+/// states on the master-password step and after unlock, and resolves a provisional password.
+fn start_first_sync_watch(state: &mut WorkerState, joined: bool) {
+    let stop = Arc::new(AtomicBool::new(false));
+    state.first_sync = Some(FirstSyncWatch {
+        stop: Arc::clone(&stop),
+        last: None,
+        caught_up: false,
+        joined,
+    });
+    let loopback = state.loopback.clone();
+    let _ = loopback.send(WorkerCommand::FirstSyncTick);
+    tokio::spawn(async move {
+        // Bounded: 20 minutes at 750 ms; the watch stops earlier once first sync completes.
+        for _ in 0..1_600 {
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            if stop.load(Ordering::Acquire) || loopback.send(WorkerCommand::FirstSyncTick).is_err()
+            {
                 return;
             }
         }
     });
+}
+
+fn first_sync_tick(state: &mut WorkerState, inbox: &WorkerInbox) {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+        state.first_sync = None;
+        return;
+    };
+    let Some(watch) = state.first_sync.as_mut() else {
+        return;
+    };
+    let mut progress = match vault.first_sync_progress() {
+        Ok(progress) => progress,
+        // Sealed (locked again) or closing: try again on the next tick.
+        Err(err) => {
+            tracing::debug!(error = %err, "first sync progress unavailable");
+            return;
+        }
+    };
+    // Right after a join Private Base may not list any peer session yet, but the inviting
+    // device exists: never read that as "no other device" (which would offer Create).
+    if watch.joined {
+        progress.known_peers = progress.known_peers.max(1);
+    }
+    watch.caught_up |= progress.caught_up;
+    let caught_up = watch.caught_up;
+    if watch.last.as_ref() != Some(&progress) {
+        watch.last = Some(progress.clone());
+        inbox.push(WorkerEvent::FirstSyncProgress(progress.clone()));
+    }
+    resolve_provisional_password(state, &vault, &progress, caught_up, inbox);
+    let password_settled =
+        progress.account_password_shared || state.onboarding_stage == OnboardingStage::Complete;
+    if caught_up && password_settled && state.provisional_account_password.is_none() {
+        state.first_sync = None;
+    }
+}
+
+/// A password created on a joined device before first sync confirmed the account has none:
+/// publish it once first sync finished without an account password; if the account's password
+/// arrived instead and differs, re-lock and ask for the account password (the two never
+/// silently diverge; the provisional one is kept only to rotate this device's slot).
+fn resolve_provisional_password(
+    state: &mut WorkerState,
+    vault: &Arc<ArxiphVault>,
+    progress: &arxiph_store::FirstSyncProgress,
+    caught_up: bool,
+    inbox: &WorkerInbox,
+) {
+    let Some(provisional) = state.provisional_account_password.as_ref() else {
+        return;
+    };
+    if vault.privatebase().is_locked() {
+        return;
+    }
+    match vault.verify_account_password(provisional) {
+        Ok(Some(true)) => {
+            state.provisional_account_password = None;
+        }
+        Ok(Some(false)) => {
+            state.pending_previous_password = state.provisional_account_password.take();
+            if let Some(path) = state.vault_path.as_ref() {
+                cache_current_account_password(vault, path);
+            }
+            if let Err(err) = vault.lock() {
+                tracing::warn!(error = %err, "failed to lock after account password arrived");
+                return;
+            }
+            inbox.push(WorkerEvent::UnlockRejected {
+                message: "Your account already has a master password from your other device. Enter that master password to finish setting up this device.".to_owned(),
+                rate_limited: false,
+            });
+        }
+        Ok(None) if caught_up && !progress.account_password_shared => {
+            let profile = KdfTargetProfile::platform_default().to_privatebase();
+            match vault.publish_account_password(provisional, profile) {
+                Ok(()) => {
+                    if let Some(path) = state.vault_path.as_ref() {
+                        cache_current_account_password(vault, path);
+                    }
+                    state.provisional_account_password = None;
+                }
+                Err(err) => tracing::warn!(error = %err, "failed to share the master password"),
+            }
+        }
+        Ok(None) => {}
+        Err(err) => tracing::debug!(error = %err, "account password check failed"),
+    }
+}
+
+/// `true` when this unlocked device has a master password but the account has no shared
+/// password envelope yet.
+fn needs_account_password_before_invite(vault: &ArxiphVault) -> bool {
+    if vault.is_locked() {
+        return false;
+    }
+    let has_password = vault
+        .privatebase()
+        .unlock_status()
+        .is_ok_and(|s| s.has_master_password);
+    has_password && matches!(vault.account_password_envelope(), Ok(None))
+}
+
+/// Verify `password` against this device's master-password slot and publish it as the
+/// account password.
+fn share_account_password(vault: &ArxiphVault, password: &SecretString) -> Result<(), String> {
+    // Rotating to the same password re-verifies it without changing anything else.
+    UnlockController::change_master_password(
+        vault.privatebase(),
+        password,
+        password,
+        KdfTargetProfile::platform_default(),
+    )
+    .map_err(|err| format_unlock_error(&err).0)?;
+    vault
+        .publish_account_password(
+            password,
+            KdfTargetProfile::platform_default().to_privatebase(),
+        )
+        .map_err(|err| format!("Could not share the master password with your devices: {err}"))
 }
 
 /// `true` when the PIN gate is enrolled on `vault` (readable while locked).

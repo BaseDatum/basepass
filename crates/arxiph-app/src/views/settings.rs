@@ -667,7 +667,10 @@ fn security_section(
     let privacy_card = build_privacy_and_erasure_card(has_worker, k, ext);
 
     // Mount active secure confirmation dialogs into root overlay `layer` (`BL-04`, `SF-06`).
-    mount_security_prompt_dialog(unlocked, has_worker, k, layer);
+    // (The share-password prompt belongs to Sync & Devices, which mounts it itself.)
+    if unlocked.security_prompt.kind != SecurityPromptKind::ShareAccountPassword {
+        mount_security_prompt_dialog(unlocked, has_worker, k, layer);
+    }
 
     vec![
         security_level_card,
@@ -2120,7 +2123,7 @@ fn build_privacy_and_erasure_card(has_worker: bool, k: &Kit, ext: &ArxiphExt) ->
         .build(k, ext)
 }
 
-fn mount_security_prompt_dialog(
+pub(crate) fn mount_security_prompt_dialog(
     unlocked: &ZeroizingVaultState,
     has_worker: bool,
     k: &Kit,
@@ -2354,6 +2357,98 @@ fn mount_security_prompt_dialog(
                 .content_key("settings/bio-modal")
                 .description(
                     "Confirm your master password directly in this secure dialog to enroll biometric unlock.",
+                )
+                .open(true)
+                .width(420.0)
+                .fit()
+                .body_padded(true)
+                .child(body)
+                .footer(footer)
+                .on_close(|s: &mut AppState| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.security_prompt.clear_and_close();
+                    }
+                })
+                .build(k, layer);
+        }
+        SecurityPromptKind::ShareAccountPassword => {
+            let mut body = col().key("settings/share-pw-modal/body").w_full().gap(10.0);
+            if let Some(err) = &prompt.error_message {
+                body = body.child(
+                    Callout::danger()
+                        .title("Validation Error")
+                        .description(err.clone())
+                        .role("alert")
+                        .build(k)
+                        .key("settings/share-pw-modal/error"),
+                );
+            }
+            body = body.child(
+                Field::new()
+                    .label("Master Password")
+                    .control(
+                        TextInput::new(&prompt.current_password_edit)
+                            .secure()
+                            .label("Master Password")
+                            .placeholder("The master password you use on this device")
+                            .width(None)
+                            .on_edit_opt(|s: &mut AppState| {
+                                s.unlocked_mut()
+                                    .map(|u| &mut u.security_prompt.current_password_edit)
+                            })
+                            .build(k)
+                            .key("settings/share-pw-modal/current-input"),
+                    )
+                    .build(k)
+                    .key("settings/share-pw-modal/current-field"),
+            );
+            let footer = row()
+                .key("settings/share-pw-modal/footer")
+                .gap(8.0)
+                .items_center()
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.security_prompt.clear_and_close();
+                            }
+                        })
+                        .build(k)
+                        .key("settings/share-pw-modal/cancel-btn"),
+                )
+                .child(
+                    Button::new("Continue")
+                        .variant(ButtonVariant::Contrast)
+                        .disabled(!has_worker)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            let Some(u) = s.unlocked_mut() else {
+                                return;
+                            };
+                            let pw = u.security_prompt.current_password_edit.text.clone();
+                            if pw.is_empty() {
+                                u.security_prompt.error_message =
+                                    Some("Enter your master password.".to_owned());
+                                return;
+                            }
+                            u.security_prompt.clear_and_close();
+                            if let Some(worker) = &s.worker {
+                                let _ =
+                                    worker.send(WorkerCommand::CreateDeviceInviteWithPassword {
+                                        password: secret_string(pw),
+                                    });
+                                tx.announce("Creating device invite", LiveRegion::Polite);
+                            }
+                        })
+                        .build(k)
+                        .key("settings/share-pw-modal/submit-btn"),
+                );
+            Dialog::new("settings/share-pw-modal", "Confirm Your Master Password")
+                .content_key("settings/share-pw-modal")
+                .description(
+                    "Your new device will use this same master password. Confirm it once so Arxiph can share it securely with your devices.",
                 )
                 .open(true)
                 .width(420.0)

@@ -388,7 +388,8 @@ mod scan_routing_tests {
     #[test]
     fn invite_frames_reach_the_worker_without_the_ui_poll() {
         let inbox = WorkerInbox::new();
-        let (worker, mut rx) = VaultWorkerHandle::for_test(inbox.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = VaultWorkerHandle::with_command_channel(tx, inbox.clone());
         assert!(route_scanned_payload(
             &worker,
             ScanTarget::DeviceInvite,
@@ -408,7 +409,8 @@ mod scan_routing_tests {
     #[test]
     fn ui_routed_scans_still_go_through_the_inbox() {
         let inbox = WorkerInbox::new();
-        let (worker, mut rx) = VaultWorkerHandle::for_test(inbox.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = VaultWorkerHandle::with_command_channel(tx, inbox.clone());
         assert!(route_scanned_payload(&worker, ScanTarget::Ui, vec![9]));
         assert!(rx.try_recv().is_err());
         let mut events = Vec::new();

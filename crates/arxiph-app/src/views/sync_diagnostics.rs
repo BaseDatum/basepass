@@ -39,9 +39,12 @@ pub fn panel_view(
     compact: bool,
     k: &Kit,
     ext: &ArxiphExt,
-    _layer: &mut Vec<El>,
+    layer: &mut Vec<El>,
 ) -> El {
     let has_worker = state.worker.is_some();
+    if unlocked.security_prompt.kind == crate::state::SecurityPromptKind::ShareAccountPassword {
+        crate::views::settings::mount_security_prompt_dialog(unlocked, has_worker, k, layer);
+    }
 
     let status_card = build_sync_status_card(state, unlocked, has_worker, compact, k, ext);
     let link_device_card = build_device_linking_card(unlocked, has_worker, compact, k, ext);

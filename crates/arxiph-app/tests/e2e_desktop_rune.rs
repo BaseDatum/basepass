@@ -295,6 +295,14 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "onboarding-join-failed",
         "onboarding-join-device-code",
         "onboarding-master-password",
+        "onboarding-joined-syncing",
+        "onboarding-joined-syncing-timeout",
+        "onboarding-joined-enter-password",
+        "onboarding-joined-enter-password-light",
+        "onboarding-joined-create-password",
+        "onboarding-joined-create-password-light",
+        "first-sync",
+        "first-sync-timeout",
         "onboarding-recovery-kit",
         "onboarding-biometrics",
         "onboarding-import",
@@ -320,7 +328,11 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 97, "must preserve all 97 named scenes");
+    assert_eq!(
+        actual_names.len(),
+        105,
+        "must preserve all 105 named scenes"
+    );
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {
