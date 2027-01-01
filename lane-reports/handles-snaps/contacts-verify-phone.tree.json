@@ -4714,9 +4714,9 @@
       "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter",
       "role": "group",
       "rect": [
-        130.09,
+        24.0,
         776.0,
-        235.91,
+        342.0,
         44.0
       ],
       "opacity": 1.0,
@@ -5218,9 +5218,9 @@
                     "children": [
                       {
                         "bounds": [
-                          130.1,
+                          24.0,
                           776.0,
-                          235.9,
+                          342.0,
                           44.0
                         ],
                         "children": [
