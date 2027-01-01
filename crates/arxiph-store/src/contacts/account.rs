@@ -14,6 +14,9 @@ use crate::{ArxiphVault, StoreError, VaultStore as _};
 /// Default passkey label attached during Private Base hosted passkey sign-up.
 const PASSKEY_SIGN_UP_LABEL: &str = "Arxiph";
 
+/// Upper bound for the hosted-auth "enabled methods" lookup in [`AccountService::status`].
+const ENABLED_METHODS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Validation error shown when an email address is missing or malformed.
 const MSG_ENTER_EMAIL: &str = "Enter your email address.";
 
@@ -51,7 +54,13 @@ impl<'a> AccountService<'a> {
         let auth_status = pb.auth().status().map_err(StoreError::from_privatebase)?;
         let passkey_authenticator = auth_status.passkey_available;
 
-        let methods = match pb.auth().enabled_methods().await {
+        // Bounded: a status refresh runs on every unlock and must never wait on an unreachable
+        // hosted-auth service; a timeout takes the same offline fallback as a network error.
+        let enabled =
+            tokio::time::timeout(ENABLED_METHODS_TIMEOUT, pb.auth().enabled_methods()).await;
+        let methods = match enabled.unwrap_or(Err(SyncEngineError::Auth(AuthError::Network(
+            "timed out".to_owned(),
+        )))) {
             Ok(cfg) => SignInMethods {
                 passkey: cfg.passkey,
                 email_code: cfg.email_otp,
