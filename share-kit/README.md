@@ -2,7 +2,7 @@
 
 Declarative branded viewer kit for Arxiph Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
 
-> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine and website viewer are live in production. The platform still accepts theme releases only and rejects kits (checked 2027-01-01, see `lane-reports/share-kit-publish/REPORT.md`). The signing key is registered with the app.
+> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine and website viewer are live in production. The platform accepts theme releases only for now: theme release seq 1 is live, and the kit goes out as seq 2 after platform lane 6 (see `lane-reports/share-kit-publish/REPORT.md`).
 
 ## Signing key
 
@@ -66,5 +66,5 @@ pb viewer publish \
 ### 4. Verify live served release & CSP headers
 
 ```bash
-pb viewer verify "https://privatebase.io/s/b/${ARXIPH_PB_APP_ID}/${ARXIPH_VIEWER_KEY_ID}/"
+pb viewer verify "https://link.arxiph.com/s/b/16b298ce987a15b1100107555f7a8ca2/1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259/" --log-url https://api.privatebase.io
 ```
