@@ -131,7 +131,9 @@ export type SendPortalState =
   | {
       readonly phase: "error";
       readonly code: string | null;
+      readonly title: string;
       readonly message: string;
+      readonly retryable: boolean;
       readonly fragment: ParsedLinkFragment | null;
     }
   | {
@@ -163,88 +165,114 @@ export function extractLinkErrorCode(err: unknown): string | null {
   return match?.[1] ?? null;
 }
 
+/** Plain-language description of a Send failure (never echoes secrets). */
+export interface SendErrorInfo {
+  readonly code: string | null;
+  /** `true` when the Send can never be opened again (expired, revoked, used up). */
+  readonly gone: boolean;
+  /** `true` when trying again later may work (sender offline, rate limited, network). */
+  readonly retryable: boolean;
+  readonly title: string;
+  readonly message: string;
+}
+
 /**
  * Map a `link-core` error code to a safe, user-facing message that never echoes secrets.
  */
-export function describeSendError(err: unknown): {
-  readonly code: string | null;
-  readonly gone: boolean;
-  readonly title: string;
-  readonly message: string;
-} {
+export function describeSendError(err: unknown): SendErrorInfo {
   const code = extractLinkErrorCode(err);
+  const info = (
+    gone: boolean,
+    retryable: boolean,
+    title: string,
+    message: string,
+  ): SendErrorInfo => ({ code, gone, retryable, title, message });
   switch (code) {
     case "E7800":
-      return {
-        code,
-        gone: true,
-        title: "This Arxiph Send has expired",
-        message: "The link passed its signed expiry timestamp and can no longer be decrypted.",
-      };
+      return info(
+        true,
+        false,
+        "This Send has expired",
+        "The sender set it to stop working after a certain time, and that time has passed. Ask them to send it again.",
+      );
     case "E7801":
-      return {
-        code,
-        gone: true,
-        title: "This Arxiph Send was revoked",
-        message: "The sender revoked this link before it was opened.",
-      };
+      return info(
+        true,
+        false,
+        "This Send was withdrawn",
+        "The sender cancelled this Send, so it can no longer be opened. Ask them if you still need it.",
+      );
     case "E7806":
-      return {
-        code,
-        gone: true,
-        title: "This Arxiph Send has reached its view limit",
-        message: "All allowed views have been used (burn-after-read).",
-      };
+      return info(
+        true,
+        false,
+        "This Send has already been opened",
+        "It could only be viewed a limited number of times, and those views have been used. Ask the sender to send it again.",
+      );
     case "E7803":
-      return {
-        code,
-        gone: false,
-        title: "Wrong password",
-        message: "The password does not match this Send. Ask the sender for the correct password.",
-      };
+      return info(
+        false,
+        false,
+        "That password didn't work",
+        "Check the password the sender gave you and try again. It is case-sensitive.",
+      );
     case "E7804":
-      return {
-        code,
-        gone: false,
-        title: "Password required",
-        message: "This Send is password-protected. Enter the password shared separately by the sender.",
-      };
+      return info(
+        false,
+        false,
+        "Password needed",
+        "This Send is protected with a password. The sender should have given it to you separately.",
+      );
     case "E7809":
-      return {
-        code,
-        gone: false,
-        title: "Missing decryption key",
-        message: "This URL is missing its #1 fragment key. Ask the sender to copy the full link.",
-      };
+      return info(
+        false,
+        false,
+        "This link is incomplete",
+        "The part of the link that unlocks the Send is missing. Ask the sender to copy the whole link again.",
+      );
     case "E7812":
-      return {
-        code,
-        gone: false,
-        title: "Invalid link",
-        message: "This Send link is malformed or damaged. Ask the sender to share it again.",
-      };
+    case "E7815":
+      return info(
+        false,
+        false,
+        "This link doesn't work",
+        "It may have been cut off or changed while it was being shared. Ask the sender to copy the whole link again.",
+      );
     case "E7813":
-      return {
-        code,
-        gone: false,
-        title: "Integrity verification failed",
-        message:
-          "The Send signature or content digest failed ML-DSA-65 + Ed25519 verification and was not displayed.",
-      };
+      return info(
+        false,
+        false,
+        "This Send couldn't be checked",
+        "Its contents failed the security check, so nothing was shown. Ask the sender to send it again.",
+      );
+    case "E7802":
+      return info(
+        false,
+        true,
+        "The sender's device is offline",
+        "This Send is delivered straight from the sender's own devices, and none of them is online right now. Ask the sender to open Arxiph, then try again.",
+      );
+    case "E7819":
+      return info(
+        false,
+        true,
+        "Too many attempts",
+        "Please wait a minute, then try again.",
+      );
     case "E7822":
-      return {
-        code,
-        gone: false,
-        title: "Wrong portal for this link",
-        message: "This link is a Arxiph Request link, not a Send. Open it in the Request portal.",
-      };
+      return info(
+        false,
+        false,
+        "This is a request link",
+        "This link asks you to send something, rather than sharing something with you. Open it as a request.",
+      );
     default:
-      return {
-        code,
-        gone: false,
-        title: "Unable to open Send",
-        message: "The encrypted Send could not be retrieved or verified right now.",
-      };
+      return info(
+        false,
+        true,
+        "This Send couldn't be opened",
+        "Something went wrong while fetching it. Check your connection and try again.",
+      );
   }
 }
 
@@ -368,7 +396,7 @@ export class SendPortalController {
   private lastPassword: string | undefined = undefined;
   private state: SendPortalState = {
     phase: "missing_fragment",
-    message: "Open a Arxiph Send link containing a #1 encrypted fragment.",
+    message: "The part of the link that unlocks the Send is missing. Ask the sender to copy the whole link again.",
   };
 
   constructor(
@@ -407,7 +435,7 @@ export class SendPortalController {
       this.parsedFragment = null;
       this.state = {
         phase: "missing_fragment",
-        message: "This link is missing its #1 decryption key fragment.",
+        message: "The part of the link that unlocks the Send is missing. Ask the sender to copy the whole link again.",
       };
       return this.state;
     }
@@ -421,7 +449,9 @@ export class SendPortalController {
         this.state = {
           phase: "error",
           code: info.code,
+          title: info.title,
           message: info.message,
+          retryable: info.retryable,
           fragment: null,
         };
         return this.state;
@@ -458,7 +488,9 @@ export class SendPortalController {
         : {
             phase: "error",
             code: info.code,
+            title: info.title,
             message: info.message,
+            retryable: info.retryable,
             fragment: null,
           };
       return this.state;
@@ -476,7 +508,7 @@ export class SendPortalController {
     if (!this.rawFragment || !this.parsedFragment) {
       this.state = {
         phase: "missing_fragment",
-        message: "No Send link fragment is loaded.",
+        message: "The part of the link that unlocks the Send is missing. Ask the sender to copy the whole link again.",
       };
       return this.state;
     }
@@ -486,7 +518,9 @@ export class SendPortalController {
       this.state = {
         phase: "error",
         code: info.code,
+        title: info.title,
         message: info.message,
+        retryable: info.retryable,
         fragment: this.parsedFragment,
       };
       return this.state;
@@ -533,7 +567,9 @@ export class SendPortalController {
         this.state = {
           phase: "error",
           code: info.code,
+          title: info.title,
           message: info.message,
+          retryable: info.retryable,
           fragment: this.parsedFragment,
         };
       }
@@ -597,7 +633,7 @@ export class SendPortalController {
     this.lastPassword = undefined;
     this.state = {
       phase: "missing_fragment",
-      message: "Decrypted content and link key cleared from memory.",
+      message: "The Send was cleared from this page. Open the link again if you need it.",
     };
     return this.state;
   }

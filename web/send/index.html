@@ -11,167 +11,119 @@
     />
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>Arxiph Send</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>Arxiph · Shared with you</title>
     <link rel="icon" type="image/png" href="assets/favicon.png" />
     <link rel="stylesheet" href="tokens/arxiph.css" />
     <link rel="stylesheet" href="send.css" />
   </head>
   <body>
-    <main id="cx-send-app" class="cx-portal-shell" data-portal="send" data-state="init">
-      <header class="cx-portal-header">
-        <div class="cx-brand">
-          <img
-            class="cx-brand-logo"
-            src="assets/logo.png"
-            alt="Arxiph"
-            width="36"
-            height="36"
-          />
-          <div class="cx-brand-text">
-            <span class="cx-brand-name">Arxiph</span>
-            <span class="cx-brand-product">Encrypted Send</span>
-          </div>
-        </div>
-        <div class="cx-header-actions">
-          <button
-            id="cx-theme-toggle"
-            class="cx-btn cx-btn-ghost"
-            type="button"
-            aria-label="Toggle color scheme"
-          >
-            Theme
-          </button>
-        </div>
+    <div id="cx-send-app" class="cx-page" data-portal="send" data-state="init">
+      <header class="cx-topbar">
+        <a class="cx-lockup" href="https://arxiph.com" rel="noopener noreferrer" target="_blank">
+          <img class="cx-lockup-img cx-only-light" src="assets/logo.png" alt="Arxiph" width="160" height="34" />
+          <img class="cx-lockup-img cx-only-dark" src="assets/logo-dark.png" alt="Arxiph" width="160" height="34" />
+        </a>
+        <button id="cx-theme-toggle" class="cx-btn cx-btn-quiet cx-btn-sm" type="button" aria-pressed="false">
+          Dark mode
+        </button>
       </header>
 
-      <section class="cx-hero" aria-labelledby="cx-send-title">
-        <h1 id="cx-send-title" class="cx-page-title">Shared securely with Arxiph</h1>
-        <p id="cx-send-subtitle" class="cx-page-subtitle">
-          End-to-end encrypted in your browser. The key stays in the link fragment and is never
-          sent to any server.
-        </p>
-        <div class="cx-badge-row" aria-label="Security properties">
-          <span class="cx-badge cx-badge-ok">
-            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M8 1.5L2.5 4v3.8c0 3.3 2.3 6.2 5.5 7 3.2-.8 5.5-3.7 5.5-7V4L8 1.5zm-.7 9.1L4.8 8.1l1-1 1.5 1.5 3.1-3.1 1 1-4.1 4.1z"
-              />
-            </svg>
-            <span>End-to-end encrypted</span>
-          </span>
-          <span class="cx-badge cx-badge-info">
-            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M11 7V5a3 3 0 10-6 0v2H4a1 1 0 00-1 1v6a1 1 0 001 1h8a1 1 0 001-1V8a1 1 0 00-1-1h-1zm-4.5-2a1.5 1.5 0 113 0v2h-3V5z"
-              />
-            </svg>
-            <span>ML-DSA-65 + Ed25519 verified</span>
-          </span>
-          <span id="cx-send-password-badge" class="cx-badge cx-badge-info" hidden>
-            <svg class="cx-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M6 2a4 4 0 103.5 5.9L14 12.4V14h-1.6l-1.2-1.2H9.8v-1.4L8.1 9.7A4 4 0 006 2zm0 2.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3z"
-              />
-            </svg>
-            <span>Password protected</span>
-          </span>
-        </div>
-      </section>
+      <main class="cx-main" aria-labelledby="cx-page-title">
+        <noscript>
+          <section class="cx-card cx-state-card">
+            <h1 class="cx-state-title">Turn on JavaScript to open this Send</h1>
+            <p class="cx-state-text">
+              The Send is unlocked right here in your browser, which needs JavaScript.
+            </p>
+          </section>
+        </noscript>
 
-      <noscript>
-        <div class="cx-alert cx-alert-err" role="alert">
-          <span class="cx-alert-tag">Error</span>
-          <span>JavaScript and WebAssembly are required to decrypt this Send in your browser.</span>
-        </div>
-      </noscript>
+        <!-- Loading -->
+        <section id="cx-send-loading" class="cx-card cx-state-card" aria-live="polite">
+          <div class="cx-spinner" aria-hidden="true"></div>
+          <p id="cx-send-loading-text" class="cx-state-text">Preparing the secure page…</p>
+        </section>
 
-      <div id="cx-send-error" class="cx-alert cx-alert-err" role="alert" hidden>
-        <span class="cx-alert-tag">Error</span>
-        <span id="cx-send-error-text"></span>
-      </div>
-
-      <div id="cx-send-notice" class="cx-alert cx-alert-info" role="status" hidden>
-        <span class="cx-alert-tag">Notice</span>
-        <span id="cx-send-notice-text"></span>
-      </div>
-
-      <!-- Ready / Password Unlock Panel -->
-      <section id="cx-send-open-panel" class="cx-card" hidden>
-        <dl class="cx-meta-list">
-          <div class="cx-meta-row">
-            <dt>Link Locator</dt>
-            <dd id="cx-send-locator" class="cx-mono">—</dd>
-          </div>
-          <div id="cx-send-expiry-row" class="cx-meta-row" hidden>
-            <dt>Expires</dt>
-            <dd id="cx-send-expiry">—</dd>
-          </div>
-        </dl>
-
-        <div id="cx-send-password-group" class="cx-field-group" hidden>
-          <label for="cx-send-password-input" class="cx-label">Send Password</label>
-          <input
-            id="cx-send-password-input"
-            class="cx-input"
-            type="password"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            placeholder="Enter the password shared separately by the sender"
-          />
-          <p class="cx-hint">
-            The password is stretched locally with Argon2id and never leaves your browser.
+        <!-- Ready: someone shared a Send, open it -->
+        <section id="cx-send-open-panel" class="cx-card" hidden aria-labelledby="cx-page-title">
+          <p class="cx-eyebrow">Arxiph Send</p>
+          <h1 id="cx-page-title" class="cx-title" tabindex="-1">Someone shared something with you</h1>
+          <p class="cx-lede">
+            It's end-to-end encrypted. Opening it unlocks it here in your browser; nobody else,
+            including Arxiph, can read it.
           </p>
-        </div>
+          <ul class="cx-facts" aria-label="About this Send">
+            <li id="cx-send-expiry-fact" class="cx-fact" hidden></li>
+            <li id="cx-send-password-fact" class="cx-fact" hidden>Protected with a password</li>
+          </ul>
 
-        <div class="cx-actions">
-          <button id="cx-send-open-btn" class="cx-btn cx-btn-primary" type="button">
-            Decrypt and view
-          </button>
-        </div>
-      </section>
+          <form id="cx-send-open-form" class="cx-open-form" novalidate>
+            <div id="cx-send-password-group" class="cx-field" hidden>
+              <label for="cx-send-password-input" class="cx-label">Password</label>
+              <input
+                id="cx-send-password-input"
+                class="cx-input"
+                type="password"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="cx-send-password-hint"
+              />
+              <p id="cx-send-password-hint" class="cx-hint">
+                The sender should have given you this separately.
+              </p>
+            </div>
+            <div id="cx-send-error" class="cx-alert" role="alert" hidden>
+              <p id="cx-send-error-title" class="cx-alert-title"></p>
+              <p id="cx-send-error-text" class="cx-alert-text"></p>
+            </div>
+            <button id="cx-send-open-btn" class="cx-btn cx-btn-primary cx-btn-block" type="submit">
+              Open Send
+            </button>
+          </form>
+        </section>
 
-      <!-- Gone / Revoked / Expired / Burned Panel -->
-      <section id="cx-send-gone-panel" class="cx-card" hidden aria-live="polite">
-        <div class="cx-status-header">
-          <span class="cx-badge cx-badge-err">Unavailable</span>
-          <h2 id="cx-send-gone-title" class="cx-section-title">
-            This Arxiph Send is no longer available
-          </h2>
-        </div>
-        <p id="cx-send-gone-message" class="cx-muted"></p>
-      </section>
-
-      <!-- Decrypted Result Panel -->
-      <section id="cx-send-result-panel" class="cx-card" hidden aria-live="polite">
-        <div class="cx-result-header">
-          <div>
-            <h2 id="cx-send-result-title" class="cx-section-title">Decrypted Send</h2>
-            <p id="cx-send-result-meta" class="cx-muted"></p>
+        <!-- Opened -->
+        <article id="cx-send-result-panel" class="cx-card" hidden aria-labelledby="cx-send-result-title">
+          <div class="cx-result-head">
+            <span id="cx-send-kind" class="cx-chip">Send</span>
+            <h1 id="cx-send-result-title" class="cx-title" tabindex="-1"></h1>
+            <ul id="cx-send-result-facts" class="cx-facts" aria-label="About this Send"></ul>
           </div>
-          <span class="cx-badge cx-badge-ok">Verified</span>
-        </div>
+          <div id="cx-send-result-body" class="cx-result-body"></div>
+          <p id="cx-send-snapshot" class="cx-footnote"></p>
+          <div class="cx-result-actions">
+            <button id="cx-send-clear-btn" class="cx-btn cx-btn-quiet" type="button">
+              Close and clear from this page
+            </button>
+          </div>
+        </article>
 
-        <div id="cx-send-result-body" class="cx-result-body"></div>
-
-        <div class="cx-actions">
-          <button id="cx-send-clear-btn" class="cx-btn cx-btn-secondary" type="button">
-            Clear decrypted content
+        <!-- Cannot be opened (expired, withdrawn, used up, bad link, offline sender) -->
+        <section id="cx-send-state-panel" class="cx-card cx-state-card" hidden aria-live="polite">
+          <div id="cx-send-state-icon" class="cx-state-icon" aria-hidden="true"></div>
+          <h1 id="cx-send-state-title" class="cx-state-title" tabindex="-1"></h1>
+          <p id="cx-send-state-text" class="cx-state-text"></p>
+          <button id="cx-send-retry-btn" class="cx-btn cx-btn-primary" type="button" hidden>
+            Try again
           </button>
-        </div>
-      </section>
+        </section>
 
-      <footer class="cx-portal-footer">
-        <p>Arxiph: End-to-end encrypted sharing over Private Base. Zero Arxiph servers.</p>
-        <nav class="cx-footer-links" aria-label="Arxiph links">
-          <a href="https://arxiph.com" target="_blank" rel="noopener noreferrer">Arxiph</a>
+        <div id="cx-live" class="cx-visually-hidden" role="status" aria-live="polite"></div>
+      </main>
+
+      <footer class="cx-footer">
+        <p>
+          End-to-end encrypted with Arxiph. The key is the part of the link after “#”, which your
+          browser never sends anywhere.
+        </p>
+        <nav class="cx-footer-links" aria-label="Arxiph">
+          <a href="https://arxiph.com" target="_blank" rel="noopener noreferrer">What is Arxiph?</a>
           <a href="https://arxiph.com/help" target="_blank" rel="noopener noreferrer">Help</a>
         </nav>
       </footer>
-    </main>
+    </div>
 
     <script type="module" src="send.js"></script>
   </body>

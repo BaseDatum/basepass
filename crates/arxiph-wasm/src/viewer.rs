@@ -252,8 +252,10 @@ pub fn parse_link_fragment_json(fragment: &str) -> Result<String, String> {
 struct SendPayloadView {
     #[zeroize(skip)]
     schema_version: u16,
+    #[serde(default)]
     #[zeroize(skip)]
     kind: String,
+    #[serde(default)]
     #[zeroize(skip)]
     hide_sender: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,14 +324,10 @@ fn extract_send_payload(doc: &LinkRowsDocument) -> Result<Option<SendPayloadView
         return Err("E7813: send_payloads.payload_json cell is missing or non-text".to_owned());
     };
 
+    // Newer payload schemas and kinds pass through: the page shows an "update needed" message
+    // for anything it cannot render instead of failing as if the content were tampered with.
     let mut view: SendPayloadView = serde_json::from_str(payload_json)
         .map_err(|err| format!("E7813: invalid send_payloads JSON ({:?})", err.classify()))?;
-    if view.schema_version != 1 {
-        return Err(format!(
-            "E7813: unsupported Arxiph Send payload schema version {}",
-            view.schema_version
-        ));
-    }
 
     if let Some(att_col_idx) = table.columns.iter().position(|c| c == "attachment_ref")
         && let Some(LinkCell::File { path, .. }) = first_row.get(att_col_idx)

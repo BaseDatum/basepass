@@ -30,5 +30,6 @@ platforms/android/local.properties
 
 # Web portals & Playwright E2E reports
 web/dist/
+web/wasm/
 e2e/web/playwright-report/
 e2e/web/test-results/

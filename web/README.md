@@ -17,7 +17,7 @@ On `privatebase.io` and Private Base custom domains, Private Base serves its **a
    - `scripts/publish-viewer.sh`: reproducible wrapper around `pb viewer preview`, `pb viewer publish`, and `pb viewer verify`. Never commits private signing keys.
    - Client pinning in Rust lives in `crates/arxiph-store/src/viewer_branding.rs` (`BrandedViewerConfig`, default `key_id: None`, configurable via `ARXIPH_PRIVATEBASE_VIEWER_KEY_ID` and `ARXIPH_PRIVATEBASE_VIEWER_HOST`).
 
-2. **`web/send/` & `web/request/`** — Local offline WASM verification harnesses:
+2. **`web/send/` & `web/request/`** — Local offline WASM verification harnesses (`web/send/` is the full Arxiph Send page design: per-kind rendering in `view_model.ts`, plain-language states; serving it on `link.arxiph.com` needs Private Base support, see `lane-reports/SEND-LINK-PAGE.md`):
    - Built over read-only `web/tokens/arxiph.css` and `arxiph-wasm` (`viewer.rs`: `parse_link_fragment_json`, `open_send_bundle_at_json`, `inspect_request_manifest_with_password_json`, `seal_request_submission_json`).
    - Strictly for **local offline WASM verification** (`web/tests/`, `e2e/web/` loopback fixtures) and readiness for Private Base v1.1 custom-domain `ViewerReleaseKind::Bundle`. Arxiph does not deploy or self-host these bundles in production; Private Base serves production Send/Request pages.
    - Scrubs `#1...` fragments immediately via `history.replaceState`, uses `textContent` exclusively (zero `innerHTML`), uses zero `localStorage`/`sessionStorage`, and stamps SHA-384 SRI hashes during build (`node web/scripts/build.mjs`).
