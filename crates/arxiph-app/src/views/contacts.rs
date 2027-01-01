@@ -8,7 +8,6 @@
 //! directory alarms, empty states for signed-out / no-handle / ready vaults, contact actions, and
 //! delivery history with manual resend.
 
-use arxiph_core::ItemType;
 use arxiph_core::handles::display_handle;
 use arxiph_store::contacts::{
     ContactStatus, ContactSummary, DeliveryRecord, DeliveryRecordKind, DeliveryState, HandlesAlarm,
@@ -20,12 +19,10 @@ use rune_kit_core::{
     Button, ButtonVariant, Callout, ControlSize, Divider, IconButton, IconButtonVariant, TextInput,
 };
 
-use crate::contacts_dispatch::{
-    dispatch_contacts_command, open_add_contact, open_share_for_item, open_verify,
-};
+use crate::contacts_dispatch::{dispatch_contacts_command, open_add_contact, open_verify};
 use crate::contacts_state::{ContactsCommand, ContactsViewState};
 use crate::contacts_strings as strings;
-use crate::state::{AppState, NavSection, SettingsSection, ZeroizingVaultState};
+use crate::state::{AppState, SettingsSection, ZeroizingVaultState};
 use crate::views::components::{
     AvatarSize, PillTone, field_card, field_row, monogram_avatar, status_pill,
 };
@@ -297,8 +294,12 @@ fn directory_banner(contacts: &ContactsViewState, compact: bool, k: &Kit) -> Opt
                 strings::DIRECTORY_ALARM_INCONSISTENT,
                 true,
             ),
-            HandlesAlarm::Moderated => ("Handle updated", strings::DIRECTORY_ALARM_MODERATED, false),
-            HandlesAlarm::Suspended => ("Handle suspended", strings::DIRECTORY_ALARM_SUSPENDED, true),
+            HandlesAlarm::Moderated => {
+                ("Handle updated", strings::DIRECTORY_ALARM_MODERATED, false)
+            }
+            HandlesAlarm::Suspended => {
+                ("Handle suspended", strings::DIRECTORY_ALARM_SUSPENDED, true)
+            }
         };
         let callout = if danger {
             Callout::danger()
@@ -558,8 +559,7 @@ fn contact_row(
         );
     if compact {
         head = head.child(
-            icons::chevron_right(14.0, k.c.icon_faint)
-                .key(format!("contacts/row/{index}/chevron")),
+            icons::chevron_right(14.0, k.c.icon_faint).key(format!("contacts/row/{index}/chevron")),
         );
     }
 
@@ -646,11 +646,6 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
         let name = contact.display_name();
         let cid = contact.contact_id.clone();
         let current_nick = contact.nickname.clone().unwrap_or_default();
-        let recipient_text = contact
-            .handle
-            .as_deref()
-            .map_or_else(|| name.clone(), display_handle);
-
         let mut heading = col()
             .key("contacts/inspector/heading")
             .grow(1.0)
@@ -681,7 +676,12 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
             .gap(6.0)
             .flex_wrap()
             .items_center()
-            .child(trust_pill("contacts/inspector/trust", contact.trust, k, ext))
+            .child(trust_pill(
+                "contacts/inspector/trust",
+                contact.trust,
+                k,
+                ext,
+            ))
             .child(contact_status_pill(
                 "contacts/inspector/status",
                 contact.status,
@@ -797,7 +797,6 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
         }
 
         let share_cid = cid.clone();
-        let share_trust = contact.trust;
         let verify_cid = cid.clone();
         let rename_cid = cid.clone();
         let block_cid = cid.clone();
@@ -818,7 +817,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                     !contact.can_receive(),
                     k,
                     move |s: &mut AppState, tx: &mut Tx| {
-                        open_share_from_contact(s, &share_cid, &recipient_text, share_trust, tx);
+                        crate::contacts_dispatch::open_share_for_contact(s, share_cid.clone(), tx);
                     },
                 )
                 .key("contacts/inspector/share-btn"),
@@ -953,7 +952,11 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
         body = body
             .child(actions)
             .child(details)
-            .child(Divider::horizontal().build(k).key("contacts/inspector/divider"))
+            .child(
+                Divider::horizontal()
+                    .build(k)
+                    .key("contacts/inspector/divider"),
+            )
             .child(deliveries_section(contact, &contacts.deliveries, k, ext));
     } else {
         body = body.child(
@@ -1089,63 +1092,6 @@ fn deliveries_section(
     }
 
     section
-}
-
-fn open_share_from_contact(
-    state: &mut AppState,
-    contact_id: &str,
-    recipient_text: &str,
-    trust: TrustState,
-    tx: &mut Tx,
-) {
-    if trust == TrustState::KeyChanged {
-        if let Some(u) = state.unlocked_mut() {
-            u.contacts.key_changed_contact_id = Some(contact_id.to_owned());
-        }
-        tx.announce("Review security code change before sharing", LiveRegion::Polite);
-        return;
-    }
-
-    let candidate_item = state.unlocked().and_then(|u| {
-        let is_shareable = |ty: ItemType| {
-            matches!(
-                ty,
-                ItemType::Login | ItemType::SecureNote | ItemType::ApiCredential
-            )
-        };
-        if let Some(sel) = &u.selected_item
-            && !sel.metadata.is_deleted()
-            && is_shareable(sel.metadata.item_type)
-        {
-            return Some(sel.metadata.id);
-        }
-        u.items
-            .iter()
-            .find(|e| {
-                !e.metadata.is_deleted()
-                    && is_shareable(e.metadata.item_type)
-                    && u.item_cache.contains_key(&e.metadata.id)
-            })
-            .or_else(|| {
-                u.items
-                    .iter()
-                    .find(|e| !e.metadata.is_deleted() && is_shareable(e.metadata.item_type))
-            })
-            .map(|e| e.metadata.id)
-    });
-
-    if let Some(item_id) = candidate_item {
-        open_share_for_item(state, item_id, tx);
-        if let Some(u) = state.unlocked_mut()
-            && let Some(modal) = u.contacts.share_modal.as_mut()
-        {
-            modal.selected_contact_id = Some(contact_id.to_owned());
-            modal.recipient_edit.replace_text(recipient_text.to_owned());
-        }
-    } else {
-        state.select_nav(NavSection::AllItems);
-        tx.announce("Open an item to share with this contact", LiveRegion::Polite);
-    }
 }
 
 fn action_btn(

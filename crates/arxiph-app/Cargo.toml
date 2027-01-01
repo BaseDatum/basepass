@@ -102,3 +102,4 @@ getrandom = { version = "0.4.4", features = ["sys_rng"] }
 rune = { workspace = true, features = ["cpu-boot", "headless"] }
 rune-headless.workspace = true
 tempfile = "3.27.0"
+handle-directory.workspace = true

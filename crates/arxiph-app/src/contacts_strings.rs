@@ -108,6 +108,10 @@ pub const SHARE_QUEUED: &str =
 pub const SHARE_OFFLINE: &str = "Couldn't send. Check your connection and try again.";
 pub const SHARE_ITEM_TYPE_UNSUPPORTED: &str =
     "Only logins, notes and API credentials can be shared with contacts for now.";
+pub const SHARE_PICK_ITEM_LABEL: &str = "What to share";
+pub const SHARE_PICK_ITEM_PLACEHOLDER: &str = "Search logins, notes and API credentials";
+pub const SHARE_NO_SHAREABLE_ITEMS: &str =
+    "Add a login, note or API credential to your vault to share it with a contact.";
 
 pub const DELIVERY_SENT_DETAIL: &str = "Sent. If {name} doesn't receive it, send it again.";
 pub const DELIVERY_QUEUED_DETAIL: &str = "Waiting for {name} to accept.";
@@ -125,11 +129,13 @@ pub const INBOX_JOIN_VAULT: &str = "Join vault";
 pub const INBOX_DISMISS: &str = "Dismiss";
 pub const INBOX_PASSWORD_PROMPT: &str =
     "This share is protected with a password. Ask {name} for it.";
+pub const INBOX_PASSWORD_WRONG: &str = "That password didn't work. Check it with {name}.";
+pub const INBOX_PASSWORD_LABEL: &str = "Share password";
+pub const INBOX_PASSWORD_OPEN: &str = "Open";
 pub const INBOX_SAVED: &str = "Saved to your vault.";
 
 pub const ACCOUNT_TITLE: &str = "Private Base account";
-pub const ACCOUNT_BODY: &str =
-    "Sign in to claim a handle and find people by theirs. Your vault never depends on this account.";
+pub const ACCOUNT_BODY: &str = "Sign in to claim a handle and find people by theirs. Your vault never depends on this account.";
 pub const ACCOUNT_SIGN_IN_PASSKEY: &str = "Sign in with passkey";
 pub const ACCOUNT_CREATE_PASSKEY: &str = "Create account with passkey";
 pub const ACCOUNT_SIGN_IN_EMAIL: &str = "Sign in with email";
@@ -151,7 +157,8 @@ pub const HANDLE_CLAIM: &str = "Claim {handle}";
 pub const HANDLE_CHANGE: &str = "Change to {handle}";
 pub const HANDLE_CHANGE_CONFIRM: &str = "Change your handle to {handle}? Your contacts keep you. Your old handle is held for you for 30 days.";
 pub const HANDLE_RELEASE: &str = "Release handle";
-pub const HANDLE_RELEASE_CONFIRM: &str = "Release {handle}? People won't find you by it. Only you can reclaim it for the next 30 days.";
+pub const HANDLE_RELEASE_CONFIRM: &str =
+    "Release {handle}? People won't find you by it. Only you can reclaim it for the next 30 days.";
 pub const HANDLE_PUBLISHING: &str = "Publishing…";
 
 pub const LINK_TITLE: &str = "Contact link";

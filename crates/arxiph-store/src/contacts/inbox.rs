@@ -78,7 +78,10 @@ impl<'a> InboxService<'a> {
             });
         }
 
-        let received = pb.contacts().received_links().map_err(StoreError::from_privatebase)?;
+        let received = pb
+            .contacts()
+            .received_links()
+            .map_err(StoreError::from_privatebase)?;
         for (link, note) in collapse_received_links(received) {
             let kind = match note.kind {
                 Some(DeliveryKind::Item) => InboxEntryKind::Item,
@@ -105,10 +108,7 @@ impl<'a> InboxService<'a> {
             if dismissed_offers.contains(&offer.offer_id) {
                 continue;
             }
-            let title = offer
-                .display_hint
-                .as_deref()
-                .and_then(non_empty_trimmed);
+            let title = offer.display_hint.as_deref().and_then(non_empty_trimmed);
             entries.push(InboxEntry {
                 id: offer.offer_id,
                 kind: InboxEntryKind::SharedVaultInvite,
@@ -192,7 +192,8 @@ impl<'a> InboxService<'a> {
         let pb = self.vault.privatebase();
         let link = find_received_link(pb, entry_id)?;
         let note = decode_delivery_note(link.note.as_deref());
-        let (doc, resolved_title) = open_send_from_link(pb, &link.url, password, note.title).await?;
+        let (doc, resolved_title) =
+            open_send_from_link(pb, &link.url, password, note.title).await?;
 
         let (item_type, default_title, content) = match doc.kind {
             SendKind::Credential => {
@@ -201,10 +202,16 @@ impl<'a> InboxService<'a> {
                     password: doc.password,
                     ..LoginItem::default()
                 };
-                (ItemType::Login, "Shared login", ItemContent::Login(Box::new(login)))
+                (
+                    ItemType::Login,
+                    "Shared login",
+                    ItemContent::Login(Box::new(login)),
+                )
             }
             SendKind::Text => {
-                let body = doc.text.unwrap_or_else(|| SecretString::from(String::new()));
+                let body = doc
+                    .text
+                    .unwrap_or_else(|| SecretString::from(String::new()));
                 (
                     ItemType::SecureNote,
                     "Shared note",
@@ -292,7 +299,10 @@ impl<'a> InboxService<'a> {
         self.vault.ensure_unlocked()?;
         let pb = self.vault.privatebase();
 
-        let received = pb.contacts().received_links().map_err(StoreError::from_privatebase)?;
+        let received = pb
+            .contacts()
+            .received_links()
+            .map_err(StoreError::from_privatebase)?;
         if let Some(link) = received.into_iter().find(|l| l.envelope_id == entry_id) {
             let note = decode_delivery_note(link.note.as_deref());
             dismiss_envelopes_for_link(pb, &link, note.delivery_id.as_deref())?;
@@ -351,8 +361,10 @@ fn collapse_received_links(links: Vec<ReceivedLink>) -> Vec<(ReceivedLink, Deliv
             let key = (link.from, delivery_id);
             match by_delivery.get(&key) {
                 Some((existing, _))
-                    if (existing.received_at_unix_secs, existing.envelope_id.as_str())
-                        >= (link.received_at_unix_secs, link.envelope_id.as_str()) => {}
+                    if (
+                        existing.received_at_unix_secs,
+                        existing.envelope_id.as_str(),
+                    ) >= (link.received_at_unix_secs, link.envelope_id.as_str()) => {}
                 _ => {
                     by_delivery.insert(key, (link, note));
                 }
@@ -372,7 +384,10 @@ fn dismiss_envelopes_for_link(
     delivery_id: Option<&str>,
 ) -> Result<(), StoreError> {
     if let Some(d) = delivery_id {
-        let all = pb.contacts().received_links().map_err(StoreError::from_privatebase)?;
+        let all = pb
+            .contacts()
+            .received_links()
+            .map_err(StoreError::from_privatebase)?;
         let mut dismissed_target = false;
         for env in all {
             let matches_target = env.envelope_id == target.envelope_id;
@@ -413,7 +428,10 @@ async fn open_send_from_link(
         password: password.map(|p| p.expose_secret().to_owned()),
         ..OpenLinkOptions::default()
     };
-    let opened = pb.open_link_with(url, options).await.map_err(StoreError::from_privatebase)?;
+    let opened = pb
+        .open_link_with(url, options)
+        .await
+        .map_err(StoreError::from_privatebase)?;
     let rows_doc = opened.rows().ok_or_else(|| {
         StoreError::Validation("This share does not contain an Arxiph Send.".to_owned())
     })?;
@@ -434,9 +452,10 @@ fn extract_send_payload_from_rows(
         .ok_or_else(|| {
             StoreError::Validation("This share does not contain an Arxiph Send.".to_owned())
         })?;
-    let row = table.rows.first().ok_or_else(|| {
-        StoreError::Validation("This share has no payload to save.".to_owned())
-    })?;
+    let row = table
+        .rows
+        .first()
+        .ok_or_else(|| StoreError::Validation("This share has no payload to save.".to_owned()))?;
     let payload_json = extract_text_cell(table, row, "payload_json").ok_or_else(|| {
         StoreError::Validation("This share is missing its Send payload.".to_owned())
     })?;

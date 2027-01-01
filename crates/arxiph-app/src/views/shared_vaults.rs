@@ -871,6 +871,22 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                         ext,
                     )),
             )
+            .child(crate::views::share_to_contact::share_button(
+                "shared-vaults/invite-contact-btn",
+                "Invite a contact…",
+                |s: &mut AppState, tx: &mut Tx| {
+                    let share_id = s.unlocked().and_then(|u| {
+                        let sv = &u.feature_views.shared_vaults;
+                        sv.selected_share_id
+                            .clone()
+                            .or_else(|| sv.vaults.first().map(|v| v.share_id.clone()))
+                    });
+                    if let Some(share_id) = share_id {
+                        crate::contacts_dispatch::open_share_for_shared_vault(s, share_id, tx);
+                    }
+                },
+                k,
+            ))
             .child(rotation_status_card(
                 vault,
                 sv.last_rotation_report.as_ref(),

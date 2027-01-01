@@ -646,7 +646,7 @@ fn settings_account_tab_present_before_about() {
             .iter()
             .find(|el| {
                 !el.exiting
-                    && el.path.contains("settings/tabs")
+                    && el.path.contains("settings%2Ftabs")
                     && (el.text.as_deref() == Some(name) || el.label.as_deref() == Some(name))
             })
             .map(|el| el.rect[0])
@@ -670,4 +670,202 @@ fn settings_account_tab_present_before_about() {
         phone_rt.find("settings/tab/5").is_some() && phone_rt.find("settings/tab/6").is_some(),
         "compact Settings tabs must include Account (5) before About (6)"
     );
+}
+
+#[test]
+fn onboarding_handle_step_follows_contacts_events() {
+    use arxiph_app::contacts_dispatch::apply_contacts_event;
+    use arxiph_app::contacts_state::{ContactsEvent, HandleCheckView};
+    use arxiph_app::onboarding_state::OnboardingStep;
+    use arxiph_store::contacts::{AccountStatus, HandleCheck, MyHandleSummary, SignInMethods};
+
+    // During onboarding the vault state lives in `ob.pending_vault`; contacts events must land
+    // there and in `ob.handle`, or the handle step never reacts to sign-in or a claim.
+    let mut state = AppState::default();
+    scene_onboarding_handle(&mut state);
+    if let Some(ob) = state.onboarding_mut() {
+        ob.handle.checked = None;
+        if let Some(pending) = ob.pending_vault.as_mut() {
+            pending.contacts.account = AccountStatus::default();
+        }
+    }
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+    rt.frame(0.0);
+    assert!(
+        rt.find("onboarding/handle/input").is_none(),
+        "signed out: no claim field"
+    );
+
+    rt.update(|s, tx| {
+        let now = s.clock;
+        let signed_in = AccountStatus {
+            configured: true,
+            signed_in: true,
+            methods: SignInMethods {
+                passkey: false,
+                email_code: true,
+            },
+            passkey_authenticator: false,
+        };
+        apply_contacts_event(s, ContactsEvent::AccountUpdated(signed_in), now, tx);
+        apply_contacts_event(
+            s,
+            ContactsEvent::HandleChecked {
+                input: "sky".to_owned(),
+                result: HandleCheck::Taken,
+            },
+            now,
+            tx,
+        );
+    });
+    settle_runtime(&mut rt);
+    let ob = rt.state.onboarding().expect("still onboarding");
+    assert!(
+        ob.pending_vault
+            .as_ref()
+            .is_some_and(|v| v.contacts.account.signed_in)
+    );
+    assert_eq!(
+        ob.handle.checked,
+        Some(("sky".to_owned(), HandleCheckView::Taken))
+    );
+    assert!(
+        rt.find("onboarding/handle/input").is_some(),
+        "signed in: claim field shown"
+    );
+
+    rt.update(|s, tx| {
+        let now = s.clock;
+        apply_contacts_event(
+            s,
+            ContactsEvent::Error {
+                message: "That handle is taken. Try another.".to_owned(),
+                code: Some(6202),
+            },
+            now,
+            tx,
+        );
+    });
+    assert_eq!(
+        rt.state
+            .onboarding()
+            .and_then(|o| o.handle.error_message.clone()),
+        Some("That handle is taken. Try another.".to_owned())
+    );
+
+    rt.update(|s, tx| {
+        let now = s.clock;
+        let mine = MyHandleSummary {
+            handle: "sky".to_owned(),
+            published: true,
+            claimed_at_unix_secs: 1,
+        };
+        apply_contacts_event(s, ContactsEvent::MyHandleUpdated(Some(mine)), now, tx);
+    });
+    settle_runtime(&mut rt);
+    assert!(rt.find("onboarding/handle/claimed-handle").is_some());
+    rt.click("onboarding/handle/skip-btn");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Import)
+    );
+}
+
+#[test]
+fn inbox_password_required_shows_inline_prompt() {
+    use arxiph_app::contacts_dispatch::apply_contacts_event;
+    use arxiph_app::contacts_state::ContactsEvent;
+
+    let mut state = AppState::default();
+    scene_contacts_inbox(&mut state);
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+    rt.frame(0.0);
+    assert!(rt.find("inbox/password-input").is_none());
+
+    // Private Base refuses to open a password-protected Send without its password (E7804)
+    // before any preview exists: the inspector must ask for the password.
+    rt.update(|s, tx| {
+        let now = s.clock;
+        apply_contacts_event(
+            s,
+            ContactsEvent::Error {
+                message: "Something went wrong. Try again.".to_owned(),
+                code: Some(7804),
+            },
+            now,
+            tx,
+        );
+    });
+    settle_runtime(&mut rt);
+    let contacts = &rt.state.unlocked().expect("unlocked").contacts;
+    assert_eq!(
+        contacts.inbox_password_entry_id.as_deref(),
+        Some("env-item-01")
+    );
+    assert!(
+        contacts
+            .error_message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("This share is protected with a password.")),
+        "got {:?}",
+        contacts.error_message
+    );
+    assert!(rt.find("inbox/password-input").is_some());
+    assert!(rt.find("inbox/password-open-btn").is_some());
+}
+
+#[test]
+fn contact_share_lets_user_pick_the_item() {
+    let mut state = AppState::default();
+    scene_contacts_list(&mut state);
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.click("contacts/inspector/share-btn");
+    settle_runtime(&mut rt);
+
+    let first = {
+        let modal = rt
+            .state
+            .unlocked()
+            .and_then(|u| u.contacts.share_modal.as_ref())
+            .expect("share modal opened from the contact");
+        assert!(
+            modal.item_picker.is_some(),
+            "contact share shows the item picker"
+        );
+        assert!(
+            modal.selected_contact_id.is_some(),
+            "recipient fixed to the contact"
+        );
+        assert!(modal.pending_new_send.is_some());
+        match &modal.subject {
+            arxiph_app::contacts_state::ShareSubjectView::Item { item_id, .. } => *item_id,
+            other => panic!("expected an item subject, got {other:?}"),
+        }
+    };
+    assert!(rt.find("share-contact/item-filter").is_some());
+    assert!(
+        rt.find("share-contact/item/1").is_some(),
+        "demo vault has several shareable items"
+    );
+
+    rt.click("share-contact/item/1");
+    rt.frame(1.0 / 60.0);
+    let modal = rt
+        .state
+        .unlocked()
+        .and_then(|u| u.contacts.share_modal.as_ref())
+        .expect("modal stays open");
+    match &modal.subject {
+        arxiph_app::contacts_state::ShareSubjectView::Item { item_id, .. } => {
+            assert_ne!(*item_id, first, "picking another item changes the subject");
+        }
+        other => panic!("expected an item subject, got {other:?}"),
+    }
+    assert!(
+        modal.pending_new_send.is_some(),
+        "the new item's Send copy is built"
+    );
+    assert!(modal.selected_contact_id.is_some(), "recipient kept");
 }

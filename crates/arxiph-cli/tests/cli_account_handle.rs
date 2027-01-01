@@ -56,7 +56,14 @@ fn parser_accepts_account_and_handle_subcommands() {
 
     let cases: &[&[&str]] = &[
         &["arx", "account", "status"],
-        &["arx", "account", "status", "--json", "--vault", "/tmp/personal.db"],
+        &[
+            "arx",
+            "account",
+            "status",
+            "--json",
+            "--vault",
+            "/tmp/personal.db",
+        ],
         &["arx", "account", "signin", "--email", "alice@example.com"],
         &[
             "arx",
@@ -329,8 +336,7 @@ fn account_status_subprocess_uses_memory_keystore() {
     );
 
     let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
-    let doc: serde_json::Value =
-        serde_json::from_str(&stdout).expect("parse account status JSON");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).expect("parse account status JSON");
     assert_eq!(doc["configured"], true);
     assert_eq!(doc["signed_in"], false);
     assert_eq!(doc["methods"]["email_code"], true);

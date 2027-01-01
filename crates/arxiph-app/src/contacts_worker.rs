@@ -20,7 +20,7 @@ use arxiph_store::contacts::{
     ContactsSnapshot, HandleService, InboxService, LookupView, MyHandleSummary, ShareService,
     configure_contacts, subscribe_contact_notices, user_message,
 };
-use arxiph_store::{ArxiphVault, StoreError};
+use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -51,7 +51,10 @@ pub struct ContactsWorkerState {
 impl fmt::Debug for ContactsWorkerState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ContactsWorkerState")
-            .field("has_notice_subscription", &self.notice_subscription.is_some())
+            .field(
+                "has_notice_subscription",
+                &self.notice_subscription.is_some(),
+            )
             .field("recent_urls_len", &self.recent_urls.len())
             .field("has_pending_otp", &self.pending_otp_id.is_some())
             .finish()
@@ -108,6 +111,7 @@ pub(crate) fn push_contacts_error(inbox: &WorkerInbox, err: StoreError) {
     );
     inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
         message: user_message(&err),
+        code: err.privatebase_code(),
     }));
     if locked {
         inbox.push(WorkerEvent::VaultLocked {
@@ -130,7 +134,10 @@ fn push_sign_in_error(inbox: &WorkerInbox, err: StoreError) {
         } else {
             mapped
         };
-    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error { message }));
+    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+        message,
+        code: err.privatebase_code(),
+    }));
     if locked {
         inbox.push(WorkerEvent::VaultLocked {
             reason: "Vault locked".to_owned(),
@@ -323,6 +330,7 @@ pub async fn handle_contacts_command(
     let Some(vault) = vault else {
         inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
             message: user_message(&StoreError::Locked),
+            code: None,
         }));
         return false;
     };
@@ -379,6 +387,7 @@ pub async fn handle_contacts_command(
             let Some(otp_id) = state.pending_otp_id.clone() else {
                 inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
                     message: strings::SIGN_IN_FAILED.to_owned(),
+                    code: None,
                 }));
                 return false;
             };
@@ -485,7 +494,12 @@ pub async fn handle_contacts_command(
         }
         ContactsCommand::ConnectLookup { lookup_id, intro } => {
             let res = ContactsService::new(vault)
-                .connect_lookup(lookup_id, intro.as_deref(), &mut state.lookups, now_unix_ms())
+                .connect_lookup(
+                    lookup_id,
+                    intro.as_deref(),
+                    &mut state.lookups,
+                    now_unix_ms(),
+                )
                 .await;
             emit_contact_updated(vault, inbox, res).await;
             false
@@ -519,6 +533,7 @@ pub async fn handle_contacts_command(
                 ContactQrPayload::VerifyCode(_) | ContactQrPayload::NotContact => {
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
                         message: strings::ADD_NOT_RECOGNISED.to_owned(),
+                        code: None,
                     }));
                 }
             }
@@ -593,6 +608,7 @@ pub async fn handle_contacts_command(
                         .unwrap_or_else(|_| strings::UNNAMED_CONTACT.to_owned());
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
                         message: strings::VERIFY_MISMATCH.replace("{name}", &name),
+                        code: None,
                     }));
                 }
                 Err(err) => push_contacts_error(inbox, err),

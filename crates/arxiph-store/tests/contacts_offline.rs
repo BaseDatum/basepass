@@ -346,7 +346,12 @@ async fn configure_contacts_is_idempotent() {
     configure_contacts(&vault, offline_setup_no_auth()).expect("first configure_contacts");
     configure_contacts(&vault, offline_setup_no_auth()).expect("second configure_contacts");
 
-    assert!(ContactsService::new(&vault).list().expect("list").is_empty());
+    assert!(
+        ContactsService::new(&vault)
+            .list()
+            .expect("list")
+            .is_empty()
+    );
     assert!(HandleService::new(&vault).mine().expect("mine").is_none());
 
     vault.close().await;
@@ -405,10 +410,7 @@ fn user_message_maps_every_handles_code() {
             "You have too many requests waiting. Wait for answers first.",
         ),
         (6222, "That contact link isn't valid. Ask for a new one."),
-        (
-            6223,
-            "That contact link was turned off. Ask for a new one.",
-        ),
+        (6223, "That contact link was turned off. Ask for a new one."),
         (6224, "Something went wrong. Try again."),
         (6225, "Your handle was suspended."),
         (6226, "Something went wrong. Try again."),
@@ -435,7 +437,10 @@ fn user_message_maps_every_handles_code() {
         );
     }
 
-    assert_eq!(user_message(&StoreError::Locked), "Unlock your vault first.");
+    assert_eq!(
+        user_message(&StoreError::Locked),
+        "Unlock your vault first."
+    );
     let val_err = validation(HandleInputError::Empty);
     assert_eq!(user_message(&val_err), MSG_EMPTY);
 }
@@ -547,8 +552,7 @@ async fn share_vault_to_agent_address_refused() {
             input: "@sky-agent".to_owned(),
         },
         subject: ShareSubject::SharedVault {
-            share_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-                .to_owned(),
+            share_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
             name: "Engineering".to_owned(),
             role: VaultRole::Editor,
         },

@@ -24,9 +24,7 @@ use arxiph_store::contacts::{
 };
 use arxiph_store::requests::{CreateDataRequest, RequestFieldKindDto, RequestFieldSpec};
 use arxiph_store::sends::{CreateSendRequest, SendKind};
-use arxiph_store::{
-    ArxiphVault, DEFAULT_PRIVATEBASE_APP_ID_BYTES, VaultOpenOptions, VaultProfile,
-};
+use arxiph_store::{ArxiphVault, DEFAULT_PRIVATEBASE_APP_ID_BYTES, VaultOpenOptions, VaultProfile};
 use handle_directory::testing::TestDirectory;
 use privatebase::{Expiry, LinkConfig, LinkPassword, Options, QuickstartKeystore};
 

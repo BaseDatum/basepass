@@ -45,6 +45,19 @@ impl fmt::Debug for ContactsAuth {
     }
 }
 
+/// Environment variable overriding the handle directory base URL (tests and staging only;
+/// production resolves the hosted directory).
+pub const ENV_PRIVATEBASE_HANDLES_URL: &str = "PRIVATEBASE_HANDLES_URL";
+
+/// Trimmed, non-empty `PRIVATEBASE_HANDLES_URL`, else `None`.
+#[must_use]
+pub fn handles_base_url_from_env() -> Option<String> {
+    std::env::var(ENV_PRIVATEBASE_HANDLES_URL)
+        .ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|trimmed| !trimmed.is_empty())
+}
+
 /// Configuration passed once per unlocked [`ArxiphVault`] to [`configure_contacts`].
 #[derive(Clone)]
 pub struct ContactsSetup {

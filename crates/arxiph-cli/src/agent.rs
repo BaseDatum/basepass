@@ -1135,7 +1135,11 @@ mod tests {
         .await
         .expect("default UseOnly cloud grant must succeed without cloud acknowledgment");
         assert!(use_only_granted.stdout.contains("Access:   use_only"));
-        assert!(!use_only_granted.stdout.contains(CLOUD_MODEL_DISCLOSURE_PREFIX));
+        assert!(
+            !use_only_granted
+                .stdout
+                .contains(CLOUD_MODEL_DISCLOSURE_PREFIX)
+        );
 
         // Unacknowledged Reveal + cloud grant must fail with PlanOrPolicyDenied and CLOUD MODEL WARNING.
         let unack = execute_agent_command(

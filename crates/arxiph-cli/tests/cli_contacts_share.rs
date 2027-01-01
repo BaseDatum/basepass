@@ -60,14 +60,7 @@ fn parser_accepts_contacts_and_share() {
         &["arx", "contacts", "list", "--json"],
         &["arx", "contact", "list"],
         &[
-            "arx",
-            "contacts",
-            "add",
-            "@alice",
-            "--intro",
-            "Hello",
-            "--yes",
-            "--json",
+            "arx", "contacts", "add", "@alice", "--intro", "Hello", "--yes", "--json",
         ],
         &["arx", "contacts", "requests", "--json"],
         &["arx", "contacts", "accept", "@alice"],
@@ -216,7 +209,14 @@ fn share_requires_exactly_one_subject() {
 
     for valid in [
         &["arx", "share", "--to", "@alice", "--item", "GitHub"][..],
-        &["arx", "share", "--to", "@alice", "--shared-vault", "share-1"][..],
+        &[
+            "arx",
+            "share",
+            "--to",
+            "@alice",
+            "--shared-vault",
+            "share-1",
+        ][..],
         &[
             "arx",
             "share",

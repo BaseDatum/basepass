@@ -13,9 +13,7 @@ use std::path::{Path, PathBuf};
 
 use arxiph_crypto::secret::secret_string;
 use arxiph_store::ArxiphVault;
-use arxiph_store::contacts::{
-    AccountService, AccountStatus, EmailCodeStarted, configure_contacts,
-};
+use arxiph_store::contacts::{AccountService, AccountStatus, EmailCodeStarted, configure_contacts};
 use clap::{Args, Subcommand};
 use zeroize::Zeroize as _;
 
@@ -165,9 +163,7 @@ pub async fn execute_account(
                     "--otp-id is required when verifying a code with --code.",
                 ))
             }
-            (Some(_), None) => Err(CliError::usage(
-                "--code is required when passing --otp-id.",
-            )),
+            (Some(_), None) => Err(CliError::usage("--code is required when passing --otp-id.")),
             (None, None) => {
                 let started = service
                     .start_email_sign_in(&email)

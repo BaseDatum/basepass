@@ -94,8 +94,8 @@ pub(crate) fn handle_step(
         let show_passkey = account.map_or(ob.passkey_available, |a| {
             a.methods.passkey && a.passkey_authenticator
         });
-        let show_email = contacts.is_some()
-            && account.is_none_or(|a| a.methods.email_code || !show_passkey);
+        let show_email =
+            contacts.is_some() && account.is_none_or(|a| a.methods.email_code || !show_passkey);
 
         card = card.child(
             text(strings::ACCOUNT_BODY)

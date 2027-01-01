@@ -35,42 +35,101 @@ pub enum ContactsCommand {
     RefreshAccount,
     SignInPasskey,
     SignUpPasskey,
-    StartEmailSignIn { email: String },
-    VerifyEmailCode { code: SecretString },
+    StartEmailSignIn {
+        email: String,
+    },
+    VerifyEmailCode {
+        code: SecretString,
+    },
     SignOut,
-    CheckHandle { input: String },
-    ClaimHandle { input: String },
-    ChangeHandle { input: String },
+    CheckHandle {
+        input: String,
+    },
+    ClaimHandle {
+        input: String,
+    },
+    ChangeHandle {
+        input: String,
+    },
     ReleaseHandle,
     LoadContactLink,
     ResetContactLink,
     DeleteContactLink,
     ResetContactIdentity,
-    LookupHandle { input: String },
-    OpenContactLink { url: SecretString },
-    ConnectLookup { lookup_id: u64, intro: Option<String> },
+    LookupHandle {
+        input: String,
+    },
+    OpenContactLink {
+        url: SecretString,
+    },
+    ConnectLookup {
+        lookup_id: u64,
+        intro: Option<String>,
+    },
     ShowLanOffer,
-    SubmitContactPayload { payload: SecretBytes },
-    AcceptRequest { contact_id: String },
-    DeclineRequest { contact_id: String },
-    BlockContact { contact_id: String },
-    UnblockContact { contact_id: String },
-    RemoveContact { contact_id: String },
-    SetNickname { contact_id: String, nickname: Option<String> },
-    LoadSecurityCode { contact_id: String },
-    MarkVerified { contact_id: String, scanned_qr: Option<SecretString> },
-    AcknowledgeKeyChange { contact_id: String },
-    Share { request: Box<ShareToContactRequest> },
+    SubmitContactPayload {
+        payload: SecretBytes,
+    },
+    AcceptRequest {
+        contact_id: String,
+    },
+    DeclineRequest {
+        contact_id: String,
+    },
+    BlockContact {
+        contact_id: String,
+    },
+    UnblockContact {
+        contact_id: String,
+    },
+    RemoveContact {
+        contact_id: String,
+    },
+    SetNickname {
+        contact_id: String,
+        nickname: Option<String>,
+    },
+    LoadSecurityCode {
+        contact_id: String,
+    },
+    MarkVerified {
+        contact_id: String,
+        scanned_qr: Option<SecretString>,
+    },
+    AcknowledgeKeyChange {
+        contact_id: String,
+    },
+    Share {
+        request: Box<ShareToContactRequest>,
+    },
     /// Uses `ContactsWorkerState::recent_urls[delivery_id]` with `ShareService::resend`; when the
     /// URL is gone (app restarted, lock wiped it) pushes
     /// `Error { message: DELIVERY_RESEND_UNAVAILABLE }`.
-    Resend { delivery_id: Uuid },
-    PreviewInboxEntry { entry_id: String, password: Option<SecretString> },
-    SaveInboxEntry { entry_id: String, password: Option<SecretString>, grant_to_agent: bool },
-    AnswerInboxRequest { entry_id: String },
-    JoinInboxVault { entry_id: String, local_name: String },
-    OpenInboxInBrowser { entry_id: String },
-    DismissInboxEntry { entry_id: String },
+    Resend {
+        delivery_id: Uuid,
+    },
+    PreviewInboxEntry {
+        entry_id: String,
+        password: Option<SecretString>,
+    },
+    SaveInboxEntry {
+        entry_id: String,
+        password: Option<SecretString>,
+        grant_to_agent: bool,
+    },
+    AnswerInboxRequest {
+        entry_id: String,
+    },
+    JoinInboxVault {
+        entry_id: String,
+        local_name: String,
+    },
+    OpenInboxInBrowser {
+        entry_id: String,
+    },
+    DismissInboxEntry {
+        entry_id: String,
+    },
     CheckDirectoryNow,
     ClearDirectoryAlarm,
 }
@@ -173,22 +232,49 @@ impl fmt::Debug for ContactsCommand {
 pub enum ContactsEvent {
     Loaded(Box<ContactsSnapshot>),
     AccountUpdated(AccountStatus),
-    EmailCodeSent { email_hint: String, started: EmailCodeStarted },
-    HandleChecked { input: String, result: HandleCheck },
+    EmailCodeSent {
+        email_hint: String,
+        started: EmailCodeStarted,
+    },
+    HandleChecked {
+        input: String,
+        result: HandleCheck,
+    },
     MyHandleUpdated(Option<MyHandleSummary>),
     ContactLinkUpdated(Option<ContactLinkInfo>),
     LookupReady(Box<LookupView>),
-    LanOfferReady { payload: SecretString },
+    LanOfferReady {
+        payload: SecretString,
+    },
     ContactUpdated(ContactSummary),
-    ContactRemoved { contact_id: String },
-    SecurityCodeLoaded { contact_id: String, digits: String, qr_payload: SecretString },
+    ContactRemoved {
+        contact_id: String,
+    },
+    SecurityCodeLoaded {
+        contact_id: String,
+        digits: String,
+        qr_payload: SecretString,
+    },
     Shared(Box<ShareOutcome>),
     InboxPreview(Box<ReceivedSendPreview>),
-    InboxSaved { entry_id: String, item_id: ItemId, grant_to_agent: bool },
-    InboxRequestUrl { entry_id: String, url: SecretString },
+    InboxSaved {
+        entry_id: String,
+        item_id: ItemId,
+        grant_to_agent: bool,
+    },
+    InboxRequestUrl {
+        entry_id: String,
+        url: SecretString,
+    },
     Notice(ContactsNotice),
     DirectoryStatus(HandleDirectoryStatus),
-    Error { message: String },
+    /// `message` is the user-facing text; `code` is the Private Base error code when the
+    /// failure came from Private Base (`6219` key changed, `7803`/`7804` link password), so the
+    /// UI routes on the code, never on the message text.
+    Error {
+        message: String,
+        code: Option<u32>,
+    },
 }
 
 impl fmt::Debug for ContactsEvent {
@@ -203,10 +289,7 @@ impl fmt::Debug for ContactsEvent {
                 .field("has_handle", &snap.my_handle.is_some())
                 .field("has_link", &snap.link.is_some())
                 .finish(),
-            Self::AccountUpdated(status) => f
-                .debug_tuple("AccountUpdated")
-                .field(status)
-                .finish(),
+            Self::AccountUpdated(status) => f.debug_tuple("AccountUpdated").field(status).finish(),
             Self::EmailCodeSent { started, .. } => f
                 .debug_struct("EmailCodeSent")
                 .field("email_hint", &REDACTED)
@@ -284,9 +367,10 @@ impl fmt::Debug for ContactsEvent {
             Self::DirectoryStatus(status) => {
                 f.debug_tuple("DirectoryStatus").field(status).finish()
             }
-            Self::Error { message } => f
+            Self::Error { message, code } => f
                 .debug_struct("Error")
                 .field("message", message)
+                .field("code", code)
                 .finish(),
         }
     }
@@ -393,6 +477,9 @@ pub struct ShareModalState {
     pub pending_url: Option<SecretString>,
     pub pending_new_send: Option<Box<CreateSendRequest>>,
     pub pending_new_request: Option<Box<CreateDataRequest>>,
+    /// Item filter shown when the modal was opened from a contact (no subject chosen by the
+    /// caller): lists shareable items so the user picks what to share explicitly.
+    pub item_picker: Option<TextEdit>,
 }
 
 impl ShareModalState {
@@ -407,6 +494,7 @@ impl ShareModalState {
         self.pending_url = None;
         self.pending_new_send = None;
         self.pending_new_request = None;
+        self.item_picker = None;
     }
 }
 
@@ -427,7 +515,10 @@ impl fmt::Debug for ShareModalState {
             .field("has_done", &self.done_message.is_some())
             .field("has_pending_url", &self.pending_url.is_some())
             .field("has_pending_new_send", &self.pending_new_send.is_some())
-            .field("has_pending_new_request", &self.pending_new_request.is_some())
+            .field(
+                "has_pending_new_request",
+                &self.pending_new_request.is_some(),
+            )
             .finish()
     }
 }
@@ -468,6 +559,9 @@ pub struct ContactsViewState {
     pub share_modal: Option<ShareModalState>,
     pub inbox_preview: Option<ReceivedSendPreview>,
     pub inbox_password_edit: TextEdit,
+    /// Inbox entry whose Send link asked for a password (`E7804`, or `E7803` wrong password)
+    /// before any preview existed; the Inbox inspector shows the password field for it.
+    pub inbox_password_entry_id: Option<String>,
     pub handle_form: HandleClaimForm,
     pub email_edit: TextEdit,
     pub email_code_edit: TextEdit,
@@ -515,6 +609,7 @@ impl Default for ContactsViewState {
             share_modal: None,
             inbox_preview: None,
             inbox_password_edit: TextEdit::new(String::new()).secure(),
+            inbox_password_entry_id: None,
             handle_form: HandleClaimForm::default(),
             email_edit: TextEdit::new(String::new()),
             email_code_edit: TextEdit::new(String::new()).secure(),
@@ -563,11 +658,7 @@ impl ContactsViewState {
         {
             return req.contact.display_name();
         }
-        if let Some(entry) = self
-            .inbox
-            .iter()
-            .find(|e| e.from.contact_id == contact_id)
-        {
+        if let Some(entry) = self.inbox.iter().find(|e| e.from.contact_id == contact_id) {
             return entry.from.display_name();
         }
         strings::UNNAMED_CONTACT.to_owned()
@@ -593,9 +684,7 @@ impl ContactsViewState {
                 }
                 if let Some(handle) = &c.handle {
                     let lower = handle.to_ascii_lowercase();
-                    if lower.contains(&needle)
-                        || display_handle(&lower).contains(&needle)
-                    {
+                    if lower.contains(&needle) || display_handle(&lower).contains(&needle) {
                         return true;
                     }
                 }
@@ -650,6 +739,7 @@ impl ContactsViewState {
         }
         self.inbox_preview = None;
         self.inbox_password_edit.replace_text(String::new());
+        self.inbox_password_entry_id = None;
         self.handle_form.confirm_change_open = false;
         self.handle_form.confirm_release_open = false;
         self.confirm_identity_reset_open = false;

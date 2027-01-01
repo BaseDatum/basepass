@@ -30,7 +30,6 @@ use crate::session::{
 };
 
 /// Environment variable overriding the Private Base handle directory base URL (tests/staging).
-const ENV_PRIVATEBASE_HANDLES_URL: &str = "PRIVATEBASE_HANDLES_URL";
 
 /// Top-level arguments for `arx contacts <subcommand>` (alias: `arx contact`).
 #[derive(Debug, Args)]
@@ -185,26 +184,12 @@ pub enum ContactsCommand {
     },
 }
 
-/// Build default CLI [`ContactsSetup`] from environment configuration (§11.6).
-pub(crate) fn cli_contacts_setup() -> ContactsSetup {
-    let cfg = PrivateBaseProjectConfig::from_env();
-    let handles_base_url = std::env::var(ENV_PRIVATEBASE_HANDLES_URL)
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    ContactsSetup {
-        app_id_hex: cfg.app_id,
-        publishable_key: cfg.publishable_key,
-        handles_base_url,
-        auth: ContactsAuth::Hosted { passkey: None },
-    }
-}
-
 /// Execute `arx contacts <subcommand>`.
 pub async fn run_contacts(args: ContactsArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
-    if let Err(err) = configure_contacts(&vault, cli_contacts_setup()) {
+    if let Err(err) = configure_contacts(&vault, crate::commands::handle::default_contacts_setup())
+    {
         vault.close().await;
         return Err(cli_error_from_contacts(err));
     }
@@ -231,9 +216,7 @@ pub async fn execute_contacts(
             yes,
             json,
             ..
-        } => {
-            execute_add(&service, &target, intro.as_deref(), yes, json, now_ms).await
-        }
+        } => execute_add(&service, &target, intro.as_deref(), yes, json, now_ms).await,
         ContactsCommand::Requests { json, .. } => {
             let requests = service.requests().map_err(cli_error_from_contacts)?;
             format_requests_list(&requests, json)
@@ -271,7 +254,11 @@ pub async fn execute_contacts(
             let updated = service
                 .block(&resolved.contact_id, now_ms)
                 .map_err(cli_error_from_contacts)?;
-            contact_output(&updated, json, format!("Blocked {}.", updated.display_name()))
+            contact_output(
+                &updated,
+                json,
+                format!("Blocked {}.", updated.display_name()),
+            )
         }
         ContactsCommand::Unblock { contact, json, .. } => {
             let resolved = resolve_contact(&service, &contact)?;
@@ -802,7 +789,11 @@ fn format_inbox_list(entries: &[InboxEntry], as_json: bool) -> Result<CommandOut
         ))
     );
     for e in entries {
-        let agent_tag = if e.for_agent { " [for your agents]" } else { "" };
+        let agent_tag = if e.for_agent {
+            " [for your agents]"
+        } else {
+            ""
+        };
         let title = e.title.as_deref().unwrap_or("-");
         let _ = writeln!(
             out,

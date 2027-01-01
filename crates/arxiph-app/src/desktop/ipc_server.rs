@@ -998,24 +998,23 @@ async fn dispatch_rpc_request(
             let item_title = meta.title;
 
             // Enforce per-seat access mode before prompting the vault owner.
-            let active_reveal_seat: Option<(String, String)> = if include_secrets
-                && let Some(ref seat_sel) = seat_id
-            {
-                match check_ipc_seat_reveal_policy(
-                    &vault,
-                    seat_sel,
-                    target_id,
-                    "item_secrets",
-                    "ipc_item_get",
-                )
-                .await
-                {
-                    Ok(pair) => Some(pair),
-                    Err(err_resp) => return *err_resp,
-                }
-            } else {
-                None
-            };
+            let active_reveal_seat: Option<(String, String)> =
+                if include_secrets && let Some(ref seat_sel) = seat_id {
+                    match check_ipc_seat_reveal_policy(
+                        &vault,
+                        seat_sel,
+                        target_id,
+                        "item_secrets",
+                        "ipc_item_get",
+                    )
+                    .await
+                    {
+                        Ok(pair) => Some(pair),
+                        Err(err_resp) => return *err_resp,
+                    }
+                } else {
+                    None
+                };
             drop(vault);
 
             if include_secrets {

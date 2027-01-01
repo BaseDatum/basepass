@@ -16,7 +16,9 @@ use privatebase::{ContactLink, HandleAvailability, HandlesStatus, MyHandle};
 
 use crate::activity::{ActivityAction, ActivityEvent};
 use crate::contacts::errors::{user_message, validation};
-use crate::contacts::types::{ContactLinkInfo, HandleCheck, HandleDirectoryStatus, MyHandleSummary};
+use crate::contacts::types::{
+    ContactLinkInfo, HandleCheck, HandleDirectoryStatus, MyHandleSummary,
+};
 use crate::util::{local_device_id_string, new_uuid_v7};
 use crate::{ArxiphVault, StoreError, VaultStore as _};
 

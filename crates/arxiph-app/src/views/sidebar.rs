@@ -201,6 +201,59 @@ fn build_sidebar(
 
     nav_list = nav_list.child(build_nav_row(
         NavRowSpec {
+            key: "sidebar/nav/contacts".to_owned(),
+            label: crate::contacts_strings::NAV_CONTACTS,
+            target: NavSection::Contacts,
+            count: unlocked.contacts.pending_request_count(),
+            count_tone: CountTone::Warning,
+            selected: matches!(unlocked.nav, NavSection::Contacts),
+            compact,
+        },
+        k,
+        ext,
+    ));
+
+    // Nested child row under `Contacts`: `Inbox` uses the same guide-rail pattern as Requests
+    // under Sends.
+    let inbox_selected = matches!(unlocked.nav, NavSection::ContactsInbox);
+    let inbox_row = build_nav_row(
+        NavRowSpec {
+            key: "sidebar/nav/contacts-inbox".to_owned(),
+            label: crate::contacts_strings::NAV_INBOX,
+            target: NavSection::ContactsInbox,
+            count: unlocked.contacts.inbox_badge_count(),
+            count_tone: CountTone::Neutral,
+            selected: inbox_selected,
+            compact,
+        },
+        k,
+        ext,
+    )
+    .grow(1.0)
+    .min_w(0.0);
+    nav_list = nav_list.child(
+        row()
+            .key("sidebar/contacts-children")
+            .w_full()
+            .pl(if compact { 14.0 } else { 12.0 })
+            .gap(if compact { 8.0 } else { 6.0 })
+            .items_center()
+            .child(
+                el().key("sidebar/inbox-guide")
+                    .w(1.0)
+                    .h(if compact { 24.0 } else { 16.0 })
+                    .fill(if inbox_selected {
+                        k.c.border_active
+                    } else {
+                        k.c.border_muted
+                    })
+                    .a11y_hidden(),
+            )
+            .child(inbox_row),
+    );
+
+    nav_list = nav_list.child(build_nav_row(
+        NavRowSpec {
             key: "sidebar/nav/trash".to_owned(),
             label: "Trash",
             target: NavSection::Trash,

@@ -545,44 +545,49 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
             );
         }
 
-        created_card = created_card
-            .child(
-                row()
-                    .key("created-actions")
-                    .w_full()
-                    .gap(8.0)
-                    .flex_wrap()
-                    .items_center()
-                    .child(
-                        compact_button(
-                            "Copy Link",
-                            ButtonVariant::Contrast,
-                            Some(&icons::raw::COPY),
-                            false,
-                            k,
-                            move |s: &mut AppState, tx: &mut Tx| {
-                                s.copy_secret_value("Send link", &copy_url, tx);
-                            },
-                        )
-                        .key("sends/copy-link-btn"),
+        created_card = created_card.child(
+            row()
+                .key("created-actions")
+                .w_full()
+                .gap(8.0)
+                .flex_wrap()
+                .items_center()
+                .child(
+                    compact_button(
+                        "Copy Link",
+                        ButtonVariant::Contrast,
+                        Some(&icons::raw::COPY),
+                        false,
+                        k,
+                        move |s: &mut AppState, tx: &mut Tx| {
+                            s.copy_secret_value("Send link", &copy_url, tx);
+                        },
                     )
-                    .child(
-                        compact_button(
-                            "Show QR",
-                            ButtonVariant::Outline,
-                            Some(&icons::raw::QR_CODE),
-                            false,
-                            k,
-                            |s: &mut AppState, tx: &mut Tx| {
-                                if let Some(u) = s.unlocked_mut() {
-                                    u.views.sends.qr_modal_open = true;
-                                }
-                                tx.announce("Opened Send QR code dialog", LiveRegion::Polite);
-                            },
-                        )
-                        .key("sends/open-qr-btn"),
-                    ),
-            );
+                    .key("sends/copy-link-btn"),
+                )
+                .child(
+                    compact_button(
+                        "Show QR",
+                        ButtonVariant::Outline,
+                        Some(&icons::raw::QR_CODE),
+                        false,
+                        k,
+                        |s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.sends.qr_modal_open = true;
+                            }
+                            tx.announce("Opened Send QR code dialog", LiveRegion::Polite);
+                        },
+                    )
+                    .key("sends/open-qr-btn"),
+                )
+                .child(crate::views::share_to_contact::share_button(
+                    "sends/share-contact-btn",
+                    "Send to a contact…",
+                    crate::contacts_dispatch::open_share_for_created_send,
+                    k,
+                )),
+        );
 
         if let Some(gen_pw) = &created.generated_password {
             let copy_pw = gen_pw.expose_secret().to_owned();

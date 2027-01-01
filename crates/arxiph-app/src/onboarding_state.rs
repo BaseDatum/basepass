@@ -32,9 +32,9 @@ use crate::state::{
 /// Maximum persisted onboarding stage sidecar file size (`4 KiB`).
 const MAX_STAGE_FILE_BYTES: u64 = 4 * 1024;
 
-/// Total number of steps in the guided onboarding flow (steps 1–6 inside onboarding, step 7 done
+/// Total number of steps in the guided onboarding flow (steps 1–7 inside onboarding, step 8 done
 /// in the workspace empty state).
-pub const ONBOARDING_TOTAL_STEPS: usize = 7;
+pub const ONBOARDING_TOTAL_STEPS: usize = 8;
 
 /// Persisted onboarding progression marker for a local vault database.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,12 +276,14 @@ pub enum OnboardingStep {
     RecoveryKit,
     /// Step 5: Optional platform biometric / security-key unlock opt-in (hidden if unavailable).
     Biometrics,
-    /// Step 6: Optional Bitwarden export import with live preview and result count.
+    /// Step 6: Optional "Choose a handle" (newly created vaults only; skippable).
+    Handle,
+    /// Step 7: Optional Bitwarden export import with live preview and result count.
     Import,
 }
 
 impl OnboardingStep {
-    /// 1-based display step number (`1..=6`; step 7 is Done in the workspace empty state).
+    /// 1-based display step number (`1..=7`; step 8 is Done in the workspace empty state).
     #[must_use]
     pub const fn step_number(self) -> usize {
         match self {
@@ -290,7 +292,8 @@ impl OnboardingStep {
             Self::MasterPassword => 3,
             Self::RecoveryKit => 4,
             Self::Biometrics => 5,
-            Self::Import => 6,
+            Self::Handle => 6,
+            Self::Import => 7,
         }
     }
 
@@ -304,6 +307,7 @@ impl OnboardingStep {
             Self::MasterPassword => "Master password",
             Self::RecoveryKit => "Recovery Kit",
             Self::Biometrics => "Biometric unlock",
+            Self::Handle => "Choose a handle",
             Self::Import => "Import vault",
         }
     }
@@ -359,7 +363,12 @@ pub struct OnboardingState {
     pub passkey_enrolling: bool,
     pub keystore_status: KeystoreBackendStatus,
 
-    // Step 6: Optional Bitwarden import (reuses ImportExportViewState)
+    // Step 6: Optional handle claim (only offered for a newly created vault; a joined device
+    // gets the account's handle through sync).
+    pub handle_step_available: bool,
+    pub handle: crate::contacts_state::HandleClaimForm,
+
+    // Step 7: Optional Bitwarden import (reuses ImportExportViewState)
     pub import_state: ImportExportViewState,
 
     // Unlocked vault snapshot held safely off-screen until onboarding completes.
@@ -428,6 +437,8 @@ impl OnboardingState {
             passkey_enabled: false,
             passkey_enrolling: false,
             keystore_status,
+            handle_step_available: false,
+            handle: crate::contacts_state::HandleClaimForm::default(),
             import_state,
             pending_vault: None,
             error_message: None,
@@ -501,7 +512,7 @@ impl OnboardingState {
             OnboardingStep::ChoosePath | OnboardingStep::JoinDevice => true,
             OnboardingStep::MasterPassword => !self.password_required_only,
             OnboardingStep::RecoveryKit => !self.vault_created && self.recovery_artifact.is_none(),
-            OnboardingStep::Biometrics | OnboardingStep::Import => false,
+            OnboardingStep::Biometrics | OnboardingStep::Handle | OnboardingStep::Import => false,
         }
     }
 
@@ -551,6 +562,7 @@ impl OnboardingState {
         self.wipe_password_buffers();
         self.wipe_recovery_phrase_buffers();
         self.import_state.clear_and_zeroize();
+        self.handle.clear_and_zeroize();
         self.pending_vault = None;
         self.qr_request_uri = None;
         self.qr_sas_words = None;

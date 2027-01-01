@@ -291,8 +291,7 @@ fn inbox_row(
 
     if compact {
         head = head.child(
-            icons::chevron_right(14.0, k.c.icon_faint)
-                .key(format!("inbox/row/{index}/chevron")),
+            icons::chevron_right(14.0, k.c.icon_faint).key(format!("inbox/row/{index}/chevron")),
         );
     }
 
@@ -328,6 +327,10 @@ fn inbox_row(
                     .is_some_and(|p| p.entry_id != entry_id)
                 {
                     u.contacts.inbox_preview = None;
+                }
+                if u.contacts.selected_inbox_id.as_deref() != Some(entry_id.as_str()) {
+                    u.contacts.inbox_password_edit.replace_text(String::new());
+                    u.contacts.inbox_password_entry_id = None;
                 }
                 u.contacts.selected_inbox_id = Some(entry_id.clone());
             }
@@ -394,7 +397,12 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                 k,
                 ext,
             ))
-            .child(trust_pill("inbox/inspector/trust", entry.from.trust, k, ext));
+            .child(trust_pill(
+                "inbox/inspector/trust",
+                entry.from.trust,
+                k,
+                ext,
+            ));
 
         if entry.from.handle_checked {
             badges = badges.child(status_pill(
@@ -531,6 +539,8 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
 
         if let Some(preview) = active_preview {
             body = body.child(preview_summary_card(preview, k, ext));
+        } else if contacts.inbox_password_entry_id.as_deref() == Some(entry.id.as_str()) {
+            body = body.child(password_prompt_card(contacts, &entry.id, k, ext));
         }
 
         body = body.child(inspector_actions(entry, active_preview, k));
@@ -773,7 +783,7 @@ fn inspector_actions(entry: &InboxEntry, preview: Option<&ReceivedSendPreview>, 
                                     s,
                                     ContactsCommand::SaveInboxEntry {
                                         entry_id: save_id.clone(),
-                                        password: None,
+                                        password: typed_inbox_password(s),
                                         grant_to_agent: false,
                                     },
                                     tx,
@@ -794,7 +804,7 @@ fn inspector_actions(entry: &InboxEntry, preview: Option<&ReceivedSendPreview>, 
                                     s,
                                     ContactsCommand::PreviewInboxEntry {
                                         entry_id: preview_id.clone(),
-                                        password: None,
+                                        password: typed_inbox_password(s),
                                     },
                                     tx,
                                 );
@@ -891,6 +901,88 @@ fn inspector_actions(entry: &InboxEntry, preview: Option<&ReceivedSendPreview>, 
     actions
 }
 
+/// Password typed for a password-protected received Send, if any.
+fn typed_inbox_password(s: &AppState) -> Option<arxiph_crypto::secret::SecretString> {
+    s.unlocked()
+        .map(|u| u.contacts.inbox_password_edit.text.as_str())
+        .filter(|pw| !pw.is_empty())
+        .map(|pw| arxiph_crypto::secret::secret_string(pw.to_owned()))
+}
+
+/// Password field for a received Send whose link asked for one before any preview existed.
+fn password_prompt_card(
+    contacts: &ContactsViewState,
+    entry_id: &str,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let open_id = entry_id.to_owned();
+    let submit_id = entry_id.to_owned();
+    let mut card = field_card("inbox/password-card").gap(10.0);
+    if let Some(msg) = &contacts.error_message {
+        card = card.child(
+            Callout::warning()
+                .description(msg.clone())
+                .icon(&icons::raw::KEY)
+                .role("alert")
+                .build(k)
+                .key("inbox/password-prompt")
+                .w_full(),
+        );
+    }
+    card.child(
+        rune_kit_core::Field::new()
+            .label(strings::INBOX_PASSWORD_LABEL)
+            .control(
+                rune_kit_core::TextInput::new(&contacts.inbox_password_edit)
+                    .label(strings::INBOX_PASSWORD_LABEL)
+                    .secure()
+                    .width(None)
+                    .on_edit_opt(|s: &mut AppState| {
+                        s.unlocked_mut()
+                            .map(|u| &mut u.contacts.inbox_password_edit)
+                    })
+                    .on_submit(move |s: &mut AppState, tx: &mut Tx| {
+                        let password = typed_inbox_password(s);
+                        dispatch_contacts_command(
+                            s,
+                            ContactsCommand::PreviewInboxEntry {
+                                entry_id: submit_id.clone(),
+                                password,
+                            },
+                            tx,
+                        );
+                    })
+                    .build(k)
+                    .key("inbox/password-input"),
+            )
+            .build(k)
+            .key("inbox/password-field"),
+    )
+    .child(
+        compact_button(
+            strings::INBOX_PASSWORD_OPEN,
+            ButtonVariant::Contrast,
+            Some(&icons::raw::EYE),
+            contacts.inbox_password_edit.text.is_empty(),
+            k,
+            move |s: &mut AppState, tx: &mut Tx| {
+                let password = typed_inbox_password(s);
+                dispatch_contacts_command(
+                    s,
+                    ContactsCommand::PreviewInboxEntry {
+                        entry_id: open_id.clone(),
+                        password,
+                    },
+                    tx,
+                );
+            },
+        )
+        .key("inbox/password-open-btn"),
+    )
+    .build(k, ext)
+}
+
 fn dismiss_btn(entry_id: &str, k: &Kit) -> El {
     let dismiss_id = entry_id.to_owned();
     compact_button(
@@ -930,7 +1022,12 @@ fn ordered_inbox_entries(contacts: &ContactsViewState) -> Vec<&InboxEntry> {
 }
 
 fn entry_display_title(entry: &InboxEntry) -> String {
-    if let Some(title) = entry.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    if let Some(title) = entry
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         return title.to_owned();
     }
     match entry.kind {

@@ -38,6 +38,8 @@ pub const FORBIDDEN_TABLES: &[&str] = &[
     "data_request_submissions",
     "item_passkeys",
     "activity_events",
+    "contact_labels",
+    "contact_deliveries",
 ];
 
 /// Child tables included alongside `vault_items` for an item-scoped seat.

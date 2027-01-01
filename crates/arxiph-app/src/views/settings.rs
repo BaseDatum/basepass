@@ -60,22 +60,30 @@ use crate::state::{
 use crate::views::components::{
     PillTone, field_card, field_row, scroll_safe_disabled, status_pill,
 };
-use crate::views::{recovery_center, sync_diagnostics};
+use crate::views::{account_settings, recovery_center, sync_diagnostics};
 use crate::worker::WorkerCommand;
 
 /// Ordered tab labels matching [`SettingsSection`] (`§4.5`).
-const SETTINGS_TAB_LABELS: [&str; 6] = [
+const SETTINGS_TAB_LABELS: [&str; 7] = [
     "Appearance",
     "Security",
     "Agents",
     "Sync & Devices",
     "Import & Export",
+    crate::contacts_strings::SETTINGS_TAB_ACCOUNT,
     "About",
 ];
 
 /// Compact phone/tablet tab labels sized to fit `320..834 pt` viewports cleanly without truncation.
-const SETTINGS_TAB_LABELS_COMPACT: [&str; 6] =
-    ["Theme", "Security", "Agents", "Sync", "Import", "About"];
+const SETTINGS_TAB_LABELS_COMPACT: [&str; 7] = [
+    "Theme",
+    "Security",
+    "Agents",
+    "Sync",
+    "Import",
+    crate::contacts_strings::SETTINGS_TAB_ACCOUNT,
+    "About",
+];
 
 /// Ordered theme segmented-control labels matching [`ThemePreference::ALL`].
 const THEME_LABELS: [&str; 3] = ["System", "Dark", "Light"];
@@ -149,15 +157,7 @@ fn settings_shell(
                     .press_on_return(true)
                     .on_press(move |s: &mut AppState, tx: &mut Tx| {
                         s.set_settings_section(section);
-                        if section == SettingsSection::SyncAndDevices
-                            && let Some(worker) = &s.worker
-                        {
-                            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-                        } else if section == SettingsSection::Security
-                            && let Some(worker) = &s.worker
-                        {
-                            let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
-                        }
+                        refresh_settings_section(s, section);
                         tx.announce(
                             format!("{} settings", settings_section_label(section)),
                             LiveRegion::Polite,
@@ -179,18 +179,11 @@ fn settings_shell(
             .controls(3, "settings/panel")
             .controls(4, "settings/panel")
             .controls(5, "settings/panel")
+            .controls(6, "settings/panel")
             .on_pick(|s: &mut AppState, idx: usize, tx: &mut Tx| {
                 let next = settings_section_from_index(idx);
                 s.set_settings_section(next);
-                if next == SettingsSection::SyncAndDevices
-                    && let Some(worker) = &s.worker
-                {
-                    let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-                } else if next == SettingsSection::Security
-                    && let Some(worker) = &s.worker
-                {
-                    let _ = worker.send(WorkerCommand::RefreshRecoveryCenter);
-                }
+                refresh_settings_section(s, next);
                 tx.announce(
                     format!("{} settings", settings_section_label(next)),
                     LiveRegion::Polite,
@@ -250,7 +243,7 @@ fn settings_shell(
             security_section(state, unlocked, compact, k, ext, layer),
         ),
         SettingsSection::Agents => {
-            scrollable_panel(compact, agents_section(state, compact, k, ext))
+            scrollable_panel(compact, agents_section(state, unlocked, compact, k, ext))
         }
         SettingsSection::SyncAndDevices => scrollable_panel(
             compact,
@@ -259,6 +252,10 @@ fn settings_shell(
             )],
         ),
         SettingsSection::ImportExport => import_export_section(unlocked, compact, k, ext, layer),
+        SettingsSection::Account => scrollable_panel(
+            compact,
+            account_settings::account_section(state, unlocked, compact, k, ext, layer),
+        ),
         SettingsSection::About => {
             scrollable_panel(compact, about_section(state, unlocked, compact, k, ext))
         }
@@ -808,11 +805,19 @@ fn build_security_level_card(
     card.build(k, ext)
 }
 
-fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &ArxiphExt) -> Vec<El> {
+fn agents_section(
+    state: &AppState,
+    unlocked: &ZeroizingVaultState,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> Vec<El> {
+    let address_card = account_settings::agent_address_card(unlocked, compact, k, ext);
     #[cfg(target_os = "ios")]
     {
-        let _ = (state, compact);
+        let _ = state;
         return vec![
+            address_card,
             field_card("settings/agents-ios-card")
                 .title("Desktop Agent Daemons (Unavailable on iOS)")
                 .gap(10.0)
@@ -897,10 +902,12 @@ fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &ArxiphExt) -> 
 
         match active_sub {
             crate::desktop_state::AgentsSubTab::LocalMcp => vec![
+                address_card,
                 sub_bar,
                 build_local_mcp_card(state, has_worker, compact, label_w, k, ext),
             ],
             crate::desktop_state::AgentsSubTab::ProxyAndEndpoints => vec![
+                address_card,
                 sub_bar,
                 crate::views::agent_secrets::build_local_proxy_card(
                     state, has_worker, compact, label_w, k, ext,
@@ -910,6 +917,7 @@ fn agents_section(state: &AppState, compact: bool, k: &Kit, ext: &ArxiphExt) -> 
                 ),
             ],
             crate::desktop_state::AgentsSubTab::ConnectTools => vec![
+                address_card,
                 sub_bar,
                 crate::views::agent_secrets::build_connect_tools_card(
                     state, has_worker, compact, k, ext,
@@ -3034,7 +3042,8 @@ const fn settings_section_index(section: SettingsSection) -> usize {
         SettingsSection::Agents => 2,
         SettingsSection::SyncAndDevices => 3,
         SettingsSection::ImportExport => 4,
-        SettingsSection::About => 5,
+        SettingsSection::Account => 5,
+        SettingsSection::About => 6,
     }
 }
 
@@ -3045,7 +3054,8 @@ const fn settings_section_from_index(idx: usize) -> SettingsSection {
         2 => SettingsSection::Agents,
         3 => SettingsSection::SyncAndDevices,
         4 => SettingsSection::ImportExport,
-        5 => SettingsSection::About,
+        5 => SettingsSection::Account,
+        6 => SettingsSection::About,
         _ => SettingsSection::Appearance,
     }
 }
@@ -3058,8 +3068,27 @@ const fn settings_section_label(section: SettingsSection) -> &'static str {
         SettingsSection::Agents => "Agents",
         SettingsSection::SyncAndDevices => "Sync & Devices",
         SettingsSection::ImportExport => "Import & Export",
+        SettingsSection::Account => crate::contacts_strings::SETTINGS_TAB_ACCOUNT,
         SettingsSection::About => "About",
     }
+}
+
+/// Ask the worker for the data a Settings tab shows when the tab is picked.
+fn refresh_settings_section(s: &AppState, section: SettingsSection) {
+    let Some(worker) = &s.worker else {
+        return;
+    };
+    let cmd = match section {
+        SettingsSection::SyncAndDevices => WorkerCommand::RefreshSyncStatus,
+        SettingsSection::Security => WorkerCommand::RefreshRecoveryCenter,
+        SettingsSection::Account | SettingsSection::Agents => {
+            WorkerCommand::Contacts(crate::contacts_state::ContactsCommand::Refresh)
+        }
+        SettingsSection::Appearance | SettingsSection::ImportExport | SettingsSection::About => {
+            return;
+        }
+    };
+    let _ = worker.send(cmd);
 }
 
 #[cfg(test)]
@@ -3074,6 +3103,7 @@ mod tests {
             SettingsSection::Agents,
             SettingsSection::SyncAndDevices,
             SettingsSection::ImportExport,
+            SettingsSection::Account,
             SettingsSection::About,
         ];
         for (expected_idx, section) in sections.into_iter().enumerate() {

@@ -144,7 +144,9 @@ impl<'a> ShareService<'a> {
         self.vault.ensure_unlocked()?;
 
         if url.expose_secret().trim().is_empty() {
-            return Err(StoreError::Validation("link URL must not be empty".to_owned()));
+            return Err(StoreError::Validation(
+                "link URL must not be empty".to_owned(),
+            ));
         }
 
         let mut rec = schema::get_delivery(self.vault, delivery_id)?;
@@ -453,13 +455,15 @@ fn validate_subject_preconditions(
     }
 
     match subject {
-        ShareSubject::SharedVault { share_id, .. } if share_id.trim().is_empty() => {
-            Err(StoreError::Validation("share_id must not be empty".to_owned()))
-        }
+        ShareSubject::SharedVault { share_id, .. } if share_id.trim().is_empty() => Err(
+            StoreError::Validation("share_id must not be empty".to_owned()),
+        ),
         ShareSubject::CreatedSend { url, .. } | ShareSubject::CreatedRequest { url, .. }
             if url.expose_secret().trim().is_empty() =>
         {
-            Err(StoreError::Validation("link URL must not be empty".to_owned()))
+            Err(StoreError::Validation(
+                "link URL must not be empty".to_owned(),
+            ))
         }
         _ => Ok(()),
     }
@@ -475,9 +479,9 @@ fn delivery_state_for_status(status: ContactStatus) -> Result<DeliveryState, Sto
         ContactStatus::Connected => Ok(DeliveryState::Sent),
         ContactStatus::WaitingForThem => Ok(DeliveryState::QueuedUntilAccepted),
         ContactStatus::Blocked => Err(pb_error(PB_CODE_CONTACT_BLOCKED, "contact is blocked")),
-        ContactStatus::WantsToConnect | ContactStatus::Declined | ContactStatus::Removed => {
-            Err(pb_error(PB_CODE_CONTACT_NOT_ACCEPTED, "contact has not accepted"))
-        }
+        ContactStatus::WantsToConnect | ContactStatus::Declined | ContactStatus::Removed => Err(
+            pb_error(PB_CODE_CONTACT_NOT_ACCEPTED, "contact has not accepted"),
+        ),
     }
 }
 

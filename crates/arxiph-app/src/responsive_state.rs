@@ -138,7 +138,11 @@ impl MobileTab {
             | NavSection::SharedVault(_)
             | NavSection::Passkeys => Self::Vault,
             NavSection::Generator => Self::Generator,
-            NavSection::Sends | NavSection::Requests | NavSection::SharedVaults => Self::Sends,
+            NavSection::Sends
+            | NavSection::Requests
+            | NavSection::SharedVaults
+            | NavSection::Contacts
+            | NavSection::ContactsInbox => Self::Sends,
             NavSection::Watchtower => Self::Watchtower,
             NavSection::Settings
             | NavSection::ImportExport

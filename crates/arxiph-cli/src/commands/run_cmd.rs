@@ -580,14 +580,8 @@ pub async fn execute_run_captured(
         }
     }
     if has_secret_refs {
-        enforce_cli_seat_secret_access(
-            vault,
-            args.seat.as_deref(),
-            None,
-            "env_secrets",
-            "arx run",
-        )
-        .await?;
+        enforce_cli_seat_secret_access(vault, args.seat.as_deref(), None, "env_secrets", "arx run")
+            .await?;
     }
 
     let resolved = resolve_run_env(vault, base_env, &args.env_files, now_unix_secs).await?;

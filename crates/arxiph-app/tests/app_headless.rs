@@ -451,9 +451,7 @@ fn agent_seats_cloud_warning_gates_grant_and_updates_audit_trail() {
         "Reveal radio option must be mounted"
     );
     assert_eq!(
-        rt.state
-            .unlocked()
-            .map(|u| u.seat_modal.access_mode),
+        rt.state.unlocked().map(|u| u.seat_modal.access_mode),
         Some(SeatAccessMode::UseOnly),
         "Grant Agent Seat modal must default to UseOnly"
     );
@@ -492,7 +490,9 @@ fn agent_seats_cloud_warning_gates_grant_and_updates_audit_trail() {
         "calm note must match USE_ONLY_CALM_NOTE ({USE_ONLY_CALM_NOTE}), got: {use_only_text:?}"
     );
     assert!(
-        rt.state.unlocked().is_some_and(|u| u.seat_modal.can_submit()),
+        rt.state
+            .unlocked()
+            .is_some_and(|u| u.seat_modal.can_submit()),
         "UseOnly + RemoteCloud seat must be submittable without cloud acknowledgment"
     );
 

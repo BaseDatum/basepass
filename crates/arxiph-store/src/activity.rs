@@ -35,6 +35,17 @@ pub enum ActivityAction {
     EmergencyAccessResolved,
     EmergencyAccessCompleted,
     SecurityLevelChanged,
+    HandleClaimed,
+    HandleChanged,
+    HandleReleased,
+    ContactIdentityReset,
+    ContactAdded,
+    ContactVerified,
+    ContactKeyChangeAccepted,
+    ContactBlocked,
+    ContactRemoved,
+    SharedWithContact,
+    ReceivedFromContact,
 }
 
 impl ActivityAction {
@@ -57,6 +68,17 @@ impl ActivityAction {
             Self::EmergencyAccessResolved => "emergency_access_resolved",
             Self::EmergencyAccessCompleted => "emergency_access_completed",
             Self::SecurityLevelChanged => "security_level_changed",
+            Self::HandleClaimed => "handle_claimed",
+            Self::HandleChanged => "handle_changed",
+            Self::HandleReleased => "handle_released",
+            Self::ContactIdentityReset => "contact_identity_reset",
+            Self::ContactAdded => "contact_added",
+            Self::ContactVerified => "contact_verified",
+            Self::ContactKeyChangeAccepted => "contact_key_change_accepted",
+            Self::ContactBlocked => "contact_blocked",
+            Self::ContactRemoved => "contact_removed",
+            Self::SharedWithContact => "shared_with_contact",
+            Self::ReceivedFromContact => "received_from_contact",
         }
     }
 
@@ -79,6 +101,17 @@ impl ActivityAction {
             "emergency_access_resolved" => Some(Self::EmergencyAccessResolved),
             "emergency_access_completed" => Some(Self::EmergencyAccessCompleted),
             "security_level_changed" => Some(Self::SecurityLevelChanged),
+            "handle_claimed" => Some(Self::HandleClaimed),
+            "handle_changed" => Some(Self::HandleChanged),
+            "handle_released" => Some(Self::HandleReleased),
+            "contact_identity_reset" => Some(Self::ContactIdentityReset),
+            "contact_added" => Some(Self::ContactAdded),
+            "contact_verified" => Some(Self::ContactVerified),
+            "contact_key_change_accepted" => Some(Self::ContactKeyChangeAccepted),
+            "contact_blocked" => Some(Self::ContactBlocked),
+            "contact_removed" => Some(Self::ContactRemoved),
+            "shared_with_contact" => Some(Self::SharedWithContact),
+            "received_from_contact" => Some(Self::ReceivedFromContact),
             _ => None,
         }
     }

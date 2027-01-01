@@ -75,6 +75,9 @@ pub fn mount_share_modal(
     let mut form = col().key("share-contact/form").w_full().gap(12.0);
 
     form = form.child(build_subject_card(&modal.subject, k, ext));
+    if let Some(filter) = &modal.item_picker {
+        form = form.child(build_item_picker(unlocked, modal, filter, k, ext));
+    }
 
     if let Some(done) = &modal.done_message {
         form = form.child(
@@ -408,11 +411,12 @@ fn build_subject_card(subject: &ShareSubjectView, k: &Kit, ext: &ArxiphExt) -> E
             &icons::raw::USERS,
             strings::SHARE_VAULT_SUBJECT.replace("{name}", name),
         ),
-        ShareSubjectView::CreatedRequest { title, .. }
-        | ShareSubjectView::NewRequest { title } => (
-            &icons::raw::INBOX,
-            strings::SHARE_REQUEST_SUBJECT.replace("{name}", title),
-        ),
+        ShareSubjectView::CreatedRequest { title, .. } | ShareSubjectView::NewRequest { title } => {
+            (
+                &icons::raw::INBOX,
+                strings::SHARE_REQUEST_SUBJECT.replace("{name}", title),
+            )
+        }
     };
 
     FieldCard::new("share-contact/subject")
@@ -439,6 +443,120 @@ fn build_subject_card(subject: &ShareSubjectView, k: &Kit, ext: &ArxiphExt) -> E
                 ),
         )
         .build(k, ext)
+}
+
+const MAX_ITEM_CHOICES: usize = 5;
+
+/// "What to share" picker (modal opened from a contact): a filter field plus up to
+/// [`MAX_ITEM_CHOICES`] shareable items; the current subject is highlighted.
+fn build_item_picker(
+    unlocked: &ZeroizingVaultState,
+    modal: &ShareModalState,
+    filter: &rune::TextEdit,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let current = match &modal.subject {
+        ShareSubjectView::Item { item_id, .. } => Some(*item_id),
+        _ => None,
+    };
+    let needle = filter.text.trim().to_lowercase();
+    let mut list = col().key("share-contact/items").w_full().gap(4.0);
+    let choices = unlocked
+        .items
+        .iter()
+        .filter(|e| {
+            !e.metadata.is_deleted()
+                && crate::contacts_dispatch::is_contact_shareable(e.metadata.item_type)
+                && (needle.is_empty() || e.metadata.title.to_lowercase().contains(&needle))
+        })
+        .take(MAX_ITEM_CHOICES);
+    let mut any = false;
+    for (idx, entry) in choices.enumerate() {
+        any = true;
+        let item_id = entry.metadata.id;
+        let is_selected = current == Some(item_id);
+        list = list.child(
+            row()
+                .key(format!("share-contact/item/{idx}"))
+                .role("radio")
+                .label(entry.metadata.title.clone())
+                .a11y_selected(is_selected)
+                .focusable(true)
+                .press_on_return()
+                .w_full()
+                .px(10.0)
+                .py(6.0)
+                .gap(8.0)
+                .items_center()
+                .radius(k.radius.md)
+                .fill(if is_selected {
+                    ext.primary_soft
+                } else {
+                    k.c.bg_base
+                })
+                .hover_fill(if is_selected {
+                    ext.primary_soft
+                } else {
+                    k.c.hover
+                })
+                .press_fill(k.c.pressed)
+                .border(
+                    1.0,
+                    if is_selected {
+                        k.alpha(k.c.text_accent, 0.35)
+                    } else {
+                        card_border(k)
+                    },
+                )
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    crate::contacts_dispatch::choose_share_item(s, item_id, tx);
+                })
+                .child(
+                    text(entry.metadata.title.as_str())
+                        .key(format!("share-contact/item/{idx}/title"))
+                        .font(ext.item_title)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        );
+    }
+    if !any {
+        list = list.child(
+            text(strings::SHARE_NO_SHAREABLE_ITEMS)
+                .key("share-contact/items-empty")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+    col()
+        .key("share-contact/item-picker")
+        .w_full()
+        .gap(6.0)
+        .child(
+            Field::new()
+                .label(strings::SHARE_PICK_ITEM_LABEL)
+                .control(
+                    TextInput::new(filter)
+                        .label(strings::SHARE_PICK_ITEM_LABEL)
+                        .placeholder(strings::SHARE_PICK_ITEM_PLACEHOLDER)
+                        .width(None)
+                        .on_edit_opt(|s: &mut AppState| {
+                            s.unlocked_mut()
+                                .and_then(|u| u.contacts.share_modal.as_mut())
+                                .and_then(|m| m.item_picker.as_mut())
+                        })
+                        .build(k)
+                        .key("share-contact/item-filter"),
+                )
+                .build(k)
+                .key("share-contact/item-filter-field"),
+        )
+        .child(list)
 }
 
 fn matching_suggestions<'a>(

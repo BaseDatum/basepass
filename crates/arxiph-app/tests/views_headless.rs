@@ -487,9 +487,12 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
     rt.click("sends/create-submit-btn");
     rt.frame(1.0 / 60.0);
     assert_eq!(
-        rt.state
-            .unlocked()
-            .and_then(|u| u.views.sends.last_created.as_ref().map(|c| c.availability)),
+        rt.state.unlocked().and_then(|u| u
+            .views
+            .sends
+            .last_created
+            .as_ref()
+            .map(|c| c.availability)),
         Some(LinkAvailability::WhileYourDevicesAreOnline)
     );
     let created_snap = rt.frame_snapshot(1.0 / 60.0);
@@ -544,8 +547,8 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
     // Simulate worker returning E6012 after an offline submit attempt.
     rt_on.update(|s, tx| {
         if let Some(u) = s.unlocked_mut() {
-            u.views.sends.pending_fallback_request = Some(Box::new(
-                arxiph_store::sends::CreateSendRequest {
+            u.views.sends.pending_fallback_request =
+                Some(Box::new(arxiph_store::sends::CreateSendRequest {
                     name: "Offline Attempt".to_owned(),
                     kind: arxiph_store::sends::SendKind::Text,
                     source_item_id: None,
@@ -564,8 +567,7 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
                     max_opens: Some(1),
                     link_base: None,
                     available_offline: true,
-                },
-            ));
+                }));
         }
         apply_views_event(
             s,
@@ -609,7 +611,11 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
     assert!(rt_mobile.find("sends/create-modal").is_some());
     assert!(rt_mobile.find("sends/offline-switch").is_some());
     assert!(rt_mobile.find("sends/offline-disabled-note").is_some());
-    assert_clean_frame(&rt_mobile, PHONE_VIEWPORT_SIZE, "mobile-sends-create-disabled");
+    assert_clean_frame(
+        &rt_mobile,
+        PHONE_VIEWPORT_SIZE,
+        "mobile-sends-create-disabled",
+    );
 }
 
 #[test]

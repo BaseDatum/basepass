@@ -9,12 +9,14 @@ use std::sync::Arc;
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use arxiph_store::contacts::{InboxService, ShareService, ShareSubject, user_message};
 use arxiph_store::shared::rbac;
-use arxiph_store::{ArxiphVault, SharedVaultManager, StoreError};
+use arxiph_store::{ArxiphVault, SharedVaultManager, StoreError, VaultStore as _};
 use privatebase::shares::{AcceptShareDestination, ShareKind};
 
 use crate::contacts_state::{ContactsCommand, ContactsEvent};
 use crate::contacts_strings as strings;
-use crate::contacts_worker::{ContactsWorkerState, now_unix_ms, push_contacts_error, push_snapshot};
+use crate::contacts_worker::{
+    ContactsWorkerState, now_unix_ms, push_contacts_error, push_snapshot,
+};
 use crate::feature_views_state::FeatureViewsEvent;
 use crate::worker::{WorkerEvent, WorkerInbox};
 
@@ -65,6 +67,7 @@ pub(crate) async fn handle_share_command(
     let Some(vault) = vault else {
         inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
             message: user_message(&StoreError::Locked),
+            code: None,
         }));
         return false;
     };
@@ -98,7 +101,9 @@ pub(crate) async fn handle_share_command(
                     if let Some(url) = resend_url {
                         state.insert_recent_url(outcome.delivery.id, url);
                     }
-                    inbox.push(WorkerEvent::Contacts(ContactsEvent::Shared(Box::new(outcome))));
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::Shared(Box::new(
+                        outcome,
+                    ))));
                     push_snapshot(vault, inbox).await;
                 }
                 Err(err) => push_contacts_error(inbox, err),
@@ -109,6 +114,7 @@ pub(crate) async fn handle_share_command(
             let Some(url) = state.recent_urls.get(&delivery_id).cloned() else {
                 inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
                     message: strings::DELIVERY_RESEND_UNAVAILABLE.to_owned(),
+                    code: None,
                 }));
                 return false;
             };
@@ -140,6 +146,7 @@ pub(crate) async fn handle_inbox_command(
     let Some(vault) = vault else {
         inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
             message: user_message(&StoreError::Locked),
+            code: None,
         }));
         return false;
     };

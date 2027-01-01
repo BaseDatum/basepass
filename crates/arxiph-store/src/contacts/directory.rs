@@ -461,6 +461,16 @@ impl<'a> ContactsService<'a> {
         now_ms: u64,
     ) -> Result<ContactSummary, StoreError> {
         self.vault.ensure_unlocked()?;
+        // Input policy first, so an overlong nickname fails the same way whether or not the
+        // contact exists.
+        let cleaned = nickname.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(name) = cleaned
+            && name.chars().count() > NICKNAME_MAX_CHARS
+        {
+            return Err(StoreError::Validation(
+                "Nicknames can be up to 64 characters.".to_owned(),
+            ));
+        }
         let id = parse_contact_id(contact_id)?;
         let id_hex = id.to_hex();
         let contact = self
@@ -470,15 +480,6 @@ impl<'a> ContactsService<'a> {
             .get(&id)
             .map_err(StoreError::from_privatebase)?
             .ok_or_else(contact_not_found)?;
-
-        let cleaned = nickname.map(str::trim).filter(|s| !s.is_empty());
-        if let Some(name) = cleaned
-            && name.chars().count() > NICKNAME_MAX_CHARS
-        {
-            return Err(StoreError::Validation(
-                "Nicknames can be up to 64 characters.".to_owned(),
-            ));
-        }
 
         schema::put_nickname(self.vault, &id_hex, cleaned, now_ms)?;
         Ok(contact_summary(contact, cleaned.map(str::to_owned)))

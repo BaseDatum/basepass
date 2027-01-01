@@ -61,8 +61,14 @@ fn parse_recipient_rejects_empty_whitespace_non_ascii_and_overlong() {
     assert_eq!(parse_recipient("  @  "), Err(HandleInputError::Empty));
 
     assert_eq!(parse_recipient("al ice"), Err(HandleInputError::Whitespace));
-    assert_eq!(parse_recipient("@ alice"), Err(HandleInputError::Whitespace));
-    assert_eq!(parse_recipient("alice\tbob"), Err(HandleInputError::Whitespace));
+    assert_eq!(
+        parse_recipient("@ alice"),
+        Err(HandleInputError::Whitespace)
+    );
+    assert_eq!(
+        parse_recipient("alice\tbob"),
+        Err(HandleInputError::Whitespace)
+    );
 
     assert_eq!(parse_recipient("alicé"), Err(HandleInputError::NonAscii));
     assert_eq!(parse_recipient("@🦀"), Err(HandleInputError::NonAscii));
@@ -79,7 +85,10 @@ fn parse_recipient_rejects_empty_whitespace_non_ascii_and_overlong() {
     assert_eq!(HandleInputError::Whitespace.message(), MSG_WHITESPACE);
     assert_eq!(HandleInputError::NonAscii.message(), MSG_NON_ASCII);
     assert_eq!(HandleInputError::TooLong.message(), MSG_TOO_LONG);
-    assert_eq!(HandleInputError::AgentSuffixReserved.message(), MSG_AGENT_SUFFIX_RESERVED);
+    assert_eq!(
+        HandleInputError::AgentSuffixReserved.message(),
+        MSG_AGENT_SUFFIX_RESERVED
+    );
     assert_eq!(
         HandleInputError::AgentAddressNotClaimable.message(),
         MSG_AGENT_ADDRESS_NOT_CLAIMABLE
@@ -132,9 +141,15 @@ fn claimable_refuses_agent_address_and_agent_suffix() {
 #[test]
 fn claimable_accepts_plain_handles_and_discriminators() {
     assert_eq!(check_claimable_by_human("  @Sky  "), Ok("sky".to_owned()));
-    assert_eq!(check_claimable_by_human("Alice_42"), Ok("alice_42".to_owned()));
+    assert_eq!(
+        check_claimable_by_human("Alice_42"),
+        Ok("alice_42".to_owned())
+    );
     assert_eq!(check_claimable_by_human("@Sky.42"), Ok("sky.42".to_owned()));
-    assert_eq!(check_claimable_by_human("@agent_sky"), Ok("agent_sky".to_owned()));
+    assert_eq!(
+        check_claimable_by_human("@agent_sky"),
+        Ok("agent_sky".to_owned())
+    );
     assert_eq!(check_claimable_by_human("agent"), Ok("agent".to_owned()));
 }
 
@@ -453,18 +468,30 @@ fn classify_contact_payload_all_variants() {
 
 #[test]
 fn classify_contact_payload_rejects_invalid_utf8_and_oversize() {
-    assert_eq!(classify_contact_payload(&[0xff, 0xfe, 0xfd]), ContactQrPayload::NotContact);
+    assert_eq!(
+        classify_contact_payload(&[0xff, 0xfe, 0xfd]),
+        ContactQrPayload::NotContact
+    );
 
-    let max_ok = format!("{LAN_PAIR_PREFIX}{}", "a".repeat(4_096 - LAN_PAIR_PREFIX.len()));
+    let max_ok = format!(
+        "{LAN_PAIR_PREFIX}{}",
+        "a".repeat(4_096 - LAN_PAIR_PREFIX.len())
+    );
     assert_eq!(max_ok.len(), 4_096);
     assert_eq!(
         classify_contact_payload(max_ok.as_bytes()),
         ContactQrPayload::LanPairing(max_ok)
     );
 
-    let too_big = format!("{LAN_PAIR_PREFIX}{}", "a".repeat(4_097 - LAN_PAIR_PREFIX.len()));
+    let too_big = format!(
+        "{LAN_PAIR_PREFIX}{}",
+        "a".repeat(4_097 - LAN_PAIR_PREFIX.len())
+    );
     assert_eq!(too_big.len(), 4_097);
-    assert_eq!(classify_contact_payload(too_big.as_bytes()), ContactQrPayload::NotContact);
+    assert_eq!(
+        classify_contact_payload(too_big.as_bytes()),
+        ContactQrPayload::NotContact
+    );
 }
 
 #[test]

@@ -151,7 +151,9 @@ pub fn check_claimable_by_human(input: &str) -> Result<String, HandleInputError>
     if lower.ends_with(AGENT_ADDRESS_SUFFIX) {
         return Err(HandleInputError::AgentAddressNotClaimable);
     }
-    let nickname = lower.split_once('.').map_or(lower.as_str(), |(nick, _)| nick);
+    let nickname = lower
+        .split_once('.')
+        .map_or(lower.as_str(), |(nick, _)| nick);
     if nickname.ends_with(RESERVED_HUMAN_SUFFIX) {
         return Err(HandleInputError::AgentSuffixReserved);
     }

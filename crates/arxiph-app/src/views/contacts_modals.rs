@@ -86,7 +86,11 @@ fn sheet_dialog(
     let dialog = Dialog::new(key, title)
         .content_key(key)
         .open(true)
-        .width(if compact { PHONE_SHEET_WIDTH } else { desktop_w })
+        .width(if compact {
+            PHONE_SHEET_WIDTH
+        } else {
+            desktop_w
+        })
         .layer_margin(if compact { 8.0 } else { 16.0 })
         .body_padded(true)
         .body_scrollable(true);
@@ -302,7 +306,10 @@ fn mount_add_contact_modal(
 
     let mut send_lookup_id: Option<u64> = None;
     if let Some(lookup) = &c.lookup {
-        if matches!(lookup.status, LookupStatus::New | LookupStatus::OwnerChanged) {
+        if matches!(
+            lookup.status,
+            LookupStatus::New | LookupStatus::OwnerChanged
+        ) {
             send_lookup_id = Some(lookup.lookup_id);
         }
         form = form.child(build_lookup_result(unlocked, lookup, compact, k, ext));
@@ -347,11 +354,17 @@ fn mount_add_contact_modal(
         );
     }
 
-    sheet_dialog("contacts/add-modal", strings::ADD_TITLE, 500.0, compact, true)
-        .child(form)
-        .footer(footer)
-        .on_close(close_add_modal)
-        .build(k, layer);
+    sheet_dialog(
+        "contacts/add-modal",
+        strings::ADD_TITLE,
+        500.0,
+        compact,
+        true,
+    )
+    .child(form)
+    .footer(footer)
+    .on_close(close_add_modal)
+    .build(k, layer);
 }
 
 fn build_lookup_result(
@@ -859,8 +872,10 @@ fn mount_verify_modal(
     let footer = if c.verify_confirm_open {
         row()
             .key("contacts/verify-modal/footer")
+            .w_full()
             .gap(8.0)
             .flex_wrap()
+            .justify_end()
             .items_center()
             .child(
                 Button::new("Cancel")
@@ -898,8 +913,10 @@ fn mount_verify_modal(
     } else {
         row()
             .key("contacts/verify-modal/footer")
+            .w_full()
             .gap(8.0)
             .flex_wrap()
+            .justify_end()
             .items_center()
             .child(
                 Button::new(strings::VERIFY_NOT_NOW)
@@ -1278,11 +1295,17 @@ fn mount_rename_modal(
                 .key("contacts/rename-modal/save-btn"),
         );
 
-    sheet_dialog("contacts/rename-modal", strings::RENAME_LABEL, 420.0, compact, false)
-        .child(form)
-        .footer(footer)
-        .on_close(close_rename_modal)
-        .build(k, layer);
+    sheet_dialog(
+        "contacts/rename-modal",
+        strings::RENAME_LABEL,
+        420.0,
+        compact,
+        false,
+    )
+    .child(form)
+    .footer(footer)
+    .on_close(close_rename_modal)
+    .build(k, layer);
 }
 
 fn close_inbox_preview(state: &mut AppState) {
@@ -1456,7 +1479,8 @@ fn mount_inbox_preview_modal(
                     .placeholder(strings::INBOX_PASSWORD_PROMPT.replace("{name}", &sender_name))
                     .width(None)
                     .on_edit_opt(|s: &mut AppState| {
-                        s.unlocked_mut().map(|u| &mut u.contacts.inbox_password_edit)
+                        s.unlocked_mut()
+                            .map(|u| &mut u.contacts.inbox_password_edit)
                     })
                     .on_submit(move |s: &mut AppState, tx: &mut Tx| {
                         let pw = s

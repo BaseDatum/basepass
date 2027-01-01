@@ -1020,7 +1020,10 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
             })
             .await
             .expect("grant UseOnly seat");
-        assert_eq!(use_only_grant.grant.access_mode, AgentSeatAccessMode::UseOnly);
+        assert_eq!(
+            use_only_grant.grant.access_mode,
+            AgentSeatAccessMode::UseOnly
+        );
 
         // Drain any stale inbox events before testing no-prompt refusal.
         let mut stale = Vec::new();

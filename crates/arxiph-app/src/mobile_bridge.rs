@@ -21,7 +21,7 @@ use privatebase::{BiometricProvider, PlatformKeyStore, UnsupportedBiometricProvi
 use arxiph_crypto::secret::secret_bytes;
 use arxiph_store::invite_transfer::ScanStatus;
 
-use crate::worker::{VaultWorkerHandle, WorkerCommand};
+use crate::worker::{VaultWorkerHandle, WorkerCommand, WorkerEvent};
 
 /// Host-supplied native adapters and lifecycle callbacks registered by `arxiph-ios-host` (or a
 /// future Android Rune host) before mounting the Rune view.
@@ -296,12 +296,17 @@ pub fn notify_invite_scan(status: &ScanStatus) {
     }
 }
 
-/// Scan entry point: feed one camera-decoded QR payload into the active worker's join flow.
+/// Scan entry point: hand one camera-decoded QR payload to the UI thread, which routes it to
+/// contacts (add / verify) when a contacts scan is pending, else to the device-invite join flow.
 pub fn submit_scanned_payload(payload: Vec<u8>) -> bool {
-    send_worker_command(WorkerCommand::InviteScanSubmit {
+    let handle = worker_lock().lock().ok().and_then(|g| g.clone());
+    let Some(worker) = handle else {
+        return false;
+    };
+    worker.inbox().push(WorkerEvent::ScannedPayload {
         payload: secret_bytes(payload),
-        pasted: false,
-    })
+    });
+    true
 }
 
 /// Cancel the active invite scan (native scanner closed by the user).

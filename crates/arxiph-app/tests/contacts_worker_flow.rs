@@ -242,7 +242,7 @@ async fn worker_claim_without_sign_in_reports_plain_error() {
     let err_msg = events
         .iter()
         .find_map(|ev| match ev {
-            WorkerEvent::Contacts(ContactsEvent::Error { message }) => Some(message.as_str()),
+            WorkerEvent::Contacts(ContactsEvent::Error { message, .. }) => Some(message.as_str()),
             _ => None,
         })
         .expect("signed-out claim must emit ContactsEvent::Error");
@@ -365,7 +365,7 @@ async fn worker_lookup_then_connect_uses_cached_lookup() {
     let reuse_err = drain_inbox(&inbox_b)
         .into_iter()
         .find_map(|ev| match ev {
-            WorkerEvent::Contacts(ContactsEvent::Error { message }) => Some(message),
+            WorkerEvent::Contacts(ContactsEvent::Error { message, .. }) => Some(message),
             _ => None,
         })
         .expect("reusing consumed lookup_id must emit ContactsEvent::Error");
@@ -429,6 +429,7 @@ fn worker_share_error_routes_to_share_modal() {
             pending_url: None,
             pending_new_send: None,
             pending_new_request: None,
+            item_picker: None,
         });
     }
 
@@ -469,6 +470,8 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
         .expect("start test handle directory");
 
     let vault_a = open_in_memory_vault(tmp.path(), "sender", "worker-agent-sender").await;
+    // Private Base serves a device-reached Send only while the sender's sync services run.
+    vault_a.start_sync().await.expect("sender serves its Sends");
     let vault_b = open_in_memory_vault(tmp.path(), "owner", "worker-agent-owner").await;
     let inbox_a = WorkerInbox::new();
     let inbox_b = WorkerInbox::new();
@@ -550,9 +553,7 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
     })
     .await;
     assert!(got_request, "Bob must receive Alice's connect request");
-    let alice_on_bob = ContactsService::new(&vault_b)
-        .requests()
-        .expect("requests")[0]
+    let alice_on_bob = ContactsService::new(&vault_b).requests().expect("requests")[0]
         .contact
         .contact_id
         .clone();
@@ -636,17 +637,27 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
         .find(|e| e.for_agent)
         .expect("for_agent entry");
 
-    let vault_changed = handle_contacts_command(
-        Some(&vault_b),
-        ContactsCommand::SaveInboxEntry {
-            entry_id: agent_entry.id.clone(),
-            password: None,
-            grant_to_agent: true,
-        },
-        &mut state_b,
-        &inbox_b,
-    )
-    .await;
+    // The sender's link service registers the new Send on its next tick; retry while the
+    // link is not reachable yet (each failed attempt pushes a ContactsEvent::Error).
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let vault_changed = loop {
+        let changed = handle_contacts_command(
+            Some(&vault_b),
+            ContactsCommand::SaveInboxEntry {
+                entry_id: agent_entry.id.clone(),
+                password: None,
+                grant_to_agent: true,
+            },
+            &mut state_b,
+            &inbox_b,
+        )
+        .await;
+        if changed || Instant::now() >= deadline {
+            break changed;
+        }
+        let _ = drain_inbox(&inbox_b);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
     assert!(
         vault_changed,
         "SaveInboxEntry must return true so the worker schedules RefreshVault"
@@ -675,13 +686,21 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
     );
 
     // Applying InboxSaved { grant_to_agent: true } opens seat_modal with use-only single-item scope.
-    let app_state = AppState::new_unlocked(demo_vault_state("Personal Vault"));
+    let mut app_state = AppState::new_unlocked(demo_vault_state("Personal Vault"));
+    if let Some(u) = app_state.unlocked_mut() {
+        u.nav = arxiph_app::NavSection::ContactsInbox;
+    }
     let mut rt = build_app(app_state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
     rt.frame(0.0);
     rt.update(|s, tx| {
         let now = s.clock;
         apply_contacts_event(s, saved_event, now, tx);
     });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("seats/grant-modal").is_some(),
+        "the grant dialog must show over the Inbox, not only on Agent Seats"
+    );
 
     let seat_modal = &rt.state.unlocked().expect("unlocked").seat_modal;
     assert!(

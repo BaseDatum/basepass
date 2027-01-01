@@ -28,7 +28,6 @@ use crate::session::{
 };
 
 /// Environment variable overriding the handle directory base URL in CLI commands.
-const ENV_PRIVATEBASE_HANDLES_URL: &str = "PRIVATEBASE_HANDLES_URL";
 
 /// Top-level arguments for `arx handle <subcommand>`.
 #[derive(Debug, Args)]
@@ -167,10 +166,7 @@ impl fmt::Debug for HandleCommand {
 #[must_use]
 pub(crate) fn default_contacts_setup() -> ContactsSetup {
     let cfg = PrivateBaseProjectConfig::from_env();
-    let handles_base_url = std::env::var(ENV_PRIVATEBASE_HANDLES_URL)
-        .ok()
-        .map(|raw| raw.trim().to_owned())
-        .filter(|trimmed| !trimmed.is_empty());
+    let handles_base_url = arxiph_store::contacts::setup::handles_base_url_from_env();
     ContactsSetup {
         app_id_hex: cfg.app_id,
         publishable_key: cfg.publishable_key,
@@ -452,22 +448,14 @@ fn format_handle_status(
     }
     match directory.alarm {
         Some(alarm) => {
-            let _ = writeln!(
-                out,
-                "  Directory:     {}",
-                style_warn(alarm_message(alarm))
-            );
+            let _ = writeln!(out, "  Directory:     {}", style_warn(alarm_message(alarm)));
         }
         None => {
             let _ = writeln!(out, "  Directory:     OK");
         }
     }
     let _ = writeln!(out, "  Lookups left:  {}", directory.lookups_left);
-    let _ = write!(
-        out,
-        "  Connects left: {}",
-        directory.connect_requests_left
-    );
+    let _ = write!(out, "  Connects left: {}", directory.connect_requests_left);
     Ok(CommandOutput::stdout(out))
 }
 

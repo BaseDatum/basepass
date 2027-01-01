@@ -1,0 +1,5298 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    390.0,
+    844.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": false,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "responsive/phone-shell",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-titlebar-drag",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        316.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar",
+      "role": "banner",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        56.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-topbar",
+      "borderColor": "#332b24ff",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn",
+      "role": "button",
+      "rect": [
+        6.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/nav-drawer-btn",
+      "label": "Open navigation menu",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn/icon",
+      "role": "icon",
+      "rect": [
+        19.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand",
+      "role": "group",
+      "rect": [
+        56.0,
+        56.5,
+        70.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Fmark",
+      "role": "icon",
+      "rect": [
+        56.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/mark",
+      "color": "#ffffffff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Ftext",
+      "role": "text",
+      "rect": [
+        81.0,
+        56.5,
+        45.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/text",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 15.0,
+        "weight": 700.0,
+        "lineHeight": 19.0,
+        "tracking": -0.3,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        45.34,
+        19.0
+      ],
+      "baseline": 71.0,
+      "inkBounds": [
+        81.0,
+        56.5,
+        45.33,
+        19.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-spacer",
+      "role": "group",
+      "rect": [
+        132.34,
+        44.0,
+        101.66,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-spacer"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn",
+      "role": "button",
+      "rect": [
+        240.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/new-item-btn",
+      "label": "New vault item",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn/icon",
+      "role": "icon",
+      "rect": [
+        253.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn",
+      "role": "button",
+      "rect": [
+        290.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/search-toggle-btn",
+      "label": "Search vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn/icon",
+      "role": "icon",
+      "rect": [
+        303.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn",
+      "role": "button",
+      "rect": [
+        340.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/lock-btn",
+      "label": "Lock vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn/icon",
+      "role": "icon",
+      "rect": [
+        353.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane",
+      "role": "main",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-feature-pane",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "contacts/root",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        212.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/header",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-copy",
+      "role": "group",
+      "rect": [
+        14.0,
+        106.0,
+        362.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/header-copy",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-copy/#!contacts%2Ftitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        106.0,
+        362.0,
+        26.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/title",
+      "text": "Contacts",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 20.0,
+        "weight": 600.0,
+        "lineHeight": 26.0,
+        "tracking": -0.4,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        85.46,
+        26.0
+      ],
+      "baseline": 125.5,
+      "inkBounds": [
+        14.0,
+        106.0,
+        85.46,
+        26.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-copy/#!contacts%2Fsubtitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        134.0,
+        362.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/subtitle",
+      "text": "Your handle: @sky",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        105.67,
+        16.0
+      ],
+      "baseline": 146.0,
+      "inkBounds": [
+        14.0,
+        134.0,
+        105.67,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions",
+      "role": "group",
+      "rect": [
+        14.0,
+        160.0,
+        362.0,
+        96.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/header-actions",
+      "baseline": 191.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Frefresh-btn",
+      "role": "button",
+      "rect": [
+        14.0,
+        160.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/refresh-btn",
+      "label": "Refresh contacts",
+      "baseline": 191.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Frefresh-btn/icon",
+      "role": "icon",
+      "rect": [
+        27.0,
+        173.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fin-person-btn",
+      "role": "button",
+      "rect": [
+        66.0,
+        160.0,
+        135.92,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/in-person-btn",
+      "label": "Add in person",
+      "baseline": 190.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fin-person-btn/icon",
+      "role": "icon",
+      "rect": [
+        78.0,
+        174.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fin-person-btn/#1",
+      "role": "text",
+      "rect": [
+        100.0,
+        172.0,
+        89.92,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Add in person",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        89.92,
+        20.0
+      ],
+      "baseline": 186.5,
+      "inkBounds": [
+        100.0,
+        172.0,
+        89.92,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fadd-btn",
+      "role": "button",
+      "rect": [
+        209.92,
+        160.0,
+        124.54,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "contacts/add-btn",
+      "label": "Add contact",
+      "baseline": 190.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fadd-btn/icon",
+      "role": "icon",
+      "rect": [
+        221.92,
+        174.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#12100eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!contacts%2Fadd-btn/#1",
+      "role": "text",
+      "rect": [
+        243.92,
+        172.0,
+        78.54,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Add contact",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        78.54,
+        20.0
+      ],
+      "baseline": 186.5,
+      "inkBounds": [
+        243.92,
+        172.0,
+        78.53,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!responsive%2Fopen-inspector-btn",
+      "role": "button",
+      "rect": [
+        14.0,
+        212.0,
+        90.08,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/open-inspector-btn",
+      "label": "Details",
+      "baseline": 242.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!responsive%2Fopen-inspector-btn/icon",
+      "role": "icon",
+      "rect": [
+        26.0,
+        226.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Fheader-actions/#!responsive%2Fopen-inspector-btn/#1",
+      "role": "text",
+      "rect": [
+        48.0,
+        224.0,
+        44.08,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Details",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.08,
+        20.0
+      ],
+      "baseline": 238.5,
+      "inkBounds": [
+        48.0,
+        224.0,
+        44.07,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Ffilter",
+      "role": "textbox",
+      "rect": [
+        14.0,
+        266.0,
+        362.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/filter",
+      "baseline": 288.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Ffilter/value",
+      "role": "group",
+      "rect": [
+        14.0,
+        266.0,
+        354.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "value",
+      "baseline": 288.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Ffilter/value/leading",
+      "role": "group",
+      "rect": [
+        14.0,
+        272.0,
+        24.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "leading",
+      "baseline": 288.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Ffilter/value/leading/#0",
+      "role": "icon",
+      "rect": [
+        22.0,
+        272.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fheader/#!contacts%2Ffilter/value/input",
+      "role": "textbox",
+      "rect": [
+        44.0,
+        272.0,
+        324.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "input",
+      "label": "Search contacts",
+      "text": "",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        0.0,
+        16.0
+      ],
+      "baseline": 284.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fdivider",
+      "role": "separator",
+      "rect": [
+        0.0,
+        306.0,
+        390.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "contacts/divider"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        307.0,
+        390.0,
+        483.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/scroll",
+      "baseline": 364.5,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist",
+      "role": "list",
+      "rect": [
+        0.0,
+        307.0,
+        390.0,
+        463.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/list",
+      "label": "Contacts",
+      "baseline": 364.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0",
+      "role": "button",
+      "rect": [
+        14.0,
+        321.0,
+        362.0,
+        79.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "contacts/row/0",
+      "label": "Alice Mercer, Connected, Verified",
+      "borderColor": "#44c4c059",
+      "baseline": 364.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Favatar",
+      "role": "group",
+      "rect": [
+        26.0,
+        345.5,
+        30.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#8c2429ff",
+      "key": "contacts/row/0/avatar",
+      "borderColor": "#e8dcc826",
+      "baseline": 364.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Favatar/#!contacts%2Frow%2F0%2Favatar%2Finitials",
+      "role": "text",
+      "rect": [
+        31.94,
+        353.0,
+        18.13,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/avatar/initials",
+      "text": "AM",
+      "color": "#f2eadbff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 600.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        18.13,
+        15.0
+      ],
+      "baseline": 364.5,
+      "inkBounds": [
+        31.94,
+        353.0,
+        18.13,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo",
+      "role": "group",
+      "rect": [
+        66.0,
+        331.0,
+        298.0,
+        59.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/info",
+      "baseline": 344.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fhead",
+      "role": "group",
+      "rect": [
+        66.0,
+        331.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/head",
+      "baseline": 344.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fhead/#!contacts%2Frow%2F0%2Fname",
+      "role": "text",
+      "rect": [
+        66.0,
+        331.0,
+        278.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/name",
+      "text": "Alice Mercer",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        81.85,
+        18.0
+      ],
+      "baseline": 344.5,
+      "inkBounds": [
+        66.0,
+        331.0,
+        81.85,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fhead/#!contacts%2Frow%2F0%2Fchevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        333.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fmeta",
+      "role": "text",
+      "rect": [
+        66.0,
+        353.0,
+        298.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/meta",
+      "text": "@alice · Connected",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        105.75,
+        15.0
+      ],
+      "baseline": 364.5,
+      "inkBounds": [
+        66.0,
+        353.0,
+        105.75,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fbadges",
+      "role": "group",
+      "rect": [
+        66.0,
+        372.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/badges",
+      "baseline": 386.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fbadges/#!contacts%2Frow%2F0%2Ftrust",
+      "role": "group",
+      "rect": [
+        66.0,
+        372.0,
+        71.77,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#5bc27724",
+      "key": "contacts/row/0/trust",
+      "borderColor": "#5bc27759",
+      "baseline": 386.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fbadges/#!contacts%2Frow%2F0%2Ftrust/#!contacts%2Frow%2F0%2Ftrust%2Ficon",
+      "role": "icon",
+      "rect": [
+        73.0,
+        375.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/trust/icon",
+      "color": "#5bc277ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F0/#!contacts%2Frow%2F0%2Finfo/#!contacts%2Frow%2F0%2Fbadges/#!contacts%2Frow%2F0%2Ftrust/#!contacts%2Frow%2F0%2Ftrust%2Flabel",
+      "role": "text",
+      "rect": [
+        88.0,
+        374.0,
+        42.77,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/0/trust/label",
+      "text": "Verified",
+      "color": "#5bc277ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        42.77,
+        14.0
+      ],
+      "baseline": 385.0,
+      "inkBounds": [
+        88.0,
+        374.0,
+        42.77,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1",
+      "role": "button",
+      "rect": [
+        14.0,
+        410.0,
+        362.0,
+        79.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/row/1",
+      "label": "@bob, Connected, Not verified",
+      "borderColor": "#332b24ff",
+      "baseline": 453.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Favatar",
+      "role": "group",
+      "rect": [
+        26.0,
+        434.5,
+        30.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#24292eff",
+      "key": "contacts/row/1/avatar",
+      "borderColor": "#e8dcc826",
+      "baseline": 453.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Favatar/#!contacts%2Frow%2F1%2Favatar%2Finitials",
+      "role": "text",
+      "rect": [
+        32.98,
+        442.0,
+        16.05,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/avatar/initials",
+      "text": "BO",
+      "color": "#f2eadbff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 600.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        16.05,
+        15.0
+      ],
+      "baseline": 453.5,
+      "inkBounds": [
+        32.98,
+        442.0,
+        16.04,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo",
+      "role": "group",
+      "rect": [
+        66.0,
+        420.0,
+        298.0,
+        59.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/info",
+      "baseline": 433.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fhead",
+      "role": "group",
+      "rect": [
+        66.0,
+        420.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/head",
+      "baseline": 433.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fhead/#!contacts%2Frow%2F1%2Fname",
+      "role": "text",
+      "rect": [
+        66.0,
+        420.0,
+        278.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/name",
+      "text": "@bob",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        38.11,
+        18.0
+      ],
+      "baseline": 433.5,
+      "inkBounds": [
+        66.0,
+        420.0,
+        38.11,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fhead/#!contacts%2Frow%2F1%2Fchevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        422.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fmeta",
+      "role": "text",
+      "rect": [
+        66.0,
+        442.0,
+        298.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/meta",
+      "text": "Connected",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        59.55,
+        15.0
+      ],
+      "baseline": 453.5,
+      "inkBounds": [
+        66.0,
+        442.0,
+        59.56,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fbadges",
+      "role": "group",
+      "rect": [
+        66.0,
+        461.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/badges",
+      "baseline": 475.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fbadges/#!contacts%2Frow%2F1%2Ftrust",
+      "role": "group",
+      "rect": [
+        66.0,
+        461.0,
+        93.2,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "contacts/row/1/trust",
+      "borderColor": "#332b24ff",
+      "baseline": 475.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fbadges/#!contacts%2Frow%2F1%2Ftrust/#!contacts%2Frow%2F1%2Ftrust%2Ficon",
+      "role": "icon",
+      "rect": [
+        73.0,
+        464.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/trust/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F1/#!contacts%2Frow%2F1%2Finfo/#!contacts%2Frow%2F1%2Fbadges/#!contacts%2Frow%2F1%2Ftrust/#!contacts%2Frow%2F1%2Ftrust%2Flabel",
+      "role": "text",
+      "rect": [
+        88.0,
+        463.0,
+        64.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/1/trust/label",
+      "text": "Not verified",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        64.2,
+        14.0
+      ],
+      "baseline": 474.0,
+      "inkBounds": [
+        88.0,
+        463.0,
+        64.2,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2",
+      "role": "button",
+      "rect": [
+        14.0,
+        499.0,
+        362.0,
+        79.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/row/2",
+      "label": "Carol Lin, Connected, Key changed",
+      "borderColor": "#332b24ff",
+      "baseline": 542.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Favatar",
+      "role": "group",
+      "rect": [
+        26.0,
+        523.5,
+        30.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#0b5d63ff",
+      "key": "contacts/row/2/avatar",
+      "borderColor": "#e8dcc826",
+      "baseline": 542.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Favatar/#!contacts%2Frow%2F2%2Favatar%2Finitials",
+      "role": "text",
+      "rect": [
+        33.88,
+        531.0,
+        14.23,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/avatar/initials",
+      "text": "CL",
+      "color": "#f2eadbff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 600.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        14.23,
+        15.0
+      ],
+      "baseline": 542.5,
+      "inkBounds": [
+        33.88,
+        531.0,
+        14.23,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo",
+      "role": "group",
+      "rect": [
+        66.0,
+        509.0,
+        298.0,
+        59.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/info",
+      "baseline": 522.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fhead",
+      "role": "group",
+      "rect": [
+        66.0,
+        509.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/head",
+      "baseline": 522.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fhead/#!contacts%2Frow%2F2%2Fname",
+      "role": "text",
+      "rect": [
+        66.0,
+        509.0,
+        278.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/name",
+      "text": "Carol Lin",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        56.84,
+        18.0
+      ],
+      "baseline": 522.5,
+      "inkBounds": [
+        66.0,
+        509.0,
+        56.84,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fhead/#!contacts%2Frow%2F2%2Fchevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        511.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fmeta",
+      "role": "text",
+      "rect": [
+        66.0,
+        531.0,
+        298.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/meta",
+      "text": "@carol · Connected",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        107.41,
+        15.0
+      ],
+      "baseline": 542.5,
+      "inkBounds": [
+        66.0,
+        531.0,
+        107.4,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fbadges",
+      "role": "group",
+      "rect": [
+        66.0,
+        550.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/badges",
+      "baseline": 564.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fbadges/#!contacts%2Frow%2F2%2Ftrust",
+      "role": "group",
+      "rect": [
+        66.0,
+        550.0,
+        99.97,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#eb5e6326",
+      "key": "contacts/row/2/trust",
+      "borderColor": "#eb5e6359",
+      "baseline": 564.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fbadges/#!contacts%2Frow%2F2%2Ftrust/#!contacts%2Frow%2F2%2Ftrust%2Ficon",
+      "role": "icon",
+      "rect": [
+        73.0,
+        553.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/trust/icon",
+      "color": "#eb5e63ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F2/#!contacts%2Frow%2F2%2Finfo/#!contacts%2Frow%2F2%2Fbadges/#!contacts%2Frow%2F2%2Ftrust/#!contacts%2Frow%2F2%2Ftrust%2Flabel",
+      "role": "text",
+      "rect": [
+        88.0,
+        552.0,
+        70.97,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/2/trust/label",
+      "text": "Key changed",
+      "color": "#eb5e63ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        70.97,
+        14.0
+      ],
+      "baseline": 563.0,
+      "inkBounds": [
+        88.0,
+        552.0,
+        70.97,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3",
+      "role": "button",
+      "rect": [
+        14.0,
+        588.0,
+        362.0,
+        79.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/row/3",
+      "label": "@dana, Waiting for @dana to accept, Not verified",
+      "borderColor": "#332b24ff",
+      "baseline": 631.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Favatar",
+      "role": "group",
+      "rect": [
+        26.0,
+        612.5,
+        30.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#0b5d63ff",
+      "key": "contacts/row/3/avatar",
+      "borderColor": "#e8dcc826",
+      "baseline": 631.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Favatar/#!contacts%2Frow%2F3%2Favatar%2Finitials",
+      "role": "text",
+      "rect": [
+        33.26,
+        620.0,
+        15.49,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/avatar/initials",
+      "text": "DA",
+      "color": "#f2eadbff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 600.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        15.49,
+        15.0
+      ],
+      "baseline": 631.5,
+      "inkBounds": [
+        33.26,
+        620.0,
+        15.49,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo",
+      "role": "group",
+      "rect": [
+        66.0,
+        598.0,
+        298.0,
+        59.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/info",
+      "baseline": 611.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fhead",
+      "role": "group",
+      "rect": [
+        66.0,
+        598.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/head",
+      "baseline": 611.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fhead/#!contacts%2Frow%2F3%2Fname",
+      "role": "text",
+      "rect": [
+        66.0,
+        598.0,
+        278.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/name",
+      "text": "@dana",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        45.06,
+        18.0
+      ],
+      "baseline": 611.5,
+      "inkBounds": [
+        66.0,
+        598.0,
+        45.06,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fhead/#!contacts%2Frow%2F3%2Fchevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        600.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fmeta",
+      "role": "text",
+      "rect": [
+        66.0,
+        620.0,
+        298.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/meta",
+      "text": "Waiting for @dana to accept",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        153.98,
+        15.0
+      ],
+      "baseline": 631.5,
+      "inkBounds": [
+        66.0,
+        620.0,
+        153.98,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges",
+      "role": "group",
+      "rect": [
+        66.0,
+        639.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/badges",
+      "baseline": 653.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Ftrust",
+      "role": "group",
+      "rect": [
+        66.0,
+        639.0,
+        93.2,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "contacts/row/3/trust",
+      "borderColor": "#332b24ff",
+      "baseline": 653.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Ftrust/#!contacts%2Frow%2F3%2Ftrust%2Ficon",
+      "role": "icon",
+      "rect": [
+        73.0,
+        642.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/trust/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Ftrust/#!contacts%2Frow%2F3%2Ftrust%2Flabel",
+      "role": "text",
+      "rect": [
+        88.0,
+        641.0,
+        64.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/trust/label",
+      "text": "Not verified",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        64.2,
+        14.0
+      ],
+      "baseline": 652.0,
+      "inkBounds": [
+        88.0,
+        641.0,
+        64.2,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Fstatus",
+      "role": "group",
+      "rect": [
+        165.2,
+        639.0,
+        69.95,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#e5ab3c24",
+      "key": "contacts/row/3/status",
+      "borderColor": "#e5ab3c59",
+      "baseline": 653.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Fstatus/#!contacts%2Frow%2F3%2Fstatus%2Ficon",
+      "role": "icon",
+      "rect": [
+        172.2,
+        642.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/status/icon",
+      "color": "#e5ab3cff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F3/#!contacts%2Frow%2F3%2Finfo/#!contacts%2Frow%2F3%2Fbadges/#!contacts%2Frow%2F3%2Fstatus/#!contacts%2Frow%2F3%2Fstatus%2Flabel",
+      "role": "text",
+      "rect": [
+        187.2,
+        641.0,
+        40.95,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/3/status/label",
+      "text": "Waiting",
+      "color": "#e5ab3cff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        40.95,
+        14.0
+      ],
+      "baseline": 652.0,
+      "inkBounds": [
+        187.2,
+        641.0,
+        40.95,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4",
+      "role": "button",
+      "rect": [
+        14.0,
+        677.0,
+        362.0,
+        79.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/row/4",
+      "label": "@erin, Wants to connect, Not verified",
+      "borderColor": "#332b24ff",
+      "baseline": 720.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Favatar",
+      "role": "group",
+      "rect": [
+        26.0,
+        701.5,
+        30.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#8c2429ff",
+      "key": "contacts/row/4/avatar",
+      "borderColor": "#e8dcc826",
+      "baseline": 720.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Favatar/#!contacts%2Frow%2F4%2Favatar%2Finitials",
+      "role": "text",
+      "rect": [
+        33.88,
+        709.0,
+        14.26,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/avatar/initials",
+      "text": "ER",
+      "color": "#f2eadbff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 600.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        14.26,
+        15.0
+      ],
+      "baseline": 720.5,
+      "inkBounds": [
+        33.88,
+        709.0,
+        14.26,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo",
+      "role": "group",
+      "rect": [
+        66.0,
+        687.0,
+        298.0,
+        59.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/info",
+      "baseline": 700.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fhead",
+      "role": "group",
+      "rect": [
+        66.0,
+        687.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/head",
+      "baseline": 700.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fhead/#!contacts%2Frow%2F4%2Fname",
+      "role": "text",
+      "rect": [
+        66.0,
+        687.0,
+        278.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/name",
+      "text": "@erin",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        38.05,
+        18.0
+      ],
+      "baseline": 700.5,
+      "inkBounds": [
+        66.0,
+        687.0,
+        38.04,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fhead/#!contacts%2Frow%2F4%2Fchevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        689.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fmeta",
+      "role": "text",
+      "rect": [
+        66.0,
+        709.0,
+        298.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/meta",
+      "text": "Wants to connect",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        94.83,
+        15.0
+      ],
+      "baseline": 720.5,
+      "inkBounds": [
+        66.0,
+        709.0,
+        94.82,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges",
+      "role": "group",
+      "rect": [
+        66.0,
+        728.0,
+        298.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/badges",
+      "baseline": 742.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Ftrust",
+      "role": "group",
+      "rect": [
+        66.0,
+        728.0,
+        93.2,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "contacts/row/4/trust",
+      "borderColor": "#332b24ff",
+      "baseline": 742.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Ftrust/#!contacts%2Frow%2F4%2Ftrust%2Ficon",
+      "role": "icon",
+      "rect": [
+        73.0,
+        731.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/trust/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Ftrust/#!contacts%2Frow%2F4%2Ftrust%2Flabel",
+      "role": "text",
+      "rect": [
+        88.0,
+        730.0,
+        64.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/trust/label",
+      "text": "Not verified",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        64.2,
+        14.0
+      ],
+      "baseline": 741.0,
+      "inkBounds": [
+        88.0,
+        730.0,
+        64.2,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Fstatus",
+      "role": "group",
+      "rect": [
+        165.2,
+        728.0,
+        124.33,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "contacts/row/4/status",
+      "borderColor": "#44c4c04d",
+      "baseline": 742.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Fstatus/#!contacts%2Frow%2F4%2Fstatus%2Ficon",
+      "role": "icon",
+      "rect": [
+        172.2,
+        731.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/status/icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!contacts%2Froot/#!contacts%2Fscroll/#!contacts%2Flist/#!contacts%2Frow%2F4/#!contacts%2Frow%2F4%2Finfo/#!contacts%2Frow%2F4%2Fbadges/#!contacts%2Frow%2F4%2Fstatus/#!contacts%2Frow%2F4%2Fstatus%2Flabel",
+      "role": "text",
+      "rect": [
+        187.2,
+        730.0,
+        95.33,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/row/4/status/label",
+      "text": "Wants to connect",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        95.33,
+        14.0
+      ],
+      "baseline": 741.0,
+      "inkBounds": [
+        187.2,
+        730.0,
+        95.33,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs",
+      "role": "tablist",
+      "rect": [
+        0.0,
+        790.0,
+        390.0,
+        54.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/bottom-tabs",
+      "label": "Primary navigation",
+      "borderColor": "#332b24ff",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault",
+      "role": "tab",
+      "rect": [
+        4.0,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/vault",
+      "label": "Vault",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/icon",
+      "role": "icon",
+      "rect": [
+        31.6,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/label",
+      "role": "text",
+      "rect": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Vault",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        27.85,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator",
+      "role": "tab",
+      "rect": [
+        81.2,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/generator",
+      "label": "Generator",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/icon",
+      "role": "icon",
+      "rect": [
+        108.8,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/label",
+      "role": "text",
+      "rect": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Generator",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        54.73,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends",
+      "role": "tab",
+      "rect": [
+        158.4,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "responsive/tab/sends",
+      "label": "Sends",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/icon",
+      "role": "icon",
+      "rect": [
+        186.0,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/label",
+      "role": "text",
+      "rect": [
+        177.99,
+        820.0,
+        34.02,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sends",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.02,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        177.99,
+        820.0,
+        34.01,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower",
+      "role": "tab",
+      "rect": [
+        235.6,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/watchtower",
+      "label": "Watchtower",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/icon",
+      "role": "icon",
+      "rect": [
+        263.2,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/label",
+      "role": "text",
+      "rect": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Watchtower",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        65.25,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings",
+      "role": "tab",
+      "rect": [
+        312.8,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/settings",
+      "label": "Settings",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/icon",
+      "role": "icon",
+      "rect": [
+        340.4,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/label",
+      "role": "text",
+      "rect": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Settings",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.91,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-scrim",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100ea6",
+      "key": "contacts/verify-modal-scrim"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal-layer",
+      "baseline": 39.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal",
+      "role": "dialog",
+      "rect": [
+        8.0,
+        8.0,
+        374.0,
+        828.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "contacts/verify-modal",
+      "label": "Verify @bob",
+      "description": "Compare these numbers with @bob in person or on a call. If every group matches, mark them as verified.",
+      "baseline": 39.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 8.0,
+          "blur": 16.0,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/surface-shield",
+      "role": "none",
+      "rect": [
+        8.0,
+        8.0,
+        374.0,
+        828.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "surface-shield"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header",
+      "role": "group",
+      "rect": [
+        8.0,
+        8.0,
+        374.0,
+        116.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "header",
+      "baseline": 39.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/#0",
+      "role": "group",
+      "rect": [
+        24.0,
+        24.0,
+        324.0,
+        84.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "baseline": 39.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/#0/#0",
+      "role": "text",
+      "rect": [
+        24.0,
+        24.0,
+        324.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Verify @bob",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 15.0,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": -0.13,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        87.2,
+        20.0
+      ],
+      "baseline": 39.5,
+      "inkBounds": [
+        24.0,
+        24.0,
+        87.2,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/#0/#1",
+      "role": "text",
+      "rect": [
+        24.0,
+        48.0,
+        324.0,
+        60.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Compare these numbers with @bob in person or on a call. If every group matches, mark them as verified.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        309.69,
+        60.0
+      ],
+      "baseline": 62.5,
+      "inkBounds": [
+        24.0,
+        48.0,
+        313.48,
+        60.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/close",
+      "role": "button",
+      "rect": [
+        336.0,
+        10.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": true,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "close",
+      "label": "Close",
+      "baseline": 40.0
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/close/close-visual",
+      "role": "group",
+      "rect": [
+        348.0,
+        22.0,
+        20.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "close-visual",
+      "baseline": 40.0
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/header/close/close-visual/icon",
+      "role": "icon",
+      "rect": [
+        350.0,
+        24.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body",
+      "role": "group",
+      "rect": [
+        8.0,
+        124.0,
+        374.0,
+        636.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "body",
+      "baseline": 148.5,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0",
+      "role": "group",
+      "rect": [
+        8.0,
+        124.0,
+        374.0,
+        448.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "baseline": 148.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody",
+      "role": "group",
+      "rect": [
+        24.0,
+        124.0,
+        342.0,
+        432.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/body",
+      "baseline": 148.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fcode-well",
+      "role": "group",
+      "rect": [
+        24.0,
+        124.0,
+        342.0,
+        100.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#2a241dff",
+      "key": "contacts/verify-modal/code-well",
+      "borderColor": "#332b24ff",
+      "baseline": 148.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fcode-well/#!contacts%2Fverify-modal%2Fcode",
+      "role": "text",
+      "rect": [
+        36.0,
+        134.0,
+        318.0,
+        80.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/code",
+      "text": "12345 67890 12345\n67890 12345 67890\n12345 67890 12345\n67890 12345 67890",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "JetBrains Mono"
+      },
+      "textSize": [
+        132.6,
+        80.0
+      ],
+      "baseline": 148.5,
+      "inkBounds": [
+        36.0,
+        134.0,
+        132.6,
+        80.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fqr-wrap",
+      "role": "group",
+      "rect": [
+        24.0,
+        236.0,
+        342.0,
+        184.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/qr-wrap",
+      "baseline": 410.0
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fqr-wrap/contacts-verify-qr-frame",
+      "role": "group",
+      "rect": [
+        103.0,
+        236.0,
+        184.0,
+        184.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 12.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#e8dcc8ff",
+      "key": "contacts-verify-qr-frame",
+      "borderColor": "#7a6b5cff",
+      "baseline": 410.0
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fqr-wrap/contacts-verify-qr-frame/contacts-verify-qr-canvas",
+      "role": "img",
+      "rect": [
+        113.0,
+        246.0,
+        164.0,
+        164.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts-verify-qr-canvas",
+      "label": "Contact security code QR"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field",
+      "role": "group",
+      "rect": [
+        24.0,
+        432.0,
+        342.0,
+        68.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/paste-field",
+      "label": "Paste their QR code",
+      "baseline": 444.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/label",
+      "role": "group",
+      "rect": [
+        24.0,
+        432.0,
+        342.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 444.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/label/text",
+      "role": "text",
+      "rect": [
+        24.0,
+        432.0,
+        127.36,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Paste their QR code",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        127.36,
+        16.0
+      ],
+      "baseline": 444.5,
+      "inkBounds": [
+        24.0,
+        432.0,
+        127.35,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/#!contacts%2Fverify-modal%2Fpaste-input",
+      "role": "textbox",
+      "rect": [
+        24.0,
+        456.0,
+        342.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "contacts/verify-modal/paste-input",
+      "baseline": 478.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/#!contacts%2Fverify-modal%2Fpaste-input/value",
+      "role": "group",
+      "rect": [
+        24.0,
+        456.0,
+        334.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "value",
+      "baseline": 478.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/#!contacts%2Fverify-modal%2Fpaste-input/value/#0",
+      "role": "group",
+      "rect": [
+        24.0,
+        478.0,
+        2.0,
+        0.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fpaste-field/#!contacts%2Fverify-modal%2Fpaste-input/value/input",
+      "role": "textbox",
+      "rect": [
+        32.0,
+        470.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "input",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "secure": true
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fscan-row",
+      "role": "group",
+      "rect": [
+        24.0,
+        512.0,
+        342.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/scan-row",
+      "baseline": 542.0
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fscan-row/#!contacts%2Fverify-modal%2Fscan-btn",
+      "role": "button",
+      "rect": [
+        121.44,
+        512.0,
+        147.13,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/scan-btn",
+      "label": "Scan their code",
+      "baseline": 542.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fscan-row/#!contacts%2Fverify-modal%2Fscan-btn/icon",
+      "role": "icon",
+      "rect": [
+        133.44,
+        526.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/body/#0/#!contacts%2Fverify-modal%2Fbody/#!contacts%2Fverify-modal%2Fscan-row/#!contacts%2Fverify-modal%2Fscan-btn/label",
+      "role": "text",
+      "rect": [
+        155.44,
+        524.0,
+        101.13,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Scan their code",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        101.13,
+        20.0
+      ],
+      "baseline": 538.5,
+      "inkBounds": [
+        155.44,
+        524.0,
+        101.13,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer",
+      "role": "group",
+      "rect": [
+        8.0,
+        760.0,
+        374.0,
+        76.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "footer",
+      "borderColor": "#332b24ff",
+      "baseline": 802.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter",
+      "role": "group",
+      "rect": [
+        130.09,
+        776.0,
+        235.91,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/footer",
+      "baseline": 802.5
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter/#!contacts%2Fverify-modal%2Fnot-now-btn",
+      "role": "button",
+      "rect": [
+        130.09,
+        776.0,
+        77.8,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "contacts/verify-modal/not-now-btn",
+      "label": "Not now",
+      "baseline": 802.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter/#!contacts%2Fverify-modal%2Fnot-now-btn/label",
+      "role": "text",
+      "rect": [
+        142.09,
+        788.0,
+        53.8,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Not now",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        53.8,
+        20.0
+      ],
+      "baseline": 802.5,
+      "inkBounds": [
+        142.09,
+        788.0,
+        53.8,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter/#!contacts%2Fverify-modal%2Fmark-btn",
+      "role": "button",
+      "rect": [
+        215.9,
+        776.0,
+        150.1,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "contacts/verify-modal/mark-btn",
+      "label": "Mark as verified",
+      "baseline": 806.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter/#!contacts%2Fverify-modal%2Fmark-btn/icon",
+      "role": "icon",
+      "rect": [
+        227.9,
+        790.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#12100eff"
+    },
+    {
+      "path": "kit-root/#!contacts%2Fverify-modal-layer/#!contacts%2Fverify-modal/footer/#!contacts%2Fverify-modal%2Ffooter/#!contacts%2Fverify-modal%2Fmark-btn/label",
+      "role": "text",
+      "rect": [
+        249.9,
+        788.0,
+        104.1,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Mark as verified",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        104.1,
+        20.0
+      ],
+      "baseline": 802.5,
+      "inkBounds": [
+        249.9,
+        788.0,
+        104.1,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      390.0,
+      844.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          390.0,
+          844.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              390.0,
+              844.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  8.0,
+                  8.0,
+                  374.0,
+                  828.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      8.0,
+                      8.0,
+                      374.0,
+                      116.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          24.0,
+                          24.0,
+                          324.0,
+                          20.0
+                        ],
+                        "name": "Verify @bob",
+                        "role": "label"
+                      },
+                      {
+                        "bounds": [
+                          24.0,
+                          48.0,
+                          324.0,
+                          60.0
+                        ],
+                        "name": "Compare these numbers with @bob in person or on a call. If every group matches, mark them as verified.",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus"
+                        ],
+                        "bounds": [
+                          336.0,
+                          10.0,
+                          44.0,
+                          44.0
+                        ],
+                        "key": "close",
+                        "name": "Close",
+                        "role": "button",
+                        "states": [
+                          "focused"
+                        ]
+                      }
+                    ],
+                    "key": "header",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "scroll-up",
+                      "scroll-down",
+                      "set-scroll-offset"
+                    ],
+                    "bounds": [
+                      8.0,
+                      124.0,
+                      374.0,
+                      636.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          24.0,
+                          124.0,
+                          342.0,
+                          432.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              24.0,
+                              124.0,
+                              342.0,
+                              100.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  36.0,
+                                  134.0,
+                                  318.0,
+                                  80.0
+                                ],
+                                "key": "contacts/verify-modal/code",
+                                "name": "12345 67890 12345\n67890 12345 67890\n12345 67890 12345\n67890 12345 67890",
+                                "role": "label"
+                              }
+                            ],
+                            "key": "contacts/verify-modal/code-well",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              24.0,
+                              236.0,
+                              342.0,
+                              184.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  103.0,
+                                  236.0,
+                                  184.0,
+                                  184.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      113.0,
+                                      246.0,
+                                      164.0,
+                                      164.0
+                                    ],
+                                    "key": "contacts-verify-qr-canvas",
+                                    "name": "Contact security code QR",
+                                    "role": "image"
+                                  }
+                                ],
+                                "key": "contacts-verify-qr-frame",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "contacts/verify-modal/qr-wrap",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              24.0,
+                              432.0,
+                              342.0,
+                              68.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  24.0,
+                                  456.0,
+                                  342.0,
+                                  44.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      24.0,
+                                      456.0,
+                                      334.0,
+                                      44.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "set-value",
+                                          "replace-selected-text",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          32.0,
+                                          470.0,
+                                          326.0,
+                                          16.0
+                                        ],
+                                        "key": "input",
+                                        "role": "password-input"
+                                      }
+                                    ],
+                                    "key": "value",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "contacts/verify-modal/paste-input",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "contacts/verify-modal/paste-field",
+                            "name": "Paste their QR code",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              24.0,
+                              512.0,
+                              342.0,
+                              44.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "click",
+                                  "focus",
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  121.4,
+                                  512.0,
+                                  147.1,
+                                  44.0
+                                ],
+                                "key": "contacts/verify-modal/scan-btn",
+                                "name": "Scan their code",
+                                "role": "button"
+                              }
+                            ],
+                            "key": "contacts/verify-modal/scan-row",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "contacts/verify-modal/body",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "body",
+                    "role": "scroll-view",
+                    "scroll": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "states": [
+                      "clips"
+                    ]
+                  },
+                  {
+                    "bounds": [
+                      8.0,
+                      760.0,
+                      374.0,
+                      76.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          130.1,
+                          776.0,
+                          235.9,
+                          44.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "click",
+                              "focus"
+                            ],
+                            "bounds": [
+                              130.1,
+                              776.0,
+                              77.8,
+                              44.0
+                            ],
+                            "key": "contacts/verify-modal/not-now-btn",
+                            "name": "Not now",
+                            "role": "button"
+                          },
+                          {
+                            "actions": [
+                              "click",
+                              "focus"
+                            ],
+                            "bounds": [
+                              215.9,
+                              776.0,
+                              150.1,
+                              44.0
+                            ],
+                            "key": "contacts/verify-modal/mark-btn",
+                            "name": "Mark as verified",
+                            "role": "button"
+                          }
+                        ],
+                        "key": "contacts/verify-modal/footer",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "footer",
+                    "role": "group"
+                  }
+                ],
+                "description": "Compare these numbers with @bob in person or on a call. If every group matches, mark them as verified.",
+                "key": "contacts/verify-modal",
+                "name": "Verify @bob",
+                "role": "dialog",
+                "states": [
+                  "modal"
+                ]
+              }
+            ],
+            "key": "contacts/verify-modal-layer",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}

@@ -491,6 +491,23 @@ fn detail_header(
                     .radius(8.0),
             );
 
+        if crate::contacts_dispatch::is_contact_shareable(item.metadata.item_type) {
+            // Icon-only like Favorite/Trash: the header row has no room for another labelled
+            // button at 2x text scale.
+            actions = actions.child(
+                IconButton::new(&icons::raw::USERS)
+                    .variant(IconButtonVariant::GhostMuted)
+                    .label("Share with contact…")
+                    .help("Share with contact…")
+                    .press_on_return(true)
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        crate::contacts_dispatch::open_share_for_item(s, item_id, tx);
+                    })
+                    .build(k)
+                    .key("detail/share-contact-btn"),
+            );
+        }
+
         if item.metadata.item_type == ItemType::Login {
             actions = actions.child(
                 Button::new("Open & fill")

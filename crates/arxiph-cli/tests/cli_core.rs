@@ -117,7 +117,14 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "--favorite",
             "true",
         ],
-        &["arx", "sends", "create", "--name", "Quick Note", "--text-stdin"],
+        &[
+            "arx",
+            "sends",
+            "create",
+            "--name",
+            "Quick Note",
+            "--text-stdin",
+        ],
         &[
             "arx",
             "sends",

@@ -13,7 +13,6 @@
 use std::collections::HashMap;
 
 use crdt_merge::TableMergeRules;
-use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{PrivateBase, QueryRow, QueryRowExt as _, SqlValue, SyncTableOptions, params};
 use uuid::Uuid;
 
@@ -49,8 +48,7 @@ pub const CONTACT_DELIVERIES_DDL: &str = "CREATE TABLE IF NOT EXISTS contact_del
 )";
 
 /// Non-unique secondary index over `contact_deliveries.created_at_ms`.
-pub const CONTACT_DELIVERIES_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS contact_deliveries_created_idx ON contact_deliveries (created_at_ms)";
+pub const CONTACT_DELIVERIES_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS contact_deliveries_created_idx ON contact_deliveries (created_at_ms)";
 
 /// Local-only table tracking dismissed shared-vault offers (never synced).
 const DISMISSED_OFFERS_DDL: &str = "CREATE TABLE IF NOT EXISTS _arxiph_dismissed_offers (
@@ -319,7 +317,10 @@ fn decode_delivery_row(row: &QueryRow) -> Result<DeliveryRecord, StoreError> {
     let send_id = parse_optional_uuid(row.as_str(6), "contact_deliveries.send_id")?;
     let request_id = parse_optional_uuid(row.as_str(7), "contact_deliveries.request_id")?;
     let share_id = row.as_str(8).filter(|s| !s.is_empty()).map(str::to_owned);
-    let created_at_ms = i64_to_u64(row.as_i64(9).unwrap_or(0), "contact_deliveries.created_at_ms")?;
+    let created_at_ms = i64_to_u64(
+        row.as_i64(9).unwrap_or(0),
+        "contact_deliveries.created_at_ms",
+    )?;
     let updated_at_ms = i64_to_u64(
         row.as_i64(10).unwrap_or(0),
         "contact_deliveries.updated_at_ms",

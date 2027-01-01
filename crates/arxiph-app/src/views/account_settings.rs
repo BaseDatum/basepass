@@ -268,7 +268,9 @@ fn build_signin_card(
                 .label(strings::ACCOUNT_EMAIL_LABEL)
                 .width(None)
                 .disabled(c.busy)
-                .on_edit_opt(|s: &mut AppState| s.unlocked_mut().map(|u| &mut u.contacts.email_edit))
+                .on_edit_opt(|s: &mut AppState| {
+                    s.unlocked_mut().map(|u| &mut u.contacts.email_edit)
+                })
                 .build(k)
                 .key("settings/account/email-input")
                 .w_full();
@@ -282,7 +284,11 @@ fn build_signin_card(
                             .unlocked()
                             .map(|u| u.contacts.email_edit.text.trim().to_owned())
                             .unwrap_or_default();
-                        dispatch_contacts_command(s, ContactsCommand::StartEmailSignIn { email }, tx);
+                        dispatch_contacts_command(
+                            s,
+                            ContactsCommand::StartEmailSignIn { email },
+                            tx,
+                        );
                     }),
                 c.busy,
                 email_variant,
@@ -335,7 +341,11 @@ fn build_signin_card(
                                 .unlocked()
                                 .map(|u| secret_string(u.contacts.email_code_edit.text.clone()))
                                 .unwrap_or_else(|| secret_string(String::new()));
-                            dispatch_contacts_command(s, ContactsCommand::VerifyEmailCode { code }, tx);
+                            dispatch_contacts_command(
+                                s,
+                                ContactsCommand::VerifyEmailCode { code },
+                                tx,
+                            );
                         }),
                     c.busy,
                     ButtonVariant::Contrast,
@@ -511,7 +521,8 @@ fn build_handle_card(
             .width(None)
             .disabled(input_busy)
             .on_edit_opt(|s: &mut AppState| {
-                s.unlocked_mut().map(|u| &mut u.contacts.handle_form.input_edit)
+                s.unlocked_mut()
+                    .map(|u| &mut u.contacts.handle_form.input_edit)
             })
             .build(k)
             .key("settings/account/handle-input")
@@ -623,12 +634,7 @@ fn build_handle_card(
     card.build(k, ext)
 }
 
-fn build_link_card(
-    unlocked: &ZeroizingVaultState,
-    compact: bool,
-    k: &Kit,
-    ext: &ArxiphExt,
-) -> El {
+fn build_link_card(unlocked: &ZeroizingVaultState, compact: bool, k: &Kit, ext: &ArxiphExt) -> El {
     let c = &unlocked.contacts;
     let border = if k.is_increased_contrast() {
         k.c.border_base
@@ -852,10 +858,14 @@ fn build_directory_card(
             ext,
         );
         card = card.child(
-            field_row("settings/account/directory-status-row", "Directory", status_el)
-                .label_width(label_w)
-                .stacked(compact)
-                .build(k),
+            field_row(
+                "settings/account/directory-status-row",
+                "Directory",
+                status_el,
+            )
+            .label_width(label_w)
+            .stacked(compact)
+            .build(k),
         );
     }
 

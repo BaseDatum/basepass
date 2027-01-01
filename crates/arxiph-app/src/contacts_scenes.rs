@@ -22,8 +22,8 @@ use crate::onboarding_state::{
 };
 use crate::responsive_state::{MobilePane, MobileTab, ResponsiveState};
 use crate::state::{
-    AppState, NavSection, SCENE_UNIX_MS, SCENE_UNIX_SECS, SceneEntry, SettingsSection,
-    ThemeOverride, VaultSession, ZeroizingVaultState, demo_vault_state,
+    AppState, NavSection, SCENE_UNIX_MS, SCENE_UNIX_SECS, SettingsSection, ThemeOverride,
+    VaultSession, ZeroizingVaultState, demo_vault_state,
 };
 
 const CID_ALICE: &str = "51515151515151515151515151515101";
@@ -40,39 +40,6 @@ const DEMO_LAN_OFFER: &str =
     "privatebase-lan-pair://v1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 const DEMO_VERIFY_QR: &str =
     "privatebase-contact-verify:v1:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
-
-/// Ordered 17 handles & contacts scenes appended to `state::SCENES` (Contract §13).
-pub const CONTACTS_SCENES: &[SceneEntry] = &[
-    ("contacts-empty-signed-out", scene_contacts_empty_signed_out),
-    ("contacts-list", scene_contacts_list),
-    ("contacts-add-lookup", scene_contacts_add_lookup),
-    ("contacts-add-in-person", scene_contacts_add_in_person),
-    ("contacts-verify", scene_contacts_verify),
-    ("contacts-key-changed", scene_contacts_key_changed),
-    ("contacts-inbox", scene_contacts_inbox),
-    ("contacts-inbox-empty", scene_contacts_inbox_empty),
-    ("contacts-share-item", scene_contacts_share_item),
-    (
-        "settings-account-signed-out",
-        scene_settings_account_signed_out,
-    ),
-    ("settings-account-handle", scene_settings_account_handle),
-    ("settings-account-claim", scene_settings_account_claim),
-    ("onboarding-handle", scene_onboarding_handle),
-    ("responsive-phone-contacts", scene_responsive_phone_contacts),
-    (
-        "responsive-phone-contacts-inbox",
-        scene_responsive_phone_contacts_inbox,
-    ),
-    (
-        "responsive-phone-contacts-verify",
-        scene_responsive_phone_contacts_verify,
-    ),
-    (
-        "responsive-phone-settings-account",
-        scene_responsive_phone_settings_account,
-    ),
-];
 
 fn apply_dark_scene_theme(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
@@ -329,7 +296,10 @@ pub fn scene_contacts_add_lookup(state: &mut AppState) {
     scene_contacts_list(state);
     if let Some(unlocked) = state.unlocked_mut() {
         unlocked.contacts.add_modal_open = true;
-        unlocked.contacts.add_input_edit.replace_text("@frank".to_owned());
+        unlocked
+            .contacts
+            .add_input_edit
+            .replace_text("@frank".to_owned());
         unlocked.contacts.lookup = Some(LookupView {
             lookup_id: 1,
             handle: Some("frank".to_owned()),
@@ -422,6 +392,7 @@ pub fn scene_contacts_share_item(state: &mut AppState) {
             pending_url: None,
             pending_new_send: None,
             pending_new_request: None,
+            item_picker: None,
         });
     }
 }
@@ -457,9 +428,12 @@ pub fn scene_settings_account_claim(state: &mut AppState) {
     unlocked.contacts.loaded = true;
     unlocked.contacts.account = signed_in_account();
     unlocked.contacts.directory = demo_directory_ok();
-    unlocked.contacts.handle_form.input_edit.replace_text("sky".to_owned());
-    unlocked.contacts.handle_form.checked =
-        Some(("sky".to_owned(), HandleCheckView::Available));
+    unlocked
+        .contacts
+        .handle_form
+        .input_edit
+        .replace_text("sky".to_owned());
+    unlocked.contacts.handle_form.checked = Some(("sky".to_owned(), HandleCheckView::Available));
     state.session = VaultSession::Unlocked(Box::new(unlocked));
 }
 

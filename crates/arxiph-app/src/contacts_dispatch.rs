@@ -15,7 +15,7 @@ use arxiph_core::handles::{
     display_agent_address, display_handle, parse_recipient,
 };
 use arxiph_core::ids::ItemId;
-use arxiph_core::item::ItemContent;
+use arxiph_core::item::{ItemContent, VaultItem};
 use arxiph_core::qr::{ErrorCorrection, QrMatrix};
 use arxiph_crypto::secret::{ExposeSecret, secret_bytes, secret_string};
 use arxiph_store::contacts::share::apply_item_share_defaults;
@@ -40,15 +40,15 @@ use crate::contacts_state::{
 };
 use crate::contacts_strings as strings;
 use crate::feature_views_state::{FeatureViewsCommand, dispatch_feature_views_command};
-use crate::state::{
-    AppState, SCENE_UNIX_MS, SCENE_UNIX_SECS, VaultSession, ZeroizingVaultState,
-};
+use crate::state::{AppState, SCENE_UNIX_MS, SCENE_UNIX_SECS, VaultSession, ZeroizingVaultState};
 use crate::views_state::virtual_device_configured;
 use crate::worker::WorkerCommand;
 
-/// Exact §10.1 user message for Private Base `E6219` (unacknowledged key change).
-const KEY_CHANGED_SHARE_ERROR: &str =
-    "This contact's security code changed. Review it before sharing.";
+/// Private Base `E6219`: the contact's key changed and was not acknowledged.
+const PB_CODE_CONTACT_KEY_CHANGED: u32 = 6219;
+/// Private Base link errors: wrong password (`E7803`) / password required (`E7804`).
+const PB_CODE_LINK_PASSWORD_WRONG: u32 = 7803;
+const PB_CODE_LINK_PASSWORD_REQUIRED: u32 = 7804;
 
 /// Deterministic 60-digit security code used in standalone / headless mode.
 const DEMO_SECURITY_CODE: &str =
@@ -196,6 +196,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                     state,
                     ContactsEvent::Error {
                         message: "Enter your email address.".to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -222,6 +223,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                     state,
                     ContactsEvent::Error {
                         message: strings::SIGN_IN_FAILED.to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -283,6 +285,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                 })),
                 Err(err) => ContactsEvent::Error {
                     message: err.message().to_owned(),
+                    code: None,
                 },
             };
             apply_contacts_event(state, ev, now, tx);
@@ -317,6 +320,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                 state,
                 ContactsEvent::Error {
                     message: err.message().to_owned(),
+                    code: None,
                 },
                 now,
                 tx,
@@ -373,6 +377,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                     state,
                     ContactsEvent::Error {
                         message: strings::ADD_NOT_RECOGNISED.to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -405,7 +410,11 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
         ContactsCommand::SubmitContactPayload { payload } => {
             match classify_contact_payload(payload.expose_secret()) {
                 ContactQrPayload::Handle(h) => {
-                    dispatch_contacts_command(state, ContactsCommand::LookupHandle { input: h }, tx);
+                    dispatch_contacts_command(
+                        state,
+                        ContactsCommand::LookupHandle { input: h },
+                        tx,
+                    );
                 }
                 ContactQrPayload::ContactLink(u) => {
                     dispatch_contacts_command(
@@ -450,6 +459,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                             state,
                             ContactsEvent::Error {
                                 message: strings::ADD_NOT_RECOGNISED.to_owned(),
+                                code: None,
                             },
                             now,
                             tx,
@@ -461,6 +471,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                         state,
                         ContactsEvent::Error {
                             message: strings::ADD_NOT_RECOGNISED.to_owned(),
+                            code: None,
                         },
                         now,
                         tx,
@@ -480,9 +491,10 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                     .contacts
                     .requests
                     .retain(|r| r.contact.contact_id != contact_id);
-                unlocked.contacts.inbox.retain(|e| {
-                    !(e.kind == InboxEntryKind::ConnectRequest && e.id == contact_id)
-                });
+                unlocked
+                    .contacts
+                    .inbox
+                    .retain(|e| !(e.kind == InboxEntryKind::ConnectRequest && e.id == contact_id));
                 if let Some(c) = unlocked
                     .contacts
                     .contacts
@@ -524,6 +536,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                     state,
                     ContactsEvent::Error {
                         message: "Nicknames can be up to 64 characters.".to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -555,15 +568,15 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
             if let Some(ref qr) = scanned_qr
                 && !qr.expose_secret().starts_with(VERIFY_QR_PREFIX)
             {
-                let name = state
-                    .unlocked()
-                    .map_or_else(|| strings::UNNAMED_CONTACT.to_owned(), |u| {
-                        u.contacts.contact_name(&contact_id)
-                    });
+                let name = state.unlocked().map_or_else(
+                    || strings::UNNAMED_CONTACT.to_owned(),
+                    |u| u.contacts.contact_name(&contact_id),
+                );
                 apply_contacts_event(
                     state,
                     ContactsEvent::Error {
                         message: strings::VERIFY_MISMATCH.replace("{name}", &name),
+                        code: None,
                     },
                     now,
                     tx,
@@ -589,6 +602,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                 state,
                 ContactsEvent::Error {
                     message: strings::DELIVERY_RESEND_UNAVAILABLE.to_owned(),
+                    code: None,
                 },
                 now,
                 tx,
@@ -730,6 +744,7 @@ fn dispatch_headless_share(
                     state,
                     ContactsEvent::Error {
                         message: "That contact no longer exists.".to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -744,6 +759,7 @@ fn dispatch_headless_share(
                     state,
                     ContactsEvent::Error {
                         message: err.message().to_owned(),
+                        code: None,
                     },
                     now,
                     tx,
@@ -757,6 +773,7 @@ fn dispatch_headless_share(
                         state,
                         ContactsEvent::Error {
                             message: strings::SHARE_AGENT_VAULT_REFUSED.replace("{agent}", &agent),
+                            code: None,
                         },
                         now,
                         tx,
@@ -923,7 +940,7 @@ fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
                 pending.contacts.busy = false;
             }
         }
-        ContactsEvent::Error { message } => {
+        ContactsEvent::Error { message, .. } => {
             ob.handle.checking = false;
             ob.handle.claiming = false;
             ob.handle.error_message = Some(message.clone());
@@ -1176,9 +1193,8 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
 
             if contact.status != ContactStatus::WantsToConnect {
                 c.requests.retain(|r| r.contact.contact_id != cid);
-                c.inbox.retain(|e| {
-                    !(e.kind == InboxEntryKind::ConnectRequest && e.id == cid)
-                });
+                c.inbox
+                    .retain(|e| !(e.kind == InboxEntryKind::ConnectRequest && e.id == cid));
             }
             for entry in &mut c.inbox {
                 if entry.from.contact_id == cid {
@@ -1199,9 +1215,8 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             c.busy = false;
             c.contacts.retain(|x| x.contact_id != contact_id);
             c.requests.retain(|r| r.contact.contact_id != contact_id);
-            c.inbox.retain(|e| {
-                !(e.kind == InboxEntryKind::ConnectRequest && e.id == contact_id)
-            });
+            c.inbox
+                .retain(|e| !(e.kind == InboxEntryKind::ConnectRequest && e.id == contact_id));
             if c.confirm_remove_contact_id.as_deref() == Some(contact_id.as_str()) {
                 c.confirm_remove_contact_id = None;
             }
@@ -1280,7 +1295,8 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             let c = &mut unlocked.contacts;
             c.busy = false;
             c.error_message = None;
-            c.inbox_password_edit.replace_text(String::new());
+            // Keep the typed password: "Save to vault" reopens the link with it.
+            c.inbox_password_entry_id = None;
             c.inbox_preview = Some(*preview);
         }
         ContactsEvent::InboxSaved {
@@ -1321,8 +1337,7 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
                 unlocked.seat_modal.ttl_secs =
                     arxiph_agent::agent_handle::AGENT_DELIVERY_EXPIRES_IN_SECS;
                 if let Some(sender) = sender_name {
-                    let label =
-                        arxiph_agent::agent_handle::delivery_grant_label("Agent", &sender);
+                    let label = arxiph_agent::agent_handle::delivery_grant_label("Agent", &sender);
                     unlocked.seat_modal.label_edit.replace_text(label);
                 }
             }
@@ -1333,7 +1348,7 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             c.busy = false;
             c.directory = status;
         }
-        ContactsEvent::Error { message } => {
+        ContactsEvent::Error { message, code } => {
             let c = &mut unlocked.contacts;
             let was_handle_form_busy = c.handle_form.checking || c.handle_form.claiming;
             c.busy = false;
@@ -1341,8 +1356,36 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             c.handle_form.checking = false;
             c.handle_form.claiming = false;
 
+            if matches!(
+                code,
+                Some(PB_CODE_LINK_PASSWORD_REQUIRED | PB_CODE_LINK_PASSWORD_WRONG)
+            ) {
+                let entry_id = c
+                    .inbox_preview
+                    .as_ref()
+                    .map(|p| p.entry_id.clone())
+                    .or_else(|| c.selected_inbox_id.clone())
+                    .or_else(|| c.inbox.first().map(|e| e.id.clone()));
+                let sender = entry_id
+                    .as_deref()
+                    .and_then(|id| c.inbox.iter().find(|e| e.id == id))
+                    .map_or_else(
+                        || strings::UNNAMED_CONTACT.to_owned(),
+                        |e| e.from.display_name(),
+                    );
+                let template = if code == Some(PB_CODE_LINK_PASSWORD_WRONG) {
+                    strings::INBOX_PASSWORD_WRONG
+                } else {
+                    strings::INBOX_PASSWORD_PROMPT
+                };
+                c.inbox_password_entry_id = entry_id;
+                c.error_message = Some(template.replace("{name}", &sender));
+                tx.focus("inbox/password-input", false);
+                return;
+            }
+
             if c.share_modal.is_some() {
-                let key_changed_cid = if message == KEY_CHANGED_SHARE_ERROR {
+                let key_changed_cid = if code == Some(PB_CODE_CONTACT_KEY_CHANGED) {
                     c.share_modal.as_ref().and_then(|modal| {
                         modal.selected_contact_id.clone().or_else(|| {
                             let parsed = parse_recipient(modal.recipient_edit.text.trim()).ok()?;
@@ -1504,58 +1547,28 @@ pub fn open_verify(state: &mut AppState, contact_id: String, tx: &mut Tx) {
     tx.announce("Verify security code", LiveRegion::Polite);
 }
 
-/// Open the share-to-contact modal for a vault item (Login, SecureNote, or ApiCredential).
-pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
-    let now = state.clock;
-    let vd_configured = state
-        .unlocked()
-        .is_some_and(|u| virtual_device_configured(state, u));
-    let Some(unlocked) = state.unlocked_mut() else {
-        return;
-    };
+/// Item types that can be shared with a contact as a one-time Send copy (§7.1).
+#[must_use]
+pub const fn is_contact_shareable(item_type: ItemType) -> bool {
+    matches!(
+        item_type,
+        ItemType::Login | ItemType::SecureNote | ItemType::ApiCredential
+    )
+}
 
-    let cached_item = unlocked
-        .item_cache
-        .get(&item_id)
-        .cloned()
-        .or_else(|| {
-            unlocked
-                .selected_item
-                .as_ref()
-                .filter(|item| item.metadata.id == item_id)
-                .cloned()
-        });
-
-    let Some(item) = cached_item else {
-        let supported = unlocked
-            .items
-            .iter()
-            .find(|e| e.metadata.id == item_id)
-            .is_some_and(|e| {
-                matches!(
-                    e.metadata.item_type,
-                    ItemType::Login | ItemType::SecureNote | ItemType::ApiCredential
-                )
-            });
-        if supported {
-            unlocked.set_toast("Open this item once before sharing it with a contact.", now, tx);
-        } else {
-            unlocked.set_toast(strings::SHARE_ITEM_TYPE_UNSUPPORTED, now, tx);
-        }
-        return;
-    };
-
+/// Build the one-time Send copy of `item` shared with a contact (§7.1 item defaults), or the
+/// user-facing reason it cannot be shared.
+fn item_share_request(
+    item: &VaultItem,
+    vd_configured: bool,
+) -> Result<CreateSendRequest, &'static str> {
     let title = item.metadata.title.clone();
+    let item_id = item.metadata.id;
     let mut req = match &item.payload.content {
         ItemContent::Login(login) => {
             if login.username.is_none() && login.password.is_none() && item.payload.notes.is_none()
             {
-                unlocked.set_toast(
-                    "Selected item has no cached credential fields; open it once or pick another item.",
-                    now,
-                    tx,
-                );
-                return;
+                return Err("This login has no username, password or notes to share.");
             }
             CreateSendRequest {
                 name: title.clone(),
@@ -1601,8 +1614,7 @@ pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
                 item.payload.notes.clone()
             };
             if text.is_none() {
-                unlocked.set_toast("This note is empty.", now, tx);
-                return;
+                return Err("This note is empty.");
             }
             CreateSendRequest {
                 name: title.clone(),
@@ -1623,12 +1635,56 @@ pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
                 available_offline: vd_configured,
             }
         }
-        _ => {
+        _ => return Err(strings::SHARE_ITEM_TYPE_UNSUPPORTED),
+    };
+    apply_item_share_defaults(&mut req, vd_configured);
+    Ok(req)
+}
+
+/// Open the share-to-contact modal for a vault item (Login, SecureNote, or ApiCredential).
+pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
+    let now = state.clock;
+    let vd_configured = state
+        .unlocked()
+        .is_some_and(|u| virtual_device_configured(state, u));
+    let Some(unlocked) = state.unlocked_mut() else {
+        return;
+    };
+
+    let cached_item = unlocked.item_cache.get(&item_id).cloned().or_else(|| {
+        unlocked
+            .selected_item
+            .as_ref()
+            .filter(|item| item.metadata.id == item_id)
+            .cloned()
+    });
+
+    let Some(item) = cached_item else {
+        let supported = unlocked
+            .items
+            .iter()
+            .find(|e| e.metadata.id == item_id)
+            .is_some_and(|e| is_contact_shareable(e.metadata.item_type));
+        if supported {
+            unlocked.set_toast(
+                "Open this item once before sharing it with a contact.",
+                now,
+                tx,
+            );
+        } else {
             unlocked.set_toast(strings::SHARE_ITEM_TYPE_UNSUPPORTED, now, tx);
+        }
+        return;
+    };
+
+    let title = item.metadata.title.clone();
+    let req = match item_share_request(&item, vd_configured) {
+        Ok(req) => req,
+        Err(reason) => {
+            unlocked.set_toast(reason, now, tx);
             return;
         }
     };
-    apply_item_share_defaults(&mut req, vd_configured);
 
     unlocked.contacts.share_modal = Some(ShareModalState {
         subject: ShareSubjectView::Item { item_id, title },
@@ -1642,9 +1698,151 @@ pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
         pending_url: None,
         pending_new_send: Some(Box::new(req)),
         pending_new_request: None,
+        item_picker: None,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
+}
+
+/// Open the share-to-contact modal from a contact's inspector: the recipient is fixed to the
+/// contact and an item picker lets the user choose what to share (preselecting the selected
+/// item when it is shareable). A contact whose code changed opens the key-change review instead.
+pub fn open_share_for_contact(state: &mut AppState, contact_id: String, tx: &mut Tx) {
+    let now = state.clock;
+    let Some(unlocked) = state.unlocked_mut() else {
+        return;
+    };
+    let Some(contact) = unlocked
+        .contacts
+        .contacts
+        .iter()
+        .find(|c| c.contact_id == contact_id)
+        .cloned()
+    else {
+        return;
+    };
+    if contact.trust == TrustState::KeyChanged {
+        unlocked.contacts.key_changed_contact_id = Some(contact_id);
+        tx.announce(
+            "Review security code change before sharing",
+            LiveRegion::Polite,
+        );
+        return;
+    }
+    let preselect = unlocked
+        .selected_item
+        .as_ref()
+        .filter(|i| !i.metadata.is_deleted() && is_contact_shareable(i.metadata.item_type))
+        .map(|i| i.metadata.id)
+        .or_else(|| {
+            unlocked
+                .items
+                .iter()
+                .find(|e| !e.metadata.is_deleted() && is_contact_shareable(e.metadata.item_type))
+                .map(|e| e.metadata.id)
+        });
+    let Some(item_id) = preselect else {
+        unlocked.set_toast(strings::SHARE_NO_SHAREABLE_ITEMS, now, tx);
+        return;
+    };
+    let recipient_text = contact
+        .handle
+        .as_deref()
+        .map_or_else(|| contact.display_name(), display_handle);
+    unlocked.contacts.share_modal = Some(ShareModalState {
+        subject: ShareSubjectView::Item {
+            item_id,
+            title: String::new(),
+        },
+        recipient_edit: TextEdit::new(recipient_text),
+        selected_contact_id: Some(contact_id),
+        message_edit: TextEdit::new(String::new()),
+        role: VaultRole::Editor,
+        busy: false,
+        error_message: None,
+        done_message: None,
+        pending_url: None,
+        pending_new_send: None,
+        pending_new_request: None,
+        item_picker: Some(TextEdit::new(String::new())),
+    });
+    choose_share_item(state, item_id, tx);
+    tx.focus("share-contact/item-filter", false);
+    tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
+}
+
+/// Switch the open share modal's item subject to `item_id`. Builds the Send copy from the
+/// decrypted item cache; an item not decrypted yet is loaded by the worker first and the copy
+/// is built when it arrives ([`share_item_loaded`]).
+pub fn choose_share_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
+    let vd_configured = state
+        .unlocked()
+        .is_some_and(|u| virtual_device_configured(state, u));
+    let mut load = false;
+    {
+        let Some(unlocked) = state.unlocked_mut() else {
+            return;
+        };
+        let title = unlocked
+            .items
+            .iter()
+            .find(|e| e.metadata.id == item_id)
+            .map(|e| e.metadata.title.clone())
+            .unwrap_or_default();
+        let cached = unlocked.item_cache.get(&item_id).cloned();
+        let Some(modal) = unlocked.contacts.share_modal.as_mut() else {
+            return;
+        };
+        modal.subject = ShareSubjectView::Item { item_id, title };
+        modal.error_message = None;
+        modal.done_message = None;
+        modal.pending_new_send = None;
+        match cached {
+            Some(item) => match item_share_request(&item, vd_configured) {
+                Ok(req) => modal.pending_new_send = Some(Box::new(req)),
+                Err(reason) => modal.error_message = Some(reason.to_owned()),
+            },
+            None => load = true,
+        }
+    }
+    if load {
+        if let Some(worker) = &state.worker {
+            let _ = worker.send(WorkerCommand::LoadItem { item_id });
+        } else if let Some(modal) = state
+            .unlocked_mut()
+            .and_then(|u| u.contacts.share_modal.as_mut())
+        {
+            modal.error_message = Some(strings::GENERIC_ERROR.to_owned());
+        }
+    }
+    tx.instant();
+}
+
+/// Worker delivered a decrypted item: finish an item share waiting for it. Returns `true`
+/// when the share modal consumed it (the caller then caches the item).
+pub fn share_item_loaded(state: &mut AppState, item: &VaultItem) -> bool {
+    let vd_configured = state
+        .unlocked()
+        .is_some_and(|u| virtual_device_configured(state, u));
+    let Some(modal) = state
+        .unlocked_mut()
+        .and_then(|u| u.contacts.share_modal.as_mut())
+    else {
+        return false;
+    };
+    let waiting = matches!(
+        modal.subject,
+        ShareSubjectView::Item { item_id, .. } if item_id == item.metadata.id
+    ) && modal.pending_new_send.is_none()
+        && modal.error_message.is_none();
+    if !waiting {
+        return false;
+    }
+    match item_share_request(item, vd_configured) {
+        Ok(req) => modal.pending_new_send = Some(Box::new(req)),
+        Err(reason) => modal.error_message = Some(reason.to_owned()),
+    }
+    true
 }
 
 /// Open the share-to-contact modal for the most recently created Send (`views.sends.last_created`).
@@ -1671,6 +1869,7 @@ pub fn open_share_for_created_send(state: &mut AppState, tx: &mut Tx) {
         pending_url: Some(url),
         pending_new_send: None,
         pending_new_request: None,
+        item_picker: None,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1701,6 +1900,7 @@ pub fn open_share_for_shared_vault(state: &mut AppState, share_id: String, tx: &
         pending_url: None,
         pending_new_send: None,
         pending_new_request: None,
+        item_picker: None,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1730,6 +1930,7 @@ pub fn open_share_for_created_request(state: &mut AppState, tx: &mut Tx) {
         pending_url: Some(url),
         pending_new_send: None,
         pending_new_request: None,
+        item_picker: None,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1964,9 +2165,7 @@ pub fn notice_toast(view: &ContactsViewState, notice: &ContactsNotice) -> String
         }
         ContactsNotice::DirectoryAlarm { alarm } => match alarm {
             HandlesAlarm::BindingUnexpected => strings::DIRECTORY_ALARM_UNEXPECTED.to_owned(),
-            HandlesAlarm::DirectoryInconsistent => {
-                strings::DIRECTORY_ALARM_INCONSISTENT.to_owned()
-            }
+            HandlesAlarm::DirectoryInconsistent => strings::DIRECTORY_ALARM_INCONSISTENT.to_owned(),
             HandlesAlarm::Moderated => strings::DIRECTORY_ALARM_MODERATED.to_owned(),
             HandlesAlarm::Suspended => strings::DIRECTORY_ALARM_SUSPENDED.to_owned(),
         },

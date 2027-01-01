@@ -23,8 +23,9 @@ use arxiph_store::{ArxiphVault, PrivateBaseProjectConfig, VaultStore as _};
 use clap::Args;
 use privatebase::{Expiry, LinkPassword};
 
-use crate::commands::contacts::{cli_contacts_setup, to_pretty_json};
+use crate::commands::contacts::to_pretty_json;
 use crate::commands::handle::cli_error_from_contacts;
+use crate::commands::handle::default_contacts_setup;
 use crate::commands::requests::parse_request_fields;
 use crate::commands::resolve_item_id;
 use crate::commands::shared::CliVaultRole;
@@ -72,7 +73,7 @@ pub struct ShareArgs {
 pub async fn run_share(args: ShareArgs) -> Result<CommandOutput, CliError> {
     let vault_path = resolve_vault_path(args.vault.as_deref())?;
     let vault = open_and_unlock_vault(&vault_path, true).await?;
-    if let Err(err) = configure_contacts(&vault, cli_contacts_setup()) {
+    if let Err(err) = configure_contacts(&vault, default_contacts_setup()) {
         vault.close().await;
         return Err(cli_error_from_contacts(err));
     }
@@ -120,7 +121,10 @@ pub async fn execute_share(
 
     let subject = if let Some(selector) = args.item {
         let item_id = resolve_item_id(vault, &selector).await?;
-        let item = vault.get_item(item_id).await.map_err(CliError::from_store)?;
+        let item = vault
+            .get_item(item_id)
+            .await
+            .map_err(CliError::from_store)?;
         let req = build_item_send_request(&item, vd_configured)?;
         ShareSubject::NewSend {
             request: Box::new(req),
