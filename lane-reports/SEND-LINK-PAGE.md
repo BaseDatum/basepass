@@ -64,7 +64,8 @@ Private Base reference: `BaseDatum/privatebase` at `66a716ba` (same engine code 
 | New: `send_with_hosted_relay_configured_is_not_same_network_only` | green. Before the fix it fails with `left: SameNetworkOnly, right: WhileYourDevicesAreOnline` (reproduced by disabling the fix) |
 | New: `link_display_text_keeps_host_and_path_and_masks_only_the_key` | display == copied up to `#`, key never shown |
 | `cargo test -p arxiph-wasm` | green |
-| `cargo test -p arxiph-app`, clippy `-D warnings` on touched crates | see final message |
+| `cargo test -p arxiph-app --no-fail-fast` | 23 test binaries green; 1 failure `onboarding_flow::security_key_enrollment_prompts_for_master_password_and_sends_some_password` (`settings/prf-enroll-btn` not found) is pre-existing and unrelated: it fails identically with this branch's `views/sends.rs` change stashed |
+| `cargo clippy -p arxiph-core -p arxiph-store -p arxiph-wasm -p arxiph-app --all-targets -- -D warnings`, `cargo fmt --check` | clean |
 | `node --experimental-strip-types --test web/tests/*.test.ts` | 19/19. New `send_view.test.ts` covers rendering of text, login and file Sends, unknown kinds and newer schemas, fallback title, size and expiry formatting, and every failure state in plain words; it also asserts no internal names or JSON leak into the view |
 | **Real end to end** (`crates/arxiph-store/tests/live_relay_send.rs`, ignored by default) | A throwaway vault (temp dir, in-memory keystore, no Virtual Device, hosted relay) created a text Send. Result: `WhileYourDevicesAreOnline`, displayed link `https://link.arxiph.com/s/#••••••••`. The URL went only to a 0600 temp file, never to logs. The built page, served on loopback, opened it in headless Chromium **over `wss://ws-0.fra1…` (no LAN request)** and rendered it. The same URL also opened on the live `https://link.arxiph.com/s/` |
 
