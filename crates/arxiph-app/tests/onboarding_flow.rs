@@ -1426,16 +1426,27 @@ async fn unlocked_recovery_center_prepare_kit_opens_modal_and_displays_24_words(
     rt.state.set_settings_section(SettingsSection::Security);
     settle(&mut rt);
 
-    // Click "Prepare Recovery Kit" while unlocked!
+    // The engine's recovery status (pending kit sealed on this device) arrives on unlock and
+    // drives the action: "View / Confirm Kit", never a kit action this device can't perform.
     assert!(
-        find_el(&rt, "recovery-center/prepare-kit-btn").is_some(),
-        "Settings -> Security must show recovery-center/prepare-kit-btn"
+        poll_until(&mut rt, Duration::from_secs(15), |s| {
+            s.unlocked()
+                .and_then(|u| u.recovery_status.as_ref())
+                .is_some_and(|st| st.kit_available_here && !st.kit_saved)
+        }),
+        "unlock must load the engine recovery status with the kit available here"
     );
+    settle(&mut rt);
+    assert!(
+        find_el(&rt, "recovery-center/view-kit-btn").is_some(),
+        "Settings -> Security must show recovery-center/view-kit-btn"
+    );
+    assert!(find_el(&rt, "recovery-center/kit-elsewhere").is_none());
     rt.update(|_, tx| {
-        tx.scroll_into_view("recovery-center/prepare-kit-btn");
+        tx.scroll_into_view("recovery-center/view-kit-btn");
     });
     settle(&mut rt);
-    rt.click("recovery-center/prepare-kit-btn");
+    rt.click("recovery-center/view-kit-btn");
 
     // Shared `RecoveryKitReady` handler must store the artifact on the unlocked vault and open
     // the Recovery Kit modal displaying all 24 words.

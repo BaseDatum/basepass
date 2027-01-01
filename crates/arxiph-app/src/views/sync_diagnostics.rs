@@ -92,6 +92,70 @@ pub fn panel_view(
     root.child(lan_pairing_card).child(inspector_card)
 }
 
+/// Label of the Sync Now button while a sync it started is running.
+pub const SYNC_NOW_RUNNING: &str = "Syncing…";
+
+/// Start a "Sync now": the button shows [`SYNC_NOW_RUNNING`] and is disabled until the worker
+/// answers with `WorkerEvent::SyncNowFinished`.
+fn start_sync_now(s: &mut AppState, tx: &mut Tx) {
+    if let Some(worker) = &s.worker {
+        let _ = worker.send(WorkerCommand::SyncNow);
+        if let Some(u) = s.unlocked_mut() {
+            u.sync_now_running = true;
+            u.sync_now_result = None;
+        }
+        tx.announce("Syncing with your devices", LiveRegion::Polite);
+    }
+}
+
+/// "Synced 5s ago" or the error of the last Sync now; nothing before the first press.
+fn sync_now_result_line(unlocked: &ZeroizingVaultState, k: &Kit) -> Option<El> {
+    let (message, color) = match unlocked.sync_now_result.as_ref()? {
+        Ok(at_secs) => (
+            sync_now_done_text(*at_secs, unlocked.totp_now_unix_secs),
+            k.c.text_muted,
+        ),
+        Err(message) => (message.clone(), k.c.danger.fg),
+    };
+    Some(
+        text(message)
+            .key("sync-diag/sync-now-result")
+            .font(k.ty.text_xsmall)
+            .color(color)
+            .wrap()
+            .w_full(),
+    )
+}
+
+/// "Next try in 6m." while Arxiph holds Virtual Device connects back (rate limit, renewal not
+/// due, failure backoff); `None` when a connect may run now.
+#[must_use]
+pub fn vd_retry_text(retry_after_unix_secs: Option<u64>, now_secs: u64) -> Option<String> {
+    let wait = retry_after_unix_secs?
+        .checked_sub(now_secs)
+        .filter(|w| *w > 0)?;
+    Some(if wait < 60 {
+        format!("Next try in {wait}s.")
+    } else if wait < 3_600 {
+        format!("Next try in {}m.", wait.div_ceil(60))
+    } else {
+        format!("Next try in {}h.", wait.div_ceil(3_600))
+    })
+}
+
+/// Text for a finished Sync now at `at_secs`, seen at `now_secs`.
+#[must_use]
+pub fn sync_now_done_text(at_secs: u64, now_secs: u64) -> String {
+    let ago = now_secs.saturating_sub(at_secs);
+    if ago < 60 {
+        "Synced just now".to_owned()
+    } else if ago < 3_600 {
+        format!("Synced {}m ago", ago / 60)
+    } else {
+        format!("Synced {}h ago", ago / 3_600)
+    }
+}
+
 fn build_sync_status_card(
     state: &AppState,
     unlocked: &ZeroizingVaultState,
@@ -109,6 +173,7 @@ fn build_sync_status_card(
         .as_ref()
         .is_some_and(|s| s.is_sync_running);
 
+    let sync_now_running = unlocked.sync_now_running;
     let controls = row()
         .key("sync-diag/controls")
         .gap(6.0)
@@ -116,18 +181,17 @@ fn build_sync_status_card(
         .flex_wrap()
         .child(
             crate::views::components::scroll_safe_disabled(
-                Button::new("Sync Now")
-                    .variant(ButtonVariant::Contrast)
-                    .control_size(ControlSize::Small)
-                    .icon(&icons::raw::REFRESH_CW)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::SyncNow);
-                            tx.announce("Syncing with your devices", LiveRegion::Polite);
-                        }
-                    }),
-                !has_worker,
+                Button::new(if sync_now_running {
+                    SYNC_NOW_RUNNING
+                } else {
+                    "Sync Now"
+                })
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::REFRESH_CW)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| start_sync_now(s, tx)),
+                !has_worker || sync_now_running,
                 ButtonVariant::Contrast,
                 k,
             )
@@ -196,6 +260,7 @@ fn build_sync_status_card(
                     ))
                     .child(controls),
             )
+            .children(sync_now_result_line(unlocked, k))
             .child(
                 field_row(
                     "sync-diag/metrics-row",
@@ -261,6 +326,21 @@ fn build_sync_status_card(
         let (vd_headline, vd_detail) = hosted
             .access
             .status_text(unlocked.contacts.account.signed_in);
+        // Not connected: the Private Base code says which step refused (support can act on it).
+        let vd_detail = match hosted.code {
+            Some(code)
+                if !hosted.is_attached()
+                    && hosted.access != arxiph_store::VirtualDeviceAccess::SignInRequired =>
+            {
+                format!("{vd_detail} (E{code})")
+            }
+            _ => vd_detail.to_owned(),
+        };
+        let vd_detail =
+            match vd_retry_text(hosted.retry_after_unix_secs, unlocked.totp_now_unix_secs) {
+                Some(retry) => format!("{vd_detail} {retry}"),
+                None => vd_detail,
+            };
         let vd_value = match vd_endpoint {
             Some(endpoint) => text(endpoint)
                 .key("sync-diag/vd-value")

@@ -56,6 +56,112 @@ pub struct VirtualDeviceAccessStatus {
     /// Private Base detail code (`5010`..`5027`), when the engine reported one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<u32>,
+    /// Earliest time (Unix seconds) Arxiph asks Private Base to connect again
+    /// ([`VdConnectGate`]); `None` when a connect may run now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_unix_secs: Option<u64>,
+}
+
+/// Private Base `E5013` (`PB_VD_RENEWAL_NOT_DUE`): already provisioned, wait for the window.
+pub const VD_CODE_RENEWAL_NOT_DUE: u32 = 5013;
+/// Private Base `E5017` (`PB_VD_RATE_LIMITED`): token issuance rate limit (10 an hour per user).
+pub const VD_CODE_RATE_LIMITED: u32 = 5017;
+
+/// First wait after a rate limit (`E5017`): the control plane allows 10 token calls an hour per
+/// user, and the engine does not pass `retry_after_ms` through, so wait one slot (6 min).
+const RATE_LIMIT_BASE_SECS: u64 = 360;
+/// First wait after any other failed connect (network, service).
+const FAILURE_BASE_SECS: u64 = 30;
+/// Cap for both backoffs.
+const BACKOFF_CAP_SECS: u64 = 3_600;
+
+/// When this process may next call Private Base `virtual_device().connect()`.
+///
+/// Every connect can ask the control plane for a storage token (`POST .../virtual-device/tokens`),
+/// so unlocks, sign-ins, "Sync now" and "Retry" all go through this gate: it honours
+/// `renew_after_unix_secs` (renewal not due), backs off exponentially after a rate limit or a
+/// failure (capped at an hour), and does not reconnect while this process is attached (the
+/// engine renews on its own).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VdConnectGate {
+    failures: u32,
+    not_before_unix_secs: u64,
+    attached: bool,
+}
+
+impl VdConnectGate {
+    /// `true` when a connect may run at `now_unix_secs`.
+    #[must_use]
+    pub const fn allows(&self, now_unix_secs: u64) -> bool {
+        !self.attached && now_unix_secs >= self.not_before_unix_secs
+    }
+
+    /// Earliest next connect, when one is being held back.
+    #[must_use]
+    pub const fn retry_after(&self, now_unix_secs: u64) -> Option<u64> {
+        if !self.attached && self.not_before_unix_secs > now_unix_secs {
+            Some(self.not_before_unix_secs)
+        } else {
+            None
+        }
+    }
+
+    /// The engine reports the Virtual Device detached (revoked, lapsed): connects may run again.
+    pub fn note_detached(&mut self) {
+        self.attached = false;
+    }
+
+    /// Forget the backoff (new sign-in, sign-out, lock): the next connect runs at once.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Record the outcome of a connect that ran at `now_unix_secs`.
+    pub fn record(
+        &mut self,
+        access: VirtualDeviceAccess,
+        code: Option<u32>,
+        renew_after_unix_secs: Option<u64>,
+        now_unix_secs: u64,
+    ) {
+        let renew_after = renew_after_unix_secs.filter(|t| *t > now_unix_secs);
+        match access {
+            VirtualDeviceAccess::Connected | VirtualDeviceAccess::GracePeriod => {
+                self.failures = 0;
+                self.attached = true;
+                self.not_before_unix_secs = 0;
+            }
+            VirtualDeviceAccess::Unavailable => {
+                self.attached = false;
+                self.failures = self.failures.saturating_add(1);
+                let wait = match code {
+                    Some(VD_CODE_RENEWAL_NOT_DUE) => 0,
+                    Some(VD_CODE_RATE_LIMITED) => backoff(RATE_LIMIT_BASE_SECS, self.failures),
+                    _ => backoff(FAILURE_BASE_SECS, self.failures),
+                };
+                let by_backoff = now_unix_secs.saturating_add(wait);
+                self.not_before_unix_secs = renew_after.map_or(by_backoff, |t| t.max(by_backoff));
+            }
+            // Business states change on a user action (sign-in, plan, developer settings);
+            // asking again is a plain read, not a token request.
+            _ => {
+                self.attached = false;
+                self.failures = 0;
+                self.not_before_unix_secs = renew_after.unwrap_or(0);
+            }
+        }
+    }
+}
+
+const fn backoff(base_secs: u64, failures: u32) -> u64 {
+    let shift = if failures == 0 { 0 } else { failures - 1 };
+    let shift = if shift > 16 { 16 } else { shift };
+    let secs = base_secs.saturating_mul(1u64 << shift);
+    if secs > BACKOFF_CAP_SECS {
+        BACKOFF_CAP_SECS
+    } else {
+        secs
+    }
 }
 
 /// Neutral detail shown when no (optional) Virtual Device is set up.
@@ -134,8 +240,16 @@ impl From<&privatebase::VirtualDeviceStatus> for VirtualDeviceAccessStatus {
             access,
             endpoint: status.endpoint.clone(),
             code: status.code,
+            retry_after_unix_secs: None,
         }
     }
+}
+
+#[cfg(feature = "sync")]
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 #[cfg(feature = "sync")]
@@ -147,18 +261,67 @@ impl ArxiphVault {
     /// Business states are `Ok`; errors only for a locked or closed vault.
     pub async fn connect_virtual_device(&self) -> Result<VirtualDeviceAccessStatus, StoreError> {
         self.ensure_unlocked()?;
+        let now = unix_now_secs();
+        let held_until = {
+            let gate = self.vd_gate();
+            (!gate.allows(now)).then(|| gate.retry_after(now))
+        };
+        if let Some(retry_after) = held_until {
+            // Attached, or backing off after a rate limit / failure: no new token request.
+            tracing::info!(
+                retry_after_unix_secs = ?retry_after,
+                "hosted virtual device connect held back"
+            );
+            return Ok(self.virtual_device_status());
+        }
         let status = self
             .privatebase()
             .virtual_device()
             .connect()
             .await
             .map_err(StoreError::from_privatebase)?;
-        Ok(VirtualDeviceAccessStatus::from(&status))
+        let mapped = VirtualDeviceAccessStatus::from(&status);
+        let retry_after = {
+            let mut gate = self.vd_gate();
+            gate.record(
+                mapped.access,
+                mapped.code,
+                status.renew_after_unix_secs,
+                now,
+            );
+            gate.retry_after(now)
+        };
+        let storage = self
+            .privatebase()
+            .account()
+            .storage_id_hex()
+            .ok()
+            .map(|hex| hex.chars().take(12).collect::<String>());
+        tracing::info!(
+            access = ?mapped.access,
+            code = ?status.code,
+            endpoint = status.endpoint.as_deref().unwrap_or("-"),
+            renew_after_unix_secs = ?status.renew_after_unix_secs,
+            paid_until_unix_secs = ?status.paid_until_unix_secs,
+            next_connect_after_unix_secs = ?retry_after,
+            storage_id_prefix = storage.as_deref().unwrap_or("-"),
+            "hosted virtual device connect"
+        );
+        Ok(VirtualDeviceAccessStatus {
+            retry_after_unix_secs: retry_after,
+            ..mapped
+        })
+    }
+
+    /// Let the next Virtual Device connect run at once (after a new sign-in).
+    pub fn reset_virtual_device_backoff(&self) {
+        self.vd_gate().reset();
     }
 
     /// Detach the hosted Virtual Device (after sign-out) and stop its renewal loop.
     pub async fn disconnect_virtual_device(&self) -> Result<(), StoreError> {
         self.ensure_unlocked()?;
+        self.vd_gate().reset();
         self.privatebase()
             .virtual_device()
             .disconnect()
@@ -174,10 +337,21 @@ impl ArxiphVault {
             return VirtualDeviceAccessStatus::default();
         }
         // `Err` only for a closed/sealed handle (`E1003`/`E7200`): no status to show.
-        self.privatebase().virtual_device().status().map_or_else(
-            |_| VirtualDeviceAccessStatus::default(),
-            |status| VirtualDeviceAccessStatus::from(&status),
-        )
+        let Ok(status) = self.privatebase().virtual_device().status() else {
+            return VirtualDeviceAccessStatus::default();
+        };
+        let mapped = VirtualDeviceAccessStatus::from(&status);
+        let retry_after = {
+            let mut gate = self.vd_gate();
+            if !mapped.is_attached() {
+                gate.note_detached();
+            }
+            gate.retry_after(unix_now_secs())
+        };
+        VirtualDeviceAccessStatus {
+            retry_after_unix_secs: retry_after,
+            ..mapped
+        }
     }
 }
 
@@ -273,5 +447,86 @@ mod tests {
         assert_eq!(status.access, VirtualDeviceAccess::SignInRequired);
         assert_eq!(status.endpoint, None);
         assert_eq!(status.code, None);
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    const T: u64 = 1_790_000_000;
+
+    #[test]
+    fn rate_limit_is_never_retried_immediately_and_backs_off_to_a_cap() {
+        let mut gate = VdConnectGate::default();
+        assert!(gate.allows(T));
+        gate.record(
+            VirtualDeviceAccess::Unavailable,
+            Some(VD_CODE_RATE_LIMITED),
+            None,
+            T,
+        );
+        assert!(!gate.allows(T), "a 429 must not be re-requested at once");
+        assert!(!gate.allows(T + RATE_LIMIT_BASE_SECS - 1));
+        assert_eq!(gate.retry_after(T), Some(T + RATE_LIMIT_BASE_SECS));
+        assert!(gate.allows(T + RATE_LIMIT_BASE_SECS));
+
+        let t2 = T + RATE_LIMIT_BASE_SECS;
+        gate.record(
+            VirtualDeviceAccess::Unavailable,
+            Some(VD_CODE_RATE_LIMITED),
+            None,
+            t2,
+        );
+        assert_eq!(gate.retry_after(t2), Some(t2 + 2 * RATE_LIMIT_BASE_SECS));
+        for _ in 0..10 {
+            gate.record(
+                VirtualDeviceAccess::Unavailable,
+                Some(VD_CODE_RATE_LIMITED),
+                None,
+                t2,
+            );
+        }
+        assert_eq!(gate.retry_after(t2), Some(t2 + BACKOFF_CAP_SECS));
+    }
+
+    #[test]
+    fn renewal_not_due_waits_for_renew_after() {
+        let mut gate = VdConnectGate::default();
+        gate.record(
+            VirtualDeviceAccess::Unavailable,
+            Some(VD_CODE_RENEWAL_NOT_DUE),
+            Some(T + 86_400),
+            T,
+        );
+        assert!(!gate.allows(T + 86_399));
+        assert!(gate.allows(T + 86_400));
+    }
+
+    #[test]
+    fn other_failures_back_off_from_thirty_seconds_and_success_resets() {
+        let mut gate = VdConnectGate::default();
+        gate.record(VirtualDeviceAccess::Unavailable, None, None, T);
+        assert_eq!(gate.retry_after(T), Some(T + FAILURE_BASE_SECS));
+        gate.record(VirtualDeviceAccess::Unavailable, None, None, T);
+        assert_eq!(gate.retry_after(T), Some(T + 2 * FAILURE_BASE_SECS));
+
+        // Attached: the engine renews on its own; no reconnect from this process.
+        gate.record(VirtualDeviceAccess::Connected, None, Some(T + 10), T);
+        assert!(!gate.allows(T + 100_000));
+        assert_eq!(gate.retry_after(T), None);
+
+        // A new sign-in or sign-out starts clean.
+        gate.reset();
+        assert!(gate.allows(T));
+    }
+
+    #[test]
+    fn business_states_do_not_back_off() {
+        let mut gate = VdConnectGate::default();
+        gate.record(VirtualDeviceAccess::SignInRequired, Some(5011), None, T);
+        assert!(gate.allows(T));
+        gate.record(VirtualDeviceAccess::NotEnabled, Some(5010), None, T);
+        assert!(gate.allows(T));
     }
 }

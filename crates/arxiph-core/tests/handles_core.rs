@@ -207,8 +207,8 @@ fn format_security_code_rows_of_four_and_three() {
 
 #[test]
 fn contact_link_rehosts_app_uri_and_foreign_https() {
-    assert_eq!(CONTACT_LINK_HOST, "u.arxiph.com");
-    assert_eq!(CONTACT_LINK_HTTPS_PREFIX, "https://u.arxiph.com/c/#");
+    assert_eq!(CONTACT_LINK_HOST, "link.arxiph.com");
+    assert_eq!(CONTACT_LINK_HTTPS_PREFIX, "https://link.arxiph.com/c/#");
     assert_eq!(CONTACT_LINK_APP_URI_PREFIX, "privatebase://contact/v1/");
 
     let payload = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
@@ -222,7 +222,7 @@ fn contact_link_rehosts_app_uri_and_foreign_https() {
     assert_eq!(contact_link_https(&foreign), Some(expected.clone()));
     assert!(is_contact_link(&foreign));
 
-    let already_rehosted = format!("  https://u.arxiph.com/c/#{payload}  ");
+    let already_rehosted = format!("  https://link.arxiph.com/c/#{payload}  ");
     assert_eq!(contact_link_https(&already_rehosted), Some(expected));
 }
 
@@ -230,15 +230,15 @@ fn contact_link_rehosts_app_uri_and_foreign_https() {
 fn contact_link_rejects_non_contact_urls() {
     for bad in [
         "",
-        "http://u.arxiph.com/c/#abc123",
+        "http://link.arxiph.com/c/#abc123",
         "https://link.arxiph.com/s/#abc123",
-        "https://u.arxiph.com/c/",
-        "https://u.arxiph.com/c/#",
-        "https://u.arxiph.com/c#abc123",
+        "https://link.arxiph.com/c/",
+        "https://link.arxiph.com/c/#",
+        "https://link.arxiph.com/c#abc123",
         "https:///c/#abc123",
         "https://example.com/extra/c/#abc123",
-        "https://u.arxiph.com/c/#abc#def",
-        "https://u.arxiph.com/c/#abc def",
+        "https://link.arxiph.com/c/#abc#def",
+        "https://link.arxiph.com/c/#abc def",
         "privatebase://contact/v1/",
         "privatebase://contact/v2/abc123",
         "privatebase-pair://v1/abc123",
@@ -427,13 +427,13 @@ fn classify_contact_payload_all_variants() {
     let foreign_link = "https://privatebase.io/c/#AQIDBA";
     assert_eq!(
         classify_contact_payload(foreign_link.as_bytes()),
-        ContactQrPayload::ContactLink("https://u.arxiph.com/c/#AQIDBA".to_owned())
+        ContactQrPayload::ContactLink("https://link.arxiph.com/c/#AQIDBA".to_owned())
     );
 
     let app_link = "privatebase://contact/v1/AQIDBA";
     assert_eq!(
         classify_contact_payload(app_link.as_bytes()),
-        ContactQrPayload::ContactLink("https://u.arxiph.com/c/#AQIDBA".to_owned())
+        ContactQrPayload::ContactLink("https://link.arxiph.com/c/#AQIDBA".to_owned())
     );
 
     assert_eq!(
@@ -450,7 +450,7 @@ fn classify_contact_payload_all_variants() {
         "   ",
         "https://example.com/hello",
         "https://link.arxiph.com/s/#abc123",
-        "https://u.arxiph.com/c/#",
+        "https://link.arxiph.com/c/#",
         "privatebase://contact/v1/",
         "privatebase-pair://v1/abcdef",
         VERIFY_QR_PREFIX,
@@ -521,7 +521,7 @@ fn debug_impls_redact_handles_and_notes() {
             "secret_handle",
         ),
         (
-            ContactQrPayload::ContactLink("https://u.arxiph.com/c/#SECRET_FRAG".to_owned()),
+            ContactQrPayload::ContactLink("https://link.arxiph.com/c/#SECRET_FRAG".to_owned()),
             "ContactLink",
             "SECRET_FRAG",
         ),

@@ -6777,7 +6777,7 @@
       "loopPhase": null,
       "fill": "#00000000",
       "key": "settings/account/link-url",
-      "text": "https://u.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "text": "https://link.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
       "color": "#44c4c0ff",
       "textStyle": {
         "size": 13.0,
@@ -10410,7 +10410,7 @@
                                                                   20.0
                                                                 ],
                                                                 "key": "settings/account/link-url",
-                                                                "name": "https://u.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                                                                "name": "https://link.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
                                                                 "role": "label"
                                                               }
                                                             ],

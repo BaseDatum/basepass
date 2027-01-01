@@ -157,6 +157,7 @@ mod tests {
             access: VirtualDeviceAccess::SignInRequired,
             endpoint: None,
             code: Some(5011),
+            retry_after_unix_secs: None,
         };
         let signed_out = map_status(&required, false);
         assert!(signed_out.offer_sign_in);
@@ -179,6 +180,7 @@ mod tests {
                 access: VirtualDeviceAccess::Connected,
                 endpoint: None,
                 code: None,
+                retry_after_unix_secs: None,
             },
             true,
         );

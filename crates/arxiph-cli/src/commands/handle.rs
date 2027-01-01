@@ -232,11 +232,18 @@ async fn execute_handle_with_prompt(
     let service = HandleService::new(vault);
     match command {
         HandleCommand::Status { json, .. } => {
-            let mine = service.mine().map_err(cli_error_from_contacts)?;
-            let agent_address = service.agent_address().map_err(cli_error_from_contacts)?;
-            let directory = service
-                .directory_status()
-                .map_err(cli_error_from_contacts)?;
+            // A claimed handle stays unpublished until a directory check runs; do one now when
+            // it would change the answer. Offline or signed out, show the local state.
+            let (mine, directory) = match service.confirm_published().await {
+                Ok(refreshed) => refreshed,
+                Err(_) => (
+                    service.mine().map_err(cli_error_from_contacts)?,
+                    service
+                        .directory_status()
+                        .map_err(cli_error_from_contacts)?,
+                ),
+            };
+            let agent_address = mine.as_ref().map(|m| display_agent_address(&m.handle));
             format_handle_status(mine.as_ref(), agent_address.as_deref(), &directory, json)
         }
         HandleCommand::Check { handle, json, .. } => {
@@ -411,7 +418,6 @@ fn format_handle_status(
                 "last_check_unix_secs": directory.last_check_unix_secs,
                 "alarm": directory.alarm,
                 "lookups_left": directory.lookups_left,
-                "connect_requests_left": directory.connect_requests_left,
             },
         }));
     }
@@ -444,16 +450,28 @@ fn format_handle_status(
             );
         }
     }
-    match directory.alarm {
-        Some(alarm) => {
+    match (directory.alarm, directory.last_check_unix_secs) {
+        (Some(alarm), _) => {
             let _ = writeln!(out, "  Directory:     {}", style_warn(alarm_message(alarm)));
         }
-        None => {
-            let _ = writeln!(out, "  Directory:     OK");
+        (None, Some(_)) => {
+            let _ = writeln!(out, "  Directory:     Verified");
+        }
+        (None, None) => {
+            let _ = writeln!(out, "  Directory:     {}", style_dim("Not checked yet"));
         }
     }
-    let _ = writeln!(out, "  Lookups left:  {}", directory.lookups_left);
-    let _ = write!(out, "  Connects left: {}", directory.connect_requests_left);
+    if directory.last_check_unix_secs.is_none() {
+        let _ = write!(out, "  Lookups:       {}", style_dim("Not loaded yet"));
+    } else if directory.lookups_left == 0 {
+        let _ = write!(out, "  Lookups:       fetched on your next lookup");
+    } else {
+        let _ = write!(
+            out,
+            "  Lookups:       {} ready on this device",
+            directory.lookups_left
+        );
+    }
     Ok(CommandOutput::stdout(out))
 }
 

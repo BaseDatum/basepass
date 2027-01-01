@@ -229,9 +229,16 @@ fn format_account_status(status: &AccountStatus, as_json: bool) -> Result<Comman
         if status.signed_in {
             "Signed in on this device"
         } else {
-            "Signed out"
+            "Signed out on this device"
         }
     );
+    if status.signed_in {
+        let _ = writeln!(
+            out,
+            "  Account:               {}",
+            status.email.as_deref().unwrap_or("Passkey")
+        );
+    }
     let _ = writeln!(out, "  Sign-in methods:       {methods_label}");
     let _ = writeln!(
         out,
@@ -276,4 +283,54 @@ fn format_email_code_started(
         )
     );
     Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+}
+
+#[cfg(test)]
+mod tests {
+    use arxiph_store::contacts::SignInMethods;
+
+    use super::*;
+
+    fn signed_in(email: Option<&str>) -> AccountStatus {
+        AccountStatus {
+            configured: true,
+            signed_in: true,
+            methods: SignInMethods {
+                passkey: true,
+                email_code: true,
+            },
+            passkey_authenticator: true,
+            email: email.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn status_shows_signed_in_email() {
+        let out = format_account_status(&signed_in(Some("sky@example.com")), false)
+            .expect("format status");
+        assert!(out.stdout.contains("Signed in on this device"));
+        assert!(
+            out.stdout
+                .contains("Account:               sky@example.com")
+        );
+
+        let json = format_account_status(&signed_in(Some("sky@example.com")), true)
+            .expect("format status json");
+        let doc: serde_json::Value = serde_json::from_str(&json.stdout).expect("parse json");
+        assert_eq!(doc["email"], "sky@example.com");
+    }
+
+    #[test]
+    fn status_labels_passkey_account_without_email() {
+        let out = format_account_status(&signed_in(None), false).expect("format status");
+        assert!(out.stdout.contains("Account:               Passkey"));
+
+        let signed_out = AccountStatus {
+            signed_in: false,
+            ..signed_in(None)
+        };
+        let out = format_account_status(&signed_out, false).expect("format status");
+        assert!(out.stdout.contains("Signed out on this device"));
+        assert!(!out.stdout.contains("Account:"));
+    }
 }

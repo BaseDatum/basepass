@@ -217,12 +217,32 @@ pub struct SignInMethods {
 }
 
 /// Current Private Base hosted-auth sign-in state on this device.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Sign-in is per device: `signed_in` and `email` describe this device's hosted-auth session
+/// only and are never synced.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountStatus {
     pub configured: bool,
     pub signed_in: bool,
     pub methods: SignInMethods,
     pub passkey_authenticator: bool,
+    /// Email of the signed-in Private Base user, from the engine's hosted-auth session
+    /// (`AuthStatus.session.user.email`). `None` when signed out or when the account has no
+    /// email (passkey-only sign-in).
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+impl fmt::Debug for AccountStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountStatus")
+            .field("configured", &self.configured)
+            .field("signed_in", &self.signed_in)
+            .field("methods", &self.methods)
+            .field("passkey_authenticator", &self.passkey_authenticator)
+            .field("email", &redacted_opt(&self.email))
+            .finish()
+    }
 }
 
 /// Metadata returned when an email one-time sign-in code has been sent.
@@ -247,6 +267,9 @@ impl fmt::Debug for EmailCodeStarted {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyHandleSummary {
     pub handle: String,
+    /// `true` once Private Base's owner self-monitor has seen this binding in a published
+    /// transparency-log epoch. Only a monitor run (`HandleService::check_directory_now`, or the
+    /// engine's own ~24 h scheduler) sets it; `claim` and `change` always return `false`.
     pub published: bool,
     pub claimed_at_unix_secs: u64,
 }
@@ -270,16 +293,23 @@ pub enum HandleCheck {
     Invalid { message: String },
 }
 
-/// Local monitoring and quota snapshot of the handle directory.
+/// Local monitoring and token-wallet snapshot of the handle directory.
+///
+/// `lookups_left` is this device's cached blind lookup tokens, not the server's daily quota
+/// (Private Base exposes no quota API): tokens are fetched in a batch on the first lookup and
+/// refilled when fewer than 10 remain, so `0` means "fetched on the next lookup". Connect tokens
+/// are minted per request and never cached, so Private Base's `connect_tokens_left` is always
+/// `0` and is not carried here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandleDirectoryStatus {
+    /// Last owner self-monitor run on this device; `None` until the first check.
     pub last_check_unix_secs: Option<u64>,
     pub alarm: Option<HandlesAlarm>,
+    /// Unspent lookup tokens cached on this device.
     pub lookups_left: u32,
-    pub connect_requests_left: u32,
 }
 
-/// Shareable contact link rehosted onto `https://u.arxiph.com/c/#…`.
+/// Shareable contact link rehosted onto `https://link.arxiph.com/c/#…`.
 #[derive(Clone)]
 pub struct ContactLinkInfo {
     pub url: SecretString,

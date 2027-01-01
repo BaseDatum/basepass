@@ -285,6 +285,58 @@ pub fn compact_main_view(
         list_col = list_col.child(plan_required_callout(plan_msg, true, k));
     }
 
+    // Just created: the phone list shows the same next steps the desktop inspector does, so a
+    // Send can be addressed to a contact or an @handle without opening Details.
+    if let Some(created) = &sends_state.last_created {
+        let copy_url = created.url.expose_secret().to_owned();
+        list_col = list_col.child(
+            field_card("sends/compact-created")
+                .title("SEND CREATED")
+                .gap(8.0)
+                .child(
+                    text(created.record.name.as_str())
+                        .key("sends/compact-created-name")
+                        .font(ext.item_title)
+                        .color(k.c.text_strong)
+                        .truncate()
+                        .w_full(),
+                )
+                .child(
+                    row()
+                        .key("sends/compact-created-actions")
+                        .w_full()
+                        .gap(8.0)
+                        .flex_wrap()
+                        .items_center()
+                        .child(
+                            compact_button(
+                                "Copy Link",
+                                ButtonVariant::Outline,
+                                Some(&icons::raw::COPY),
+                                false,
+                                k,
+                                move |s: &mut AppState, tx: &mut Tx| {
+                                    s.copy_secret_value("Send link", &copy_url, tx);
+                                },
+                            )
+                            .key("sends/compact-copy-link-btn"),
+                        )
+                        .child(
+                            compact_button(
+                                "Send to a contact…",
+                                ButtonVariant::Contrast,
+                                Some(&icons::raw::USERS),
+                                false,
+                                k,
+                                crate::contacts_dispatch::open_share_for_created_send,
+                            )
+                            .key("sends/compact-share-contact-btn"),
+                        ),
+                )
+                .build(k, ext),
+        );
+    }
+
     if sends_state.sends.is_empty() {
         list_col = list_col.child(
             field_card("sends/empty")
@@ -1173,16 +1225,66 @@ fn mount_create_send_modal(
         let needs_sign_in = crate::views::sync_diagnostics::needs_virtual_device_sign_in(unlocked);
         availability_box = availability_box.child(
             text(if needs_sign_in {
-                "Needs a Virtual Device. Sign in with your email to add one."
+                "Needs a Virtual Device. Sign in with your email to add one.".to_owned()
             } else {
-                "Needs a Virtual Device."
+                offline_send_unavailable_text(unlocked)
             })
             .key("sends/offline-disabled-note")
             .font(k.ty.text_xsmall)
-            .color(k.c.text_faint)
+            .color(k.c.text_muted)
             .wrap()
             .w_full(),
         );
+        if !needs_sign_in && unlocked.contacts.account.signed_in {
+            let connecting = unlocked.vd_connecting;
+            // Honour the connect backoff (rate limit, renewal not due): never a retry loop.
+            let held = crate::views::sync_diagnostics::vd_retry_text(
+                unlocked
+                    .sync_summary
+                    .as_ref()
+                    .and_then(|s| s.virtual_device.retry_after_unix_secs),
+                unlocked.totp_now_unix_secs,
+            );
+            if let Some(held) = &held {
+                availability_box = availability_box.child(
+                    text(held.as_str())
+                        .key("sends/offline-retry-after")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+            }
+            availability_box = availability_box.child(
+                Button::new(if connecting { "Connecting…" } else { "Retry" })
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::REFRESH_CW)
+                    .disabled(connecting || held.is_some())
+                    .press_on_return(true)
+                    .on_press(|s: &mut AppState, tx: &mut Tx| {
+                        let vd = s
+                            .unlocked()
+                            .and_then(|u| u.sync_summary.as_ref())
+                            .map(|summary| summary.virtual_device.clone())
+                            .unwrap_or_default();
+                        tracing::info!(
+                            access = ?vd.access,
+                            code = ?vd.code,
+                            "offline Send unavailable; retrying Virtual Device connect"
+                        );
+                        if let Some(worker) = &s.worker {
+                            let _ = worker.send(crate::worker::WorkerCommand::ConnectVirtualDevice);
+                            if let Some(u) = s.unlocked_mut() {
+                                u.vd_connecting = true;
+                            }
+                            tx.announce("Connecting your Virtual Device", LiveRegion::Polite);
+                        }
+                    })
+                    .build(k)
+                    .key("sends/offline-retry-btn"),
+            );
+        }
         if needs_sign_in {
             availability_box = availability_box
                 .child(
@@ -1667,5 +1769,31 @@ fn format_expiry_label(expires_at_ms: Option<u64>, now_ms: u64) -> String {
         format!("Expires in {}h", rem_secs / 3_600)
     } else {
         format!("Expires in {}d", rem_secs / 86_400)
+    }
+}
+
+/// Why "Available while I'm offline" can't be used: the Virtual Device state and, when Private
+/// Base gave one, its code, e.g. "Offline Sends need your Virtual Device: unavailable (E5015)."
+#[must_use]
+pub fn offline_send_unavailable_text(unlocked: &ZeroizingVaultState) -> String {
+    use arxiph_store::VirtualDeviceAccess as A;
+    let vd = unlocked
+        .sync_summary
+        .as_ref()
+        .map(|s| s.virtual_device.clone())
+        .unwrap_or_default();
+    let state = match vd.access {
+        A::Unknown => "not connected yet",
+        A::Connected | A::GracePeriod => "connecting",
+        A::NotEnabled => "not switched on for Arxiph",
+        A::SignInRequired if unlocked.contacts.account.signed_in => "needs a verified email",
+        A::SignInRequired => "needs you to sign in",
+        A::NeedsPurchase => "needs a plan",
+        A::Revoked => "turned off for this account",
+        A::Unavailable => "unavailable",
+    };
+    match vd.code {
+        Some(code) => format!("Offline Sends need your Virtual Device: {state} (E{code})."),
+        None => format!("Offline Sends need your Virtual Device: {state}."),
     }
 }

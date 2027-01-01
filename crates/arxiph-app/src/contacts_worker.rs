@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arxiph_core::contact_qr::{ContactQrPayload, classify_contact_payload};
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
@@ -21,6 +21,8 @@ use arxiph_store::contacts::{
     configure_contacts, subscribe_contact_notices, user_message,
 };
 use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
+use privatebase::AuthSubscription;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 use zeroize::Zeroize;
 
@@ -34,6 +36,11 @@ pub(crate) const MAX_RECENT_URLS: usize = 16;
 /// Maximum number of delivery records included in a snapshot refresh.
 const SNAPSHOT_DELIVERIES_LIMIT: usize = 200;
 
+/// Waits between automatic directory checks while a claimed handle is not published yet
+/// (about 50 minutes in total). Private Base marks a handle published only from an owner
+/// self-monitor run, and its own scheduler first runs one about 24 hours after unlock.
+const PUBLISH_RECHECK_SECS: [u64; 7] = [10, 30, 60, 120, 300, 600, 1_800];
+
 /// Per-worker transient state for Handles & Contacts.
 ///
 /// Holds in-process verified lookup proofs, the active Private Base notice subscription id,
@@ -46,6 +53,10 @@ pub struct ContactsWorkerState {
     pub recent_urls: HashMap<Uuid, SecretString>,
     pending_otp_id: Option<String>,
     subscribed_vault: Option<Weak<ArxiphVault>>,
+    /// Private Base hosted-auth session listener (dropping it unsubscribes).
+    auth_subscription: Option<AuthSubscription>,
+    /// Automatic directory check / publication follow-up ([`spawn_directory_check`]).
+    directory_task: Option<JoinHandle<()>>,
 }
 
 impl fmt::Debug for ContactsWorkerState {
@@ -57,6 +68,8 @@ impl fmt::Debug for ContactsWorkerState {
             )
             .field("recent_urls_len", &self.recent_urls.len())
             .field("has_pending_otp", &self.pending_otp_id.is_some())
+            .field("has_auth_subscription", &self.auth_subscription.is_some())
+            .field("directory_task_running", &self.directory_task.is_some())
             .finish()
     }
 }
@@ -67,6 +80,18 @@ impl ContactsWorkerState {
         self.lookups.clear();
         self.recent_urls.clear();
         self.clear_pending_otp_id();
+        self.stop_directory_task();
+    }
+
+    /// Drop the hosted-auth session listener (lock, suspend, close).
+    pub fn detach_auth(&mut self) {
+        self.auth_subscription = None;
+    }
+
+    fn stop_directory_task(&mut self) {
+        if let Some(task) = self.directory_task.take() {
+            task.abort();
+        }
     }
 
     /// Store a recent delivery URL for manual resend, evicting the oldest UUIDv7 entry if at
@@ -147,13 +172,18 @@ fn push_sign_in_error(inbox: &WorkerInbox, err: StoreError) {
 
 async fn emit_sign_in_result(
     vault: &Arc<ArxiphVault>,
+    state: &mut ContactsWorkerState,
     inbox: &WorkerInbox,
     res: Result<AccountStatus, StoreError>,
 ) {
     match res {
         Ok(status) => {
+            let signed_in = status.signed_in;
             inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
             push_snapshot(vault, inbox).await;
+            if signed_in {
+                spawn_directory_check(vault, state, inbox);
+            }
             // A signed-in identity (with a verified contact) is what the hosted Virtual Device
             // assigns to.
             crate::worker::spawn_virtual_device_connect(Arc::clone(vault), inbox.clone());
@@ -163,18 +193,82 @@ async fn emit_sign_in_result(
 }
 
 async fn emit_handle_updated(
-    vault: &ArxiphVault,
+    vault: &Arc<ArxiphVault>,
+    state: &mut ContactsWorkerState,
     inbox: &WorkerInbox,
     res: Result<Option<MyHandleSummary>, StoreError>,
 ) {
     match res {
         Ok(summary) => {
+            let awaits_publication = summary.as_ref().is_some_and(|s| !s.published);
             inbox.push(WorkerEvent::Contacts(ContactsEvent::MyHandleUpdated(
                 summary,
             )));
             push_snapshot(vault, inbox).await;
+            if awaits_publication {
+                spawn_directory_check(vault, state, inbox);
+            }
         }
         Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+/// Run a directory check off the worker loop, replacing any check already running: pushes
+/// [`ContactsEvent::DirectoryChecking`], then the new [`ContactsEvent::DirectoryStatus`] and a
+/// snapshot. While this account's handle is still unpublished it checks again with backoff
+/// ([`PUBLISH_RECHECK_SECS`]) so "Publishing…" turns "Active" without a lock and unlock. Runs
+/// only after unlock, sign-in and claims on a signed-in device; does nothing without a handle.
+pub(crate) fn spawn_directory_check(
+    vault: &Arc<ArxiphVault>,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+) {
+    state.stop_directory_task();
+    let vault = Arc::clone(vault);
+    let inbox = inbox.clone();
+    state.directory_task = Some(tokio::spawn(async move {
+        run_directory_check(&vault, &inbox).await;
+    }));
+}
+
+async fn run_directory_check(vault: &ArxiphVault, inbox: &WorkerInbox) {
+    let mut waits = PUBLISH_RECHECK_SECS.iter();
+    loop {
+        if vault.is_locked() {
+            return;
+        }
+        let svc = HandleService::new(vault);
+        if !matches!(svc.mine(), Ok(Some(_))) {
+            return;
+        }
+        inbox.push(WorkerEvent::Contacts(ContactsEvent::DirectoryChecking));
+        let status = match svc.check_directory_now().await {
+            Ok(status) => status,
+            Err(err) => {
+                tracing::debug!(
+                    code = ?err.privatebase_code(),
+                    "automatic handle directory check failed"
+                );
+                if matches!(
+                    err,
+                    StoreError::Locked | StoreError::SecretHandleInvalidated
+                ) {
+                    return;
+                }
+                svc.directory_status().unwrap_or_default()
+            }
+        };
+        inbox.push(WorkerEvent::Contacts(ContactsEvent::DirectoryStatus(
+            status,
+        )));
+        push_snapshot(vault, inbox).await;
+        if !matches!(svc.mine(), Ok(Some(mine)) if !mine.published) {
+            return;
+        }
+        let Some(&wait) = waits.next() else {
+            return;
+        };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }
 
@@ -260,6 +354,17 @@ pub async fn on_vault_unlocked(
         .as_ref()
         .and_then(Weak::upgrade)
         .is_some_and(|existing| Arc::ptr_eq(&existing, vault));
+    if state.auth_subscription.is_none() || !same_handle {
+        let ev_inbox = inbox.clone();
+        // Hosted auth not configured on this handle: nothing to follow.
+        state.auth_subscription = AccountService::new(vault)
+            .on_session_change(Arc::new(move |signed_in, email| {
+                ev_inbox.push(WorkerEvent::Contacts(
+                    ContactsEvent::AccountSessionChanged { signed_in, email },
+                ));
+            }))
+            .ok();
+    }
     if state.notice_subscription.is_none() || !same_handle {
         let ev_inbox = inbox.clone();
         match subscribe_contact_notices(
@@ -277,6 +382,14 @@ pub async fn on_vault_unlocked(
     }
 
     push_snapshot(vault, inbox).await;
+    // Directory status (and a claimed handle's publication) is fetched on every unlock of a
+    // signed-in device instead of waiting for "Check now".
+    if AccountService::new(vault)
+        .local_status()
+        .is_ok_and(|status| status.signed_in)
+    {
+        spawn_directory_check(vault, state, inbox);
+    }
 }
 
 /// Build and push a [`ContactsSnapshot`] as [`ContactsEvent::Loaded`].
@@ -359,12 +472,12 @@ pub async fn handle_contacts_command(
         }
         ContactsCommand::SignInPasskey => {
             let res = AccountService::new(vault).sign_in_passkey().await;
-            emit_sign_in_result(vault, inbox, res).await;
+            emit_sign_in_result(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::SignUpPasskey => {
             let res = AccountService::new(vault).sign_up_passkey().await;
-            emit_sign_in_result(vault, inbox, res).await;
+            emit_sign_in_result(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::StartEmailSignIn { email } => {
@@ -399,13 +512,14 @@ pub async fn handle_contacts_command(
             if res.is_ok() {
                 state.clear_pending_otp_id();
             }
-            emit_sign_in_result(vault, inbox, res).await;
+            emit_sign_in_result(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::SignOut => {
             match AccountService::new(vault).sign_out().await {
                 Ok(status) => {
                     state.clear_pending_otp_id();
+                    state.stop_directory_task();
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
                     push_snapshot(vault, inbox).await;
                     // Signed out (Virtual Device detached): record `SignInRequired`.
@@ -432,7 +546,7 @@ pub async fn handle_contacts_command(
                 .claim(&input, now_unix_ms())
                 .await
                 .map(Some);
-            emit_handle_updated(vault, inbox, res).await;
+            emit_handle_updated(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::ChangeHandle { input } => {
@@ -440,7 +554,7 @@ pub async fn handle_contacts_command(
                 .change(&input, now_unix_ms())
                 .await
                 .map(Some);
-            emit_handle_updated(vault, inbox, res).await;
+            emit_handle_updated(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::ReleaseHandle => {
@@ -448,7 +562,7 @@ pub async fn handle_contacts_command(
                 .release(now_unix_ms())
                 .await
                 .map(|()| None);
-            emit_handle_updated(vault, inbox, res).await;
+            emit_handle_updated(vault, state, inbox, res).await;
             false
         }
         ContactsCommand::LoadContactLink => {
@@ -487,6 +601,25 @@ pub async fn handle_contacts_command(
                 .lookup_handle(&input, &mut state.lookups)
                 .await;
             emit_lookup(inbox, res);
+            false
+        }
+        ContactsCommand::ResolveShareRecipient { input } => {
+            match ContactsService::new(vault)
+                .lookup_handle(&input, &mut state.lookups)
+                .await
+            {
+                Ok(view) => {
+                    // Only the preview is needed here; sharing resolves again and verifies.
+                    let _ = state.lookups.take(view.lookup_id);
+                    inbox.push(WorkerEvent::Contacts(
+                        ContactsEvent::ShareRecipientResolved {
+                            input,
+                            view: Box::new(view),
+                        },
+                    ));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
             false
         }
         ContactsCommand::OpenContactLink { url } => {

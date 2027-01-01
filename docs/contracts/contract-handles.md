@@ -189,7 +189,7 @@ A missing Virtual Device is never shown as an error or upsell inside Contacts. T
 
 ### 5.4 Contact link
 
-- "Create contact link" → `pb.handles().create_link()`; Arxiph never displays `ContactLink.url` as returned: it rebuilds `https://u.arxiph.com/c/#<b64>` from `app_uri` with `arxiph_core::handles::contact_link_https` (ruling R12, gap G4). The QR encodes the same URL (`ErrorCorrection::Medium`, ≤ 200 chars, static QR).
+- "Create contact link" → `pb.handles().create_link()`; Arxiph never displays `ContactLink.url` as returned: it rebuilds `https://link.arxiph.com/c/#<b64>` from `app_uri` with `arxiph_core::handles::contact_link_https` (ruling R12, gap G4). The QR encodes the same URL (`ErrorCorrection::Medium`, ≤ 200 chars, static QR).
 - "Reset link" (`reset_link`, old link stops working), "Turn off link" (`delete_link`).
 - Opening a link (paste, scan, or universal link when wired) → `ContactsService::open_contact_link(url)` → same lookup preview as a handle (§6.1).
 
@@ -642,8 +642,8 @@ Pure, no I/O, no Private Base dependency, `wasm32` clean. Private Base's `normal
 pub const AGENT_ADDRESS_SUFFIX: &str = "-agent";
 pub const RESERVED_HUMAN_SUFFIX: &str = "_agent";
 pub const HANDLE_INPUT_MAX_LEN: usize = 48;           // pre-check only; directory max is 32
-pub const CONTACT_LINK_HOST: &str = "u.arxiph.com";
-pub const CONTACT_LINK_HTTPS_PREFIX: &str = "https://u.arxiph.com/c/#";
+pub const CONTACT_LINK_HOST: &str = "link.arxiph.com";
+pub const CONTACT_LINK_HTTPS_PREFIX: &str = "https://link.arxiph.com/c/#";
 pub const CONTACT_LINK_APP_URI_PREFIX: &str = "privatebase://contact/v1/";
 pub const DELIVERY_NOTE_PREFIX: &str = "ax1;";
 pub const DELIVERY_NOTE_MAX_BYTES: usize = 280;
@@ -681,7 +681,7 @@ pub fn display_agent_address(canonical: &str) -> String;        // "@" + canonic
 pub fn security_code_groups(code: &str) -> Vec<String>;
 /// Groups joined: `per_row` groups per line separated by one space, lines by '\n'. Empty if invalid.
 pub fn format_security_code(code: &str, per_row: usize) -> String;
-/// "privatebase://contact/v1/<b64>" → "https://u.arxiph.com/c/#<b64>"; also accepts any
+/// "privatebase://contact/v1/<b64>" → "https://link.arxiph.com/c/#<b64>"; also accepts any
 /// "https://<host>/c/#<b64>" and rewrites its host. None for anything else or an empty payload.
 pub fn contact_link_https(link: &str) -> Option<String>;
 pub fn is_contact_link(input: &str) -> bool;                     // contact_link_https(input).is_some()
@@ -856,7 +856,7 @@ pub struct HandleDirectoryStatus {
 }
 
 #[derive(Clone)]
-pub struct ContactLinkInfo { pub url: SecretString, pub created_at_unix_secs: u64 }   // url = https://u.arxiph.com/c/#…
+pub struct ContactLinkInfo { pub url: SecretString, pub created_at_unix_secs: u64 }   // url = https://link.arxiph.com/c/#…
 // Debug redacts url
 
 #[derive(Clone)]
@@ -1638,7 +1638,7 @@ Tests run `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]`, publish
 | R9 | Onboarding. | **Optional "Choose a handle" step after Biometrics on newly created vaults; skippable.** | No onboarding step. |
 | R10 | Show my handle in connect requests. | **Yes** (`share_my_handle_in_requests = true`). | Signal-style: recipient sees only the intro and code. |
 | R11 | Rotate contact key when a device is removed. | **Yes** (Private Base default). | No. |
-| R12 | Contact link host. | **`https://u.arxiph.com/c/#…`, rebuilt client-side (G4); Send/Request links stay on the current `link.arxiph.com` in this feature.** | Move Sends/Requests to `u.arxiph.com` too (separate change: `project.rs`, entitlements, Android manifest, viewer custom domain). |
+| R12 | Contact link host. | **`https://link.arxiph.com/c/#…`, rebuilt client-side (G4). Owner decision: `link.arxiph.com` (hosted on Private Base) serves share links, requests and contact links; `arxiph.com` is the website and passkey RP domain; `link.arxiph.com` is not used.** | A separate contact-link host. |
 | R13 | Auto-accept share offers from contacts. | **No.** | Yes for accepted contacts. |
 | R14 | Agent deliveries. | **Always owner-approved; grant is use-only, single item, 7 days.** | Owner pre-selects an auto-grant seat. |
 | R15 | Resend. | **Manual "Send again" only; duplicates collapse by `d`.** | Automatic periodic resend. |
@@ -1647,7 +1647,7 @@ Tests run `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]`, publish
 | R18 | Moderation (Arxiph as the developer can release/suspend handles in the console). | **Only for legal or abuse reports; every action is public in the transparency log.** | Never moderate. |
 | R19 | Contacts in `arxiph-ffi` / AutoFill extensions. | **No.** | Expose read-only contacts. |
 | R20 | MCP tools for agents (e.g. "my agent address"). | **None in v1.** | Add `arxiph_agent_address`. |
-| R21 | Universal links for `https://u.arxiph.com/c/*`. | **Add `applinks:u.arxiph.com` (iOS, macOS) and the Android intent filter; route opened URLs to `OpenContactLink` if the host already delivers opened URLs to the app [A-6]; paste and scan always work.** | Paste/scan only. |
+| R21 | Universal links for `https://link.arxiph.com/c/*`. | **The existing `applinks:link.arxiph.com` (iOS, macOS) covers `/c/*` via the AASA `/c/*` component; Android has an intent filter for `https://link.arxiph.com/c/`; route opened URLs to `OpenContactLink` if the host already delivers opened URLs to the app [A-6]; paste and scan always work.** | Paste/scan only. |
 
 ---
 
@@ -1658,7 +1658,7 @@ Tests run `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]`, publish
 | G1 | **Agent seats cannot own handles.** Handles belong to a signed-in account's per-app contact identity; seats have neither a hosted-auth identity nor a contact identity. | Agent addresses `@<handle>-agent` routed to the owner (§8). Ask: seat-owned handles (`kind: Agent` on the card, claimed by the owner for a seat). |
 | G2 | **No handle kinds and no suffix policy in the directory.** Syntax excludes `-`; blocked lists support exact names and `prefix*` only; nothing marks a handle as an agent. | `-agent` exists only as an Arxiph address; `_agent` refused client-side; agent badge never derived from strings. Ask: `*suffix` patterns in developer lists and a signed `kind` field. |
 | G3 | **No durable delivery without the recipient's Virtual Device, and no receipts.** Relay mailbox 24 h / 8 messages, but receivers poll only ±1 hourly period, so deliveries to a recipient offline for > 1–2 h are lost silently. | Honest copy (`SHARE_NO_VD_NOTE`), delivery log with "Send again", dedupe by `d`. Ask: poll the full mailbox TTL window or a delivery ack envelope. |
-| G4 | **`HandlesConfig` has no link host.** Contact links use `privatebase.json` `hosted.link_host` or `privatebase.io`. | Arxiph rebuilds `https://u.arxiph.com/c/#…` from `app_uri`. Someone must serve an "Open in Arxiph" page at `u.arxiph.com/c/` and the `.well-known` association files (Private Base hosted viewer custom domain) **[A-8]**. Ask: `HandlesConfig.link_host`. |
+| G4 | **`HandlesConfig` has no link host.** Contact links use `privatebase.json` `hosted.link_host` or `privatebase.io`. | Arxiph rebuilds `https://link.arxiph.com/c/#…` from `app_uri`. Someone must serve an "Open in Arxiph" page at `link.arxiph.com/c/` and the `.well-known` association files (Private Base hosted viewer custom domain) **[A-8]**. Ask: `HandlesConfig.link_host`. |
 | G5 | **Console configuration not verified**: hosted auth methods and passkey RP `arxiph.com` for app `16b298ce…`, handles enabled, and whether the hosted directory is deployed to production. | Without it every directory call fails with `E6200`/`E6212`; Arxiph shows plain errors and all local contact features still work **[A-1, A-4]**. |
 | G6 | **Every directory call needs sign-in on that device**, including lookups and opening contact links (tokens are issued to bearers). | Signed-out users can receive/accept requests, add in person and share to existing contacts; the UI explains sign-in is needed only for finding people. |
 | G7 | **`contacts().send_link` returns `()`**, discarding `DeliveryOutcome`. | Arxiph infers queued vs sent from the contact state before sending. Ask: return `DeliveryOutcome`. |
@@ -1795,8 +1795,8 @@ All paths are workspace-relative. "(new)" files do not exist at `045f1e1`. Every
 | `crates/arxiph-app/src/views/requests.rs` | Request-created modal: `share_button("requests/ask-contact-btn", "Ask a contact…", ..)` → `open_share_for_created_request`. |
 | `crates/arxiph-app/src/mobile_bridge.rs` | `submit_scanned_payload`: call `contacts_dispatch::route_scanned_payload` first when the contacts view expects a scan (via a `WorkerCommand::Contacts(SubmitContactPayload)`), else existing invite path. |
 | `crates/arxiph-app/tests/e2e_desktop_rune.rs` | Append the 17 names of §13 to `expected_scene_names`; count 78 → 95 (assert message and test names that embed the count may stay). |
-| `platforms/apple/ArxiphApp/ArxiphApp.entitlements`, `platforms/apple/macOS/Arxiph.entitlements` | Add `applinks:u.arxiph.com` (R21). |
-| `platforms/android/app/src/main/AndroidManifest.xml` | Intent filter `https://u.arxiph.com/c/` (R21). |
+| `platforms/apple/ArxiphApp/ArxiphApp.entitlements`, `platforms/apple/macOS/Arxiph.entitlements` | No new domain: `applinks:link.arxiph.com` already present (R21). |
+| `platforms/android/app/src/main/AndroidManifest.xml` | Intent filter `https://link.arxiph.com/c/` (R21). |
 | `crates/arxiph-ffi/**` | **No change** (R19). |
 | `lane-reports/H-INTEGRATION.md` (new) | Integration report. |
 
@@ -1818,7 +1818,7 @@ All `cargo` commands use `CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop
 - [ ] Grep of new code: no `todo!`, `unimplemented!`, `rune` outside `arxiph-app`, no `unsafe`; `Debug` of every §11 type redacts as specified.
 - [ ] Snapshot PNGs for the 17 scenes written with `arxiph-app --features tooling --scene <name> [--size 390x844] --snap lane-reports/handles-snaps/<scene>-{desktop|phone}.png` and reviewed for overflow, contrast, brand tokens.
 - [ ] Console configuration of §2.3 confirmed with the owner (or recorded as not done; then the smoke stops at step 2 with `E6200`/`E6212` and the rest is reported as blocked).
-- [ ] **macOS smoke** (signed dev build, `scripts/package-macos.sh`, separate data dir): 1) unlock; 2) Settings › Account: sign in (passkey), claim `@<test>`; contact link QR shows `https://u.arxiph.com/c/#…`; 3) Settings › Agents shows `@<test>-agent`; 4) `arx handle status --json` (same vault) shows the handle; 5) second macOS user or second data dir signed in as another test account: add first by handle, send request; accept on the first; codes match; verify by pasting the QR payload; 6) share a login; receive in Inbox; save; item appears; 7) send to `@<test>-agent`; Inbox shows "For your agents"; "Save and give to an agent…" opens the seat grant modal with use-only; 8) reset security code on one side; the other shows "Key changed" and the share modal routes to the key-change modal; 9) sign out; existing contact share still works; lookup shows `E6211` text.
+- [ ] **macOS smoke** (signed dev build, `scripts/package-macos.sh`, separate data dir): 1) unlock; 2) Settings › Account: sign in (passkey), claim `@<test>`; contact link QR shows `https://link.arxiph.com/c/#…`; 3) Settings › Agents shows `@<test>-agent`; 4) `arx handle status --json` (same vault) shows the handle; 5) second macOS user or second data dir signed in as another test account: add first by handle, send request; accept on the first; codes match; verify by pasting the QR payload; 6) share a login; receive in Inbox; save; item appears; 7) send to `@<test>-agent`; Inbox shows "For your agents"; "Save and give to an agent…" opens the seat grant modal with use-only; 8) reset security code on one side; the other shows "Key changed" and the share modal routes to the key-change modal; 9) sign out; existing contact share still works; lookup shows `E6211` text.
 - [ ] **TestFlight smoke** (`platforms/apple/Scripts/testflight.sh`, build on this machine within the job limits): on iPhone, onboarding shows "Choose a handle" (skip once, claim once on a fresh install); phone Contacts under the Sends tab at 390×844; scan the Mac's verify QR with the camera (native scanner hook) → Verified; scan the Mac's LAN add-contact QR on the same Wi-Fi without signing in → contact added as Verified; receive a share from the Mac while the app is open; with the phone app closed for > 2 h and no Virtual Device, confirm the honest loss case and that "Send again" delivers once the phone is open (dedupe: one Inbox row).
 - [ ] `lane-reports/H-INTEGRATION.md` lists every `[A]` item with its verdict, every contract deviation, and test output summaries.
 
@@ -1835,6 +1835,6 @@ All `cargo` commands use `CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/Users/sky/Develop
 | A-5 | `sync_table_with_rules` with the default (last-writer-wins per column) rule set is appropriate for both new tables; copy the emergency pattern. | H-03, integrator |
 | A-6 | An existing helper opens URLs in the system browser on each platform, and the app host delivers universal/app links to Rust. If not, "Open in browser" copies the URL with a toast and R21 routing is deferred. | H-10, integrator |
 | A-7 | Two in-process vaults exchange contact envelopes in tests without an explicit relay (as Private Base's `contacts_api.rs` does). | H-05, integrator |
-| A-8 | `u.arxiph.com` can be configured as a Private Base hosted-viewer custom domain serving `/c/` and the association files. | Owner |
+| A-8 | `link.arxiph.com` (Private Base hosted viewer custom domain) serves `/c/` and the association files. | Owner |
 | A-9 | LAN `AddContact` completes without an extra confirmation on the showing device (or raises one through the existing pending-pairing list). | Integrator |
 | A-10 | `OpenedLink::rows()` exposes the single `send_payloads` row (`payload_json` column) for a row-target Send link opened by a recipient. | H-04 |

@@ -1357,6 +1357,12 @@ pub struct ZeroizingVaultState {
     pub toast_is_error: bool,
     pub toast_until: Option<f64>,
     pub sync_summary: Option<VaultSyncSummary>,
+    /// "Sync now" was pressed and the worker has not answered yet.
+    pub sync_now_running: bool,
+    /// A Virtual Device connect ("Retry") is running; the next sync summary ends it.
+    pub vd_connecting: bool,
+    /// Outcome of the last "Sync now": `Ok(unix secs)` when it finished, `Err(message)`.
+    pub sync_now_result: Option<Result<u64, String>>,
     pub sync_inspector_text: Option<String>,
     /// The Sync attention box shows its raw technical detail (support disclosure).
     pub sync_attention_details_open: bool,
@@ -1440,6 +1446,9 @@ impl ZeroizingVaultState {
             toast_is_error: false,
             toast_until: None,
             sync_summary: None,
+            sync_now_running: false,
+            vd_connecting: false,
+            sync_now_result: None,
             sync_inspector_text: None,
             sync_attention_details_open: false,
             selected_pending_sync: None,
@@ -4630,6 +4639,18 @@ impl AppState {
                 }
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.sync_summary = Some(*summary);
+                    unlocked.vd_connecting = false;
+                }
+            }
+            WorkerEvent::SyncNowFinished(result) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.sync_now_running = false;
+                    let announce = match &result {
+                        Ok(_) => "Sync finished".to_owned(),
+                        Err(message) => message.clone(),
+                    };
+                    unlocked.sync_now_result = Some(result);
+                    tx.announce(announce, LiveRegion::Polite);
                 }
             }
             WorkerEvent::DeviceNamesUpdated(names) => {
@@ -4819,6 +4840,11 @@ impl AppState {
                     && let Some(summary) = unlocked.sync_summary.as_mut()
                 {
                     summary.parked_updates = parked_updates;
+                }
+            }
+            WorkerEvent::RecoveryStatusChanged(status) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.recovery_status = Some(*status);
                 }
             }
             WorkerEvent::RecoveryCenterUpdated {
@@ -5244,6 +5270,10 @@ pub const SCENES: &[SceneEntry] = &[
         "views-sends-create-vd-sign-in",
         crate::views_state::scene_views_sends_create_vd_sign_in,
     ),
+    (
+        "views-sends-create-vd-unavailable",
+        crate::views_state::scene_views_sends_create_vd_unavailable,
+    ),
     ("views-requests", crate::views_state::scene_views_requests),
     (
         "desktop-quick-access",
@@ -5543,6 +5573,38 @@ pub const SCENES: &[SceneEntry] = &[
         "responsive-phone-settings-account",
         crate::contacts_scenes::scene_responsive_phone_settings_account,
     ),
+    (
+        "settings-account-synced-handle-signed-out",
+        crate::contacts_scenes::scene_settings_account_synced_handle_signed_out,
+    ),
+    (
+        "settings-account-publishing",
+        crate::contacts_scenes::scene_settings_account_publishing,
+    ),
+    (
+        "settings-security-kit-elsewhere-dark",
+        crate::contacts_scenes::scene_settings_security_kit_elsewhere_dark,
+    ),
+    (
+        "settings-security-kit-elsewhere-light",
+        crate::contacts_scenes::scene_settings_security_kit_elsewhere_light,
+    ),
+    (
+        "settings-security-kit-here",
+        crate::contacts_scenes::scene_settings_security_kit_here,
+    ),
+    (
+        "settings-security-kit-confirmed",
+        crate::contacts_scenes::scene_settings_security_kit_confirmed,
+    ),
+    (
+        "responsive-phone-sends-created",
+        crate::contacts_scenes::scene_responsive_phone_sends_created,
+    ),
+    (
+        "responsive-phone-sends-share-handle",
+        crate::contacts_scenes::scene_responsive_phone_sends_share_handle,
+    ),
 ];
 
 /// Scene `lock-dark`: Faience eclipse lock screen in Dark Ink mode.
@@ -5666,6 +5728,7 @@ pub fn scene_settings_sync_vd_sign_in(state: &mut AppState) {
                 access: arxiph_store::VirtualDeviceAccess::SignInRequired,
                 endpoint: None,
                 code: Some(5011),
+                retry_after_unix_secs: None,
             };
         }
     }
@@ -5683,6 +5746,7 @@ pub fn scene_settings_sync_vd_connected(state: &mut AppState) {
                 access: arxiph_store::VirtualDeviceAccess::Connected,
                 endpoint: Some("tls://vd.example.invalid:443".to_owned()),
                 code: None,
+                retry_after_unix_secs: None,
             };
             summary.virtual_device_endpoint = Some("tls://vd.example.invalid:443".to_owned());
         }

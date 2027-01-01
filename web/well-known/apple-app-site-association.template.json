@@ -20,6 +20,10 @@
           {
             "/": "/s/*",
             "comment": "Open Arxiph hosted Send and Request links natively in Arxiph on iOS and macOS"
+          },
+          {
+            "/": "/c/*",
+            "comment": "Open Arxiph contact links natively in Arxiph on iOS and macOS"
           }
         ]
       }

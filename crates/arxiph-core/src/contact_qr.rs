@@ -4,7 +4,7 @@
 //! Classification of typed, pasted, or QR-scanned contact payloads.
 //!
 //! Distinguishes Private Base pairwise verification QR codes, offline LAN contact-pairing
-//! payloads, contact links (rehosted onto `https://u.arxiph.com/c/#…`), and handle inputs
+//! payloads, contact links (rehosted onto `https://link.arxiph.com/c/#…`), and handle inputs
 //! without performing any I/O or leaking payload contents in `Debug`.
 
 use std::fmt;
@@ -25,7 +25,7 @@ const MAX_CONTACT_PAYLOAD_BYTES: usize = 4_096;
 pub enum ContactQrPayload {
     /// Handle input accepted by [`parse_recipient`] and not a link or QR payload (kept trimmed).
     Handle(String),
-    /// Contact link normalised to `https://u.arxiph.com/c/#<b64>`.
+    /// Contact link normalised to `https://link.arxiph.com/c/#<b64>`.
     ContactLink(String),
     /// Full `privatebase-contact-verify:v1:…` payload text.
     VerifyCode(String),

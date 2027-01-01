@@ -100,6 +100,13 @@ fn set_pending_busy_flags(state: &mut AppState, cmd: &ContactsCommand) {
                         modal.error_message = None;
                     }
                 }
+                ContactsCommand::ResolveShareRecipient { .. } => {
+                    if let Some(modal) = c.share_modal.as_mut() {
+                        modal.resolving = true;
+                        modal.resolved = None;
+                        modal.error_message = None;
+                    }
+                }
                 ContactsCommand::SignInPasskey
                 | ContactsCommand::SignUpPasskey
                 | ContactsCommand::StartEmailSignIn { .. }
@@ -114,9 +121,13 @@ fn set_pending_busy_flags(state: &mut AppState, cmd: &ContactsCommand) {
                 | ContactsCommand::PreviewInboxEntry { .. }
                 | ContactsCommand::SaveInboxEntry { .. }
                 | ContactsCommand::AnswerInboxRequest { .. }
-                | ContactsCommand::JoinInboxVault { .. }
-                | ContactsCommand::CheckDirectoryNow => {
+                | ContactsCommand::JoinInboxVault { .. } => {
                     c.busy = true;
+                    c.error_message = None;
+                }
+                ContactsCommand::CheckDirectoryNow => {
+                    c.busy = true;
+                    c.directory_checking = true;
                     c.error_message = None;
                 }
                 _ => {}
@@ -184,6 +195,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                         email_code: true,
                     },
                     passkey_authenticator: true,
+                    email: None,
                 }),
                 now,
                 tx,
@@ -230,6 +242,10 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                 );
                 return;
             }
+            let email = state
+                .unlocked()
+                .map(|u| u.contacts.email_edit.text.trim().to_owned())
+                .filter(|e| !e.is_empty());
             apply_contacts_event(
                 state,
                 ContactsEvent::AccountUpdated(AccountStatus {
@@ -240,6 +256,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                         email_code: true,
                     },
                     passkey_authenticator: false,
+                    email,
                 }),
                 now,
                 tx,
@@ -256,6 +273,7 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                         email_code: true,
                     },
                     passkey_authenticator: true,
+                    email: None,
                 }),
                 now,
                 tx,
@@ -314,6 +332,43 @@ pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx:
                 unlocked.contacts.confirm_identity_reset_open = false;
                 unlocked.set_toast("Security code reset.", now, tx);
             }
+        }
+        ContactsCommand::ResolveShareRecipient { input } => {
+            let ev = match parse_recipient(&input) {
+                Err(err) => ContactsEvent::Error {
+                    message: err.message().to_owned(),
+                    code: None,
+                },
+                Ok(addr) => {
+                    let existing = state.unlocked().and_then(|u| {
+                        u.contacts
+                            .contacts
+                            .iter()
+                            .find(|c| c.handle.as_deref() == Some(addr.handle.as_str()))
+                            .cloned()
+                    });
+                    let (status, existing_contact_id) = match existing {
+                        Some(c) if c.trust == TrustState::KeyChanged => {
+                            (LookupStatus::KeyChanged, Some(c.contact_id))
+                        }
+                        Some(c) => (LookupStatus::KnownContact, Some(c.contact_id)),
+                        None => (LookupStatus::New, None),
+                    };
+                    ContactsEvent::ShareRecipientResolved {
+                        input,
+                        view: Box::new(LookupView {
+                            lookup_id: 1,
+                            handle: Some(addr.handle),
+                            for_agent: addr.for_agent,
+                            status,
+                            security_code: DEMO_SECURITY_CODE.to_owned(),
+                            existing_contact_id,
+                            from_link: false,
+                        }),
+                    }
+                }
+            };
+            apply_contacts_event(state, ev, now, tx);
         }
         ContactsCommand::LookupHandle { input } => match parse_recipient(&input) {
             Err(err) => apply_contacts_event(
@@ -891,6 +946,12 @@ fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
                 pending.contacts.email_code_edit.replace_text(String::new());
             }
         }
+        ContactsEvent::AccountSessionChanged { signed_in, email } => {
+            if let Some(pending) = ob.pending_vault.as_mut() {
+                pending.contacts.account.signed_in = signed_in;
+                pending.contacts.account.email = email;
+            }
+        }
         ContactsEvent::EmailCodeSent {
             email_hint,
             started,
@@ -937,6 +998,7 @@ fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
         ContactsEvent::DirectoryStatus(status) => {
             if let Some(pending) = ob.pending_vault.as_mut() {
                 pending.contacts.directory = status;
+                pending.contacts.directory_checking = false;
                 pending.contacts.busy = false;
             }
         }
@@ -1070,6 +1132,14 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
                 unlocked.set_toast(strings::ACCOUNT_SIGNED_IN, now, tx);
             }
         }
+        ContactsEvent::AccountSessionChanged { signed_in, email } => {
+            let c = &mut unlocked.contacts;
+            c.account.signed_in = signed_in;
+            c.account.email = email;
+        }
+        ContactsEvent::DirectoryChecking => {
+            unlocked.contacts.directory_checking = true;
+        }
         ContactsEvent::EmailCodeSent {
             email_hint,
             started,
@@ -1122,6 +1192,16 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             c.add_busy = false;
             c.error_message = None;
             c.lookup = Some(*view);
+        }
+        ContactsEvent::ShareRecipientResolved { input, view } => {
+            if let Some(modal) = unlocked.contacts.share_modal.as_mut() {
+                modal.resolving = false;
+                // A reply for text the user has since changed is dropped.
+                if modal.recipient_edit.text.trim() == input.trim() {
+                    modal.error_message = None;
+                    modal.resolved = Some((input, *view));
+                }
+            }
         }
         ContactsEvent::LanOfferReady { payload } => {
             let c = &mut unlocked.contacts;
@@ -1346,12 +1426,14 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
         ContactsEvent::DirectoryStatus(status) => {
             let c = &mut unlocked.contacts;
             c.busy = false;
+            c.directory_checking = false;
             c.directory = status;
         }
         ContactsEvent::Error { message, code } => {
             let c = &mut unlocked.contacts;
             let was_handle_form_busy = c.handle_form.checking || c.handle_form.claiming;
             c.busy = false;
+            c.directory_checking = false;
             c.add_busy = false;
             c.handle_form.checking = false;
             c.handle_form.claiming = false;
@@ -1408,6 +1490,7 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
                     c.key_changed_contact_id = Some(cid);
                 } else if let Some(modal) = c.share_modal.as_mut() {
                     modal.busy = false;
+                    modal.resolving = false;
                     modal.error_message = Some(message);
                 }
             } else if c.add_modal_open
@@ -1699,6 +1782,8 @@ pub fn open_share_for_item(state: &mut AppState, item_id: ItemId, tx: &mut Tx) {
         pending_new_send: Some(Box::new(req)),
         pending_new_request: None,
         item_picker: None,
+        resolved: None,
+        resolving: false,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1765,6 +1850,8 @@ pub fn open_share_for_contact(state: &mut AppState, contact_id: String, tx: &mut
         pending_new_send: None,
         pending_new_request: None,
         item_picker: Some(TextEdit::new(String::new())),
+        resolved: None,
+        resolving: false,
     });
     choose_share_item(state, item_id, tx);
     tx.focus("share-contact/item-filter", false);
@@ -1870,6 +1957,8 @@ pub fn open_share_for_created_send(state: &mut AppState, tx: &mut Tx) {
         pending_new_send: None,
         pending_new_request: None,
         item_picker: None,
+        resolved: None,
+        resolving: false,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1901,6 +1990,8 @@ pub fn open_share_for_shared_vault(state: &mut AppState, share_id: String, tx: &
         pending_new_send: None,
         pending_new_request: None,
         item_picker: None,
+        resolved: None,
+        resolving: false,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
@@ -1931,13 +2022,89 @@ pub fn open_share_for_created_request(state: &mut AppState, tx: &mut Tx) {
         pending_new_send: None,
         pending_new_request: None,
         item_picker: None,
+        resolved: None,
+        resolving: false,
     });
     tx.focus("share-contact/to", false);
     tx.announce(strings::SHARE_TITLE, LiveRegion::Polite);
 }
 
-/// Validate the open share modal and dispatch [`ContactsCommand::Share`].
+/// Where the share modal's typed recipient stands before sending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareRecipientCheck {
+    /// A chosen contact, a contact's handle or nickname, or nothing typed: no lookup needed.
+    NotNeeded,
+    /// A typed `@handle` that is not a contact: look it up first (the trimmed input).
+    LookUp(String),
+    /// Looked up for the current text.
+    Resolved,
+}
+
+/// Whether the share modal's recipient must be looked up in the directory before sending, so
+/// the user sees who a typed handle resolves to.
+#[must_use]
+pub fn share_recipient_check(
+    contacts: &ContactsViewState,
+    modal: &ShareModalState,
+) -> ShareRecipientCheck {
+    if modal.selected_contact_id.is_some() {
+        return ShareRecipientCheck::NotNeeded;
+    }
+    let typed = modal.recipient_edit.text.trim();
+    let Ok(addr) = parse_recipient(typed) else {
+        return ShareRecipientCheck::NotNeeded;
+    };
+    let known = contacts.contacts.iter().any(|c| {
+        c.handle.as_deref() == Some(addr.handle.as_str())
+            || c.nickname
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(typed))
+    });
+    if known {
+        return ShareRecipientCheck::NotNeeded;
+    }
+    match &modal.resolved {
+        Some((input, _)) if input.trim() == typed => ShareRecipientCheck::Resolved,
+        _ => ShareRecipientCheck::LookUp(typed.to_owned()),
+    }
+}
+
+/// Look up the share modal's typed handle ([`ContactsCommand::ResolveShareRecipient`]).
+pub fn resolve_share_recipient(state: &mut AppState, tx: &mut Tx) {
+    let input = state.unlocked().and_then(|u| {
+        let modal = u.contacts.share_modal.as_ref()?;
+        match share_recipient_check(&u.contacts, modal) {
+            ShareRecipientCheck::LookUp(input) if !modal.resolving => Some(input),
+            _ => None,
+        }
+    });
+    if let Some(input) = input {
+        dispatch_contacts_command(state, ContactsCommand::ResolveShareRecipient { input }, tx);
+    }
+}
+
+/// Validate the open share modal and dispatch [`ContactsCommand::Share`]. A typed handle that
+/// is not a contact is looked up first; sharing needs a second press once the modal shows who
+/// it resolved to.
 pub fn submit_share(state: &mut AppState, tx: &mut Tx) {
+    let gate = state.unlocked().and_then(|u| {
+        let modal = u.contacts.share_modal.as_ref()?;
+        Some((
+            share_recipient_check(&u.contacts, modal),
+            modal
+                .resolved
+                .as_ref()
+                .map(|(_, view)| view.status == LookupStatus::Unavailable),
+        ))
+    });
+    match gate {
+        Some((ShareRecipientCheck::LookUp(_), _)) => {
+            resolve_share_recipient(state, tx);
+            return;
+        }
+        Some((ShareRecipientCheck::Resolved, Some(true))) => return,
+        _ => {}
+    }
     let built: Result<ShareToContactRequest, String> = {
         let Some(unlocked) = state.unlocked() else {
             return;

@@ -274,29 +274,59 @@ fn build_health_card(
     card.build(k, ext)
 }
 
+/// Label of the view action when this device holds the kit and it is not confirmed yet.
+pub const KIT_VIEW_CONFIRM_LABEL: &str = "View / Confirm Kit";
+/// Label of the view action when this device holds the kit and it is already confirmed.
+pub const KIT_VIEW_LABEL: &str = "View Kit";
+/// Shown instead of a view action when the kit is not stored on this device and not confirmed.
+pub const KIT_ELSEWHERE_TEXT: &str =
+    "Your Recovery Kit is kept on the device that created this account and can be viewed there.";
+/// Shown instead of a view action when the kit is confirmed and no longer stored here.
+pub const KIT_SAVED_ELSEWHERE_TEXT: &str =
+    "Your Recovery Kit is saved. Use the copy you kept; it isn't stored on this device.";
+
+/// What the Recovery Kit card offers, from Private Base's `RecoveryStatus`: the kit can only be
+/// shown where its sealed pending copy is (`kit_available_here`); elsewhere `recovery().kit()`
+/// fails with `E7508`, so no view action is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KitAction {
+    /// Status not loaded yet: no kit action until Private Base answers.
+    Unknown,
+    /// Kit stored here; `confirmed` is `kit_saved`.
+    View { confirmed: bool },
+    /// Kit not stored here; `saved` is `kit_saved`.
+    Elsewhere { saved: bool },
+}
+
+impl KitAction {
+    /// Derive the action from the engine's recovery status.
+    #[must_use]
+    pub fn from_status(status: Option<&privatebase::RecoveryStatus>) -> Self {
+        match status {
+            None => Self::Unknown,
+            Some(s) if s.kit_available_here => Self::View {
+                confirmed: s.kit_saved,
+            },
+            Some(s) => Self::Elsewhere { saved: s.kit_saved },
+        }
+    }
+}
+
 fn build_kit_and_backup_card(
     unlocked: &ZeroizingVaultState,
     has_worker: bool,
     k: &Kit,
     ext: &ArxiphExt,
 ) -> El {
-    let kit_saved = unlocked
-        .recovery_status
-        .as_ref()
-        .is_some_and(|s| s.kit_saved);
+    let action = KitAction::from_status(unlocked.recovery_status.as_ref());
 
-    let actions = row()
-        .key("recovery-center/kit-actions")
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .items_center()
-        .child(
+    let view_btn = match action {
+        KitAction::View { confirmed } => Some(
             scroll_safe_disabled(
-                Button::new(if kit_saved {
-                    "View / Confirm Kit"
+                Button::new(if confirmed {
+                    KIT_VIEW_LABEL
                 } else {
-                    "Prepare Recovery Kit"
+                    KIT_VIEW_CONFIRM_LABEL
                 })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
@@ -305,7 +335,7 @@ fn build_kit_and_backup_card(
                 .on_press(|s: &mut AppState, tx: &mut Tx| {
                     if let Some(worker) = &s.worker {
                         let _ = worker.send(WorkerCommand::PrepareRecoveryKit);
-                        tx.announce("Preparing Private Base Recovery Kit", LiveRegion::Polite);
+                        tx.announce("Opening your Recovery Kit", LiveRegion::Polite);
                     }
                 }),
                 !has_worker,
@@ -313,8 +343,33 @@ fn build_kit_and_backup_card(
                 k,
             )
             .build(k)
-            .key("recovery-center/prepare-kit-btn"),
-        )
+            .key("recovery-center/view-kit-btn"),
+        ),
+        KitAction::Unknown | KitAction::Elsewhere { .. } => None,
+    };
+    let elsewhere_line = match action {
+        KitAction::Elsewhere { saved } => Some(
+            text(if saved {
+                KIT_SAVED_ELSEWHERE_TEXT
+            } else {
+                KIT_ELSEWHERE_TEXT
+            })
+            .key("recovery-center/kit-elsewhere")
+            .font(k.ty.small)
+            .color(k.c.text_base)
+            .wrap()
+            .w_full(),
+        ),
+        KitAction::Unknown | KitAction::View { .. } => None,
+    };
+
+    let actions = row()
+        .key("recovery-center/kit-actions")
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .items_center()
+        .children(view_btn)
         .child(
             scroll_safe_disabled(
                 Button::new("Replace Kit (from Clipboard)")
@@ -404,6 +459,7 @@ fn build_kit_and_backup_card(
                 .wrap()
                 .w_full(),
         )
+        .children(elsewhere_line)
         .child(actions)
         .child(
             Callout::info()

@@ -19,7 +19,6 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:link.arxiph.com</string>
-		<string>applinks:u.arxiph.com</string>
 		<string>webcredentials:arxiph.com</string>
 	</array>
 </dict>

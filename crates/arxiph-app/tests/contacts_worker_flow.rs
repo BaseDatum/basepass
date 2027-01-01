@@ -430,6 +430,8 @@ fn worker_share_error_routes_to_share_modal() {
             pending_new_send: None,
             pending_new_request: None,
             item_picker: None,
+            resolved: None,
+            resolving: false,
         });
     }
 
@@ -715,4 +717,97 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
     close_worker_vault(vault_a, &mut state_a).await;
     close_worker_vault(vault_b, &mut state_b).await;
     dir.shutdown().await;
+}
+
+/// Owner report: "@sky" stuck on "Publishing…" although the directory had it. After a claim the
+/// worker keeps checking the directory (Private Base only marks a handle published from a
+/// monitor run) and pushes a snapshot with `published: true`, with no lock and unlock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worker_claim_turns_published_without_unlock() {
+    let tmp = TempDir::new().expect("tempdir");
+    let dir = TestDirectory::start(DEFAULT_PRIVATEBASE_APP_ID_BYTES)
+        .await
+        .expect("start test handle directory");
+    let vault = open_in_memory_vault(tmp.path(), "sky", "worker-publish-sky").await;
+    let inbox = WorkerInbox::new();
+    let mut state = ContactsWorkerState::default();
+    on_vault_unlocked(&vault, setup_external(&dir, "user-sky"), &mut state, &inbox).await;
+    let _ = drain_inbox(&inbox);
+
+    let _ = handle_contacts_command(
+        Some(&vault),
+        ContactsCommand::ClaimHandle {
+            input: "sky".to_owned(),
+        },
+        &mut state,
+        &inbox,
+    )
+    .await;
+    dir.publish_epoch().await.expect("publish epoch");
+
+    // First automatic check runs at once, the retry after ~10 s sees the published epoch.
+    let mut seen = Vec::new();
+    let published = wait_until(Duration::from_secs(40), || {
+        inbox.drain_into(&mut seen);
+        seen.iter().any(|e| {
+            matches!(
+                e,
+                WorkerEvent::Contacts(ContactsEvent::Loaded(snap))
+                    if snap.my_handle.as_ref().is_some_and(|h| h.published)
+                        && snap.directory.last_check_unix_secs.is_some()
+            )
+        })
+    })
+    .await;
+    assert!(published, "handle never turned published; saw {seen:?}");
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, WorkerEvent::Contacts(ContactsEvent::DirectoryChecking))),
+        "automatic directory check announced"
+    );
+    close_worker_vault(vault, &mut state).await;
+}
+
+/// Owner report 20:10: after an app update the Account card was signed out with no handle. The
+/// security-key unlock task used to push `Unlocked` itself and skip Private Base hosted auth and
+/// handles; it now sends `CompleteUnlock`, which must run the full post-unlock attach: an
+/// unlocked snapshot and a contacts snapshot from configured hosted auth.
+#[test]
+fn complete_unlock_attaches_hosted_auth_and_handles() {
+    let dir = TempDir::new().expect("tempdir");
+    let db = dir.path().join("complete-unlock.db");
+    let inbox = WorkerInbox::new();
+    let worker = spawn_memory_worker(&inbox);
+    open_and_unlock_via_worker(&worker, &inbox, &db);
+    let _ = wait_for_worker_event(&inbox, Duration::from_secs(20), |e| {
+        matches!(e, WorkerEvent::Contacts(ContactsEvent::Loaded(_)))
+    });
+    let _ = drain_inbox(&inbox);
+
+    assert!(worker.send(WorkerCommand::CompleteUnlock));
+    let (_, before) = wait_for_worker_event(
+        &inbox,
+        Duration::from_secs(20),
+        |e| matches!(e, WorkerEvent::Contacts(ContactsEvent::Loaded(snap)) if snap.account.configured),
+    );
+    assert!(
+        before.iter().any(|e| matches!(e, WorkerEvent::Unlocked(_))),
+        "CompleteUnlock pushes the unlocked snapshot first; saw {before:?}"
+    );
+
+    // Locked: nothing to complete, no snapshot leaks out.
+    assert!(worker.send(WorkerCommand::Lock));
+    let _ = wait_for_worker_event(&inbox, Duration::from_secs(20), |e| {
+        matches!(e, WorkerEvent::VaultLocked { .. })
+    });
+    let _ = drain_inbox(&inbox);
+    assert!(worker.send(WorkerCommand::CompleteUnlock));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !drain_inbox(&inbox)
+            .iter()
+            .any(|e| matches!(e, WorkerEvent::Unlocked(_))),
+        "a locked vault is never reported unlocked"
+    );
+    shutdown_worker(&worker);
 }

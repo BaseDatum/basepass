@@ -933,3 +933,65 @@ fn duplicate_delivery_id_collapses_in_inbox() {
         dir.shutdown().await;
     });
 }
+
+/// Owner report: a claimed handle stayed on "Publishing…" forever. Private Base returns
+/// `published: false` from `claim` and flips it only in an owner self-monitor run, which its
+/// scheduler first does ~24 h after unlock. `confirm_published` runs that check; the
+/// `LiveSurface::Handles` watch fires when the flag lands so screens update without unlock.
+#[test]
+fn claimed_handle_publishes_after_directory_check_and_fires_handles_watch() {
+    shared_runtime().block_on(async {
+        let tmp = TempDir::new().expect("tempdir");
+        let dir = start_directory().await;
+        let sky = open_vault(tmp.path(), "sky").await;
+        configure_contacts(&sky, setup_for(&dir, "user-sky")).expect("configure sky");
+        let handles = HandleService::new(&sky);
+
+        // Never checked: the wallet is empty and nothing says "checked".
+        let before = handles.directory_status().expect("status");
+        assert_eq!(before.last_check_unix_secs, None);
+
+        let claimed = handles.claim("sky", TEST_NOW_MS).await.expect("claim");
+        assert!(!claimed.published, "claim returns published=false");
+        assert!(!handles.mine().expect("mine").expect("handle").published);
+
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fired_in = std::sync::Arc::clone(&fired);
+        let watch = sky
+            .watch_surface(arxiph_store::LiveSurface::Handles)
+            .expect("handles watch");
+        let _guard = watch.on_event(move |event| {
+            if matches!(event, privatebase::WatchEvent::Rows(_)) {
+                fired_in.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        assert!(
+            wait_until(WAIT_TIMEOUT, || fired
+                .load(std::sync::atomic::Ordering::SeqCst)
+                >= 1)
+            .await,
+            "initial handles snapshot"
+        );
+        let initial = fired.load(std::sync::atomic::Ordering::SeqCst);
+
+        dir.publish_epoch().await.expect("publish epoch");
+        let (mine, status) = handles.confirm_published().await.expect("confirm");
+        assert!(
+            mine.expect("handle kept").published,
+            "published after the check"
+        );
+        assert!(status.last_check_unix_secs.is_some(), "check recorded");
+        assert!(
+            wait_until(WAIT_TIMEOUT, || {
+                fired.load(std::sync::atomic::Ordering::SeqCst) > initial
+            })
+            .await,
+            "handles watch fires when publication lands"
+        );
+
+        // Already published: no further network check needed, state unchanged.
+        let (again, _) = handles.confirm_published().await.expect("confirm again");
+        assert!(again.expect("handle").published);
+        sky.close().await;
+    });
+}

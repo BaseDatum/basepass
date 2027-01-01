@@ -5,7 +5,7 @@
 //! backed by `privatebase::PrivateBase::handles()` and `contacts()`.
 //!
 //! Enforces client-side human handle policy before any directory call, rehosts contact links
-//! onto `https://u.arxiph.com/c/#…` as [`SecretString`], and records metadata-only activity
+//! onto `https://link.arxiph.com/c/#…` as [`SecretString`], and records metadata-only activity
 //! events without ever logging handles, URLs, fingerprints, or security codes.
 
 use std::fmt;
@@ -134,7 +134,7 @@ impl<'a> HandleService<'a> {
         Ok(())
     }
 
-    /// Create or return the existing contact link, rehosted onto `https://u.arxiph.com/c/#…`.
+    /// Create or return the existing contact link, rehosted onto `https://link.arxiph.com/c/#…`.
     pub async fn contact_link(&self) -> Result<ContactLinkInfo, StoreError> {
         self.vault.ensure_unlocked()?;
         let link = self
@@ -148,7 +148,7 @@ impl<'a> HandleService<'a> {
     }
 
     /// Rotate the contact link so previous copies stop working, rehosted onto
-    /// `https://u.arxiph.com/c/#…`.
+    /// `https://link.arxiph.com/c/#…`.
     pub async fn reset_contact_link(&self) -> Result<ContactLinkInfo, StoreError> {
         self.vault.ensure_unlocked()?;
         let link = self
@@ -212,6 +212,24 @@ impl<'a> HandleService<'a> {
         Ok(directory_status_from_pb(status))
     }
 
+    /// Bring `published` up to date: when this account has a handle that is not published yet,
+    /// run [`Self::check_directory_now`] (Private Base sets `published` only from an owner
+    /// self-monitor run, which its own scheduler first does about 24 hours after unlock) and
+    /// re-read the handle. Otherwise no network call is made.
+    ///
+    /// Returns the current handle and directory status. Needs a signed-in session on this
+    /// device when a check runs.
+    pub async fn confirm_published(
+        &self,
+    ) -> Result<(Option<MyHandleSummary>, HandleDirectoryStatus), StoreError> {
+        let mine = self.mine()?;
+        if mine.as_ref().is_some_and(|m| !m.published) {
+            let status = self.check_directory_now().await?;
+            return Ok((self.mine()?, status));
+        }
+        Ok((mine, self.directory_status()?))
+    }
+
     /// Clear a directory inconsistency or unexpected-binding alarm after user review.
     pub fn clear_directory_alarm(&self) -> Result<(), StoreError> {
         self.vault.ensure_unlocked()?;
@@ -242,7 +260,6 @@ fn directory_status_from_pb(status: HandlesStatus) -> HandleDirectoryStatus {
         last_check_unix_secs: status.last_monitor_unix_secs,
         alarm: status.alarm,
         lookups_left: status.lookup_tokens_left,
-        connect_requests_left: status.connect_tokens_left,
     }
 }
 
