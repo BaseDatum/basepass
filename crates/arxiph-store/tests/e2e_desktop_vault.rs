@@ -1349,6 +1349,7 @@ async fn e2e_sends_and_pq_requests_create_open_seal_unwrap_import_and_revoke() {
                 password_mode: LinkPassword::Generate,
                 max_opens: Some(1),
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -1425,6 +1426,7 @@ async fn e2e_sends_and_pq_requests_create_open_seal_unwrap_import_and_revoke() {
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -2256,6 +2258,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )

@@ -4643,6 +4643,18 @@ pub const SCENES: &[SceneEntry] = &[
     ),
     ("views-sends", crate::views_state::scene_views_sends),
     ("views-sends-qr", crate::views_state::scene_views_sends_qr),
+    (
+        "views-sends-create-off",
+        crate::views_state::scene_views_sends_create_off,
+    ),
+    (
+        "views-sends-create-on",
+        crate::views_state::scene_views_sends_create_on,
+    ),
+    (
+        "views-sends-create-disabled",
+        crate::views_state::scene_views_sends_create_disabled,
+    ),
     ("views-requests", crate::views_state::scene_views_requests),
     (
         "desktop-quick-access",

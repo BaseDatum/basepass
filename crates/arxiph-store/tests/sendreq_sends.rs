@@ -303,7 +303,7 @@ impl VdShareLinkBackend for MockVdShareLinkBackend {
         }
 
         match self.mode {
-            MockVdMode::UnpaidPlanRequired => {
+            MockVdMode::UnpaidPlanRequired if options.reach == LinkReach::Auto => {
                 return Err(StoreError::SendPlanRequired {
                     code: VD_PLAN_REQUIRED_ERROR_CODE,
                     message: "Virtual Device plan required for offline sends (E6012)".to_owned(),
@@ -627,6 +627,7 @@ async fn text_credential_and_file_sends_decrypt_cleanly_via_link_core() {
                 password_mode: LinkPassword::Generate,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -703,6 +704,7 @@ async fn text_credential_and_file_sends_decrypt_cleanly_via_link_core() {
                 password_mode: LinkPassword::Custom("long-shared-passphrase-2026".to_owned()),
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -755,6 +757,7 @@ async fn text_credential_and_file_sends_decrypt_cleanly_via_link_core() {
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -816,6 +819,7 @@ async fn vd_max_opens_one_burns_after_first_open_while_sender_offline() {
                 password_mode: LinkPassword::None,
                 max_opens: Some(1),
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -868,7 +872,7 @@ async fn unpaid_vd_refusal_maps_to_send_plan_required_and_deletes_ephemeral_payl
         MockVdMode::UnpaidPlanRequired,
         TEST_NOW_MS,
     );
-    let svc = SendService::with_backend(&vault, backend);
+    let svc = SendService::with_backend(&vault, backend.clone());
 
     let err = svc
         .create(
@@ -888,6 +892,7 @@ async fn unpaid_vd_refusal_maps_to_send_plan_required_and_deletes_ephemeral_payl
                 password_mode: LinkPassword::None,
                 max_opens: Some(1),
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -914,6 +919,42 @@ async fn unpaid_vd_refusal_maps_to_send_plan_required_and_deletes_ephemeral_payl
     assert!(
         lingering.rows.is_empty(),
         "ephemeral send_payloads row must be hard-deleted on create failure"
+    );
+
+    // Fallback to free peer-to-peer devices (`available_offline: false`) succeeds cleanly even
+    // when the Virtual Device refuses unpaid offline storage.
+    let fallback = svc
+        .create(
+            CreateSendRequest {
+                name: "Fallback Free Device Send".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("served-from-my-devices".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(1),
+                password_mode: LinkPassword::None,
+                max_opens: Some(1),
+                link_base: None,
+                available_offline: false,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect("fallback device Send must succeed without paid VD plan");
+    assert_eq!(
+        fallback.availability,
+        LinkAvailability::WhileYourDevicesAreOnline
+    );
+    assert_eq!(fallback.record.max_opens, Some(1));
+    assert_eq!(
+        backend.observed_reaches(),
+        vec![LinkReach::Auto, LinkReach::Devices]
     );
 }
 
@@ -965,6 +1006,7 @@ async fn raw_s3_store_and_e7805_fall_back_to_devices_reach_when_max_opens_set() 
                 password_mode: LinkPassword::None,
                 max_opens: Some(2),
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -1002,6 +1044,7 @@ async fn raw_s3_store_and_e7805_fall_back_to_devices_reach_when_max_opens_set() 
                 password_mode: LinkPassword::None,
                 max_opens: Some(1),
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -1041,6 +1084,7 @@ async fn revoke_and_cleanup_expired_hard_delete_send_payloads_and_remote_objects
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -1065,6 +1109,7 @@ async fn revoke_and_cleanup_expired_hard_delete_send_payloads_and_remote_objects
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
@@ -1146,6 +1191,7 @@ async fn send_debug_output_redacts_all_secrets_and_url_fragments() {
         password_mode: LinkPassword::Generate,
         max_opens: None,
         link_base: None,
+        available_offline: false,
     };
     let req_dbg = format!("{req:?}");
     for sentinel in [
@@ -1253,12 +1299,13 @@ async fn concrete_privatebase_vd_backend_maps_sq321_e6012_and_e7817_cleanly() {
         .expect("read updated link_config");
     assert!(matches!(link_cfg.store, LinkStoreConfig::VirtualDevice));
 
-    // 3. Default SendService::new(&vault) also propagates E7817 and hard-deletes send_payloads.
+    // 3. Opt-in offline Send (`available_offline: true`) via SendService::new without VD
+    //    propagates E7817 and hard-deletes send_payloads.
     let svc = SendService::new(&vault);
     let svc_err = svc
         .create(
             CreateSendRequest {
-                name: "Default Backend Send".to_owned(),
+                name: "Offline VD Backend Send".to_owned(),
                 kind: SendKind::Text,
                 source_item_id: None,
                 text: Some(secret_string("ephemeral-must-be-deleted".to_owned())),
@@ -1273,11 +1320,12 @@ async fn concrete_privatebase_vd_backend_maps_sq321_e6012_and_e7817_cleanly() {
                 password_mode: LinkPassword::None,
                 max_opens: None,
                 link_base: None,
+                available_offline: true,
             },
             TEST_NOW_MS,
         )
         .await
-        .expect_err("SendService::new without VD must return E7817");
+        .expect_err("offline SendService::new without VD must return E7817");
     assert!(
         matches!(
             svc_err,
@@ -1296,4 +1344,94 @@ async fn concrete_privatebase_vd_backend_maps_sq321_e6012_and_e7817_cleanly() {
         lingering.rows.is_empty(),
         "ephemeral send_payloads row must be hard-deleted when concrete VD backend fails"
     );
+}
+
+#[tokio::test]
+async fn default_send_uses_devices_with_no_vd_configured_and_preserves_max_opens() {
+    let (_dir, vault) = open_test_vault().await;
+
+    // Configure a relay WebSocket URL with NO Virtual Device attached and default Auto store.
+    vault
+        .privatebase()
+        .set_link_config(LinkConfig {
+            relay_ws_url: Some("wss://relay.arxiph.test/ws".to_owned()),
+            store: LinkStoreConfig::Auto,
+            ..LinkConfig::default()
+        })
+        .expect("set device-served link config");
+    assert!(
+        vault.privatebase().virtual_device_endpoint().is_none(),
+        "test vault must have no Virtual Device configured"
+    );
+
+    // Real concrete SendService::new(&vault) with default `available_offline: false` MUST succeed
+    // using LinkReach::Devices (both with and without max_opens) without mutating link_config.
+    let svc = SendService::new(&vault);
+    let free_send = svc
+        .create(
+            CreateSendRequest {
+                name: "Free Peer-to-Peer Send".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("free-p2p-secret-123".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(1),
+                password_mode: LinkPassword::None,
+                max_opens: Some(1),
+                link_base: None,
+                available_offline: false,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect("default free Send must succeed with no Virtual Device configured");
+
+    assert_eq!(
+        free_send.availability,
+        LinkAvailability::WhileYourDevicesAreOnline
+    );
+    assert_eq!(free_send.record.max_opens, Some(1));
+    assert!(
+        free_send
+            .url
+            .expose_secret()
+            .starts_with(DEFAULT_SEND_LINK_BASE)
+    );
+    let frag = link_core::decode_link_url(free_send.url.expose_secret()).expect("decode fragment");
+    assert!(
+        frag.hints()
+            .iter()
+            .all(|h| !matches!(h, LinkHint::Store(_) | LinkHint::CountedStore(_))),
+        "default free Send must not embed offline store hints"
+    );
+
+    // Confirm LinkStoreConfig::Auto was NOT mutated to LinkStoreConfig::VirtualDevice.
+    let cfg = vault.privatebase().link_config().expect("read link_config");
+    assert!(
+        matches!(cfg.store, LinkStoreConfig::Auto),
+        "default free Send must not force LinkStoreConfig::VirtualDevice"
+    );
+}
+
+#[test]
+fn sends_never_set_any_client_offline_entitlement_flag() {
+    let sends_mod = include_str!("../src/sends/mod.rs");
+    let sends_backend = include_str!("../src/sends/backend.rs");
+    let sends_payload = include_str!("../src/sends/payload.rs");
+    for (name, src) in [
+        ("sends/mod.rs", sends_mod),
+        ("sends/backend.rs", sends_backend),
+        ("sends/payload.rs", sends_payload),
+    ] {
+        assert!(
+            !src.contains("offline_shares_entitled"),
+            "{name} must never reference or set offline_shares_entitled"
+        );
+    }
 }

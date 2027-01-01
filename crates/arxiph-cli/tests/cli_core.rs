@@ -18,7 +18,7 @@
 //! 8. `browser` `install` and `uninstall` roundtrip.
 //! 9. `completions` generation for all 5 shells (`bash`, `zsh`, `fish`, `powershell`, `elvish`).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use arxiph_cli::browser::{run_browser_install_with_options, run_browser_uninstall};
 use arxiph_cli::clipboard::{
@@ -50,8 +50,8 @@ use arxiph_store::{ArxiphVault, StoreError, VaultOpenOptions, VaultProfile, Vaul
 use clap::{CommandFactory as _, Parser as _};
 use clap_complete::Shell;
 use privatebase::{
-    LinkAvailability, LinkOptions, LinkTarget, OpenLinkOptions, OpenedLink, RevokeLinkOptions,
-    RevokeLinkReport, ShareLink,
+    LinkAvailability, LinkOptions, LinkReach, LinkTarget, OpenLinkOptions, OpenedLink,
+    RevokeLinkOptions, RevokeLinkReport, ShareLink,
 };
 use tempfile::TempDir;
 
@@ -116,6 +116,16 @@ fn cli_definition_passes_clap_debug_assert_and_parses_all_subcommands() {
             "GitHub Prod",
             "--favorite",
             "true",
+        ],
+        &["arx", "sends", "create", "--name", "Quick Note", "--text-stdin"],
+        &[
+            "arx",
+            "sends",
+            "create",
+            "--name",
+            "Offline Note",
+            "--text-stdin",
+            "--offline",
         ],
         &["arx", "sends", "list", "--json"],
         &["arx", "sends", "cleanup"],
@@ -473,6 +483,23 @@ async fn cli_add_list_get_masking_totp_and_edit_password_history_flow() {
 
 struct MockVdBackend {
     fail_plan_required: bool,
+    observed_reaches: Arc<Mutex<Vec<LinkReach>>>,
+}
+
+impl MockVdBackend {
+    fn new(fail_plan_required: bool) -> Arc<Self> {
+        Arc::new(Self {
+            fail_plan_required,
+            observed_reaches: Arc::new(Mutex::new(Vec::new())),
+        })
+    }
+
+    fn observed_reaches(&self) -> Vec<LinkReach> {
+        self.observed_reaches
+            .lock()
+            .expect("lock observed_reaches")
+            .clone()
+    }
 }
 
 #[async_trait::async_trait]
@@ -482,7 +509,11 @@ impl VdShareLinkBackend for MockVdBackend {
         target: LinkTarget,
         options: LinkOptions,
     ) -> Result<ShareLink, StoreError> {
-        if self.fail_plan_required {
+        self.observed_reaches
+            .lock()
+            .expect("lock observed_reaches")
+            .push(options.reach);
+        if self.fail_plan_required && options.reach == LinkReach::Auto {
             return Err(StoreError::SendPlanRequired {
                 code: 6012,
                 message: "Virtual Device offline share links require an active paid plan"
@@ -494,6 +525,11 @@ impl VdShareLinkBackend for MockVdBackend {
             .unwrap_or_else(|| arxiph_store::sends::DEFAULT_SEND_LINK_BASE.to_owned());
         let base_trimmed = base.trim_end_matches('/');
         let expires_at_ms = options.expires.resolve(TEST_NOW_MS).unwrap_or(None);
+        let availability = if options.reach == LinkReach::Devices {
+            LinkAvailability::WhileYourDevicesAreOnline
+        } else {
+            LinkAvailability::Anytime
+        };
         Ok(ShareLink {
             id: "lk_00112233445566778899aabbccddeeff".to_owned(),
             url: format!("{base_trimmed}/#1mockfragmentkey"),
@@ -505,7 +541,7 @@ impl VdShareLinkBackend for MockVdBackend {
             expires_at_ms,
             max_opens: options.max_opens,
             opens: 0,
-            availability: LinkAvailability::Anytime,
+            availability,
             warnings: Vec::new(),
             created_at_ms: TEST_NOW_MS,
             revoked_at_ms: None,
@@ -540,13 +576,47 @@ impl VdShareLinkBackend for MockVdBackend {
 async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
     let (_dir, vault) = open_ephemeral_vault().await;
 
-    // 1. Unpaid VD refusal (E6012) must map to CliExitCode::PlanOrPolicyDenied (6).
-    let unpaid_service = SendService::with_backend(
+    // 1. Default Send (no `--offline`) uses free peer-to-peer devices even on an unpaid account
+    //    and prints the device-online note.
+    let unpaid_backend = MockVdBackend::new(true);
+    let unpaid_service = SendService::with_backend(&vault, unpaid_backend.clone());
+    let free_created = execute_sends_with_service(
         &vault,
-        Arc::new(MockVdBackend {
-            fail_plan_required: true,
-        }),
+        &unpaid_service,
+        SendsCommand::Create {
+            vault: None,
+            name: "Free Device Note".to_owned(),
+            kind: "text".to_owned(),
+            text_stdin: true,
+            from_item: None,
+            username: None,
+            file: None,
+            mime: None,
+            expires: Some("24h".to_owned()),
+            max_opens: Some(1),
+            generate_password: false,
+            password_stdin: false,
+            hide_sender: false,
+            offline: false,
+            link_base: None,
+            json: false,
+        },
+        Some(secret_string("free-p2p-secret".to_owned())),
+        TEST_NOW_MS,
+    )
+    .await
+    .expect("default CLI Send must succeed without paid VD plan");
+    assert!(
+        free_created
+            .stdout
+            .contains("Opens only while one of your devices is online."),
+        "free Send CLI output must include device-online note: {}",
+        free_created.stdout
     );
+    assert_eq!(unpaid_backend.observed_reaches(), vec![LinkReach::Devices]);
+
+    // 2. Opt-in `--offline` on an unpaid VD account (E6012) maps to CliExitCode::PlanOrPolicyDenied (6)
+    //    and suggests dropping `--offline`.
     let err: CliError = execute_sends_with_service(
         &vault,
         &unpaid_service,
@@ -564,6 +634,7 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
             generate_password: false,
             password_stdin: false,
             hide_sender: false,
+            offline: true,
             link_base: None,
             json: false,
         },
@@ -571,17 +642,22 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
         TEST_NOW_MS,
     )
     .await
-    .expect_err("E6012 must fail closed");
+    .expect_err("E6012 must fail closed on --offline");
     assert_eq!(err.exit_code, CliExitCode::PlanOrPolicyDenied);
     assert!(err.message.contains("E6012"));
-
-    // 2. Paid mock VD succeeds across create -> list -> revoke -> cleanup.
-    let paid_service = SendService::with_backend(
-        &vault,
-        Arc::new(MockVdBackend {
-            fail_plan_required: false,
-        }),
+    assert!(
+        err.message.contains("--offline"),
+        "E6012 CLI error must suggest dropping --offline: {}",
+        err.message
     );
+    assert_eq!(
+        unpaid_backend.observed_reaches(),
+        vec![LinkReach::Devices, LinkReach::Auto]
+    );
+
+    // 3. Paid mock VD with `--offline` succeeds across create -> list -> revoke -> cleanup.
+    let paid_backend = MockVdBackend::new(false);
+    let paid_service = SendService::with_backend(&vault, paid_backend.clone());
     let created = execute_sends_with_service(
         &vault,
         &paid_service,
@@ -599,6 +675,7 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
             generate_password: false,
             password_stdin: false,
             hide_sender: false,
+            offline: true,
             link_base: None,
             json: true,
         },
@@ -606,7 +683,8 @@ async fn cli_sends_create_list_revoke_cleanup_and_e6012_exit_code_6() {
         TEST_NOW_MS,
     )
     .await
-    .expect("bp sends create");
+    .expect("bp sends create --offline");
+    assert_eq!(paid_backend.observed_reaches(), vec![LinkReach::Auto]);
     let created_json: serde_json::Value =
         serde_json::from_str(&created.stdout).expect("parse created send JSON");
     let send_id = created_json["record"]["id"]

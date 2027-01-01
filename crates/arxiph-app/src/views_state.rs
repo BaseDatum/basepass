@@ -254,11 +254,13 @@ pub struct SendsViewState {
     pub create_file_mime: Option<String>,
     pub create_file_bytes: Option<SecretBytes>,
     pub create_hide_sender: bool,
+    pub create_available_offline: bool,
     pub create_password_choice: SendPasswordChoice,
     pub create_password_edit: TextEdit,
     pub create_max_opens: Option<u32>,
     pub create_expiry_hours: u64,
     pub plan_required_notice: Option<String>,
+    pub pending_fallback_request: Option<Box<CreateSendRequest>>,
 }
 
 impl Default for SendsViewState {
@@ -277,11 +279,13 @@ impl Default for SendsViewState {
             create_file_mime: None,
             create_file_bytes: None,
             create_hide_sender: false,
+            create_available_offline: false,
             create_password_choice: SendPasswordChoice::None,
             create_password_edit: TextEdit::new(String::new()).secure(),
             create_max_opens: None,
             create_expiry_hours: DEFAULT_SEND_EXPIRY_HOURS,
             plan_required_notice: None,
+            pending_fallback_request: None,
         }
     }
 }
@@ -298,6 +302,7 @@ impl SendsViewState {
         self.create_file_mime = None;
         self.create_file_bytes = None;
         self.create_hide_sender = false;
+        self.create_available_offline = false;
         self.create_password_choice = SendPasswordChoice::None;
         self.create_password_edit.replace_text(String::new());
         self.create_max_opens = None;
@@ -311,6 +316,7 @@ impl SendsViewState {
         self.last_created = None;
         self.qr_modal_open = false;
         self.plan_required_notice = None;
+        self.pending_fallback_request = None;
         self.reset_create_modal();
     }
 }
@@ -334,12 +340,17 @@ impl fmt::Debug for SendsViewState {
             .field("create_file_name", &self.create_file_name)
             .field("create_file_bytes", &redacted_opt(&self.create_file_bytes))
             .field("create_hide_sender", &self.create_hide_sender)
+            .field("create_available_offline", &self.create_available_offline)
             .field("create_password_choice", &self.create_password_choice)
             .field("create_text_edit", &REDACTED)
             .field("create_password_edit", &REDACTED)
             .field("create_max_opens", &self.create_max_opens)
             .field("create_expiry_hours", &self.create_expiry_hours)
             .field("plan_required_notice", &self.plan_required_notice)
+            .field(
+                "pending_fallback_request",
+                &redacted_opt(&self.pending_fallback_request),
+            )
             .finish()
     }
 }
@@ -913,6 +924,7 @@ pub fn apply_views_event(state: &mut AppState, event: ViewsEvent, now: f64, tx: 
         ViewsEvent::SendCreated(created) => {
             let record = created.record.clone();
             unlocked.views.sends.plan_required_notice = None;
+            unlocked.views.sends.pending_fallback_request = None;
             unlocked.views.sends.selected_send_id = Some(record.id);
             if !unlocked.views.sends.sends.iter().any(|s| s.id == record.id) {
                 unlocked.views.sends.sends.insert(0, record);
@@ -1127,7 +1139,11 @@ pub fn dispatch_views_command(state: &mut AppState, cmd: ViewsCommand, tx: &mut 
                     )),
                     _ => None,
                 },
-                availability: LinkAvailability::Anytime,
+                availability: if request.available_offline {
+                    LinkAvailability::Anytime
+                } else {
+                    LinkAvailability::WhileYourDevicesAreOnline
+                },
                 warnings: Vec::new(),
             };
             apply_views_event(state, ViewsEvent::SendCreated(Box::new(created)), now, tx);
@@ -1237,11 +1253,29 @@ pub fn dispatch_views_command(state: &mut AppState, cmd: ViewsCommand, tx: &mut 
     }
 }
 
+/// Returns `true` when a Virtual Device endpoint is configured in settings or sync diagnostics.
+#[must_use]
+pub fn virtual_device_configured(state: &AppState, unlocked: &ZeroizingVaultState) -> bool {
+    state
+        .client_config
+        .virtual_device
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || unlocked
+            .sync_summary
+            .as_ref()
+            .and_then(|summary| summary.virtual_device_endpoint.as_deref())
+            .is_some_and(|s| !s.trim().is_empty())
+}
+
 /// Build a [`CreateSendRequest`] from the modal's current draft editors (supporting Text,
-/// Credential, and File payloads, sender hiding, and None / Generate / Custom password modes)
-/// and dispatch it.
+/// Credential, and File payloads, sender hiding, free device-served default vs opt-in offline
+/// Virtual Device storage, and None / Generate / Custom password modes) and dispatch it.
 pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
     let now = state.clock;
+    let vd_configured = state
+        .unlocked()
+        .is_some_and(|u| virtual_device_configured(state, u));
     let req = {
         let Some(unlocked) = state.unlocked_mut() else {
             return;
@@ -1283,9 +1317,10 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
             .saturating_mul(3_600)
             .max(60);
         let hide_sender = unlocked.views.sends.create_hide_sender;
+        let available_offline = vd_configured && unlocked.views.sends.create_available_offline;
         let max_opens = unlocked.views.sends.create_max_opens;
 
-        match kind {
+        let built = match kind {
             SendKind::Text => {
                 let text = unlocked.views.sends.create_text_edit.text.clone();
                 if text.trim().is_empty() {
@@ -1308,6 +1343,7 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
                     password_mode,
                     max_opens,
                     link_base: None,
+                    available_offline,
                 }
             }
             SendKind::Credential => {
@@ -1376,6 +1412,7 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
                     password_mode,
                     max_opens,
                     link_base: None,
+                    available_offline,
                 }
             }
             SendKind::File => {
@@ -1412,9 +1449,18 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
                     password_mode,
                     max_opens,
                     link_base: None,
+                    available_offline,
                 }
             }
+        };
+
+        if built.available_offline {
+            unlocked.views.sends.pending_fallback_request = Some(Box::new(built.clone()));
+        } else {
+            unlocked.views.sends.pending_fallback_request = None;
+            unlocked.views.sends.plan_required_notice = None;
         }
+        built
     };
     dispatch_views_command(
         state,
@@ -1423,6 +1469,40 @@ pub fn submit_create_send(state: &mut AppState, tx: &mut Tx) {
         },
         tx,
     );
+}
+
+/// Retry an offline Send refused with `E6012` using the free peer-to-peer device path
+/// (`available_offline = false`).
+pub fn fallback_send_from_devices(state: &mut AppState, tx: &mut Tx) {
+    let pending_req = {
+        let Some(unlocked) = state.unlocked_mut() else {
+            return;
+        };
+        unlocked.views.sends.plan_required_notice = None;
+        unlocked.views.sends.create_available_offline = false;
+        unlocked.views.sends.pending_fallback_request.take()
+    };
+    if let Some(mut req) = pending_req {
+        req.available_offline = false;
+        dispatch_views_command(state, ViewsCommand::CreateSend { request: req }, tx);
+        return;
+    }
+
+    let can_resubmit_draft = state.unlocked().is_some_and(|u| {
+        let s = &u.views.sends;
+        let has_payload = match s.create_kind {
+            SendKind::Text => !s.create_text_edit.text.trim().is_empty(),
+            SendKind::Credential => s.create_source_item_id.is_some(),
+            SendKind::File => s.create_file_bytes.is_some(),
+        };
+        !s.create_name_edit.text.trim().is_empty() && has_payload
+    });
+    if can_resubmit_draft {
+        submit_create_send(state, tx);
+    } else if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.views.sends.create_modal_open = true;
+        tx.announce("Switched to free device-served Send", LiveRegion::Polite);
+    }
 }
 
 /// Build a [`CreateDataRequest`] from the modal's multi-field builder & controls and dispatch it.
@@ -1583,6 +1663,12 @@ pub const VIEWS_SCENES: &[SceneEntry] = &[
     ("views-attachments", scene_views_attachments),
     ("views-sends", scene_views_sends),
     ("views-sends-qr", scene_views_sends_qr),
+    ("views-sends-create-off", scene_views_sends_create_off),
+    ("views-sends-create-on", scene_views_sends_create_on),
+    (
+        "views-sends-create-disabled",
+        scene_views_sends_create_disabled,
+    ),
     ("views-requests", scene_views_requests),
 ];
 
@@ -1751,6 +1837,52 @@ pub fn scene_views_sends_qr(state: &mut AppState) {
         });
         unlocked.views.sends.qr_modal_open = true;
     }
+}
+
+/// Shared fixture for Create Send modal scenes.
+fn populate_create_send_scene(
+    state: &mut AppState,
+    vd_endpoint: Option<&str>,
+    available_offline: bool,
+) {
+    scene_views_sends(state);
+    state.client_config.virtual_device = vd_endpoint.map(ToOwned::to_owned);
+    if let Some(unlocked) = state.unlocked_mut() {
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device_endpoint = vd_endpoint.map(ToOwned::to_owned);
+        }
+        unlocked.views.sends.reset_create_modal();
+        unlocked.views.sends.create_modal_open = true;
+        unlocked
+            .views
+            .sends
+            .create_name_edit
+            .replace_text("Staging API Key Handoff");
+        unlocked
+            .views
+            .sends
+            .create_text_edit
+            .replace_text("Rotate key after Friday maintenance window.");
+        unlocked.views.sends.create_available_offline = available_offline;
+    }
+}
+
+/// Scene `views-sends-create-off`: Create Send dialog with a Virtual Device configured and
+/// "Available while I'm offline" OFF (free peer-to-peer default).
+pub fn scene_views_sends_create_off(state: &mut AppState) {
+    populate_create_send_scene(state, Some("https://vd.arxiph.example"), false);
+}
+
+/// Scene `views-sends-create-on`: Create Send dialog with a Virtual Device configured and
+/// "Available while I'm offline" ON (paid Virtual Device storage).
+pub fn scene_views_sends_create_on(state: &mut AppState) {
+    populate_create_send_scene(state, Some("https://vd.arxiph.example"), true);
+}
+
+/// Scene `views-sends-create-disabled`: Create Send dialog with no Virtual Device configured,
+/// showing "Available while I'm offline" disabled with the paid-tier explanation.
+pub fn scene_views_sends_create_disabled(state: &mut AppState) {
+    populate_create_send_scene(state, None, false);
 }
 
 /// Scene `views-requests`: Unlocked dark workspace navigated to `NavSection::Requests` showing

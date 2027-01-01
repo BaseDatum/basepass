@@ -79,6 +79,11 @@ pub enum SendsCommand {
         /// Hide sender metadata in the Send viewer.
         #[arg(long)]
         hide_sender: bool,
+        /// Store this Send on the Private Base Virtual Device so it opens while your devices are
+        /// offline (requires a paid Virtual Device plan). Default is free peer-to-peer from your
+        /// own devices.
+        #[arg(long)]
+        offline: bool,
         /// Custom viewer base URL override (defaults to `https://link.arxiph.com/s/`).
         #[arg(long)]
         link_base: Option<String>,
@@ -172,6 +177,7 @@ async fn execute_sends_with_service_and_prompt(
             generate_password,
             password_stdin,
             hide_sender,
+            offline,
             link_base,
             json,
             ..
@@ -213,6 +219,7 @@ async fn execute_sends_with_service_and_prompt(
                 password_mode,
                 max_opens,
                 link_base,
+                available_offline: offline,
             };
 
             match parsed_kind {
@@ -385,6 +392,12 @@ fn format_created_send(created: &CreatedSend, as_json: bool) -> Result<CommandOu
         "  Availability: {}",
         format_availability(created.availability)
     );
+    if created.availability != LinkAvailability::Anytime {
+        let _ = writeln!(
+            out,
+            "  Note:         Opens only while one of your devices is online."
+        );
+    }
     let _ = writeln!(
         out,
         "  URL:          {} {}",
