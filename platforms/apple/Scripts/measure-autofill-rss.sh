@@ -95,7 +95,7 @@ usage() {
 Usage: platforms/apple/Scripts/measure-autofill-rss.sh [OPTIONS]
 
 Builds `arxiph-autofill-rss-bench` (`--features rss-bench`) for `aarch64-apple-ios-sim`,
-runs both `seed` and `autofill` scenarios inside an iOS Simulator via `xcrun simctl spawn`,
+runs the `seed`, `autofill`, and `save` scenarios inside an iOS Simulator via `xcrun simctl spawn`,
 samples Mach `proc_pid_rusage(RUSAGE_INFO_V4)` via `phys_footprint.py`, writes a JSON report,
 prints a summary table, and exits non-zero if `autofill` exceeds the memory budget.
 
@@ -486,6 +486,9 @@ main() {
     local autofill_pq_alg="$SCENARIO_PQ_ALG"
     local autofill_classical_alg="$SCENARIO_CLASSICAL_ALG"
 
+    run_scenario "save" "$bin_path" "$db_path" "$password"
+    local save_json="$SCENARIO_JSON"
+
     mkdir -p "$(dirname "$OUT_PATH")"
 
     python3 - \
@@ -501,7 +504,8 @@ main() {
         "$autofill_json" \
         "$autofill_matched" \
         "$autofill_pq_alg" \
-        "$autofill_classical_alg" <<'PY'
+        "$autofill_classical_alg" \
+        "$save_json" <<'PY'
 import json
 import sys
 
@@ -519,6 +523,7 @@ import sys
     autofill_matched_s,
     pq_alg_s,
     classical_alg_s,
+    save_json_s,
 ) = sys.argv[1:]
 
 budget_bytes = int(budget_bytes_s)
@@ -531,6 +536,10 @@ autofill_cur = int(autofill_fp["phys_footprint_bytes"])
 seed_peak = int(seed_fp["lifetime_max_phys_footprint_bytes"])
 seed_rss = int(seed_fp["resident_size_bytes"])
 seed_cur = int(seed_fp["phys_footprint_bytes"])
+save_fp = json.loads(save_json_s)
+save_peak = int(save_fp["lifetime_max_phys_footprint_bytes"])
+save_rss = int(save_fp["resident_size_bytes"])
+save_cur = int(save_fp["phys_footprint_bytes"])
 
 # Jetsam-accurate pass/fail gate (Wave 7 Contract §2.1 #2 & §6 Seam W7-S2):
 # Apple's iOS `memorystatus` / Jetsam daemon enforces `phys_footprint`
@@ -541,7 +550,8 @@ seed_cur = int(seed_fp["phys_footprint_bytes"])
 peak_ok = autofill_peak <= budget_bytes
 post_close_ok = autofill_cur <= budget_bytes
 rss_ok = autofill_rss <= budget_bytes
-passed = peak_ok and post_close_ok
+save_ok = save_peak <= budget_bytes and save_cur <= budget_bytes
+passed = peak_ok and post_close_ok and save_ok
 
 mib = lambda b: b / (1024.0 * 1024.0)
 
@@ -588,6 +598,18 @@ report = {
         "post_close_within_budget": post_close_ok,
         "resident_within_budget": rss_ok,
     },
+    "save": {
+        "pid": save_fp["pid"],
+        "lifetime_max_phys_footprint_bytes": save_peak,
+        "peak_phys_footprint_bytes": save_peak,
+        "phys_footprint_bytes": save_cur,
+        "post_close_phys_footprint_bytes": save_cur,
+        "resident_size_bytes": save_rss,
+        "lifetime_max_phys_footprint_mib": round(mib(save_peak), 2),
+        "post_close_phys_footprint_mib": round(mib(save_cur), 2),
+        "resident_size_mib": round(mib(save_rss), 2),
+        "within_budget": save_ok,
+    },
     "budget_passed": passed,
 }
 
@@ -612,8 +634,19 @@ print(
     f"{'autofill':<12} {autofill_peak:>12,} B ({mib(autofill_peak):5.2f} MiB) "
     f"{autofill_cur:>10,} B ({mib(autofill_cur):5.2f} MiB) {autofill_rss:>12,} B ({mib(autofill_rss):5.2f} MiB)"
 )
+print(
+    f"{'save':<12} {save_peak:>12,} B ({mib(save_peak):5.2f} MiB) "
+    f"{save_cur:>10,} B ({mib(save_cur):5.2f} MiB) {save_rss:>12,} B ({mib(save_rss):5.2f} MiB)"
+)
 print("")
 print(f"Report written: {out_path}")
+
+if not save_ok:
+    sys.stderr.write(
+        f"FAIL: save-password phys_footprint exceeded {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB): "
+        f"peak={save_peak:,} B ({mib(save_peak):.2f} MiB), post_close={save_cur:,} B ({mib(save_cur):.2f} MiB)\n"
+    )
+    sys.exit(1)
 
 if not passed:
     sys.stderr.write(

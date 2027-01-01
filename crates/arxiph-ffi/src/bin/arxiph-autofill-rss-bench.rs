@@ -14,6 +14,9 @@
 //!   `lookup_for_uri`, `reveal_credential`, `generate_totp`, and pre-hashed `clientDataHash`
 //!   WebAuthn registration + assertion ceremonies for BOTH `ML-DSA-65` (COSE `-49`) and `ES256`
 //!   (COSE `-7`), then locks and closes cleanly.
+//! - `save`: opens the seeded vault, unlocks via the same 19 MiB Argon2id master password, then
+//!   runs the AutoFill save-password path (`save_login`: create a new login, then update its
+//!   password), then locks and closes cleanly.
 //!
 //! Prints one machine-readable sentinel line (never printing passwords, TOTP codes, or key
 //! material) and holds until `--hold-file` is removed (or a 15-second safety timeout) so the host
@@ -39,7 +42,8 @@ use arxiph_core::totp::{TotpAlgorithm, TotpSecret};
 use arxiph_core::uri::MatchMode;
 use arxiph_crypto::secret::{SecretString, secret_bytes};
 use arxiph_ffi::{
-    FfiError, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateWithHashRequest, FfiVaultHandle,
+    FfiError, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateWithHashRequest,
+    FfiSaveLoginAction, FfiVaultHandle,
 };
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile, VaultStore};
 use encrypted_sqlite::{
@@ -73,6 +77,7 @@ const SEED_PQ_RP_ID: &str = "pq-seed.example";
 const SEED_CLASSICAL_RP_ID: &str = "classical-seed.example";
 const AUTOFILL_PQ_RP_ID: &str = "pq-autofill.example";
 const AUTOFILL_CLASSICAL_RP_ID: &str = "classical-autofill.example";
+const SAVE_LOGIN_URI: &str = "https://signup.save-bench.example";
 
 const KEY_LEN: usize = 32;
 const WRAPPED_KEY_VERSION: u16 = 1;
@@ -81,6 +86,7 @@ const WRAPPED_KEY_VERSION: u16 = 1;
 enum Scenario {
     Seed,
     Autofill,
+    Save,
 }
 
 impl Scenario {
@@ -88,6 +94,7 @@ impl Scenario {
         match self {
             Self::Seed => "seed",
             Self::Autofill => "autofill",
+            Self::Save => "save",
         }
     }
 }
@@ -107,7 +114,7 @@ struct ScenarioOutcome {
 
 fn usage() -> String {
     format!(
-        "usage: arxiph-autofill-rss-bench --db <path> --scenario <seed|autofill> [--hold-file <path>] [--items <N>] (budget: {AUTOFILL_MEMORY_BUDGET_BYTES} bytes)"
+        "usage: arxiph-autofill-rss-bench --db <path> --scenario <seed|autofill|save> [--hold-file <path>] [--items <N>] (budget: {AUTOFILL_MEMORY_BUDGET_BYTES} bytes)"
     )
 }
 
@@ -139,9 +146,10 @@ fn parse_args() -> Result<CliArgs, String> {
                 scenario = match raw.as_str() {
                     "seed" => Some(Scenario::Seed),
                     "autofill" => Some(Scenario::Autofill),
+                    "save" => Some(Scenario::Save),
                     other => {
                         return Err(format!(
-                            "invalid --scenario '{other}' (expected 'seed' or 'autofill')\n{}",
+                            "invalid --scenario '{other}' (expected 'seed', 'autofill', or 'save')\n{}",
                             usage()
                         ));
                     }
@@ -170,8 +178,12 @@ fn parse_args() -> Result<CliArgs, String> {
     }
 
     let db = db.ok_or_else(|| format!("missing required --db <path>\n{}", usage()))?;
-    let scenario = scenario
-        .ok_or_else(|| format!("missing required --scenario <seed|autofill>\n{}", usage()))?;
+    let scenario = scenario.ok_or_else(|| {
+        format!(
+            "missing required --scenario <seed|autofill|save>\n{}",
+            usage()
+        )
+    })?;
 
     Ok(CliArgs {
         db,
@@ -857,6 +869,65 @@ async fn run_autofill(
     })
 }
 
+/// AutoFill save-password path: the same unlock as `autofill`, then `save_login` creating a new
+/// login and updating its password. `matched` reports the number of successful saves.
+async fn run_save(db_path: &Path, password: &Zeroizing<String>) -> Result<ScenarioOutcome, String> {
+    let handle = open_mobile_handle(db_path).await?;
+    if !handle.is_locked() {
+        handle.close().await;
+        return Err(
+            "seeded vault was unexpectedly unlocked before unlock_with_password".to_owned(),
+        );
+    }
+    handle
+        .unlock_with_password(password.as_str().to_owned())
+        .map_err(|err| format!("unlock_with_password failed: {err}"))?;
+
+    let now_ms = current_unix_secs().saturating_mul(1_000);
+    let created = handle
+        .save_login(
+            SAVE_LOGIN_URI.to_owned(),
+            "carol@save-bench.example".to_owned(),
+            "save-bench-Secret-1".to_owned(),
+            None,
+            now_ms,
+        )
+        .await
+        .map_err(|err| format!("save_login (create) failed: {err}"))?;
+    if created.action != FfiSaveLoginAction::Created {
+        handle.close().await;
+        return Err(format!("expected Created, got {:?}", created.action));
+    }
+    let updated = handle
+        .save_login(
+            SAVE_LOGIN_URI.to_owned(),
+            "carol@save-bench.example".to_owned(),
+            "save-bench-Secret-2".to_owned(),
+            None,
+            now_ms.saturating_add(1),
+        )
+        .await
+        .map_err(|err| format!("save_login (update) failed: {err}"))?;
+    if updated.action != FfiSaveLoginAction::Updated || updated.item_id != created.item_id {
+        handle.close().await;
+        return Err(format!(
+            "expected Updated of the same item, got {:?}",
+            updated.action
+        ));
+    }
+
+    handle
+        .lock()
+        .map_err(|err| format!("lock after save failed: {err}"))?;
+    handle.close().await;
+
+    Ok(ScenarioOutcome {
+        matched: 2,
+        pq_alg: 0,
+        classical_alg: 0,
+    })
+}
+
 fn load_bench_password() -> Zeroizing<String> {
     match std::env::var(ENV_BENCH_PASSWORD) {
         Ok(val) if !val.is_empty() => Zeroizing::new(val),
@@ -889,6 +960,7 @@ fn main() -> ExitCode {
     let result = match args.scenario {
         Scenario::Seed => runtime.block_on(run_seed(&args.db, &password, args.items)),
         Scenario::Autofill => runtime.block_on(run_autofill(&args.db, &password)),
+        Scenario::Save => runtime.block_on(run_save(&args.db, &password)),
     };
 
     drop(password);

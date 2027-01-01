@@ -60,6 +60,7 @@ pub use types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
     FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
     FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
-    FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
+    FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode,
+    FfiWakeConfig,
 };
 pub use vault::FfiVaultHandle;

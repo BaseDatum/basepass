@@ -264,6 +264,34 @@ impl fmt::Debug for FfiItemDraft {
     }
 }
 
+/// What [`crate::FfiVaultHandle::save_login`] did with a login captured by the platform's
+/// save-password prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSaveLoginAction {
+    /// No login for this site and username existed; a new login item was created.
+    Created,
+    /// An existing login for this site and username got the new password (the previous one
+    /// moved into its password history).
+    Updated,
+    /// An existing login for this site and username already stored this exact password.
+    Unchanged,
+}
+
+/// Non-secret result of [`crate::FfiVaultHandle::save_login`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSaveLoginResult {
+    /// Hyphenated UUIDv7 string of the created or updated login item.
+    pub item_id: String,
+    /// Whether the login was created, updated, or already current.
+    pub action: FfiSaveLoginAction,
+    /// Human-readable item title.
+    pub title: String,
+    /// Stored username (`None` when the form had no username).
+    pub username: Option<String>,
+    /// Normalized registrable domain (eTLD+1) of the saved URI, when it has one.
+    pub primary_domain: Option<String>,
+}
+
 /// Point-in-time sync observability snapshot for mobile UI badges (Seam §4.7).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiSyncStatus {

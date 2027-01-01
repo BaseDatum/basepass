@@ -335,6 +335,27 @@ public final class LiveFfiVaultClient: ArxiphVaultClient, @unchecked Sendable {
         }
     }
 
+    public func saveLogin(
+        uri: String,
+        username: String,
+        password: String,
+        title: String?,
+        nowMs: UInt64
+    ) async throws -> SavedLogin {
+        do {
+            let saved = try await handle.saveLogin(
+                uri: uri,
+                username: username,
+                password: password,
+                title: title,
+                nowMs: nowMs
+            )
+            return SavedLogin(ffi: saved)
+        } catch {
+            throw ArxiphError.map(error)
+        }
+    }
+
     public func deleteItem(itemId: String, permanent: Bool, nowMs: UInt64) async throws {
         do {
             try await handle.deleteItem(itemId: itemId, permanent: permanent, nowMs: nowMs)
@@ -679,6 +700,27 @@ public actor VaultCoordinator: ArxiphVaultClient {
             throw ArxiphError.platform("putItemDraft requires a live FfiVaultHandle")
         }
         return try await liveClient.putItemDraft(draft, nowMs: nowMs)
+    }
+
+    /// Save a login from the AutoFill save-password prompt: updates the password of an existing
+    /// login for the same site and username (keeping the old one in its history) or creates one.
+    public func saveLogin(
+        uri: String,
+        username: String,
+        password: String,
+        title: String?,
+        nowMs: UInt64 = UInt64(max(0, Int64(Date().timeIntervalSince1970 * 1_000)))
+    ) async throws -> SavedLogin {
+        guard let liveClient else {
+            throw ArxiphError.platform("saveLogin requires a live FfiVaultHandle")
+        }
+        return try await liveClient.saveLogin(
+            uri: uri,
+            username: username,
+            password: password,
+            title: title,
+            nowMs: nowMs
+        )
     }
 
     public func deleteItem(

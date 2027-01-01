@@ -344,6 +344,36 @@ public struct PasskeyAssertionWithHashInput: Equatable, Hashable, Sendable {
     }
 }
 
+/// Non-secret result of saving a login from the AutoFill save-password prompt (`saveLogin`).
+public struct SavedLogin: Equatable, Hashable, Sendable {
+    public enum Action: Equatable, Hashable, Sendable {
+        /// A new login item was created.
+        case created
+        /// An existing login for the same site and username got the new password.
+        case updated
+        /// An existing login for the same site and username already had this password.
+        case unchanged
+    }
+
+    public let action: Action
+    /// The saved login as an AutoFill candidate (for `ASCredentialIdentityStore`).
+    public let candidate: CredentialCandidate
+
+    public init(ffi: FfiSaveLoginResult) {
+        switch ffi.action {
+        case .created: self.action = .created
+        case .updated: self.action = .updated
+        case .unchanged: self.action = .unchanged
+        }
+        self.candidate = CredentialCandidate(
+            itemId: ffi.itemId,
+            title: ffi.title,
+            username: ffi.username,
+            primaryDomain: ffi.primaryDomain
+        )
+    }
+}
+
 /// Non-secret vault item list/search summary returned by `listItems` and `searchItems` (Seam §4.7).
 public struct VaultItemSummary: Identifiable, Equatable, Hashable, Sendable {
     public let itemId: String

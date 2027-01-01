@@ -11,6 +11,7 @@ final class CredentialProviderViewModel: ObservableObject {
         case credentialPicker
         case unlockForRequest
         case passkeyRegistration(relyingParty: String, userName: String)
+        case savePassword(service: String, userName: String)
         case configuration(appGroup: String, keychainGroupConfigured: Bool)
     }
 
@@ -33,6 +34,7 @@ struct CredentialProviderSheetView: View {
     let onUnlockWithBiometric: () -> Void
     let onSelectCandidate: (CredentialCandidate) -> Void
     let onConfirmPasskeyRegistration: () -> Void
+    let onConfirmSavePassword: () -> Void
     let onCompleteConfiguration: () -> Void
     let onCancel: () -> Void
 
@@ -69,6 +71,8 @@ struct CredentialProviderSheetView: View {
                                 unlockSection
                             } else if case let .passkeyRegistration(rpId, userName) = viewModel.mode {
                                 passkeyRegistrationSection(rpId: rpId, userName: userName)
+                            } else if case let .savePassword(service, userName) = viewModel.mode {
+                                savePasswordSection(service: service, userName: userName)
                             } else {
                                 candidateListSection
                             }
@@ -266,6 +270,46 @@ struct CredentialProviderSheetView: View {
 
             Button(action: onConfirmPasskeyRegistration) {
                 Label("Create and Save Passkey", systemImage: "person.badge.key.fill")
+                    .frame(maxWidth: .infinity, minHeight: ArxiphTokens.Metrics.touchTargetMin)
+                    .background(palette.primary.color)
+                    .foregroundStyle(palette.primaryFg.color)
+                    .clipShape(RoundedRectangle(cornerRadius: ArxiphTokens.Metrics.radiusMd))
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isBusy)
+        }
+        .padding(ArxiphTokens.Metrics.spacingUnit * 4)
+        .background(palette.surface.color)
+        .overlay(
+            RoundedRectangle(cornerRadius: ArxiphTokens.Metrics.radiusLg)
+                .stroke(palette.border.color, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: ArxiphTokens.Metrics.radiusLg))
+    }
+
+    private func savePasswordSection(service: String, userName: String) -> some View {
+        VStack(alignment: .leading, spacing: ArxiphTokens.Metrics.spacingUnit * 3) {
+            ArxiphStatusBadge(
+                systemImage: "key.fill",
+                text: "Save Password to Arxiph",
+                tone: .accent,
+                palette: palette
+            )
+
+            VStack(alignment: .leading, spacing: ArxiphTokens.Metrics.spacingUnit) {
+                Text("Website: \(service)")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.text.color)
+                Text(userName.isEmpty ? "No username" : "Account: \(userName)")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.textMuted.color)
+                Text("A saved login for this account gets the new password; the old one stays in its password history.")
+                    .font(.caption)
+                    .foregroundStyle(palette.textMuted.color)
+            }
+
+            Button(action: onConfirmSavePassword) {
+                Label("Save Password", systemImage: "square.and.arrow.down.fill")
                     .frame(maxWidth: .infinity, minHeight: ArxiphTokens.Metrics.touchTargetMin)
                     .background(palette.primary.color)
                     .foregroundStyle(palette.primaryFg.color)

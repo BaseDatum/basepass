@@ -37,6 +37,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     private var pendingOneTimeCodeOnly = false
     private var pendingCredentialRequest: (any ASCredentialRequest)?
     private var pendingRegistrationRequest: ASPasskeyCredentialRequest?
+    /// Login captured by an iOS 26.2+ save-password request, held until the user confirms.
+    private var pendingSave: PendingSavePassword?
 
     #if os(iOS)
     private var hostingController: UIHostingController<CredentialProviderSheetView>?
@@ -45,6 +47,16 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     #endif
 
     // MARK: - Lifecycle
+
+    public override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
+        Self.installSavePasswordHandlers()
+        super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
+    }
+
+    public required init?(coder: NSCoder) {
+        Self.installSavePasswordHandlers()
+        super.init(coder: coder)
+    }
 
     #if os(macOS)
     public override func loadView() {
@@ -90,6 +102,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         pendingOneTimeCodeOnly = false
         pendingCredentialRequest = nil
         pendingRegistrationRequest = nil
+        pendingSave = nil
 
         viewModel.mode = .credentialPicker
         viewModel.serviceSummary = summarizeServices(serviceIdentifiers)
@@ -107,6 +120,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         pendingOneTimeCodeOnly = false
         pendingCredentialRequest = nil
         pendingRegistrationRequest = nil
+        pendingSave = nil
 
         viewModel.mode = .credentialPicker
         viewModel.serviceSummary = requestParameters.relyingPartyIdentifier
@@ -123,6 +137,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         pendingOneTimeCodeOnly = true
         pendingCredentialRequest = nil
         pendingRegistrationRequest = nil
+        pendingSave = nil
 
         viewModel.mode = .credentialPicker
         viewModel.serviceSummary = summarizeServices(serviceIdentifiers)
@@ -173,6 +188,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         ensureExtensionBootstrapped()
         pendingCredentialRequest = credentialRequest
         pendingRegistrationRequest = nil
+        pendingSave = nil
         pendingPasskeyParameters = nil
         pendingServiceIdentifiers = []
         pendingOneTimeCodeOnly = false
@@ -195,6 +211,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         }
 
         pendingRegistrationRequest = passkeyRequest
+        pendingSave = nil
         pendingCredentialRequest = nil
         pendingPasskeyParameters = nil
         pendingServiceIdentifiers = []
@@ -206,6 +223,113 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         )
         viewModel.serviceSummary = identity.relyingPartyIdentifier
         beginInteractiveUnlockAndLoad()
+    }
+
+    // MARK: - Save Password (iOS 26.2+)
+
+    /// Registers the iOS 26.2 save-password entry points on this class.
+    ///
+    /// `prepareInterfaceForSavePasswordRequest:` and
+    /// `performSavePasswordRequestWithoutUserInteractionIfPossible:` (`ASSavePasswordRequest`)
+    /// only exist in the iOS 26.2+ SDK. They are added through the Objective-C runtime so the
+    /// extension builds with older SDKs, and so a newer SDK's typed superclass declarations never
+    /// clash with a Swift method carrying the same selector. Older systems never send them.
+    private static func installSavePasswordHandlers() {
+        #if os(iOS)
+        _ = savePasswordHandlersInstalled
+        #endif
+    }
+
+    #if os(iOS)
+    private static let savePasswordHandlersInstalled: Void = {
+        let prepare: @convention(block) (CredentialProviderViewController, NSObject) -> Void = { controller, request in
+            MainActor.assumeIsolated {
+                controller.prepareInterfaceForSavePassword(request)
+            }
+        }
+        let performSilently: @convention(block) (CredentialProviderViewController, NSObject) -> Void = { controller, _ in
+            MainActor.assumeIsolated {
+                // Saving always shows the confirmation sheet (and the unlock it may need).
+                controller.cancelWithExtensionError(.userInteractionRequired)
+            }
+        }
+        class_addMethod(
+            CredentialProviderViewController.self,
+            NSSelectorFromString("prepareInterfaceForSavePasswordRequest:"),
+            imp_implementationWithBlock(unsafeBitCast(prepare, to: AnyObject.self)),
+            "v@:@"
+        )
+        class_addMethod(
+            CredentialProviderViewController.self,
+            NSSelectorFromString("performSavePasswordRequestWithoutUserInteractionIfPossible:"),
+            imp_implementationWithBlock(unsafeBitCast(performSilently, to: AnyObject.self)),
+            "v@:@"
+        )
+    }()
+    #endif
+
+    private func prepareInterfaceForSavePassword(_ request: NSObject) {
+        ensureExtensionBootstrapped()
+        guard let save = PendingSavePassword(request: request) else {
+            Self.logger.error("Save-password request missing service identifier, credential, or URI")
+            cancelWithExtensionError(.failed)
+            return
+        }
+
+        pendingSave = save
+        pendingCredentialRequest = nil
+        pendingRegistrationRequest = nil
+        pendingPasskeyParameters = nil
+        pendingServiceIdentifiers = []
+        pendingOneTimeCodeOnly = false
+
+        viewModel.mode = .savePassword(service: save.serviceIdentifier, userName: save.username)
+        viewModel.serviceSummary = save.title ?? save.serviceIdentifier
+        beginInteractiveUnlockAndLoad()
+    }
+
+    private func handleConfirmSavePassword() {
+        guard let save = pendingSave else {
+            cancelAndClose(.failed)
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.viewModel.isBusy = true
+            self.viewModel.errorMessage = nil
+            defer { self.viewModel.isBusy = false }
+
+            do {
+                let vault = try await self.ensureVaultOpen()
+                guard !(await vault.isLocked()) else { throw ArxiphError.locked }
+                let saved = try await vault.saveLogin(
+                    uri: save.uri,
+                    username: save.username,
+                    password: save.password,
+                    title: save.title
+                )
+                self.pendingSave = nil
+                if saved.action != .unchanged {
+                    try? await CredentialIdentitySync.saveIdentities(passwords: [saved.candidate])
+                }
+                await self.closeVaultHandle()
+                self.completeSavePasswordRequest()
+            } catch {
+                self.viewModel.errorMessage = ArxiphError.map(error).localizedDescription
+            }
+        }
+    }
+
+    /// `ASCredentialProviderExtensionContext.completeSavePasswordRequest(completionHandler:)`
+    /// (iOS 26.2+), sent by selector for the same SDK reason as `installSavePasswordHandlers`.
+    private func completeSavePasswordRequest() {
+        let selector = NSSelectorFromString("completeSavePasswordRequestWithCompletionHandler:")
+        guard extensionContext.responds(to: selector) else {
+            cancelWithExtensionError(.failed)
+            return
+        }
+        _ = extensionContext.perform(selector, with: nil)
     }
 
     public override func prepareInterfaceForExtensionConfiguration() {
@@ -248,10 +372,14 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
             onConfirmPasskeyRegistration: { [weak self] in
                 self?.handleConfirmPasskeyRegistration()
             },
+            onConfirmSavePassword: { [weak self] in
+                self?.handleConfirmSavePassword()
+            },
             onCompleteConfiguration: { [weak self] in
                 self?.completeConfiguration()
             },
             onCancel: { [weak self] in
+                self?.pendingSave = nil
                 self?.cancelAndClose(.userCanceled)
             }
         )
@@ -389,8 +517,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
             try await fulfillRequest(pendingRequest, using: vault)
             return
         }
-        if pendingRegistrationRequest != nil {
-            // Stay on the registration confirmation screen until the user explicitly confirms.
+        if pendingRegistrationRequest != nil || pendingSave != nil {
+            // Stay on the registration / save confirmation screen until the user confirms.
             return
         }
 
@@ -623,6 +751,33 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     private func copyConcealedTotpToPasteboard(_ code: String) {
         ArxiphPasteboardHelper.copyConcealed(code)
+    }
+}
+
+/// Fields of an iOS 26.2 `ASSavePasswordRequest`, read through Objective-C key-value coding
+/// (`serviceIdentifier`, `credential`, `title`) because the installed SDK may predate the class.
+private struct PendingSavePassword {
+    let serviceIdentifier: String
+    let uri: String
+    let username: String
+    let password: String
+    let title: String?
+
+    init?(request: NSObject) {
+        guard let service = request.value(forKey: "serviceIdentifier") as? ASCredentialServiceIdentifier,
+              let credential = request.value(forKey: "credential") as? ASPasswordCredential,
+              !credential.password.isEmpty,
+              let uri = CredentialServiceMapper.uri(for: service)
+        else {
+            return nil
+        }
+        serviceIdentifier = service.identifier
+        self.uri = uri
+        username = credential.user
+        password = credential.password
+        let rawTitle = (request.value(forKey: "title") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        title = rawTitle?.isEmpty == false ? rawTitle : nil
     }
 }
 

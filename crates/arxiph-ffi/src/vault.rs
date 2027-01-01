@@ -18,8 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arxiph_core::generator::{PasswordConfig, generate_password};
 use arxiph_core::ids::ItemId;
 use arxiph_core::item::{
-    ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, SecureNoteItem,
-    VaultItem,
+    ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry,
+    SecureNoteItem, VaultItem,
 };
 use arxiph_core::totp::{DEFAULT_DIGITS, DEFAULT_PERIOD_SECS, TotpAlgorithm, TotpSecret};
 use arxiph_core::uri::{MatchMode, extract_primary_domain};
@@ -55,7 +55,8 @@ use crate::types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
     FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
     FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
-    FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
+    FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode,
+    FfiWakeConfig,
 };
 
 /// Mobile-safe UniFFI handle wrapping an open [`ArxiphVault`].
@@ -346,6 +347,51 @@ fn clean_opt(value: Option<String>) -> Option<String> {
 
 fn clean_secret_opt(value: Option<String>) -> Option<SecretString> {
     value.filter(|s| !s.is_empty()).map(SecretString::from)
+}
+
+/// Allocate a fresh UUIDv7 item id stamped at `now_ms`.
+fn new_item_id(now_ms: u64) -> Result<ItemId, FfiError> {
+    let mut rand = [0u8; 10];
+    getrandom::fill(&mut rand).map_err(|err| FfiError::Platform {
+        detail: format!("OS CSPRNG unavailable for ItemId generation: {err}"),
+    })?;
+    Ok(ItemId::new_v7(now_ms, rand))
+}
+
+/// Make `password` the login's current password, moving a different previous password into its
+/// password history (Private Base also keeps its own secret-column history on `put_item`).
+fn replace_login_password(
+    login: &mut LoginItem,
+    password: SecretString,
+    now_ms: u64,
+) -> FfiSaveLoginAction {
+    match login.password.take() {
+        Some(old) if old.expose_secret() == password.expose_secret() => {
+            login.password = Some(old);
+            FfiSaveLoginAction::Unchanged
+        }
+        old => {
+            if let Some(old) = old.filter(|pw| !pw.expose_secret().is_empty()) {
+                login
+                    .password_history
+                    .push(PasswordHistoryEntry::new(old, now_ms));
+            }
+            login.password = Some(password);
+            FfiSaveLoginAction::Updated
+        }
+    }
+}
+
+/// Usernames captured by a save-password prompt match stored logins trimmed and
+/// ASCII-case-insensitively (`Alice@Example.com` and `alice@example.com` are one account);
+/// an absent username only matches a login without one.
+fn save_usernames_match(stored: Option<&str>, saved: Option<&str>) -> bool {
+    let stored = stored.map(str::trim).filter(|s| !s.is_empty());
+    match (stored, saved) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -1123,13 +1169,7 @@ impl FfiVaultHandle {
 
         let item_id = match &existing {
             Some(item) => item.metadata.id,
-            None => {
-                let mut rand = [0u8; 10];
-                getrandom::fill(&mut rand).map_err(|err| FfiError::Platform {
-                    detail: format!("OS CSPRNG unavailable for ItemId generation: {err}"),
-                })?;
-                ItemId::new_v7(effective_now, rand)
-            }
+            None => new_item_id(effective_now)?,
         };
 
         let uris: Vec<LoginUri> = draft
@@ -1258,6 +1298,140 @@ impl FfiVaultHandle {
         shrink_mobile_sqlite_memory(&vault);
         release_apple_malloc_pressure();
         Ok(summary_from_metadata(saved))
+    }
+
+    /// Save a login captured by the platform's save-password prompt (iOS AutoFill
+    /// `ASSavePasswordRequest`) at `now_ms`.
+    ///
+    /// Looks up non-trashed logins for `uri` with the same registrable-domain matching the
+    /// AutoFill fill path uses, then picks the one whose username matches `username`
+    /// (trimmed, ASCII-case-insensitive). A match gets `password` as its current password with
+    /// the previous one appended to its password history; a match already holding `password`
+    /// is left untouched. Without a match a new login item is created, titled `title` or, when
+    /// that is empty, the URI's registrable domain.
+    pub async fn save_login(
+        &self,
+        uri: String,
+        username: String,
+        password: String,
+        title: Option<String>,
+        now_ms: u64,
+    ) -> Result<FfiSaveLoginResult, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let uri = uri.trim().to_owned();
+        if uri.is_empty() {
+            return Err(FfiError::Platform {
+                detail: "save_login requires a website or app URI".to_owned(),
+            });
+        }
+        let password = SecretString::from(password);
+        if password.expose_secret().is_empty() {
+            return Err(FfiError::InvalidCredentials {
+                detail: "saved password must not be empty".to_owned(),
+            });
+        }
+        let username = clean_opt(Some(username));
+        let effective_now = if now_ms == 0 {
+            current_unix_ms()
+        } else {
+            now_ms
+        };
+
+        let candidates = vault
+            .match_uri(&uri, MatchMode::Domain)
+            .await
+            .map_err(map_store_error)?;
+        let mut existing = None;
+        for meta in candidates {
+            if meta.is_deleted() || meta.item_type != ItemType::Login {
+                continue;
+            }
+            let item = vault.get_item(meta.id).await.map_err(map_store_error)?;
+            if let ItemContent::Login(login) = &item.payload.content
+                && save_usernames_match(login.username.as_deref(), username.as_deref())
+            {
+                existing = Some(item);
+                break;
+            }
+        }
+
+        let (mut item, action) = match existing {
+            Some(mut item) => {
+                let action = match &mut item.payload.content {
+                    ItemContent::Login(login) => {
+                        replace_login_password(login, password, effective_now)
+                    }
+                    _ => {
+                        return Err(FfiError::Internal {
+                            detail: "save_login matched a non-login item".to_owned(),
+                        });
+                    }
+                };
+                (item, action)
+            }
+            None => {
+                let primary_domain = extract_primary_domain(&uri);
+                let title = clean_opt(title)
+                    .or_else(|| primary_domain.clone())
+                    .unwrap_or_else(|| uri.clone());
+                let uris = vec![LoginUri::new(uri, None)];
+                let login = LoginItem {
+                    username: username.clone(),
+                    password: Some(password),
+                    uris: uris.clone(),
+                    totp: None,
+                    passkeys: Vec::new(),
+                    password_history: Vec::new(),
+                };
+                let mut meta = ItemMetadata::new(
+                    new_item_id(effective_now)?,
+                    vault.vault_id(),
+                    ItemType::Login,
+                    title,
+                    effective_now,
+                );
+                meta.subtitle = username;
+                meta.uris = uris;
+                meta.primary_domain = primary_domain;
+                let item = VaultItem {
+                    metadata: meta,
+                    payload: ItemPayload::new(ItemContent::Login(Box::new(login))),
+                };
+                (item, FfiSaveLoginAction::Created)
+            }
+        };
+
+        let saved = if action == FfiSaveLoginAction::Unchanged {
+            item.metadata
+        } else {
+            item.metadata.updated_at_ms = effective_now;
+            vault
+                .put_item(&item, effective_now)
+                .await
+                .map_err(map_store_error)?
+        };
+        shrink_mobile_sqlite_memory(&vault);
+        release_apple_malloc_pressure();
+
+        let primary_domain = saved.primary_domain.clone().or_else(|| {
+            saved
+                .uris
+                .iter()
+                .find_map(|u| extract_primary_domain(&u.uri))
+        });
+        Ok(FfiSaveLoginResult {
+            item_id: saved.id.to_string(),
+            action,
+            title: saved.title,
+            username: match &item.payload.content {
+                ItemContent::Login(login) => login.username.clone(),
+                _ => None,
+            },
+            primary_domain,
+        })
     }
 
     /// Soft-delete (`permanent == false`) or permanently purge (`permanent == true`) an item
@@ -1541,5 +1715,232 @@ mod tests {
             .expect("unlock with password");
         assert!(!reopened.is_locked());
         reopened.close().await;
+    }
+
+    const SAVE_MASTER_PASSWORD: &str = "Save-Login-Master-2026!";
+
+    /// Fresh password-protected vault in a temp dir with an in-memory keystore (never the host
+    /// keychain), returned unlocked.
+    async fn unlocked_save_vault(dir: &tempfile::TempDir) -> Arc<FfiVaultHandle> {
+        let handle = open_mobile_with_keystore(
+            dir.path().join("save.db").to_string_lossy().into_owned(),
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .expect("create vault");
+        handle
+            .configure_master_password_mobile(SAVE_MASTER_PASSWORD.to_owned())
+            .expect("configure master password");
+        handle
+    }
+
+    async fn stored_login(handle: &FfiVaultHandle, item_id: &str) -> LoginItem {
+        let vault = handle.vault_arc().expect("vault");
+        let item = vault
+            .get_item(ItemId::parse_str(item_id).expect("item id"))
+            .await
+            .expect("get item");
+        match item.payload.content {
+            ItemContent::Login(login) => *login,
+            _ => panic!("expected a login item"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn save_login_creates_new_login_found_by_autofill_lookup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = unlocked_save_vault(&dir).await;
+
+        let saved = handle
+            .save_login(
+                "https://accounts.example.com/signup".to_owned(),
+                " alice@example.com ".to_owned(),
+                "first-Secret-1".to_owned(),
+                None,
+                1_767_000_000_000,
+            )
+            .await
+            .expect("save new login");
+        assert_eq!(saved.action, FfiSaveLoginAction::Created);
+        assert_eq!(saved.title, "example.com");
+        assert_eq!(saved.username.as_deref(), Some("alice@example.com"));
+        assert_eq!(saved.primary_domain.as_deref(), Some("example.com"));
+
+        let matches = handle
+            .lookup_for_uri("https://www.example.com/login".to_owned())
+            .await
+            .expect("lookup");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].item_id, saved.item_id);
+        let secret = handle
+            .reveal_credential(saved.item_id.clone(), 1_767_000_000)
+            .await
+            .expect("reveal");
+        assert_eq!(secret.username.as_deref(), Some("alice@example.com"));
+        assert_eq!(secret.password.as_deref(), Some("first-Secret-1"));
+
+        let titled = handle
+            .save_login(
+                "https://example.org".to_owned(),
+                String::new(),
+                "pin-only".to_owned(),
+                Some("Example Org".to_owned()),
+                1_767_000_000_001,
+            )
+            .await
+            .expect("save titled login without username");
+        assert_eq!(titled.action, FfiSaveLoginAction::Created);
+        assert_eq!(titled.title, "Example Org");
+        assert_eq!(titled.username, None);
+        handle.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn save_login_updates_same_site_and_username_keeping_history() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = unlocked_save_vault(&dir).await;
+
+        let created = handle
+            .save_login(
+                "https://example.com".to_owned(),
+                "alice@example.com".to_owned(),
+                "old-Secret-1".to_owned(),
+                Some("Example".to_owned()),
+                1_767_000_000_000,
+            )
+            .await
+            .expect("create");
+
+        // Password change on another subdomain, username in different case: same account.
+        let updated = handle
+            .save_login(
+                "https://login.example.com/change-password".to_owned(),
+                "Alice@Example.com".to_owned(),
+                "new-Secret-2".to_owned(),
+                Some("Ignored On Update".to_owned()),
+                1_767_000_100_000,
+            )
+            .await
+            .expect("update");
+        assert_eq!(updated.action, FfiSaveLoginAction::Updated);
+        assert_eq!(updated.item_id, created.item_id);
+        assert_eq!(updated.title, "Example");
+
+        let login = stored_login(&handle, &created.item_id).await;
+        assert_eq!(
+            login
+                .password
+                .as_ref()
+                .map(|p| p.expose_secret().to_owned()),
+            Some("new-Secret-2".to_owned())
+        );
+        assert_eq!(login.password_history.len(), 1);
+        assert_eq!(
+            login.password_history[0].password.expose_secret(),
+            "old-Secret-1"
+        );
+        assert_eq!(login.password_history[0].last_used_at_ms, 1_767_000_100_000);
+
+        // Saving the current password again changes nothing.
+        let unchanged = handle
+            .save_login(
+                "https://example.com".to_owned(),
+                "alice@example.com".to_owned(),
+                "new-Secret-2".to_owned(),
+                None,
+                1_767_000_200_000,
+            )
+            .await
+            .expect("unchanged");
+        assert_eq!(unchanged.action, FfiSaveLoginAction::Unchanged);
+        assert_eq!(unchanged.item_id, created.item_id);
+        assert_eq!(
+            stored_login(&handle, &created.item_id)
+                .await
+                .password_history
+                .len(),
+            1
+        );
+
+        // A different username on the same site is a separate account.
+        let other = handle
+            .save_login(
+                "https://example.com".to_owned(),
+                "bob@example.com".to_owned(),
+                "bob-Secret-3".to_owned(),
+                None,
+                1_767_000_300_000,
+            )
+            .await
+            .expect("second account");
+        assert_eq!(other.action, FfiSaveLoginAction::Created);
+        assert_ne!(other.item_id, created.item_id);
+
+        let matches = handle
+            .lookup_for_uri("https://example.com".to_owned())
+            .await
+            .expect("lookup");
+        assert_eq!(matches.len(), 2);
+        handle.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn save_login_refused_when_locked_or_empty_writes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = unlocked_save_vault(&dir).await;
+
+        let empty = handle
+            .save_login(
+                "https://example.com".to_owned(),
+                "alice".to_owned(),
+                String::new(),
+                None,
+                1,
+            )
+            .await
+            .expect_err("empty password rejected");
+        assert!(
+            matches!(empty, FfiError::InvalidCredentials { .. }),
+            "{empty:?}"
+        );
+        let no_uri = handle
+            .save_login(
+                "  ".to_owned(),
+                "alice".to_owned(),
+                "pw".to_owned(),
+                None,
+                1,
+            )
+            .await
+            .expect_err("empty uri rejected");
+        assert!(matches!(no_uri, FfiError::Platform { .. }), "{no_uri:?}");
+
+        // A cancelled save request never reaches the vault; a locked vault refuses the write.
+        handle.lock().expect("lock");
+        let locked = handle
+            .save_login(
+                "https://example.com".to_owned(),
+                "alice".to_owned(),
+                "pw".to_owned(),
+                None,
+                1,
+            )
+            .await
+            .expect_err("locked vault refuses save");
+        assert!(matches!(locked, FfiError::Locked), "{locked:?}");
+
+        handle
+            .unlock_with_password(SAVE_MASTER_PASSWORD.to_owned())
+            .expect("unlock");
+        assert!(
+            handle
+                .list_items(true)
+                .await
+                .expect("list items")
+                .is_empty(),
+            "rejected saves must not create items"
+        );
+        handle.close().await;
     }
 }
