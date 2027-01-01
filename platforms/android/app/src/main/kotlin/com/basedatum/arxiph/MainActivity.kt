@@ -36,6 +36,8 @@ import com.basedatum.arxiph.adapters.ArxiphAndroidBiometricProvider
 import com.basedatum.arxiph.adapters.ArxiphAndroidPasskeyAuthenticator
 import com.basedatum.arxiph.ffi.AndroidKeystoreInit
 import com.basedatum.arxiph.ffi.FfiInviteScanner
+import com.basedatum.arxiph.ffi.FfiVirtualDeviceAccess
+import com.basedatum.arxiph.ffi.FfiVirtualDeviceStatus
 import com.basedatum.arxiph.scan.InviteScanSessionHolder
 import com.basedatum.arxiph.scan.InviteScannerActivity
 import com.basedatum.arxiph.tokens.ArxiphPalette
@@ -90,6 +92,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var itemTotpInput: EditText
     private lateinit var inviteInput: EditText
     private lateinit var syncStatusView: TextView
+    private lateinit var vdStatusView: TextView
+    private lateinit var vdNoticeView: TextView
+    private lateinit var vdSignInGroup: LinearLayout
+    private lateinit var vdEmailInput: EditText
+    private lateinit var vdCodeInput: EditText
+    private lateinit var vdSignOutButton: Button
+    private var vdPendingOtpId: String? = null
+    private var vdConnectedThisUnlock = false
 
     private lateinit var unlockButton: Button
     private lateinit var configurePasswordButton: Button
@@ -541,6 +551,60 @@ class MainActivity : AppCompatActivity() {
                 strokeColor = borderControlColor,
             ) { performJoinWithInvite() },
         )
+
+        // Optional hosted Virtual Device: sign-in is offered only here and never gates the vault.
+        syncCard.addView(sectionHeading("Virtual Device", textColor))
+        vdStatusView = TextView(this).apply {
+            setTextColor(secondaryColor)
+            textSize = 13f
+            setPadding(0, dp(6), 0, dp(6))
+            text = "Not set up"
+        }
+        syncCard.addView(vdStatusView)
+        vdNoticeView = TextView(this).apply {
+            setTextColor(secondaryColor)
+            textSize = 12f
+            setPadding(0, 0, 0, dp(6))
+            text = runCatching { FfiVaultGateway.pricingNotice() }.getOrDefault("")
+            visibility = View.GONE
+        }
+        syncCard.addView(vdNoticeView)
+        vdSignInGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        vdEmailInput = styledEditText("you@example.com", isPassword = false, palette = palette).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        vdSignInGroup.addView(vdEmailInput)
+        vdSignInGroup.addView(
+            styledButton(
+                label = "Sign in with email",
+                bgColor = primaryColor,
+                fgColor = primaryFgColor,
+                strokeColor = primaryColor,
+            ) { performStartEmailSignIn() },
+        )
+        vdCodeInput = styledEditText("Code from your email", isPassword = true, palette = palette).apply {
+            visibility = View.GONE
+        }
+        vdSignInGroup.addView(vdCodeInput)
+        vdSignInGroup.addView(
+            styledButton(
+                label = "Verify code",
+                bgColor = surfaceMutedColor,
+                fgColor = textColor,
+                strokeColor = borderControlColor,
+            ) { performVerifyEmailSignIn() },
+        )
+        syncCard.addView(vdSignInGroup)
+        vdSignOutButton = styledButton(
+            label = "Sign out on this device",
+            bgColor = surfaceMutedColor,
+            fgColor = textColor,
+            strokeColor = borderControlColor,
+        ) { performHostedSignOut() }.apply { visibility = View.GONE }
+        syncCard.addView(vdSignOutButton)
         root.addView(syncCard)
 
         // System Autofill & Credential Manager settings shortcut.
@@ -632,6 +696,7 @@ class MainActivity : AppCompatActivity() {
         )
         statusIconView.contentDescription = statusTextView.text
         if (::lockButton.isInitialized) lockButton.isEnabled = !locked
+        if (locked) vdConnectedThisUnlock = false
         if (::lookupUriInput.isInitialized) lookupUriInput.isEnabled = !locked
         if (::lookupButton.isInitialized) lookupButton.isEnabled = !locked
         if (::saveItemButton.isInitialized) saveItemButton.isEnabled = !locked
@@ -857,7 +922,76 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderVirtualDevice(status: FfiVirtualDeviceStatus) {
+        if (!::vdStatusView.isInitialized) return
+        vdStatusView.text = "${status.headline}\n${status.detail}"
+        val attached = status.access == FfiVirtualDeviceAccess.CONNECTED ||
+            status.access == FfiVirtualDeviceAccess.GRACE_PERIOD
+        vdNoticeView.visibility = if (status.offerSignIn || attached) View.VISIBLE else View.GONE
+        vdSignInGroup.visibility = if (status.offerSignIn) View.VISIBLE else View.GONE
+        vdSignOutButton.visibility = if (status.signedIn) View.VISIBLE else View.GONE
+        if (!status.offerSignIn) {
+            vdPendingOtpId = null
+            vdCodeInput.text?.clear()
+            vdCodeInput.visibility = View.GONE
+        }
+    }
+
+    /** Connect the hosted Virtual Device after unlock; its absence is a status, never an error. */
+    private fun connectVirtualDevice() {
+        uiScope.launch {
+            runCatching {
+                VaultSessionManager.getOrOpenSynced(applicationContext).connectVirtualDevice()
+            }.onSuccess { renderVirtualDevice(it) }
+        }
+    }
+
+    private fun performStartEmailSignIn() {
+        val email = vdEmailInput.text?.toString()?.trim().orEmpty()
+        uiScope.launch {
+            runCatching {
+                VaultSessionManager.getOrOpenSynced(applicationContext).startEmailSignIn(email)
+            }.onSuccess { otpId ->
+                vdPendingOtpId = otpId
+                vdCodeInput.visibility = View.VISIBLE
+                vdStatusView.text = "We sent a code to $email."
+            }.onFailure { err ->
+                vdStatusView.text = "Couldn't send a code: ${err.message ?: err.javaClass.simpleName}"
+            }
+        }
+    }
+
+    private fun performVerifyEmailSignIn() {
+        val otpId = vdPendingOtpId
+        val code = vdCodeInput.text?.toString()?.trim().orEmpty()
+        if (otpId == null) {
+            vdStatusView.text = "Request a sign-in code first."
+            return
+        }
+        uiScope.launch {
+            runCatching {
+                VaultSessionManager.getOrOpenSynced(applicationContext).verifyEmailSignIn(otpId, code)
+            }.onSuccess { status ->
+                renderVirtualDevice(status)
+            }.onFailure { err ->
+                vdStatusView.text = "Couldn't sign in: ${err.message ?: err.javaClass.simpleName}"
+            }
+        }
+    }
+
+    private fun performHostedSignOut() {
+        uiScope.launch {
+            runCatching {
+                VaultSessionManager.getOrOpenSynced(applicationContext).signOutHosted()
+            }.onSuccess { renderVirtualDevice(it) }
+        }
+    }
+
     private fun loadAllVaultItems() {
+        if (!vdConnectedThisUnlock) {
+            vdConnectedThisUnlock = true
+            connectVirtualDevice()
+        }
         uiScope.launch {
             val outcome = runCatching {
                 val gateway = VaultSessionManager.getOrOpenSynced(applicationContext)

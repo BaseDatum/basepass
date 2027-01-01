@@ -16,9 +16,11 @@ import com.basedatum.arxiph.ffi.FfiPasskeyAuthenticator
 import com.basedatum.arxiph.ffi.FfiPasskeyCreateRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyCreateWithHashRequest
 import com.basedatum.arxiph.ffi.FfiVaultHandle
+import com.basedatum.arxiph.ffi.FfiVirtualDeviceStatus
 import com.basedatum.arxiph.ffi.FfiWakeConfig
 import com.basedatum.arxiph.ffi.arxiphFfiVersion
 import com.basedatum.arxiph.ffi.resolveClientConfig
+import com.basedatum.arxiph.ffi.virtualDevicePricingNotice
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -180,6 +182,31 @@ class FfiVaultGateway(
             parkedChanges = s.parkedChanges.toLong(),
             activeConditions = s.activeConditions.toInt(),
         )
+    }
+
+    /**
+     * Configure optional Private Base sign-in and connect the hosted Virtual Device (after every
+     * unlock). Business states (signed out, not enabled, unreachable) are statuses, not errors.
+     */
+    suspend fun connectVirtualDevice(): FfiVirtualDeviceStatus = withContext(Dispatchers.IO) {
+        handle.connectVirtualDevice()
+    }
+
+    /** Last hosted Virtual Device status (no network I/O). */
+    fun virtualDeviceStatus(): FfiVirtualDeviceStatus = handle.virtualDeviceStatus()
+
+    /** Email a one-time sign-in code; returns the `otpId` for [verifyEmailSignIn]. */
+    suspend fun startEmailSignIn(email: String): String = withContext(Dispatchers.IO) {
+        handle.startEmailSignIn(email)
+    }
+
+    /** Finish email sign-in and reconnect the Virtual Device. */
+    suspend fun verifyEmailSignIn(otpId: String, code: String): FfiVirtualDeviceStatus =
+        withContext(Dispatchers.IO) { handle.verifyEmailSignIn(otpId, code) }
+
+    /** Sign out on this device; the vault and peer-to-peer sync keep working. */
+    suspend fun signOutHosted(): FfiVirtualDeviceStatus = withContext(Dispatchers.IO) {
+        handle.signOutHosted()
     }
 
     /** Start background sync (Seam §4.7). */
@@ -382,6 +409,9 @@ class FfiVaultGateway(
     )
 
     companion object {
+        /** Shared "free for now, paid later" Virtual Device notice (same string on every platform). */
+        fun pricingNotice(): String = virtualDevicePricingNotice()
+
         /** Open or create a lean local mobile-profile vault (autofill / CredMan extensions). */
         suspend fun openMobile(
             dbPath: String,

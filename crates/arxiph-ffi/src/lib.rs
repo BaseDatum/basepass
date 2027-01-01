@@ -29,6 +29,8 @@ pub mod android_jni;
 pub mod callbacks;
 pub mod config;
 pub mod error;
+#[cfg(feature = "sync")]
+pub mod hosted;
 pub mod keychain;
 pub mod passkey;
 #[cfg(feature = "sync")]
