@@ -1435,3 +1435,102 @@ fn sends_never_set_any_client_offline_entitlement_flag() {
         );
     }
 }
+
+/// Regression (owner report): a default Send on an account with no Virtual Device came back
+/// "Same Network Only" with a `http://<lan-ip>:47474/` URL because Arxiph never gave Private
+/// Base a relay WebSocket URL. Opening the vault with the hosted relay configured must yield a
+/// relay-reachable `https://link.arxiph.com/s/` link, and the text the app displays must be that
+/// same URL with only the key masked.
+#[tokio::test]
+async fn send_with_hosted_relay_configured_is_not_same_network_only() {
+    let dir = TempDir::new().expect("tempdir");
+    let pb_opts = privatebase::Options {
+        keystore: privatebase::QuickstartKeystore::InMemoryTest,
+        network_enabled: false,
+        lan_discovery: false,
+        relay_presence_discovery: false,
+        ephemeral: true,
+        relay_endpoint: Some(arxiph_store::DEFAULT_PRIVATEBASE_RELAY_URL.to_owned()),
+        ..privatebase::Options::default()
+    };
+    let vault = ArxiphVault::open(
+        dir.path().join("personal.db"),
+        VaultOpenOptions {
+            profile: VaultProfile::Desktop,
+            vault_name: "Personal".to_owned(),
+            lock_config: privatebase::LockConfig::default(),
+            privatebase_options: pb_opts,
+            ..VaultOpenOptions::default()
+        },
+    )
+    .await
+    .expect("open vault");
+    assert!(vault.privatebase().virtual_device_endpoint().is_none());
+
+    let created = SendService::new(&vault)
+        .create(
+            CreateSendRequest {
+                name: "Relay Send".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("relay-send-secret".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(1),
+                password_mode: LinkPassword::None,
+                max_opens: None,
+                link_base: None,
+                available_offline: false,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect("default Send without a Virtual Device");
+
+    assert_eq!(
+        created.availability,
+        LinkAvailability::WhileYourDevicesAreOnline
+    );
+    let url = created.url.expose_secret();
+    assert!(
+        url.starts_with("https://link.arxiph.com/s/#1"),
+        "not the Arxiph link host"
+    );
+    let frag = link_core::decode_link_url(url).expect("decode fragment");
+    assert!(
+        frag.hints().iter().any(|h| matches!(
+            h,
+            LinkHint::Relay(r) if r.ws_url == "wss://ws-0.fra1.relay.privatebase.io/relay"
+        )),
+        "link must carry the hosted relay hint"
+    );
+
+    // Displayed text == copied URL except for the masked key.
+    let shown = created.display_url();
+    let (copied_base, copied_key) = url.split_once('#').expect("fragment");
+    assert!(!copied_key.is_empty());
+    assert_eq!(shown, format!("{copied_base}#••••••••"));
+    assert!(!shown.contains(copied_key));
+}
+
+#[test]
+fn link_display_text_keeps_host_and_path_and_masks_only_the_key() {
+    use arxiph_store::sends::link_display_text;
+    assert_eq!(
+        link_display_text("https://link.arxiph.com/s/#1SECRETKEY"),
+        "https://link.arxiph.com/s/#••••••••"
+    );
+    assert_eq!(
+        link_display_text("http://192.168.8.11:47474/#1SECRETKEY"),
+        "http://192.168.8.11:47474/#••••••••"
+    );
+    assert_eq!(
+        link_display_text("https://link.arxiph.com/s/"),
+        "https://link.arxiph.com/s/"
+    );
+}

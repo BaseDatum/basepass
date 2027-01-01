@@ -186,6 +186,24 @@ impl fmt::Debug for CreatedSend {
     }
 }
 
+impl CreatedSend {
+    /// Text shown in place of the bearer link: the exact URL that Copy, the QR code and the
+    /// share sheet carry, with only the `#` fragment key masked.
+    #[must_use]
+    pub fn display_url(&self) -> String {
+        link_display_text(self.url.expose_secret())
+    }
+}
+
+/// Mask the `#` fragment key of a bearer link while keeping its scheme, host and path intact.
+#[must_use]
+pub fn link_display_text(url: &str) -> String {
+    match url.split_once('#') {
+        Some((base, _key)) => format!("{base}#••••••••"),
+        None => url.to_owned(),
+    }
+}
+
 /// Summary returned by [`SendService::cleanup_expired`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SendCleanupReport {

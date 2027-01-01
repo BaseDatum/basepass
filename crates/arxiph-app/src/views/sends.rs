@@ -460,11 +460,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
     if let Some(created) = &sends_state.last_created {
         let copy_url = created.url.expose_secret().to_owned();
         let (avail_label, avail_tone, avail_icon) = availability_pill(created.availability);
-        let masked_link = format!(
-            "{}/s/{}#••••••••",
-            arxiph_store::DEFAULT_LINK_HOST,
-            created.record.pb_link_id
-        );
+        let masked_link = created.display_url();
 
         let mut created_card = field_card("sends/created-card")
             .title("SHAREABLE LINK")
@@ -525,7 +521,9 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                     .w_full(),
             );
 
-        if created.availability != LinkAvailability::Anytime {
+        if created.availability == LinkAvailability::SameNetworkOnly {
+            created_card = created_card.child(same_network_only_callout(k).key("created-lan-only"));
+        } else if created.availability != LinkAvailability::Anytime {
             created_card = created_card.child(
                 row()
                     .key("created-device-note")
@@ -534,7 +532,7 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                     .items_center()
                     .child(icons::render(&icons::raw::MONITOR, 13.0, k.c.text_accent).key("icon"))
                     .child(
-                        text("Opens only while one of your devices is online.")
+                        text(DEVICES_ONLINE_NOTE)
                             .key("text")
                             .font(k.ty.text_xsmall)
                             .color(k.c.text_muted)
@@ -1465,9 +1463,11 @@ fn mount_send_qr_modal(
         )
         .child(qr_el);
 
-    if created.availability != LinkAvailability::Anytime {
+    if created.availability == LinkAvailability::SameNetworkOnly {
+        content = content.child(same_network_only_callout(k).key("sends/qr-lan-only"));
+    } else if created.availability != LinkAvailability::Anytime {
         content = content.child(
-            text("Opens only while one of your devices is online.")
+            text(DEVICES_ONLINE_NOTE)
                 .key("sends/qr-device-note")
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)
@@ -1577,6 +1577,24 @@ fn send_kind_icon(kind: SendKind) -> &'static Icon {
         SendKind::Credential => &icons::raw::KEY,
         SendKind::File => &icons::raw::PAPERCLIP,
     }
+}
+
+/// Shown for relay-served links (no Virtual Device copy).
+const DEVICES_ONLINE_NOTE: &str = "Opens only while one of your devices is online.";
+
+/// Plain warning for a link that only works on the sender's local network.
+const SAME_NETWORK_ONLY_NOTE: &str = "This link only opens for people on the same network as \
+     this device (for example the same Wi-Fi). No Private Base relay was available when it was \
+     created, so the link points at this device's local address. Check your connection, then \
+     create the Send again to get a link that opens anywhere.";
+
+fn same_network_only_callout(k: &Kit) -> El {
+    Callout::warning()
+        .title("Local Network Only")
+        .description(SAME_NETWORK_ONLY_NOTE)
+        .icon(&icons::raw::WIFI_OFF)
+        .role("alert")
+        .build(k)
 }
 
 fn availability_pill(avail: LinkAvailability) -> (&'static str, PillTone, &'static Icon) {
