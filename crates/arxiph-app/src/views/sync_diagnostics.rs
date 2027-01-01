@@ -335,20 +335,23 @@ fn build_sync_status_card(
             );
         }
 
-        if summary.is_stuck || !summary.blocking_conditions.is_empty() {
-            let desc = if summary.blocking_conditions.is_empty() {
-                "Sync appears stalled. Use Inspect Sync below to diagnose peer connectivity."
-                    .to_owned()
-            } else {
-                summary.blocking_conditions.join(" · ")
-            };
+        if summary.finishing_first_sync && summary.blocking_conditions.is_empty() {
             card = card.child(
-                Callout::warning()
-                    .title("Sync Attention Needed")
-                    .description(desc)
+                Callout::info()
+                    .title("Finishing first sync…")
+                    .description(
+                        "Some data from your other device is still being set up on this one. This finishes on its own.",
+                    )
                     .build(k)
-                    .key("sync-diag/blocking-callout"),
+                    .key("sync-diag/first-sync-callout"),
             );
+        } else if summary.is_stuck || !summary.blocking_conditions.is_empty() {
+            card = card.child(build_attention_callout(
+                summary,
+                unlocked.sync_attention_details_open,
+                k,
+                ext,
+            ));
         }
     } else {
         card = card.child(
@@ -715,6 +718,108 @@ fn build_device_linking_card(
     }
 
     card.build(k, ext)
+}
+
+/// One plain sentence per cause; the raw engine detail sits behind "Details" and copies for
+/// support.
+fn build_attention_callout(
+    summary: &arxiph_store::VaultSyncSummary,
+    details_open: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let mut lines: Vec<String> = summary.blocking_conditions.clone();
+    if lines.is_empty() {
+        lines.push(
+            "Sync appears stalled. Use Inspect Sync below to diagnose peer connectivity."
+                .to_owned(),
+        );
+    }
+    let mut body = col().key("sync-diag/attention-lines").w_full().gap(6.0);
+    for (idx, line) in lines.iter().enumerate() {
+        body = body.child(
+            text(line.clone())
+                .key(format!("sync-diag/attention-line/{idx}"))
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_strong)
+                .wrap()
+                .w_full(),
+        );
+    }
+    let details = summary.blocking_details.join("\n");
+    let mut well = field_card("sync-diag/blocking-callout")
+        .well()
+        .gap(8.0)
+        .child(
+            row()
+                .key("sync-diag/attention-head")
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .child(
+                    text("Sync needs attention")
+                        .key("sync-diag/attention-title")
+                        .font(k.ty.small_medium)
+                        .color(k.c.warning.fg)
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
+        )
+        .child(body);
+    if !details.is_empty() {
+        let copy = details.clone();
+        let mut actions = row()
+            .key("sync-diag/attention-actions")
+            .w_full()
+            .gap(8.0)
+            .flex_wrap()
+            .child(
+                Button::new(if details_open {
+                    "Hide Details"
+                } else {
+                    "Details"
+                })
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, _tx: &mut Tx| {
+                    if let Some(u) = s.unlocked_mut() {
+                        u.sync_attention_details_open = !u.sync_attention_details_open;
+                    }
+                })
+                .build(k)
+                .key("sync-diag/attention-details-btn"),
+            );
+        if details_open {
+            actions = actions.child(
+                Button::new("Copy Details")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .icon(&icons::raw::COPY)
+                    .press_on_return(true)
+                    .on_press(move |_s: &mut AppState, tx: &mut Tx| {
+                        tx.copy(copy.clone());
+                        tx.announce("Copied sync details", LiveRegion::Polite);
+                    })
+                    .build(k)
+                    .key("sync-diag/attention-copy-btn"),
+            );
+        }
+        well = well.child(actions);
+        if details_open {
+            well = well.child(
+                text(details)
+                    .key("sync-diag/attention-details")
+                    .font(ext.ui_tabular)
+                    .color(k.c.text_muted)
+                    .selectable(true)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+    }
+    well.build(k, ext)
 }
 
 fn build_copy_invite_row(invite: &SecretString, k: &Kit) -> El {

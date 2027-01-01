@@ -1355,6 +1355,8 @@ pub struct ZeroizingVaultState {
     pub toast_until: Option<f64>,
     pub sync_summary: Option<VaultSyncSummary>,
     pub sync_inspector_text: Option<String>,
+    /// The Sync attention box shows its raw technical detail (support disclosure).
+    pub sync_attention_details_open: bool,
     pub pending_device_invite: Option<SecretString>,
     /// Animated fountain-coded invite QR + phone back-channel status.
     pub invite_broadcast: Option<crate::invite_scan_state::InviteBroadcastView>,
@@ -1420,6 +1422,7 @@ impl ZeroizingVaultState {
             toast_until: None,
             sync_summary: None,
             sync_inspector_text: None,
+            sync_attention_details_open: false,
             pending_device_invite: None,
             invite_broadcast: None,
             lan_pairing_offer: None,
@@ -5582,6 +5585,8 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         relay_balance_limit_bytes: None,
         is_stuck: false,
         blocking_conditions: Vec::new(),
+        blocking_details: Vec::new(),
+        finishing_first_sync: false,
     });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).

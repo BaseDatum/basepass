@@ -1991,6 +1991,11 @@ async fn run_worker_loop(
             },
             WorkerCommand::RefreshSyncStatus => {
                 if let Some(vault) = state.vault.as_ref() {
+                    // Changes that parked before a Private Base table existed replay here, so
+                    // the status never reports them as needing attention.
+                    if let Err(err) = vault.heal_parked_private_base_tables() {
+                        tracing::warn!(error = %err, "failed to replay parked link changes");
+                    }
                     match vault.sync_summary() {
                         Ok(summary) => {
                             inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
