@@ -351,6 +351,8 @@ pub enum WorkerCommand {
     Views(crate::views_state::ViewsCommand),
     /// Wave 4 feature views command (Watchtower, Shared Vaults, Import/Export, Passkeys).
     FeatureViews(crate::feature_views_state::FeatureViewsCommand),
+    /// Handles, contacts and share-by-handle command.
+    Contacts(crate::contacts_state::ContactsCommand),
     /// Mobile host push wake registration (APNs token from Swift `AppDelegate`).
     RegisterApnsPushWake {
         token_hex: String,
@@ -673,6 +675,7 @@ impl fmt::Debug for WorkerCommand {
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
             Self::FeatureViews(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
+            Self::Contacts(cmd) => f.debug_tuple("Contacts").field(cmd).finish(),
             Self::Desktop(cmd) => f.debug_tuple("Desktop").field(cmd).finish(),
             Self::Shutdown => f.write_str("Shutdown"),
         }
@@ -827,6 +830,11 @@ pub enum WorkerEvent {
     Views(crate::views_state::ViewsEvent),
     /// Wave 4 feature views event (Watchtower, Shared Vaults, Import/Export, Passkeys).
     FeatureViews(crate::feature_views_state::FeatureViewsEvent),
+    /// Handles, contacts and share-by-handle event.
+    Contacts(crate::contacts_state::ContactsEvent),
+    /// Mobile host camera scan decoded a QR payload; the UI thread routes it to contacts (add
+    /// contact, verify) when contacts expects a scan, else to the device-invite scanner.
+    ScannedPayload { payload: SecretBytes },
     /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
     Desktop(crate::desktop_state::DesktopEvent),
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
@@ -1056,6 +1064,11 @@ impl fmt::Debug for WorkerEvent {
                 .finish(),
             Self::Views(ev) => f.debug_tuple("Views").field(ev).finish(),
             Self::FeatureViews(ev) => f.debug_tuple("W4Views").field(ev).finish(),
+            Self::Contacts(ev) => f.debug_tuple("Contacts").field(ev).finish(),
+            Self::ScannedPayload { .. } => f
+                .debug_struct("ScannedPayload")
+                .field("payload", &REDACTED)
+                .finish(),
             Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
             Self::Error { message } => f.debug_struct("Error").field("message", message).finish(),
         }
@@ -1267,6 +1280,7 @@ struct WorkerState {
     watch_guard: Option<privatebase::WatchGuard>,
     blob_subscription: Option<BlobSubscription>,
     agent_event_sub_id: Option<u64>,
+    contacts: crate::contacts_worker::ContactsWorkerState,
     change_task: Option<tokio::task::JoinHandle<()>>,
     watchtower: WatchtowerEngine,
     client_config: PrivateBaseProjectConfig,
@@ -1327,6 +1341,7 @@ async fn run_worker_loop(
         watch_guard: None,
         blob_subscription: None,
         agent_event_sub_id: None,
+        contacts: crate::contacts_worker::ContactsWorkerState::default(),
         change_task: None,
         watchtower: WatchtowerEngine::new(),
         client_config: PrivateBaseProjectConfig::default(),
@@ -1495,6 +1510,7 @@ async fn run_worker_loop(
                 {
                     let _ = vault.privatebase().agents().unsubscribe(sub_id);
                 }
+                detach_contacts(&mut state);
                 state.pending_import_bytes = None;
                 if let Some(vault) = state.vault.as_ref() {
                     match vault.lock() {
@@ -3184,6 +3200,18 @@ async fn run_worker_loop(
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
             }
+            WorkerCommand::Contacts(cmd) => {
+                if crate::contacts_worker::handle_contacts_command(
+                    state.vault.as_ref(),
+                    cmd,
+                    &mut state.contacts,
+                    &inbox,
+                )
+                .await
+                {
+                    schedule_refresh(&cmd_tx, &state.refresh_pending);
+                }
+            }
             WorkerCommand::FeatureViews(w4_cmd) => {
                 if crate::feature_views_worker::handle_feature_views_command(
                     state.vault.as_ref(),
@@ -4297,6 +4325,7 @@ async fn release_vault_bindings(state: &mut WorkerState) {
     if let (Some(sub_id), Some(vault)) = (state.agent_event_sub_id.take(), state.vault.as_ref()) {
         let _ = vault.privatebase().agents().unsubscribe(sub_id);
     }
+    detach_contacts(state);
     state.pending_recovery_kit = None;
     state.pending_qr_approval = None;
     if let Some(task) = state.qr_request_task.take() {
@@ -4582,6 +4611,7 @@ async fn handle_open_vault(
         {
             inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
         }
+        attach_contacts(state, inbox).await;
     }
 }
 
@@ -4743,6 +4773,7 @@ async fn handle_unlock_password(
                     message: format!("unlocked vault but failed to load items: {err}"),
                 }),
             }
+            attach_contacts(state, inbox).await;
         }
         Err(UnlockError::WrongMasterPassword) if !configured_new_vault => {
             // The typed password may be the account password changed on another device.
@@ -5195,6 +5226,7 @@ async fn handle_unlock_pin(
                     message: format!("unlocked vault but failed to load items: {err}"),
                 }),
             }
+            attach_contacts(state, inbox).await;
         }
         Err(err) => {
             tracing::info!(error = %err, "PIN unlock rejected");
@@ -5271,6 +5303,7 @@ async fn handle_unlock_biometric(
                     message: format!("unlocked vault but failed to load items: {err}"),
                 }),
             }
+            attach_contacts(state, inbox).await;
         }
         Err(err) => {
             let raw = err.to_string().to_ascii_lowercase();
@@ -5329,6 +5362,7 @@ async fn handle_reset_lock_with_kit(
                 {
                     inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
                 }
+                attach_contacts(state, inbox).await;
             }
         }
         Err(err) => inbox.push(WorkerEvent::UnlockRejected {
@@ -5392,6 +5426,37 @@ fn handle_confirm_recovery_kit(
             message: format!("Recovery Kit confirmation failed: {err}"),
         }),
     }
+}
+
+/// Configure handles/contacts on the unlocked vault and push the first contacts snapshot.
+async fn attach_contacts(state: &mut WorkerState, inbox: &WorkerInbox) {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+        return;
+    };
+    let setup = arxiph_store::contacts::ContactsSetup {
+        app_id_hex: state.client_config.app_id.clone(),
+        publishable_key: state.client_config.publishable_key.clone(),
+        handles_base_url: arxiph_store::contacts::setup::handles_base_url_from_env(),
+        // Hosted "Sign in with passkey" needs a platform passkey provider (the mobile host's
+        // bridge). The desktop CTAP security-key authenticator is for local PRF unlock only: it
+        // enumerates HID devices on every capability query, so desktop signs in by email code.
+        auth: arxiph_store::contacts::ContactsAuth::Hosted {
+            passkey: crate::mobile_bridge::passkey_authenticator(),
+        },
+    };
+    crate::contacts_worker::on_vault_unlocked(&vault, setup, &mut state.contacts, inbox).await;
+}
+
+/// Drop the contact-notice subscription and wipe in-memory lookups and delivery URLs (lock,
+/// suspend, close).
+fn detach_contacts(state: &mut WorkerState) {
+    if let (Some(sub_id), Some(vault)) = (
+        state.contacts.notice_subscription.take(),
+        state.vault.as_ref(),
+    ) {
+        let _ = arxiph_store::contacts::setup::unsubscribe_contact_notices(vault, sub_id);
+    }
+    state.contacts.wipe();
 }
 
 fn attach_unlocked_subscriptions(

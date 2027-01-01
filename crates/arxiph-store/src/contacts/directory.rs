@@ -1,0 +1,610 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Pinned contacts directory, verified handle/link lookup caching, connect handshakes,
+//! in-person LAN pairing, security-code verification, nicknames, and key-change handling.
+//!
+//! All sensitive fields (handles, contact ids, fingerprints, security codes, contact links,
+//! QR payloads, and intro messages) are excluded from `Debug`, error `Display`, and logs.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use arxiph_core::handles::parse_recipient;
+use arxiph_crypto::secret::{REDACTED, SecretString, secret_string};
+use privatebase::{ConnectOptions, ConnectTarget, Contact, ContactStateKind, ResolvedHandle};
+
+use crate::activity::{self, ActivityAction, ActivityEvent};
+use crate::contacts::errors::validation;
+use crate::contacts::schema;
+use crate::contacts::types::{
+    ConnectRequestSummary, ContactStatus, ContactSummary, LookupStatus, LookupView,
+    NICKNAME_MAX_CHARS, TrustState, parse_contact_id,
+};
+use crate::util::{local_device_id_string, new_uuid_v7};
+use crate::{ArxiphVault, StoreError, VaultStore as _};
+
+/// Maximum number of verified [`ResolvedHandle`] proofs retained in a [`LookupCache`].
+const LOOKUP_CACHE_MAX_ENTRIES: usize = 16;
+
+/// Minimum hex prefix length accepted by [`ContactsService::resolve_ref`].
+const MIN_HEX_PREFIX_LEN: usize = 6;
+
+/// Full 32-character hex contact id length.
+const FULL_HEX_ID_LEN: usize = 32;
+
+/// In-process cache of verified [`ResolvedHandle`] lookups owned by the caller.
+///
+/// IDs start at `1` and at most 16 entries are retained (dropping the lowest ID when full).
+#[derive(Default)]
+pub struct LookupCache {
+    next_id: u64,
+    entries: HashMap<u64, ResolvedHandle>,
+}
+
+impl fmt::Debug for LookupCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LookupCache")
+            .field("count", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl LookupCache {
+    /// Store `resolved` and return its positive lookup ID (evicting the lowest ID past 16).
+    pub fn insert(&mut self, resolved: ResolvedHandle) -> u64 {
+        while self.entries.len() >= LOOKUP_CACHE_MAX_ENTRIES {
+            let Some(&lowest) = self.entries.keys().min() else {
+                break;
+            };
+            self.entries.remove(&lowest);
+        }
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        let id = self.next_id;
+        self.entries.insert(id, resolved);
+        id
+    }
+
+    /// Remove and return the cached [`ResolvedHandle`] for `id`, if present.
+    pub fn take(&mut self, id: u64) -> Option<ResolvedHandle> {
+        self.entries.remove(&id)
+    }
+
+    /// Evict every cached lookup entry.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// High-level service managing pinned contacts, lookups, requests, verification, nicknames,
+/// blocking, removal, and in-person LAN pairing.
+pub struct ContactsService<'a> {
+    vault: &'a ArxiphVault,
+}
+
+impl fmt::Debug for ContactsService<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContactsService")
+            .field("vault_id", &self.vault.vault_id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> ContactsService<'a> {
+    /// Construct a [`ContactsService`] bound to `vault`.
+    #[must_use]
+    pub fn new(vault: &'a ArxiphVault) -> Self {
+        Self { vault }
+    }
+
+    /// List all non-removed contacts sorted case-insensitively by [`ContactSummary::display_name`].
+    pub fn list(&self) -> Result<Vec<ContactSummary>, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let contacts = self
+            .vault
+            .privatebase()
+            .contacts()
+            .list()
+            .map_err(StoreError::from_privatebase)?;
+        let nicknames = schema::all_nicknames(self.vault)?;
+
+        let mut out: Vec<ContactSummary> = contacts
+            .into_iter()
+            .filter(|c| c.state != ContactStateKind::Removed)
+            .map(|c| {
+                let id_hex = c.id.to_hex();
+                let nickname = nicknames.get(&id_hex).cloned();
+                contact_summary(c, nickname)
+            })
+            .collect();
+
+        out.sort_by(|a, b| {
+            a.display_name()
+                .to_lowercase()
+                .cmp(&b.display_name().to_lowercase())
+                .then_with(|| a.contact_id.cmp(&b.contact_id))
+        });
+
+        Ok(out)
+    }
+
+    /// Load one contact by its 32-hex `contact_id`.
+    pub fn get(&self, contact_id: &str) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .get(&id)
+            .map_err(StoreError::from_privatebase)?
+            .ok_or_else(contact_not_found)?;
+        let id_hex = contact.id.to_hex();
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+
+    /// List incoming connect requests awaiting accept, decline, or block.
+    pub fn requests(&self) -> Result<Vec<ConnectRequestSummary>, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let requests = self
+            .vault
+            .privatebase()
+            .contacts()
+            .requests()
+            .map_err(StoreError::from_privatebase)?;
+        let nicknames = schema::all_nicknames(self.vault)?;
+
+        Ok(requests
+            .into_iter()
+            .map(|req| {
+                let id_hex = req.contact.id.to_hex();
+                let nickname = nicknames.get(&id_hex).cloned();
+                ConnectRequestSummary {
+                    contact: contact_summary(req.contact, nickname),
+                    intro: req.intro,
+                    security_code: req.security_code,
+                    received_at_unix_secs: req.received_at_unix_secs,
+                }
+            })
+            .collect())
+    }
+
+    /// Resolve a contact reference for CLI/share: full 32-hex id, unique hex prefix ≥ 6,
+    /// `"@handle"` of an existing contact, or exact nickname. Returns
+    /// `StoreError::NotFound { kind: "contact", .. }` otherwise.
+    pub fn resolve_ref(&self, input: &str) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let trimmed = input.trim();
+        if trimmed.is_empty() {
+            return Err(contact_not_found());
+        }
+
+        let contacts = self.list()?;
+
+        // 1. Exact 32-hex contact ID.
+        if trimmed.len() == FULL_HEX_ID_LEN
+            && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Some(found) = contacts
+                .iter()
+                .find(|c| c.contact_id.eq_ignore_ascii_case(trimmed))
+        {
+            return Ok(found.clone());
+        }
+
+        // 2. "@handle" of an existing contact.
+        if let Some(after_at) = trimmed.strip_prefix('@') {
+            let target = after_at.to_ascii_lowercase();
+            if !target.is_empty() {
+                let matches: Vec<&ContactSummary> = contacts
+                    .iter()
+                    .filter(|c| c.handle.as_deref() == Some(target.as_str()))
+                    .collect();
+                if matches.len() == 1 {
+                    return Ok(matches[0].clone());
+                }
+                if matches.len() > 1 {
+                    let checked: Vec<&ContactSummary> =
+                        matches.into_iter().filter(|c| c.handle_checked).collect();
+                    if checked.len() == 1 {
+                        return Ok(checked[0].clone());
+                    }
+                }
+            }
+        }
+
+        // 3. Exact nickname match (unique).
+        let nick_matches: Vec<&ContactSummary> = contacts
+            .iter()
+            .filter(|c| c.nickname.as_deref() == Some(trimmed))
+            .collect();
+        if nick_matches.len() == 1 {
+            return Ok(nick_matches[0].clone());
+        }
+
+        // 4. Unique hex prefix of length >= 6.
+        if trimmed.len() >= MIN_HEX_PREFIX_LEN
+            && trimmed.len() <= FULL_HEX_ID_LEN
+            && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let prefix = trimmed.to_ascii_lowercase();
+            let prefix_matches: Vec<&ContactSummary> = contacts
+                .iter()
+                .filter(|c| c.contact_id.starts_with(&prefix))
+                .collect();
+            if prefix_matches.len() == 1 {
+                return Ok(prefix_matches[0].clone());
+            }
+        }
+
+        Err(contact_not_found())
+    }
+
+    /// Parse `input` (including `@<handle>-agent`), resolve it against the Private Base handle
+    /// directory, cache the verified proof in `cache`, and return a [`LookupView`].
+    pub async fn lookup_handle(
+        &self,
+        input: &str,
+        cache: &mut LookupCache,
+    ) -> Result<LookupView, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let addr = parse_recipient(input).map_err(validation)?;
+        let resolved = self
+            .vault
+            .privatebase()
+            .handles()
+            .resolve(&addr.handle)
+            .await
+            .map_err(StoreError::from_privatebase)?;
+
+        let handle = resolved.handle.clone().or(Some(addr.handle));
+        let status = LookupStatus::from(resolved.status);
+        let security_code = resolved.security_code.clone();
+        let existing_contact_id = resolved.contact_id.map(|id| id.to_hex());
+        let lookup_id = cache.insert(resolved);
+
+        Ok(LookupView {
+            lookup_id,
+            handle,
+            for_agent: addr.for_agent,
+            status,
+            security_code,
+            existing_contact_id,
+            from_link: false,
+        })
+    }
+
+    /// Open and verify a contact link URL, cache the verified card in `cache`, and return a
+    /// [`LookupView`].
+    pub async fn open_contact_link(
+        &self,
+        url: &str,
+        cache: &mut LookupCache,
+    ) -> Result<LookupView, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let resolved = self
+            .vault
+            .privatebase()
+            .handles()
+            .open_link(url.trim())
+            .await
+            .map_err(StoreError::from_privatebase)?;
+
+        let handle = resolved.handle.clone();
+        let status = LookupStatus::from(resolved.status);
+        let security_code = resolved.security_code.clone();
+        let existing_contact_id = resolved.contact_id.map(|id| id.to_hex());
+        let lookup_id = cache.insert(resolved);
+
+        Ok(LookupView {
+            lookup_id,
+            handle,
+            for_agent: false,
+            status,
+            security_code,
+            existing_contact_id,
+            from_link: true,
+        })
+    }
+
+    /// Send a connect request to the previously looked-up entry `lookup_id` in `cache`, and
+    /// record `ContactAdded`.
+    pub async fn connect_lookup(
+        &self,
+        lookup_id: u64,
+        intro: Option<&str>,
+        cache: &mut LookupCache,
+        now_ms: u64,
+    ) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let Some(resolved) = cache.take(lookup_id) else {
+            return Err(StoreError::Validation(
+                "Look the handle up again.".to_owned(),
+            ));
+        };
+
+        let opts = ConnectOptions {
+            intro: intro
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        };
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .connect(ConnectTarget::Resolved(resolved), opts)
+            .await
+            .map_err(StoreError::from_privatebase)?;
+
+        let id_hex = contact.id.to_hex();
+        record_contact_activity_async(self.vault, ActivityAction::ContactAdded, &id_hex, now_ms)
+            .await;
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+
+    /// Create a single-use offline LAN `AddContact` QR payload as a [`SecretString`].
+    pub fn lan_offer(&self) -> Result<SecretString, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let payload = self
+            .vault
+            .privatebase()
+            .contacts()
+            .lan_show()
+            .map_err(StoreError::from_privatebase)?;
+        Ok(secret_string(payload))
+    }
+
+    /// Scan an offline LAN `AddContact` pairing payload, add the peer as Verified, and record
+    /// `ContactAdded`.
+    pub async fn scan_lan(&self, payload: &str, now_ms: u64) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .lan_scan(payload)
+            .await
+            .map_err(StoreError::from_privatebase)?;
+        let id_hex = contact.id.to_hex();
+        record_contact_activity_async(self.vault, ActivityAction::ContactAdded, &id_hex, now_ms)
+            .await;
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+
+    /// Accept an incoming connect request and record `ContactAdded`.
+    pub async fn accept_request(
+        &self,
+        contact_id: &str,
+        now_ms: u64,
+    ) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .accept(&id)
+            .await
+            .map_err(StoreError::from_privatebase)?;
+        let id_hex = contact.id.to_hex();
+        record_contact_activity_async(self.vault, ActivityAction::ContactAdded, &id_hex, now_ms)
+            .await;
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+
+    /// Silently decline an incoming connect request.
+    pub fn decline_request(&self, contact_id: &str) -> Result<(), StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        self.vault
+            .privatebase()
+            .contacts()
+            .decline(&id)
+            .map_err(StoreError::from_privatebase)?;
+        Ok(())
+    }
+
+    /// Block a contact by pinned key and record `ContactBlocked`.
+    pub fn block(&self, contact_id: &str, now_ms: u64) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let id_hex = id.to_hex();
+        self.vault
+            .privatebase()
+            .contacts()
+            .block(&id)
+            .map_err(StoreError::from_privatebase)?;
+        record_contact_activity_sync(self.vault, ActivityAction::ContactBlocked, &id_hex, now_ms);
+        self.get(&id_hex)
+    }
+
+    /// Unblock a previously blocked contact.
+    pub fn unblock(&self, contact_id: &str) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let id_hex = id.to_hex();
+        self.vault
+            .privatebase()
+            .contacts()
+            .unblock(&id)
+            .map_err(StoreError::from_privatebase)?;
+        self.get(&id_hex)
+    }
+
+    /// Remove a contact (notifying the peer via Private Base), delete its synced nickname row,
+    /// and record `ContactRemoved`.
+    pub async fn remove(&self, contact_id: &str, now_ms: u64) -> Result<(), StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let id_hex = id.to_hex();
+        self.vault
+            .privatebase()
+            .contacts()
+            .remove(&id)
+            .await
+            .map_err(StoreError::from_privatebase)?;
+        schema::delete_label(self.vault, &id_hex)?;
+        record_contact_activity_async(self.vault, ActivityAction::ContactRemoved, &id_hex, now_ms)
+            .await;
+        Ok(())
+    }
+
+    /// Set or clear a contact's synced nickname (trimmed, up to 64 characters).
+    pub fn set_nickname(
+        &self,
+        contact_id: &str,
+        nickname: Option<&str>,
+        now_ms: u64,
+    ) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        // Input policy first, so an overlong nickname fails the same way whether or not the
+        // contact exists.
+        let cleaned = nickname.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(name) = cleaned
+            && name.chars().count() > NICKNAME_MAX_CHARS
+        {
+            return Err(StoreError::Validation(
+                "Nicknames can be up to 64 characters.".to_owned(),
+            ));
+        }
+        let id = parse_contact_id(contact_id)?;
+        let id_hex = id.to_hex();
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .get(&id)
+            .map_err(StoreError::from_privatebase)?
+            .ok_or_else(contact_not_found)?;
+
+        schema::put_nickname(self.vault, &id_hex, cleaned, now_ms)?;
+        Ok(contact_summary(contact, cleaned.map(str::to_owned)))
+    }
+
+    /// Compute the 60-digit pairwise security code and matching QR payload (`SecretString`).
+    pub fn security_code(&self, contact_id: &str) -> Result<(String, SecretString), StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let code = self
+            .vault
+            .privatebase()
+            .contacts()
+            .security_code(&id)
+            .map_err(StoreError::from_privatebase)?;
+        Ok((code.digits, secret_string(code.qr_payload)))
+    }
+
+    /// Mark a contact verified (checking `scanned_qr` when provided) and record
+    /// `ContactVerified`.
+    pub fn mark_verified(
+        &self,
+        contact_id: &str,
+        scanned_qr: Option<&str>,
+        now_ms: u64,
+    ) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let trimmed_qr = scanned_qr.map(str::trim);
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .mark_verified(&id, trimmed_qr)
+            .map_err(StoreError::from_privatebase)?;
+        let id_hex = contact.id.to_hex();
+        record_contact_activity_sync(self.vault, ActivityAction::ContactVerified, &id_hex, now_ms);
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+
+    /// Acknowledge a non-continuous key change for a contact and record
+    /// `ContactKeyChangeAccepted`.
+    pub fn acknowledge_key_change(
+        &self,
+        contact_id: &str,
+        now_ms: u64,
+    ) -> Result<ContactSummary, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let id = parse_contact_id(contact_id)?;
+        let contact = self
+            .vault
+            .privatebase()
+            .contacts()
+            .acknowledge_key_change(&id)
+            .map_err(StoreError::from_privatebase)?;
+        let id_hex = contact.id.to_hex();
+        record_contact_activity_sync(
+            self.vault,
+            ActivityAction::ContactKeyChangeAccepted,
+            &id_hex,
+            now_ms,
+        );
+        let nickname = schema::get_nickname(self.vault, &id_hex)?;
+        Ok(contact_summary(contact, nickname))
+    }
+}
+
+fn contact_summary(contact: Contact, nickname: Option<String>) -> ContactSummary {
+    ContactSummary {
+        contact_id: contact.id.to_hex(),
+        handle: contact.handle,
+        handle_checked: contact.handle_checked,
+        nickname,
+        status: ContactStatus::from(contact.state),
+        trust: TrustState::from(contact.verification),
+        provenance: contact.provenance,
+        created_at_unix_secs: contact.created_at_unix_secs,
+    }
+}
+
+fn contact_not_found() -> StoreError {
+    StoreError::NotFound {
+        kind: "contact",
+        id: REDACTED.to_owned(),
+    }
+}
+
+fn build_contact_activity_event(
+    vault: &ArxiphVault,
+    action: ActivityAction,
+    contact_id_hex: &str,
+    now_ms: u64,
+) -> Option<ActivityEvent> {
+    let event_id = new_uuid_v7(now_ms).ok()?;
+    let actor_device_id = local_device_id_string(vault.privatebase());
+    let detail_json = serde_json::json!({ "contact_id": contact_id_hex }).to_string();
+    Some(ActivityEvent {
+        id: event_id,
+        item_id: None,
+        action,
+        actor_device_id,
+        detail_json,
+        occurred_at_ms: now_ms,
+    })
+}
+
+async fn record_contact_activity_async(
+    vault: &ArxiphVault,
+    action: ActivityAction,
+    contact_id_hex: &str,
+    now_ms: u64,
+) {
+    if let Some(event) = build_contact_activity_event(vault, action, contact_id_hex, now_ms) {
+        let _ = vault.record_activity(&event).await;
+    }
+}
+
+fn record_contact_activity_sync(
+    vault: &ArxiphVault,
+    action: ActivityAction,
+    contact_id_hex: &str,
+    now_ms: u64,
+) {
+    if let Some(event) = build_contact_activity_event(vault, action, contact_id_hex, now_ms) {
+        let _ = activity::record_activity(vault, &event);
+    }
+}

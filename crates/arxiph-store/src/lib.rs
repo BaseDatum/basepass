@@ -14,6 +14,8 @@ pub mod account_password;
 pub mod activity;
 pub mod attachments;
 #[cfg(feature = "full")]
+pub mod contacts;
+#[cfg(feature = "full")]
 pub mod emergency;
 pub mod error;
 pub mod folders;

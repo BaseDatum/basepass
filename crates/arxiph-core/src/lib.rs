@@ -13,6 +13,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod contact_qr;
+pub mod handles;
 pub mod ids;
 pub mod invite_qr;
 pub mod item;

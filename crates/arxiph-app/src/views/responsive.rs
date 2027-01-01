@@ -2710,6 +2710,24 @@ fn mount_item_actions_sheet(
             )
             .child(
                 compact_button(
+                    "Share with contact…",
+                    ButtonVariant::Outline,
+                    Some(&icons::raw::USERS),
+                    is_deleted
+                        || !selected.is_some_and(|i| {
+                            crate::contacts_dispatch::is_contact_shareable(i.metadata.item_type)
+                        }),
+                    k,
+                    move |s: &mut AppState, tx: &mut Tx| {
+                        s.responsive.close_actions_sheet();
+                        crate::contacts_dispatch::open_share_for_item(s, item_id, tx);
+                    },
+                )
+                .key("responsive/sheet-share-contact-btn")
+                .w_full(),
+            )
+            .child(
+                compact_button(
                     if is_deleted {
                         "Restore from Trash"
                     } else {
@@ -3422,6 +3440,8 @@ fn section_title(unlocked: &ZeroizingVaultState) -> &str {
         NavSection::Requests => "Requests",
         NavSection::Watchtower => "Watchtower",
         NavSection::SharedVaults => "Shared Vaults",
+        NavSection::Contacts => crate::contacts_strings::NAV_CONTACTS,
+        NavSection::ContactsInbox => crate::contacts_strings::NAV_INBOX,
         NavSection::ImportExport => "Import & Export",
         NavSection::Passkeys => "Passkeys",
         NavSection::TravelMode => "Travel Mode",

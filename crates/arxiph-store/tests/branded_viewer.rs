@@ -385,7 +385,7 @@ async fn vault_send_and_request_links_inherit_branded_viewer_base_and_refuse_edi
             async fn create_vd_stored_link(
                 &self,
                 target: LinkTarget,
-                mut options: LinkOptions,
+                options: LinkOptions,
             ) -> Result<privatebase::ShareLink, StoreError> {
                 assert_eq!(
                     options.link_base, None,

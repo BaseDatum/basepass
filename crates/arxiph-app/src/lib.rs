@@ -16,6 +16,12 @@ use arxiph_theme::fonts;
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, PowerEvent, Tx, Waker};
 
 pub mod config;
+pub mod contacts_dispatch;
+pub mod contacts_scenes;
+pub mod contacts_state;
+pub mod contacts_strings;
+pub mod contacts_worker;
+mod contacts_worker_share;
 pub mod desktop;
 pub mod desktop_state;
 pub mod feature_views_state;
@@ -149,6 +155,9 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             if unlocked.security_prompt.is_open() {
                 unlocked.security_prompt.clear_and_close();
+                return true;
+            }
+            if crate::contacts_dispatch::dismiss_open_overlay(unlocked) {
                 return true;
             }
             if crate::feature_views_state::dismiss_open_overlay(unlocked) {

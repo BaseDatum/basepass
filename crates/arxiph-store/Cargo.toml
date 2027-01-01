@@ -74,4 +74,5 @@ postcard = { version = "1.2.0", features = ["use-std"] }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "crypto", "aws_lc_rs"] }
 rustls-pki-types = { version = "1.16.0", features = ["std"] }
 tempfile = "3.27.0"
+handle-directory.workspace = true
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

@@ -1,0 +1,662 @@
+// SPDX-FileCopyrightText: 2026 BaseDatum
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Off-UI-thread Tokio worker handlers for Handles & Contacts (lane `H-10`, §11.5.3).
+//!
+//! Runs Private Base hosted-auth account operations, handle lifecycle commands, pinned contact
+//! directory actions, and contact-notice subscriptions off the Rune UI thread so the UI loop
+//! never performs blocking SQLite, cryptographic, or network I/O.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Weak};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use arxiph_core::contact_qr::{ContactQrPayload, classify_contact_payload};
+use arxiph_crypto::secret::{ExposeSecret, SecretString};
+use arxiph_store::contacts::directory::LookupCache;
+use arxiph_store::contacts::{
+    AccountService, AccountStatus, ContactLinkInfo, ContactSummary, ContactsService, ContactsSetup,
+    ContactsSnapshot, HandleService, InboxService, LookupView, MyHandleSummary, ShareService,
+    configure_contacts, subscribe_contact_notices, user_message,
+};
+use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
+use uuid::Uuid;
+use zeroize::Zeroize;
+
+use crate::contacts_state::{ContactsCommand, ContactsEvent};
+use crate::contacts_strings as strings;
+use crate::worker::{WorkerEvent, WorkerInbox};
+
+/// Maximum number of recent delivery URLs retained in memory for manual resend (§11.5.3).
+pub(crate) const MAX_RECENT_URLS: usize = 16;
+
+/// Maximum number of delivery records included in a snapshot refresh.
+const SNAPSHOT_DELIVERIES_LIMIT: usize = 200;
+
+/// Per-worker transient state for Handles & Contacts.
+///
+/// Holds in-process verified lookup proofs, the active Private Base notice subscription id,
+/// recent delivery URLs for manual resend (capped at 16, zeroized on lock), and the in-flight
+/// email OTP id between `StartEmailSignIn` and `VerifyEmailCode`.
+#[derive(Default)]
+pub struct ContactsWorkerState {
+    pub lookups: LookupCache,
+    pub notice_subscription: Option<u64>,
+    pub recent_urls: HashMap<Uuid, SecretString>,
+    pending_otp_id: Option<String>,
+    subscribed_vault: Option<Weak<ArxiphVault>>,
+}
+
+impl fmt::Debug for ContactsWorkerState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContactsWorkerState")
+            .field(
+                "has_notice_subscription",
+                &self.notice_subscription.is_some(),
+            )
+            .field("recent_urls_len", &self.recent_urls.len())
+            .field("has_pending_otp", &self.pending_otp_id.is_some())
+            .finish()
+    }
+}
+
+impl ContactsWorkerState {
+    /// Wipe all sensitive in-memory lookup proofs, recent delivery URLs, and pending OTP state.
+    pub fn wipe(&mut self) {
+        self.lookups.clear();
+        self.recent_urls.clear();
+        self.clear_pending_otp_id();
+    }
+
+    /// Store a recent delivery URL for manual resend, evicting the oldest UUIDv7 entry if at
+    /// capacity (`MAX_RECENT_URLS`).
+    pub(crate) fn insert_recent_url(&mut self, delivery_id: Uuid, url: SecretString) {
+        if !self.recent_urls.contains_key(&delivery_id)
+            && self.recent_urls.len() >= MAX_RECENT_URLS
+            && let Some(&oldest) = self.recent_urls.keys().min()
+        {
+            self.recent_urls.remove(&oldest);
+        }
+        self.recent_urls.insert(delivery_id, url);
+    }
+
+    fn clear_pending_otp_id(&mut self) {
+        if let Some(mut otp_id) = self.pending_otp_id.take() {
+            otp_id.zeroize();
+        }
+    }
+}
+
+impl Drop for ContactsWorkerState {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
+/// Wall-clock Unix milliseconds (used strictly inside the off-UI-thread worker).
+pub(crate) fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Push a plain-language [`ContactsEvent::Error`] mapped through `user_message`, also emitting
+/// [`WorkerEvent::VaultLocked`] when the vault is locked or its secret handle was invalidated.
+pub(crate) fn push_contacts_error(inbox: &WorkerInbox, err: StoreError) {
+    let locked = matches!(
+        err,
+        StoreError::Locked | StoreError::SecretHandleInvalidated
+    );
+    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+        message: user_message(&err),
+        code: err.privatebase_code(),
+    }));
+    if locked {
+        inbox.push(WorkerEvent::VaultLocked {
+            reason: "Vault locked".to_owned(),
+        });
+    }
+}
+
+/// Push a sign-in error, mapping unmapped Private Base hosted-auth failures to `SIGN_IN_FAILED`
+/// (§10.1) while preserving specific `62xx`, validation, and lock messages.
+fn push_sign_in_error(inbox: &WorkerInbox, err: StoreError) {
+    let locked = matches!(
+        err,
+        StoreError::Locked | StoreError::SecretHandleInvalidated
+    );
+    let mapped = user_message(&err);
+    let message =
+        if matches!(err, StoreError::PrivateBase { .. }) && mapped == strings::GENERIC_ERROR {
+            strings::SIGN_IN_FAILED.to_owned()
+        } else {
+            mapped
+        };
+    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+        message,
+        code: err.privatebase_code(),
+    }));
+    if locked {
+        inbox.push(WorkerEvent::VaultLocked {
+            reason: "Vault locked".to_owned(),
+        });
+    }
+}
+
+async fn emit_sign_in_result(
+    vault: &ArxiphVault,
+    inbox: &WorkerInbox,
+    res: Result<AccountStatus, StoreError>,
+) {
+    match res {
+        Ok(status) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
+            push_snapshot(vault, inbox).await;
+        }
+        Err(err) => push_sign_in_error(inbox, err),
+    }
+}
+
+async fn emit_handle_updated(
+    vault: &ArxiphVault,
+    inbox: &WorkerInbox,
+    res: Result<Option<MyHandleSummary>, StoreError>,
+) {
+    match res {
+        Ok(summary) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::MyHandleUpdated(
+                summary,
+            )));
+            push_snapshot(vault, inbox).await;
+        }
+        Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+fn emit_link_updated(inbox: &WorkerInbox, res: Result<Option<ContactLinkInfo>, StoreError>) {
+    match res {
+        Ok(info) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::ContactLinkUpdated(
+                info,
+            )));
+        }
+        Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+fn emit_lookup(inbox: &WorkerInbox, res: Result<LookupView, StoreError>) {
+    match res {
+        Ok(view) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::LookupReady(Box::new(
+                view,
+            ))));
+        }
+        Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+async fn emit_contact_updated(
+    vault: &ArxiphVault,
+    inbox: &WorkerInbox,
+    res: Result<ContactSummary, StoreError>,
+) {
+    match res {
+        Ok(summary) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::ContactUpdated(
+                summary,
+            )));
+            push_snapshot(vault, inbox).await;
+        }
+        Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+async fn emit_contact_removed(
+    vault: &ArxiphVault,
+    inbox: &WorkerInbox,
+    contact_id: String,
+    res: Result<(), StoreError>,
+) {
+    match res {
+        Ok(()) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::ContactRemoved {
+                contact_id,
+            }));
+            push_snapshot(vault, inbox).await;
+        }
+        Err(err) => push_contacts_error(inbox, err),
+    }
+}
+
+/// Configure Private Base handles/contacts and subscribe to contact notices after every
+/// successful unlock (and after onboarding creates a new vault), then push an initial
+/// [`ContactsEvent::Loaded`] snapshot.
+pub async fn on_vault_unlocked(
+    vault: &Arc<ArxiphVault>,
+    setup: ContactsSetup,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+) {
+    if vault.is_locked() {
+        return;
+    }
+    if let Err(err) = configure_contacts(vault, setup) {
+        if !matches!(
+            err,
+            StoreError::Locked | StoreError::SecretHandleInvalidated
+        ) {
+            push_contacts_error(inbox, err);
+        }
+        return;
+    }
+
+    let same_handle = state
+        .subscribed_vault
+        .as_ref()
+        .and_then(Weak::upgrade)
+        .is_some_and(|existing| Arc::ptr_eq(&existing, vault));
+    if state.notice_subscription.is_none() || !same_handle {
+        let ev_inbox = inbox.clone();
+        match subscribe_contact_notices(
+            vault,
+            Arc::new(move |notice| {
+                ev_inbox.push(WorkerEvent::Contacts(ContactsEvent::Notice(notice)));
+            }),
+        ) {
+            Ok(sub_id) => {
+                state.notice_subscription = Some(sub_id);
+                state.subscribed_vault = Some(Arc::downgrade(vault));
+            }
+            Err(err) => push_contacts_error(inbox, err),
+        }
+    }
+
+    push_snapshot(vault, inbox).await;
+}
+
+/// Build and push a [`ContactsSnapshot`] as [`ContactsEvent::Loaded`].
+///
+/// Partial failures (such as the handle directory being unreachable) degrade to defaults so
+/// local contacts, requests, inbox entries, and deliveries still load cleanly.
+pub async fn push_snapshot(vault: &ArxiphVault, inbox: &WorkerInbox) {
+    if vault.is_locked() {
+        return;
+    }
+    let account = AccountService::new(vault)
+        .local_status()
+        .unwrap_or_default();
+    let handle_svc = HandleService::new(vault);
+    let my_handle = handle_svc.mine().ok().flatten();
+    let directory = handle_svc.directory_status().unwrap_or_default();
+    let contacts_svc = ContactsService::new(vault);
+    let contacts = contacts_svc.list().unwrap_or_default();
+    let requests = contacts_svc.requests().unwrap_or_default();
+    let inbox_entries = InboxService::new(vault).list().unwrap_or_default();
+    let deliveries = ShareService::new(vault)
+        .deliveries(SNAPSHOT_DELIVERIES_LIMIT)
+        .unwrap_or_default();
+
+    inbox.push(WorkerEvent::Contacts(ContactsEvent::Loaded(Box::new(
+        ContactsSnapshot {
+            account,
+            my_handle,
+            // Private Base `create_link()` uploads a fresh link when none exists, so snapshots do
+            // not call it implicitly; `LoadContactLink` / `ResetContactLink` / `DeleteContactLink`
+            // manage the contact link explicitly.
+            link: None,
+            directory,
+            contacts,
+            requests,
+            inbox: inbox_entries,
+            deliveries,
+        },
+    ))));
+}
+
+/// Execute one [`ContactsCommand`] off the UI thread, pushing resulting [`ContactsEvent`]s into
+/// `inbox`.
+///
+/// Returns `true` when the vault item list changed (e.g. an inbox save or shared-vault join) so
+/// the worker loop schedules `WorkerCommand::RefreshVault`.
+pub async fn handle_contacts_command(
+    vault: Option<&Arc<ArxiphVault>>,
+    cmd: ContactsCommand,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+) -> bool {
+    let Some(vault) = vault else {
+        inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+            message: user_message(&StoreError::Locked),
+            code: None,
+        }));
+        return false;
+    };
+
+    if vault.is_locked() {
+        state.wipe();
+        push_contacts_error(inbox, StoreError::Locked);
+        return false;
+    }
+
+    match cmd {
+        ContactsCommand::Refresh => {
+            push_snapshot(vault, inbox).await;
+            false
+        }
+        ContactsCommand::RefreshAccount => {
+            match AccountService::new(vault).status().await {
+                Ok(status) => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::SignInPasskey => {
+            let res = AccountService::new(vault).sign_in_passkey().await;
+            emit_sign_in_result(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::SignUpPasskey => {
+            let res = AccountService::new(vault).sign_up_passkey().await;
+            emit_sign_in_result(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::StartEmailSignIn { email } => {
+            let trimmed = email.trim().to_owned();
+            match AccountService::new(vault)
+                .start_email_sign_in(&trimmed)
+                .await
+            {
+                Ok(started) => {
+                    state.clear_pending_otp_id();
+                    state.pending_otp_id = Some(started.otp_id.clone());
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailCodeSent {
+                        email_hint: trimmed,
+                        started,
+                    }));
+                }
+                Err(err) => push_sign_in_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::VerifyEmailCode { code } => {
+            let Some(otp_id) = state.pending_otp_id.clone() else {
+                inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+                    message: strings::SIGN_IN_FAILED.to_owned(),
+                    code: None,
+                }));
+                return false;
+            };
+            let res = AccountService::new(vault)
+                .verify_email_code(&otp_id, &code)
+                .await;
+            if res.is_ok() {
+                state.clear_pending_otp_id();
+            }
+            emit_sign_in_result(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::SignOut => {
+            match AccountService::new(vault).sign_out().await {
+                Ok(status) => {
+                    state.clear_pending_otp_id();
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
+                    push_snapshot(vault, inbox).await;
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::CheckHandle { input } => {
+            match HandleService::new(vault).check(&input).await {
+                Ok(result) => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::HandleChecked {
+                        input,
+                        result,
+                    }));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::ClaimHandle { input } => {
+            let res = HandleService::new(vault)
+                .claim(&input, now_unix_ms())
+                .await
+                .map(Some);
+            emit_handle_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::ChangeHandle { input } => {
+            let res = HandleService::new(vault)
+                .change(&input, now_unix_ms())
+                .await
+                .map(Some);
+            emit_handle_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::ReleaseHandle => {
+            let res = HandleService::new(vault)
+                .release(now_unix_ms())
+                .await
+                .map(|()| None);
+            emit_handle_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::LoadContactLink => {
+            let res = HandleService::new(vault).contact_link().await.map(Some);
+            emit_link_updated(inbox, res);
+            false
+        }
+        ContactsCommand::ResetContactLink => {
+            let res = HandleService::new(vault)
+                .reset_contact_link()
+                .await
+                .map(Some);
+            emit_link_updated(inbox, res);
+            false
+        }
+        ContactsCommand::DeleteContactLink => {
+            let res = HandleService::new(vault)
+                .delete_contact_link()
+                .await
+                .map(|()| None);
+            emit_link_updated(inbox, res);
+            false
+        }
+        ContactsCommand::ResetContactIdentity => {
+            match HandleService::new(vault)
+                .reset_contact_identity(now_unix_ms())
+                .await
+            {
+                Ok(()) => push_snapshot(vault, inbox).await,
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::LookupHandle { input } => {
+            let res = ContactsService::new(vault)
+                .lookup_handle(&input, &mut state.lookups)
+                .await;
+            emit_lookup(inbox, res);
+            false
+        }
+        ContactsCommand::OpenContactLink { url } => {
+            let res = ContactsService::new(vault)
+                .open_contact_link(url.expose_secret(), &mut state.lookups)
+                .await;
+            emit_lookup(inbox, res);
+            false
+        }
+        ContactsCommand::ConnectLookup { lookup_id, intro } => {
+            let res = ContactsService::new(vault)
+                .connect_lookup(
+                    lookup_id,
+                    intro.as_deref(),
+                    &mut state.lookups,
+                    now_unix_ms(),
+                )
+                .await;
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::ShowLanOffer => {
+            match ContactsService::new(vault).lan_offer() {
+                Ok(payload) => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::LanOfferReady {
+                        payload,
+                    }));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::SubmitContactPayload { payload } => {
+            let classified = classify_contact_payload(payload.expose_secret());
+            drop(payload);
+            let svc = ContactsService::new(vault);
+            match classified {
+                ContactQrPayload::Handle(handle) => {
+                    emit_lookup(inbox, svc.lookup_handle(&handle, &mut state.lookups).await);
+                }
+                ContactQrPayload::ContactLink(url) => {
+                    emit_lookup(inbox, svc.open_contact_link(&url, &mut state.lookups).await);
+                }
+                ContactQrPayload::LanPairing(lan_payload) => {
+                    let res = svc.scan_lan(&lan_payload, now_unix_ms()).await;
+                    emit_contact_updated(vault, inbox, res).await;
+                }
+                ContactQrPayload::VerifyCode(_) | ContactQrPayload::NotContact => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+                        message: strings::ADD_NOT_RECOGNISED.to_owned(),
+                        code: None,
+                    }));
+                }
+            }
+            false
+        }
+        ContactsCommand::AcceptRequest { contact_id } => {
+            let res = ContactsService::new(vault)
+                .accept_request(&contact_id, now_unix_ms())
+                .await;
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::DeclineRequest { contact_id } => {
+            let res = ContactsService::new(vault).decline_request(&contact_id);
+            emit_contact_removed(vault, inbox, contact_id, res).await;
+            false
+        }
+        ContactsCommand::BlockContact { contact_id } => {
+            let res = ContactsService::new(vault).block(&contact_id, now_unix_ms());
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::UnblockContact { contact_id } => {
+            let res = ContactsService::new(vault).unblock(&contact_id);
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::RemoveContact { contact_id } => {
+            let res = ContactsService::new(vault)
+                .remove(&contact_id, now_unix_ms())
+                .await;
+            emit_contact_removed(vault, inbox, contact_id, res).await;
+            false
+        }
+        ContactsCommand::SetNickname {
+            contact_id,
+            nickname,
+        } => {
+            let res = ContactsService::new(vault).set_nickname(
+                &contact_id,
+                nickname.as_deref(),
+                now_unix_ms(),
+            );
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::LoadSecurityCode { contact_id } => {
+            match ContactsService::new(vault).security_code(&contact_id) {
+                Ok((digits, qr_payload)) => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::SecurityCodeLoaded {
+                        contact_id,
+                        digits,
+                        qr_payload,
+                    }));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::MarkVerified {
+            contact_id,
+            scanned_qr,
+        } => {
+            let svc = ContactsService::new(vault);
+            let qr = scanned_qr.as_ref().map(ExposeSecret::expose_secret);
+            match svc.mark_verified(&contact_id, qr, now_unix_ms()) {
+                Ok(summary) => emit_contact_updated(vault, inbox, Ok(summary)).await,
+                Err(err) if qr.is_some() && err.privatebase_code() == Some(6220) => {
+                    let name = svc
+                        .get(&contact_id)
+                        .map(|c| c.display_name())
+                        .unwrap_or_else(|_| strings::UNNAMED_CONTACT.to_owned());
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+                        message: strings::VERIFY_MISMATCH.replace("{name}", &name),
+                        code: None,
+                    }));
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::AcknowledgeKeyChange { contact_id } => {
+            let res =
+                ContactsService::new(vault).acknowledge_key_change(&contact_id, now_unix_ms());
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
+        ContactsCommand::Share { .. } | ContactsCommand::Resend { .. } => {
+            crate::contacts_worker_share::handle_share_command(Some(vault), cmd, state, inbox).await
+        }
+        ContactsCommand::PreviewInboxEntry { .. }
+        | ContactsCommand::SaveInboxEntry { .. }
+        | ContactsCommand::AnswerInboxRequest { .. }
+        | ContactsCommand::JoinInboxVault { .. }
+        | ContactsCommand::OpenInboxInBrowser { .. }
+        | ContactsCommand::DismissInboxEntry { .. } => {
+            crate::contacts_worker_share::handle_inbox_command(Some(vault), cmd, state, inbox).await
+        }
+        ContactsCommand::CheckDirectoryNow => {
+            match HandleService::new(vault).check_directory_now().await {
+                Ok(status) => {
+                    inbox.push(WorkerEvent::Contacts(ContactsEvent::DirectoryStatus(
+                        status,
+                    )));
+                    push_snapshot(vault, inbox).await;
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+        ContactsCommand::ClearDirectoryAlarm => {
+            let svc = HandleService::new(vault);
+            match svc.clear_directory_alarm() {
+                Ok(()) => {
+                    if let Ok(status) = svc.directory_status() {
+                        inbox.push(WorkerEvent::Contacts(ContactsEvent::DirectoryStatus(
+                            status,
+                        )));
+                    }
+                    push_snapshot(vault, inbox).await;
+                }
+                Err(err) => push_contacts_error(inbox, err),
+            }
+            false
+        }
+    }
+}

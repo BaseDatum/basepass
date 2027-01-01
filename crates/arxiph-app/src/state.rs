@@ -115,6 +115,7 @@ pub enum SettingsSection {
     Agents,
     SyncAndDevices,
     ImportExport,
+    Account,
     About,
 }
 
@@ -184,6 +185,8 @@ pub enum NavSection {
     Requests,
     Watchtower,
     SharedVaults,
+    Contacts,
+    ContactsInbox,
     ImportExport,
     Passkeys,
     Generator,
@@ -216,6 +219,8 @@ impl NavSection {
             Self::Requests => "requests",
             Self::Watchtower => "watchtower",
             Self::SharedVaults => "shared-vaults",
+            Self::Contacts => "contacts",
+            Self::ContactsInbox => "contacts-inbox",
             Self::ImportExport => "import-export",
             Self::Passkeys => "passkeys",
             Self::Generator => "generator",
@@ -248,6 +253,8 @@ impl NavSection {
             Self::Requests => "Requests",
             Self::Watchtower => "Watchtower",
             Self::SharedVaults => "Shared Vaults",
+            Self::Contacts => crate::contacts_strings::NAV_CONTACTS,
+            Self::ContactsInbox => crate::contacts_strings::NAV_INBOX,
             Self::ImportExport => "Import & Export",
             Self::Passkeys => "Passkeys",
             Self::Generator => "Generator",
@@ -1368,6 +1375,7 @@ pub struct ZeroizingVaultState {
     pub security_prompt: SecurityPromptModalState,
     pub views: crate::views_state::ViewsState,
     pub feature_views: crate::feature_views_state::FeatureViewsState,
+    pub contacts: crate::contacts_state::ContactsViewState,
 }
 
 impl ZeroizingVaultState {
@@ -1431,6 +1439,7 @@ impl ZeroizingVaultState {
             security_prompt: SecurityPromptModalState::default(),
             views: crate::views_state::ViewsState::default(),
             feature_views: crate::feature_views_state::FeatureViewsState::default(),
+            contacts: crate::contacts_state::ContactsViewState::default(),
         }
     }
 
@@ -1542,6 +1551,8 @@ impl ZeroizingVaultState {
                 | NavSection::Requests
                 | NavSection::Watchtower
                 | NavSection::SharedVaults
+                | NavSection::Contacts
+                | NavSection::ContactsInbox
                 | NavSection::ImportExport
                 | NavSection::Passkeys
                 | NavSection::Generator
@@ -1712,6 +1723,7 @@ impl Drop for ZeroizingVaultState {
         self.security_prompt.clear_and_close();
         self.views.clear_and_zeroize();
         self.feature_views.clear_and_zeroize();
+        self.contacts.clear_and_zeroize();
     }
 }
 
@@ -1730,6 +1742,7 @@ impl fmt::Debug for ZeroizingVaultState {
             .field("last_invite", &self.last_invite.as_ref().map(|_| REDACTED))
             .field("views", &self.views)
             .field("feature_views", &self.feature_views)
+            .field("contacts", &self.contacts)
             .finish()
     }
 }
@@ -2052,7 +2065,10 @@ impl AppState {
                     // Only reachable when `!ob.vault_created && ob.recovery_artifact.is_none()`.
                     ob.step = OnboardingStep::MasterPassword;
                 }
-                OnboardingStep::Welcome | OnboardingStep::Biometrics | OnboardingStep::Import => {}
+                OnboardingStep::Welcome
+                | OnboardingStep::Biometrics
+                | OnboardingStep::Handle
+                | OnboardingStep::Import => {}
             }
         }
         if cancel_qr && let Some(worker) = &self.worker {
@@ -2300,10 +2316,19 @@ impl AppState {
             ob.wipe_recovery_phrase_buffers();
             ob.error_message = None;
             ob.status_message = Some("Recovery Kit confirmed.".to_owned());
+            // A Recovery Kit is only created for a new vault; a joined device gets the
+            // account's handle through sync and skips the handle step.
+            ob.handle_step_available = !ob.joined_existing_account;
             if ob.has_platform_unlock_options() {
                 ob.step = OnboardingStep::Biometrics;
                 tx.announce(
                     "Recovery Kit confirmed. Optional biometric unlock step.",
+                    LiveRegion::Polite,
+                );
+            } else if ob.handle_step_available {
+                ob.step = OnboardingStep::Handle;
+                tx.announce(
+                    "Recovery Kit confirmed. Optional handle step.",
                     LiveRegion::Polite,
                 );
             } else {
@@ -2480,14 +2505,42 @@ impl AppState {
         }
     }
 
-    /// Advance from Step 5 (Biometrics) to Step 6 (Import).
+    /// Advance from Step 5 (Biometrics) to Step 6 (Handle) when offered, else Step 7 (Import).
     pub fn advance_from_onboarding_biometrics(&mut self, tx: &mut Tx) {
+        let mut to_handle = false;
         if let Some(ob) = self.onboarding_mut() {
             if ob.step != OnboardingStep::Biometrics {
                 return;
             }
             ob.error_message = None;
             ob.status_message = None;
+            to_handle = ob.handle_step_available;
+            ob.step = if to_handle {
+                OnboardingStep::Handle
+            } else {
+                OnboardingStep::Import
+            };
+        }
+        if to_handle {
+            tx.announce("Moved to optional handle step", LiveRegion::Polite);
+        } else {
+            tx.announce(
+                "Moved to optional Bitwarden import step",
+                LiveRegion::Polite,
+            );
+        }
+    }
+
+    /// Advance from Step 6 (Handle, claimed or skipped) to Step 7 (Import).
+    pub fn advance_from_onboarding_handle(&mut self, tx: &mut Tx) {
+        if let Some(ob) = self.onboarding_mut() {
+            if ob.step != OnboardingStep::Handle {
+                return;
+            }
+            ob.error_message = None;
+            ob.status_message = None;
+            ob.handle.confirm_change_open = false;
+            ob.handle.confirm_release_open = false;
             ob.step = OnboardingStep::Import;
         }
         tx.announce(
@@ -2917,6 +2970,12 @@ impl AppState {
             NavSection::Settings if self.settings_section == SettingsSection::Security => {
                 Some(WorkerCommand::RefreshRecoveryCenter)
             }
+            NavSection::Contacts | NavSection::ContactsInbox => Some(WorkerCommand::Contacts(
+                crate::contacts_state::ContactsCommand::Refresh,
+            )),
+            NavSection::Settings if self.settings_section == SettingsSection::Account => Some(
+                WorkerCommand::Contacts(crate::contacts_state::ContactsCommand::Refresh),
+            ),
             _ => None,
         };
         if let Some(unlocked) = self.unlocked_mut() {
@@ -4101,6 +4160,13 @@ impl AppState {
                 }
             }
             WorkerEvent::ItemLoaded(item) => {
+                if crate::contacts_dispatch::share_item_loaded(self, &item)
+                    && let Some(unlocked) = self.unlocked_mut()
+                {
+                    unlocked
+                        .item_cache
+                        .insert(item.metadata.id, (*item).clone());
+                }
                 if let Some(unlocked) = self.unlocked_mut()
                     && unlocked.selected_id == Some(item.metadata.id)
                 {
@@ -4476,6 +4542,20 @@ impl AppState {
             WorkerEvent::Views(ev) => {
                 crate::views_state::apply_views_event(self, ev, now, tx);
             }
+            WorkerEvent::Contacts(ev) => {
+                crate::contacts_dispatch::apply_contacts_event(self, ev, now, tx);
+            }
+            WorkerEvent::ScannedPayload { payload } => {
+                let bytes = payload.expose_secret().to_vec();
+                if !crate::contacts_dispatch::route_scanned_payload(self, bytes, tx)
+                    && let Some(worker) = &self.worker
+                {
+                    let _ = worker.send(WorkerCommand::InviteScanSubmit {
+                        payload,
+                        pasted: false,
+                    });
+                }
+            }
             WorkerEvent::FeatureViews(ev) => {
                 if let Some(ob) = self.onboarding_mut() {
                     match ev {
@@ -4590,6 +4670,17 @@ fn activity_action_label(action: ActivityAction) -> &'static str {
         ActivityAction::EmergencyAccessResolved => "resolved emergency access",
         ActivityAction::EmergencyAccessCompleted => "completed emergency access",
         ActivityAction::SecurityLevelChanged => "changed vault security level",
+        ActivityAction::HandleClaimed => "claimed a handle",
+        ActivityAction::HandleChanged => "changed handle",
+        ActivityAction::HandleReleased => "released handle",
+        ActivityAction::ContactIdentityReset => "reset security code",
+        ActivityAction::ContactAdded => "added a contact",
+        ActivityAction::ContactVerified => "verified a contact",
+        ActivityAction::ContactKeyChangeAccepted => "accepted a contact's new code",
+        ActivityAction::ContactBlocked => "blocked a contact",
+        ActivityAction::ContactRemoved => "removed a contact",
+        ActivityAction::SharedWithContact => "shared with a contact",
+        ActivityAction::ReceivedFromContact => "saved a share from a contact",
     }
 }
 
@@ -4862,6 +4953,71 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "workspace-empty",
         crate::onboarding_state::scene_workspace_empty,
+    ),
+    (
+        "contacts-empty-signed-out",
+        crate::contacts_scenes::scene_contacts_empty_signed_out,
+    ),
+    ("contacts-list", crate::contacts_scenes::scene_contacts_list),
+    (
+        "contacts-add-lookup",
+        crate::contacts_scenes::scene_contacts_add_lookup,
+    ),
+    (
+        "contacts-add-in-person",
+        crate::contacts_scenes::scene_contacts_add_in_person,
+    ),
+    (
+        "contacts-verify",
+        crate::contacts_scenes::scene_contacts_verify,
+    ),
+    (
+        "contacts-key-changed",
+        crate::contacts_scenes::scene_contacts_key_changed,
+    ),
+    (
+        "contacts-inbox",
+        crate::contacts_scenes::scene_contacts_inbox,
+    ),
+    (
+        "contacts-inbox-empty",
+        crate::contacts_scenes::scene_contacts_inbox_empty,
+    ),
+    (
+        "contacts-share-item",
+        crate::contacts_scenes::scene_contacts_share_item,
+    ),
+    (
+        "settings-account-signed-out",
+        crate::contacts_scenes::scene_settings_account_signed_out,
+    ),
+    (
+        "settings-account-handle",
+        crate::contacts_scenes::scene_settings_account_handle,
+    ),
+    (
+        "settings-account-claim",
+        crate::contacts_scenes::scene_settings_account_claim,
+    ),
+    (
+        "onboarding-handle",
+        crate::contacts_scenes::scene_onboarding_handle,
+    ),
+    (
+        "responsive-phone-contacts",
+        crate::contacts_scenes::scene_responsive_phone_contacts,
+    ),
+    (
+        "responsive-phone-contacts-inbox",
+        crate::contacts_scenes::scene_responsive_phone_contacts_inbox,
+    ),
+    (
+        "responsive-phone-contacts-verify",
+        crate::contacts_scenes::scene_responsive_phone_contacts_verify,
+    ),
+    (
+        "responsive-phone-settings-account",
+        crate::contacts_scenes::scene_responsive_phone_settings_account,
     ),
 ];
 

@@ -435,10 +435,10 @@ pub unsafe extern "C" fn arxiph_ios_rune_configure(callbacks: *const ArxiphIosNa
     // SAFETY: See above.
     let biometric_label = unsafe { read_opt_cstr(cb.biometric_label_utf8) };
 
-    if let Some(group) = keychain_group {
-        if let Err(err) = configure_apple_keychain_group(&group, KeychainSharingRole::Owner) {
-            tracing::warn!(error = %err, "failed to configure Apple Keychain access group in Rune host");
-        }
+    if let Some(group) = keychain_group
+        && let Err(err) = configure_apple_keychain_group(&group, KeychainSharingRole::Owner)
+    {
+        tracing::warn!(error = %err, "failed to configure Apple Keychain access group in Rune host");
     }
 
     let biometric: Option<Arc<dyn BiometricProvider>> = match (
@@ -476,15 +476,15 @@ pub unsafe extern "C" fn arxiph_ios_rune_configure(callbacks: *const ArxiphIosNa
         _ => None,
     };
 
-    let on_backup_exclude: Option<Arc<dyn Fn(&Path) + Send + Sync>> =
-        cb.on_backup_exclude
-            .map(|f| -> Arc<dyn Fn(&Path) + Send + Sync> {
-                Arc::new(move |path: &Path| {
-                    if let Ok(c) = CString::new(path.to_string_lossy().as_bytes()) {
-                        f(c.as_ptr());
-                    }
-                })
-            });
+    let on_backup_exclude: Option<arxiph_app::mobile_bridge::BackupExcludeHook> = cb
+        .on_backup_exclude
+        .map(|f| -> arxiph_app::mobile_bridge::BackupExcludeHook {
+            Arc::new(move |path: &Path| {
+                if let Ok(c) = CString::new(path.to_string_lossy().as_bytes()) {
+                    f(c.as_ptr());
+                }
+            })
+        });
 
     let on_autofill_sync: Option<Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>> =
         cb.on_autofill_sync.map(

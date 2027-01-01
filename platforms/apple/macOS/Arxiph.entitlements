@@ -13,7 +13,7 @@
     - com.apple.application-identifier (8H548FVL95.com.arxiph.macos) for the Data Protection Keychain
     - com.apple.developer.team-identifier (8H548FVL95)
     - keychain-access-groups (8H548FVL95.com.arxiph.shared) for Touch ID Secure Enclave keychain
-    - com.apple.developer.associated-domains (applinks:link.arxiph.com, webcredentials:arxiph.com)
+    - com.apple.developer.associated-domains (applinks:link.arxiph.com, applinks:u.arxiph.com, webcredentials:arxiph.com)
     - com.apple.security.application-groups (group.com.arxiph)
     - Localhost-only MCP / outbound proxy / protocol listeners (network.server)
     - Private Base peer/relay sync (network.client)
@@ -40,6 +40,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:link.arxiph.com</string>
+		<string>applinks:u.arxiph.com</string>
 		<string>webcredentials:arxiph.com</string>
 	</array>
 </dict>

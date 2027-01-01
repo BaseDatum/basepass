@@ -272,7 +272,10 @@ impl<'a> ArxiphAgentManager<'a> {
 
     /// Look up the persisted [`SeatAccessMode`] for `grant_id`, returning `None` when no grant
     /// with that identifier exists in this vault.
-    pub fn seat_access_mode_opt(&self, grant_id: &str) -> Result<Option<SeatAccessMode>, AgentError> {
+    pub fn seat_access_mode_opt(
+        &self,
+        grant_id: &str,
+    ) -> Result<Option<SeatAccessMode>, AgentError> {
         let normalized = grant_id.trim().to_ascii_lowercase();
         let seats = self.list_seats()?;
         Ok(seats

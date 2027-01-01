@@ -390,6 +390,10 @@ pub struct ArxiphVault {
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
     blob_bridge_active: Arc<AtomicBool>,
+    /// Set once `contacts::configure_contacts` has configured hosted auth and the handles engine
+    /// on this handle (Private Base accepts that configuration only once per handle).
+    #[cfg(feature = "full")]
+    contacts_setup: std::sync::OnceLock<()>,
     _lock_sub: Option<LockStateSubscription>,
     _items_watch: Option<WatchGuard>,
 }
@@ -521,6 +525,8 @@ impl ArxiphVault {
             changes_tx,
             revision,
             blob_bridge_active: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "full")]
+            contacts_setup: std::sync::OnceLock::new(),
             _lock_sub: Some(lock_sub),
             _items_watch: None,
         };
@@ -557,6 +563,12 @@ impl ArxiphVault {
     #[must_use]
     pub fn lock_controller(&self) -> Arc<LockController> {
         self.pb.lock_controller()
+    }
+
+    /// One-shot marker for [`crate::contacts::configure_contacts`].
+    #[cfg(feature = "full")]
+    pub(crate) fn contacts_setup_cell(&self) -> &std::sync::OnceLock<()> {
+        &self.contacts_setup
     }
 
     pub(crate) fn blob_bridge_active(&self) -> &Arc<AtomicBool> {

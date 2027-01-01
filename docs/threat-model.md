@@ -5,7 +5,7 @@
 
 - **Status:** Canonical Arxiph Threat Model (`BP-40 / T33`, updated through Post-Quantum Hardening)
 - **Workspace Baseline:** `BaseDatum/arxiph` (full crypto inventory in `docs/crypto-inventory.md`, external audit brief in `docs/audit-brief.md`)
-- **Upstream Platform Pin:** `BaseDatum/privatebase` @ `a823511f` (uniform across all 12 workspace crates; `mcp` feature off by default)
+- **Upstream Platform Pin:** `BaseDatum/privatebase` @ `9f0ea853` (uniform across all workspace crates; `mcp` feature off by default)
 - **GUI Engine Pin:** `anomalyco/rune` @ `9f5126a8ce8e92dda7b061b36487900e30b3219a` (isolated strictly to `arxiph-app` and `arxiph-theme`)
 - **Archival Baseline:** Consolidates and supersedes the Wave 5 static audit snapshot (`docs/security/threat-model.md`, preserved read-only for audit history) with post-Wave-5 remediation verification, Wave 6 dependency remediation (`W6-DEPS`), Apple 30 MiB RSS & Windows 11 CTAP2 plugin boundaries, and the 4-target `cargo-fuzz` parser hardening register (`fuzz/`).
 
@@ -259,7 +259,7 @@ In v1 (`ViewerReleaseKind::Theme`), only data-only theme JSON + PNG/WebP logos a
 
 All 12 inbound parsers operate strictly in RAM into `SecretString`/`SecretBytes` (never writing decrypted export files to disk) and enforce shared `ImportLimits` ceilings (`MAX_IMPORT_INPUT_BYTES = 256 MiB`, `MAX_IMPORT_ENTRIES = 50_000`, `MAX_IMPORT_GROUPS = 5_000`, `MAX_GROUP_DEPTH = 64`, `MAX_SINGLE_ATTACHMENT_BYTES = 64 MiB`, `MAX_TOTAL_ATTACHMENT_BYTES = 256 MiB` across cloned references):
 - **ZIP Archives (`bitwarden::zip`, `onepassword`, `proton`):** Shared `zip_guard::SafeZipContents` enforces `MAX_ZIP_ENTRIES = 10_000`, `MAX_ZIP_ENTRY_BYTES = 64 MiB`, `MAX_ZIP_TOTAL_BYTES = 256 MiB`, `MAX_ZIP_COMPRESSION_RATIO = 100` (above 64 KiB threshold), 1 MiB preallocation cap, streaming `Read::take(cap + 1)` decompression against forged ZIP headers, `enclosed_name()` path-traversal rejection, symlink/directory skipping, and `buf.zeroize()` on error (`zip_guard.rs`).
-- **JSON / CSV / KDBX / CXF:** See Section 14 for concrete per-parser bounds, verified guards, and Wave 7 hardening remediations (`FUZZ-01`..`FUZZ-16`).
+- **JSON / CSV / KDBX / CXF:** See Section 15 for concrete per-parser bounds, verified guards, and Wave 7 hardening remediations (`FUZZ-01`..`FUZZ-16`).
 
 ### 11.2 Workspace `unsafe_code` Inventory (All 18 Workspace Crates + Standalone `fuzz/`)
 
@@ -288,11 +288,37 @@ Workspace lints (`Cargo.toml:19-26`) enforce `unsafe_op_in_unsafe_fn = "deny"`, 
 
 ---
 
-## 12. Post-Quantum vs Classical Cryptography Register
+## 12. Trust Boundary 11 — Handles, Contacts & Share-by-Handle (`arxiph-core`, `arxiph-store`, `arxiph-agent`, `arxiph-cli`, `arxiph-app`)
 
-Canonical public inventory: [`docs/crypto-inventory.md`](crypto-inventory.md) (29 inventoried primitives across `crates/` and pinned `BaseDatum/privatebase@a823511f`: **14 post-quantum, 5 hybrid, 10 classical with documented external-standard or pending-upstream reasons; 0 unexplained classical paths in Arxiph**). External audit scope: [`docs/audit-brief.md`](audit-brief.md).
+Arxiph's handles, contacts, and share-by-handle capabilities run strictly client-side over Private Base's `pb.handles()` and `pb.contacts()` APIs (`BaseDatum/privatebase@9f0ea853`) with **zero Arxiph server component**. Optional Private Base sign-in never gates local vault unlock. Contacts, pins, trust state, outbox, and received deliveries live in Private Base's encrypted synced engine tables; Arxiph's synced `contact_labels` and `contact_deliveries` tables are encrypted at rest with the vault and explicitly listed in `arxiph-agent`'s `FORBIDDEN_TABLES` so AI agent seats can never read contact metadata.
 
-### 12.1 Post-Quantum & Hybrid Primitives (All Arxiph-Controlled Protocols)
+- **Client-side policy & display isolation:** Handle policy (`arxiph_core::handles`), delivery note framing (`ax1;` ≤ 280 bytes), and QR classification (`arxiph_core::contact_qr`) are pure, `wasm32`-clean, `#![forbid(unsafe_code)]` Rust. Agent addresses (`@<handle>-agent`) rely on Private Base syntax forbidding `-` in directory handles; Arxiph additionally refuses `_agent` claims client-side and derives the "For your agents" badge solely from `a=1` in an authenticated contact delivery, never from a handle string.
+- **No secret/PII leakage:** Handles, contact IDs, fingerprints, 60-digit security codes, contact links, link URLs, intros, and note text are redacted in `Debug`, omitted from `tracing`/error `Display`/CLI stderr, and excluded from Rune widget keys (`--tree` dumps). Access-granting URLs and QR payloads are wrapped in `SecretString`.
+- **Rate limits & auditability:** "Check" and "Find" execute only on explicit user press (never in the background and never auto-retried on `E6208`/`E6209`). Handle and contact lifecycle mutations emit structured `ActivityAction` audit events carrying only non-secret identifiers (`contact_id`, `kind`, `for_agent`).
+
+| # | Threat | Defence in Arxiph + Private Base | Residual |
+| :--- | :--- | :--- | :--- |
+| **H-T1** | **Impersonation at first contact** (directory returns an attacker key for `@alice`). | PB verifies VRF, prefix-tree, log-inclusion and consistency proofs under the hybrid-signed tree head pinned to the hosted operator root (`HOSTED_HANDLE_LOG_ROOT_FINGERPRINT`); Alice's devices self-monitor daily. Arxiph shows the 60-digit code on first lookup and labels the contact "Not verified" until compared; share modal warns on unverified recipients. | Between a forged epoch and Alice's next monitor run (≤ 24 h), an unverified sender may connect to an attacker. Comparing codes removes it. |
+| **H-T2** | **Handle squatting** | Platform reserved list, developer blocked list (`arxiph`, `arxiph_support`, `arxiph_team`, `privatebase_support`, `arxiph*`), one handle per signed-in user, 5 claim cycles / 30 days, hold period. | First come, first served within limits. |
+| **H-T3** | **Reuse after release** (someone claims Sky's old handle). | Contacts are pinned to keys, never handles; PB bumps the generation and Arxiph shows `OwnerChanged` ("now belongs to someone else"); 30-day hold; contact links pin the fingerprint. | Someone who never connected and only remembers the handle may reach the new owner after the hold. |
+| **H-T4** | **Directory equivocation** (split view). | PB tree-head gossip in requests/accepts and weekly beacons; `E6214` pauses new lookups; Arxiph surfaces `DirectoryInconsistent` in Settings › Account with the PB evidence status. | Two users who never exchange heads can be split. |
+| **H-T5** | **Key substitution after first contact** | Every envelope is signed by the pinned key; non-continuous change blocks delivery (`E6219`) until the user acknowledges in the key-change modal; continuity rotations still flip trust to "Key changed" in Arxiph. | A user who clicks "Accept new code" without comparing accepts the risk; the modal says so. |
+| **H-T6** | **Enumeration / lookup privacy** | Exact match only; blind tokens (200/day) hide which user looked up whom; PB stores VRF labels, not handles. Arxiph never batch-resolves (one lookup per explicit user action; no background resolve of contacts). | The operator sees the looked-up handle, time and IP. ECVRF is classical (privacy of the label set only). |
+| **H-T7** | **Spam / unsolicited shares** | Consent: only a connect request reaches a stranger; requests carry a blind connect token (20/day), ≤ 280-byte intro, silent decline, key-based block; nothing is auto-accepted (`auto_accept_offers_from_contacts = false`); Inbox never auto-saves; agent deliveries always need owner approval. | Sybil accounts within quotas. |
+| **H-T8** | **Human posing as an agent** | `-agent` addresses are not claimable (PB syntax); Arxiph refuses `_agent` nicknames; agent badge comes only from `a=1` deliveries of an existing contact, never from a string. | A non-Arxiph client using Arxiph's app id could claim `x_agent`; it gains no badge. |
+| **H-T9** | **Malicious delivery content** | Received links are validated by PB (`E6220`) and opened with `pb.open_link_with` only on user action; payload decoded by the existing strict `decode_send_payload_json`; file Sends only open in the browser; titles from notes are untrusted display text (length-capped, no markup). | The sender's own data can be misleading. |
+| **H-T10** | **Metadata on the relay** | Connect requests go to a rendezvous derivable from the public card; after acceptance, pairwise rendezvous ids are known only to the two contacts. | IP/timing visible to the relay operator. |
+| **H-T11** | **Server-held sealed key envelope from passkey sign-up** | Only when the user chooses passkey sign-up; sealed under the passkey PRF; Arxiph discloses it (`ACCOUNT_PASSKEY_NOTE`); email sign-in avoids it. | Loss of the passkey plus compromise of PB hosted auth is needed to exploit; still a new server-held artifact. |
+| **H-T12** | **Rate-limit exhaustion** | `E6209` / `E6210` shown with plain text; Arxiph never retries a directory call in a loop; "Check" is debounced to one call per explicit press. | — |
+| **H-T13** | **Compromised own device** | PB rotates the contact key on device removal (`rotate_on_device_removal = true`); "Reset my security code" available. | Until removal the device can act as the user. |
+
+---
+
+## 13. Post-Quantum vs Classical Cryptography Register
+
+Canonical public inventory: [`docs/crypto-inventory.md`](crypto-inventory.md) (**38 inventoried primitives** across `crates/` and pinned `BaseDatum/privatebase@9f0ea853`: **16 post-quantum, 9 hybrid, 13 classical with documented external-standard or pending-upstream reasons; 0 unexplained classical paths in Arxiph**). External audit scope: [`docs/audit-brief.md`](audit-brief.md).
+
+### 13.1 Post-Quantum & Hybrid Primitives (All Arxiph-Controlled Protocols)
 
 - **Vault Security Level (`crates/arxiph-crypto/src/profile.rs`, `crates/arxiph-store/src/security_level.rs`):**
   - **`CNSA 2.0` (Default for new vaults):** Pure FIPS 203 **ML-KEM-1024** HPKE recipient wrap (`RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm = 0x02`, HKDF-SHA384 + AES-256-GCM, 1,568 B encapsulation) and pure FIPS 204 **ML-DSA-87** signatures (`SignatureAlgorithm::MlDsa87 = 0x12`, 2,592 B verifying key, 4,627 B signature).
@@ -304,7 +330,9 @@ Canonical public inventory: [`docs/crypto-inventory.md`](crypto-inventory.md) (2
 - **Post-Quantum Website Passkeys (`crates/arxiph-core/src/passkey/authenticator.rs`):** `pq-passkeys` ON by default; `make_credential` actively prioritizes `ML-DSA-65 (-49)` -> `ML-DSA-87 (-50)` -> `ML-DSA-44 (-48)` ahead of classical COSE algorithms regardless of RP ordering, and records the selected algorithm on every passkey.
 - **Post-Quantum TLS 1.3 (`arxiph-proxy` & `arxiph-watchtower`):** Local loopback CA/server links between Arxiph and local agents remain strictly PQ-only TLS 1.3. For upstream third-party APIs and HIBP, **`CNSA 2.0`** (`SECP384R1MLKEM1024`/`MLKEM1024` + `TLS13_AES_256_GCM_SHA384`) and per-endpoint `require_pq` strictly refuse classical-only servers with an actionable error naming the host and how to allow fallback; **`Standard`** mode offers ML-KEM hybrid groups first, permits `X25519`/`P-256`/`P-384` TLS 1.3 fallback for legacy APIs, records the negotiated group per connection, and flags classical fallbacks in proxy audit logs and Quantum exposure.
 
-### 12.2 Approved Classical Exceptions & Pending Private Base Paths
+- **Handles & Contacts (`privatebase::handles`, `privatebase::contacts` @ `9f0ea853`):** Hybrid composite `Ed25519 + ML-DSA-65` signatures for contact identity cards, bindings, requests, accepts, envelopes, and directory transparency-log tree heads/config; `X-Wing` HPKE + `XChaCha20-Poly1305` sealing for contact requests, accepts, envelopes, and share offers; `BLAKE3` derive-key for 60-digit security codes and verification QR payloads; `XChaCha20-Poly1305` with `BLAKE3`-derived key from 32-byte entropy for contact links; and strict PQ-only TLS 1.3 (`X25519MLKEM768`, `FirstPartyPqOnlyTls13`) to the handle directory and hosted auth endpoints.
+
+### 13.2 Approved Classical Exceptions & Pending Private Base Paths
 
 Every remaining classical primitive is either mandated by an external standard/OS API (and surfaced in **Quantum exposure** when it relies on classical public-key crypto) or explicitly flagged as a named/pending Private Base path:
 
@@ -320,12 +348,15 @@ Every remaining classical primitive is either mandated by an external standard/O
 | **Private Base Share Message Ratchet (`a823511f`)** | Per-frame `Ed25519` (`sealed_envelope::message_frame`, 64 B sig) | **Classical (named exception)** — Owner-ruled exception while chain certs use `ML-DSA-65 + Ed25519` | Explicitly listed in Quantum exposure and `docs/crypto-inventory.md`; dynamically probed via `MESSAGE_FRAME_SIG_LEN` |
 | **Private Base Relay & Virtual Device (`a823511f`)** | TLS 1.3 `default_provider()` (prefers `X25519MLKEM768` but allows classical fallback) + `Ed25519` `HelloV4` / VD proofs | **`classical (pending Private Base)`** — Upstream relay wire v6 / strict hybrid-only TLS pending | Explicitly surfaced in Quantum exposure; warns (never fakes PQ-only) until Private Base exposes strict hybrid-only handshake |
 | **Private Base P2P (`iroh 1.7.0`, `a823511f`)** | QUIC TLS 1.3 (prefers `X25519MLKEM768` without strict refusal toggle) + `Ed25519` `PeerId` | **`classical (pending Private Base)`** — Upstream strict hybrid-only iroh transport pending | Explicitly surfaced in Quantum exposure; capability-probed so future re-pin flips status automatically |
+| **Handle labels (Private Base)** | `ECVRF-EDWARDS25519-SHA512-TAI` | **Classical (named exception)** — No standard PQ VRF; protects only privacy of the handle set in the public log, never which key a handle maps to | Not user key material; documented here and in `docs/crypto-inventory.md` |
+| **Lookup and connect tokens (Private Base)** | RFC 9474 blind RSA | **Classical (named exception)** — Quota metering only; unlinkability is unconditional, forgery only abuses quota | Not user key material; documented here and in `docs/crypto-inventory.md` |
+| **Private Base sign-in passkey** | WebAuthn `ES256`/`EdDSA` | **Classical (external standard)** — Platform authenticators do not offer ML-DSA; authenticates the directory session only, not vault data | Surfaced in Quantum exposure as `"Sign-in passkey: classical"` when signed in with a passkey |
 
 *Note: TOTP / HOTP (`HMAC-SHA1/256/512`), AWS SigV4 (`HMAC-SHA256`), and Postgres/Redis `SCRAM-SHA-256` (`PBKDF2-HMAC-SHA256`) are symmetric MAC/KDF primitives with no public-key quantum exposure and are NOT flagged in Quantum exposure.*
 
 ---
 
-## 13. Wave 5 Audit Findings Disposition Roll-Up
+## 14. Wave 5 Audit Findings Disposition Roll-Up
 
 All High, Medium, and Low findings identified in the Wave 5 baseline (`docs/security/threat-model.md §7`) were remediated and verified in `lane-reports/W5-INTEGRATION.md §3`:
 - **Extension (`SEC-EXT-01`..`SEC-EXT-05`):** All 5 fixed and verified by `extension/tests/security_hardening.test.ts`.
@@ -334,7 +365,7 @@ All High, Medium, and Low findings identified in the Wave 5 baseline (`docs/secu
 
 ---
 
-## 14. Fuzzing & Parser Hardening Findings Table (`fuzz/`)
+## 15. Fuzzing & Parser Hardening Findings Table (`fuzz/`)
 
 Four standalone `cargo-fuzz` (`libfuzzer-sys 0.4.13`) harnesses (`import_parsers`, `ipc_framing`, `cbor_authdata`, `share_link_decoding`) plus 45 valid and adversarial seed fixtures (`fuzz/corpus/`) cover every untrusted parser surface. The table below records every verified guard and discovered parser defect across all four parser families:
 
@@ -359,7 +390,7 @@ Four standalone `cargo-fuzz` (`libfuzzer-sys 0.4.13`) harnesses (`import_parsers
 
 ---
 
-## 15. Operational Verification & Fuzzing Commands
+## 16. Operational Verification & Fuzzing Commands
 
 - **PR CI Compile Gate (Stable Rust):**
   ```bash

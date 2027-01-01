@@ -33,8 +33,9 @@ use crate::responsive_state::{LayoutClass, effective_layout_class};
 use crate::state::{AppState, NavSection, VaultListEntry, ZeroizingVaultState};
 use crate::views::components::{self, AvatarSize, PillTone};
 use crate::views::{
-    audit, detail, emergency_access, generator, import_export, passkeys, requests, responsive,
-    seats, sends, settings, shared_vaults, sidebar, travel_mode, watchtower,
+    audit, contacts, contacts_inbox, contacts_modals, detail, emergency_access, generator,
+    import_export, passkeys, requests, responsive, seats, sends, settings, share_to_contact,
+    shared_vaults, sidebar, travel_mode, watchtower,
 };
 use crate::worker::WorkerCommand;
 
@@ -85,9 +86,9 @@ pub fn view(
     let main_pane = match &unlocked.nav {
         NavSection::AgentSeats => {
             if is_expanded {
-                seats::main_view(unlocked, k, ext, layer)
+                seats::main_view(unlocked, k, ext)
             } else {
-                seats::compact_main_view(unlocked, k, ext, layer)
+                seats::compact_main_view(unlocked, k, ext)
             }
         }
         NavSection::AuditTrail => {
@@ -125,6 +126,20 @@ pub fn view(
                 shared_vaults::main_view(unlocked, k, ext, layer)
             } else {
                 shared_vaults::compact_main_view(unlocked, k, ext, layer)
+            }
+        }
+        NavSection::Contacts => {
+            if is_expanded {
+                contacts::main_view(state, unlocked, k, ext, layer)
+            } else {
+                contacts::compact_main_view(state, unlocked, k, ext, layer)
+            }
+        }
+        NavSection::ContactsInbox => {
+            if is_expanded {
+                contacts_inbox::main_view(state, unlocked, k, ext, layer)
+            } else {
+                contacts_inbox::compact_main_view(state, unlocked, k, ext, layer)
             }
         }
         NavSection::ImportExport => {
@@ -191,6 +206,8 @@ pub fn view(
         NavSection::Requests => requests::inspector_view(unlocked, k, ext),
         NavSection::Watchtower => watchtower::inspector_view(unlocked, k, ext),
         NavSection::SharedVaults => shared_vaults::inspector_view(unlocked, k, ext),
+        NavSection::Contacts => contacts::inspector_view(unlocked, k, ext),
+        NavSection::ContactsInbox => contacts_inbox::inspector_view(unlocked, k, ext),
         NavSection::ImportExport => import_export::inspector_view(unlocked, k, ext),
         NavSection::Passkeys => passkeys::inspector_view(unlocked, k, ext),
         NavSection::Generator => el().key("workspace/single-pane-sentinel"),
@@ -259,6 +276,14 @@ pub fn view(
             toast_max_w,
             k,
         ));
+    }
+
+    // Section-independent dialogs: contacts modals, the share-with-contact modal and the Grant
+    // Agent Seat dialog (opened from Agent Seats, Settings › Agents and the contacts Inbox).
+    contacts_modals::mount_contacts_modals(state, unlocked, is_compact, k, ext, layer);
+    share_to_contact::mount_share_modal(state, unlocked, is_compact, k, ext, layer);
+    if unlocked.seat_modal.open {
+        seats::build_grant_seat_modal(unlocked, k, ext, layer);
     }
 
     crate::desktop::mount_workspace_overlays(state, unlocked, base_bottom, k, ext, layer);
@@ -388,6 +413,8 @@ const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
         | NavSection::Requests
         | NavSection::Watchtower
         | NavSection::SharedVaults
+        | NavSection::Contacts
+        | NavSection::ContactsInbox
         | NavSection::ImportExport
         | NavSection::Passkeys
         | NavSection::TravelMode

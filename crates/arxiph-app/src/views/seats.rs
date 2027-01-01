@@ -22,14 +22,9 @@ use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
 use crate::views::responsive::{compact_button, compact_inspector_button};
 
-/// Render the Agent Seats main pane and mount the Grant Seat modal into `layer` when open.
+/// Render the Agent Seats main pane (the Grant Seat modal is mounted by `views::workspace`).
 #[must_use]
-pub fn main_view(
-    unlocked: &ZeroizingVaultState,
-    k: &Kit,
-    ext: &ArxiphExt,
-    layer: &mut Vec<El>,
-) -> El {
+pub fn main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
     let header = row()
         .key("seats/header")
         .w_full()
@@ -214,10 +209,6 @@ pub fn main_view(
         }
     }
 
-    if unlocked.seat_modal.open {
-        build_grant_seat_modal(unlocked, k, ext, layer);
-    }
-
     col()
         .key("seats/root")
         .w_full()
@@ -243,12 +234,7 @@ pub fn main_view(
 /// text (WCAG 1.4.1), and pushes `MobilePane::Detail` on seat tap or via
 /// `"responsive/open-inspector-btn"`.
 #[must_use]
-pub fn compact_main_view(
-    unlocked: &ZeroizingVaultState,
-    k: &Kit,
-    ext: &ArxiphExt,
-    layer: &mut Vec<El>,
-) -> El {
+pub fn compact_main_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
     let header = col()
         .key("seats/header")
         .w_full()
@@ -421,10 +407,6 @@ pub fn compact_main_view(
                     .build(k, ext),
             );
         }
-    }
-
-    if unlocked.seat_modal.open {
-        build_grant_seat_modal(unlocked, k, ext, layer);
     }
 
     col()
@@ -996,7 +978,9 @@ fn access_mode_option_card(
         )
 }
 
-fn build_grant_seat_modal(
+/// Mount the Grant Agent Seat dialog; called by `views::workspace` for every unlocked section
+/// so flows outside Agent Seats (Inbox "Save and give to an agent…") can open it in place.
+pub(crate) fn build_grant_seat_modal(
     unlocked: &ZeroizingVaultState,
     k: &Kit,
     ext: &ArxiphExt,

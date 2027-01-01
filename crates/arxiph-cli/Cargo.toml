@@ -62,3 +62,4 @@ arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 arxiph-store = { workspace = true, features = ["insecure-unprotected-vaults"] }
 async-trait = "0.1.92"
 tempfile = "3.27.0"
+handle-directory.workspace = true

@@ -951,7 +951,9 @@ pub async fn connect_desktop_ipc_at(
     };
 
     let creds = pair_client_over_connection(&mut pair_conn, CLI_IPC_CLIENT_LABEL, |code| {
-        eprintln!("Confirm pairing code {code} in the Arxiph desktop app to authorize `arx` CLI...");
+        eprintln!(
+            "Confirm pairing code {code} in the Arxiph desktop app to authorize `arx` CLI..."
+        );
     })
     .await
     .map_err(CliError::from_ipc)?;

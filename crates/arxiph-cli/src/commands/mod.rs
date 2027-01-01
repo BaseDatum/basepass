@@ -4,10 +4,13 @@
 //! CLI command handlers for `arx` (`unlock`, `lock`, `status`, `list`, `get`, `add`, `edit`,
 //! `read`, `inject`, `run`, `health`, `import`, `export`, `sends`, `requests`, and `completions`).
 
+pub mod account;
 pub mod completions;
+pub mod contacts;
 pub mod emergency;
 pub mod env_hook;
 pub mod generate;
+pub mod handle;
 pub mod health;
 pub mod inject;
 pub mod items;
@@ -19,6 +22,7 @@ pub mod requests;
 pub mod run_cmd;
 pub mod secret_ref;
 pub mod sends;
+pub mod share;
 pub mod shared;
 pub mod ssh;
 pub mod sync;

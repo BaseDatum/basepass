@@ -300,10 +300,27 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "onboarding-import",
         "onboarding-import-csv",
         "workspace-empty",
+        "contacts-empty-signed-out",
+        "contacts-list",
+        "contacts-add-lookup",
+        "contacts-add-in-person",
+        "contacts-verify",
+        "contacts-key-changed",
+        "contacts-inbox",
+        "contacts-inbox-empty",
+        "contacts-share-item",
+        "settings-account-signed-out",
+        "settings-account-handle",
+        "settings-account-claim",
+        "onboarding-handle",
+        "responsive-phone-contacts",
+        "responsive-phone-contacts-inbox",
+        "responsive-phone-contacts-verify",
+        "responsive-phone-settings-account",
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 80, "must preserve all 80 named scenes");
+    assert_eq!(actual_names.len(), 97, "must preserve all 97 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {

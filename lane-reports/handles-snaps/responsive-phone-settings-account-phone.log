@@ -1,0 +1,4 @@
+rune: running headless because tooling flag --tree was consumed (pass app flags after --, or use --rune-tree)
+rune: 1 frames at 60 fps, gpu init 8.7 ms, first frame 73.82 ms, frame cpu mean 73.817 ms p50 73.817 p95 73.817 max 73.817, 1258 instances
+rune: frame cpu p99 73.817 ms, over budget 0 of 0 frames after the first (16.67 ms a frame at 60 fps)
+rune: animating frames 0 (cpu p50 0.000 p95 0.000 ms), at-rest frames 0 (the window draws none; forced cpu p50 0.000 p95 0.000 ms), layout nodes 145, glyphs 489

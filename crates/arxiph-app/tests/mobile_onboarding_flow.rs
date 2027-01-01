@@ -216,8 +216,15 @@ fn fresh_mobile_install_never_opens_unlocked_and_completes_onboarding_lock_unloc
     );
     assert_no_horizontal_overflow(&rt, PHONE_VIEWPORT_SIZE.0, "onboarding-biometrics");
 
-    // 5. Skip optional Biometrics -> Import -> Done (Unlocked).
+    // 5. Skip optional Biometrics -> Handle -> Import -> Done (Unlocked).
     rt.update(|s, tx| s.advance_from_onboarding_biometrics(tx));
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Handle)
+    );
+    assert_no_horizontal_overflow(&rt, PHONE_VIEWPORT_SIZE.0, "onboarding-handle");
+    rt.update(|s, tx| s.advance_from_onboarding_handle(tx));
     settle(&mut rt);
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),

@@ -1,0 +1,4666 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    390.0,
+    844.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": false,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "responsive/phone-shell",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-titlebar-drag",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        316.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar",
+      "role": "banner",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        56.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-topbar",
+      "borderColor": "#332b24ff",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn",
+      "role": "button",
+      "rect": [
+        6.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/nav-drawer-btn",
+      "label": "Open navigation menu",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn/icon",
+      "role": "icon",
+      "rect": [
+        19.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand",
+      "role": "group",
+      "rect": [
+        56.0,
+        56.5,
+        70.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Fmark",
+      "role": "icon",
+      "rect": [
+        56.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/mark",
+      "color": "#ffffffff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Ftext",
+      "role": "text",
+      "rect": [
+        81.0,
+        56.5,
+        45.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/text",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 15.0,
+        "weight": 700.0,
+        "lineHeight": 19.0,
+        "tracking": -0.3,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        45.34,
+        19.0
+      ],
+      "baseline": 71.0,
+      "inkBounds": [
+        81.0,
+        56.5,
+        45.33,
+        19.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-spacer",
+      "role": "group",
+      "rect": [
+        132.34,
+        44.0,
+        101.66,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-spacer"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn",
+      "role": "button",
+      "rect": [
+        240.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/new-item-btn",
+      "label": "New vault item",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn/icon",
+      "role": "icon",
+      "rect": [
+        253.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn",
+      "role": "button",
+      "rect": [
+        290.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/search-toggle-btn",
+      "label": "Search vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn/icon",
+      "role": "icon",
+      "rect": [
+        303.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn",
+      "role": "button",
+      "rect": [
+        340.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/lock-btn",
+      "label": "Lock vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn/icon",
+      "role": "icon",
+      "rect": [
+        353.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane",
+      "role": "main",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-feature-pane",
+      "baseline": 123.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "settings/root",
+      "baseline": 123.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        186.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/header",
+      "borderColor": "#332b24ff",
+      "baseline": 123.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Fheader-copy",
+      "role": "group",
+      "rect": [
+        14.0,
+        104.0,
+        362.0,
+        60.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/header-copy",
+      "baseline": 123.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Fheader-copy/#!settings%2Ftitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        104.0,
+        362.0,
+        26.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/title",
+      "text": "Settings",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 20.0,
+        "weight": 600.0,
+        "lineHeight": 26.0,
+        "tracking": -0.4,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        76.68,
+        26.0
+      ],
+      "baseline": 123.5,
+      "inkBounds": [
+        14.0,
+        104.0,
+        76.68,
+        26.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Fheader-copy/#!settings%2Fsubtitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        132.0,
+        362.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/subtitle",
+      "text": "Appearance, unlock & recovery, device sync, vault migration, and post-quantum architecture.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        346.8,
+        32.0
+      ],
+      "baseline": 144.0,
+      "inkBounds": [
+        14.0,
+        132.0,
+        350.18,
+        32.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap",
+      "role": "group",
+      "rect": [
+        14.0,
+        174.0,
+        362.0,
+        94.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tabs-wrap",
+      "baseline": 200.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs",
+      "role": "tablist",
+      "rect": [
+        14.0,
+        174.0,
+        362.0,
+        94.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tabs",
+      "baseline": 200.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F0",
+      "role": "button",
+      "rect": [
+        14.0,
+        174.0,
+        57.59,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/0",
+      "label": "Theme",
+      "baseline": 200.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F0/label",
+      "role": "text",
+      "rect": [
+        24.0,
+        189.0,
+        37.59,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Theme",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        37.59,
+        14.0
+      ],
+      "baseline": 200.0,
+      "inkBounds": [
+        24.0,
+        189.0,
+        37.59,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F1",
+      "role": "button",
+      "rect": [
+        77.59,
+        174.0,
+        65.7,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/1",
+      "label": "Security",
+      "baseline": 200.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F1/label",
+      "role": "text",
+      "rect": [
+        87.59,
+        189.0,
+        45.7,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Security",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        45.7,
+        14.0
+      ],
+      "baseline": 200.0,
+      "inkBounds": [
+        87.59,
+        189.0,
+        45.7,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F2",
+      "role": "button",
+      "rect": [
+        149.3,
+        174.0,
+        58.5,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/2",
+      "label": "Agents",
+      "baseline": 200.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F2/label",
+      "role": "text",
+      "rect": [
+        159.3,
+        189.0,
+        38.5,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Agents",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        38.5,
+        14.0
+      ],
+      "baseline": 200.0,
+      "inkBounds": [
+        159.3,
+        189.0,
+        38.5,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F3",
+      "role": "button",
+      "rect": [
+        213.8,
+        174.0,
+        47.28,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/3",
+      "label": "Sync",
+      "baseline": 200.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F3/label",
+      "role": "text",
+      "rect": [
+        223.8,
+        189.0,
+        27.28,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sync",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        27.28,
+        14.0
+      ],
+      "baseline": 200.0,
+      "inkBounds": [
+        223.8,
+        189.0,
+        27.28,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F4",
+      "role": "button",
+      "rect": [
+        267.08,
+        174.0,
+        55.72,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/4",
+      "label": "Import",
+      "baseline": 200.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F4/label",
+      "role": "text",
+      "rect": [
+        277.08,
+        189.0,
+        35.72,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Import",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        35.72,
+        14.0
+      ],
+      "baseline": 200.0,
+      "inkBounds": [
+        277.08,
+        189.0,
+        35.72,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F5",
+      "role": "button",
+      "rect": [
+        14.0,
+        224.0,
+        65.58,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "settings/tab/5",
+      "label": "Account",
+      "baseline": 250.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F5/label",
+      "role": "text",
+      "rect": [
+        24.0,
+        239.0,
+        45.58,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Account",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        45.58,
+        14.0
+      ],
+      "baseline": 250.0,
+      "inkBounds": [
+        24.0,
+        239.0,
+        45.57,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F6",
+      "role": "button",
+      "rect": [
+        85.58,
+        224.0,
+        52.7,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/tab/6",
+      "label": "About",
+      "baseline": 250.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fheader/#!settings%2Ftabs-wrap/#!settings%2Ftabs/#!settings%2Ftab%2F6/label",
+      "role": "text",
+      "rect": [
+        95.58,
+        239.0,
+        32.7,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "About",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        32.7,
+        14.0
+      ],
+      "baseline": 250.0,
+      "inkBounds": [
+        95.58,
+        239.0,
+        32.7,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel",
+      "role": "tabpanel",
+      "rect": [
+        0.0,
+        280.0,
+        390.0,
+        510.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/panel",
+      "baseline": 315.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner",
+      "role": "group",
+      "rect": [
+        0.0,
+        280.0,
+        390.0,
+        876.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/panel-inner",
+      "baseline": 315.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card",
+      "role": "group",
+      "rect": [
+        14.0,
+        294.0,
+        362.0,
+        379.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "settings/account/signin-card",
+      "borderColor": "#332b24ff",
+      "baseline": 315.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fsignin-card%2Ftitle",
+      "role": "text",
+      "rect": [
+        26.0,
+        304.0,
+        338.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/signin-card/title",
+      "text": "Private Base account",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.44,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        143.84,
+        14.0
+      ],
+      "baseline": 315.0,
+      "inkBounds": [
+        26.0,
+        304.0,
+        143.83,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fbody",
+      "role": "text",
+      "rect": [
+        26.0,
+        328.0,
+        338.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/body",
+      "text": "Sign in to claim a handle and find people by theirs. Your vault never depends on this account.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        333.63,
+        28.0
+      ],
+      "baseline": 339.0,
+      "inkBounds": [
+        26.0,
+        328.0,
+        336.78,
+        28.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions",
+      "role": "group",
+      "rect": [
+        26.0,
+        366.0,
+        338.0,
+        96.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/passkey-actions",
+      "baseline": 396.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions/#!settings%2Faccount%2Fpasskey-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        366.0,
+        177.63,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "settings/account/passkey-btn",
+      "label": "Sign in with passkey",
+      "baseline": 396.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions/#!settings%2Faccount%2Fpasskey-btn/icon",
+      "role": "icon",
+      "rect": [
+        38.0,
+        380.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#12100eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions/#!settings%2Faccount%2Fpasskey-btn/label",
+      "role": "text",
+      "rect": [
+        60.0,
+        378.0,
+        131.63,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sign in with passkey",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        131.63,
+        20.0
+      ],
+      "baseline": 392.5,
+      "inkBounds": [
+        60.0,
+        378.0,
+        131.62,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions/#!settings%2Faccount%2Fcreate-passkey-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        418.0,
+        210.72,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/create-passkey-btn",
+      "label": "Create account with passkey",
+      "baseline": 444.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-actions/#!settings%2Faccount%2Fcreate-passkey-btn/label",
+      "role": "text",
+      "rect": [
+        38.0,
+        430.0,
+        186.72,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Create account with passkey",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        186.72,
+        20.0
+      ],
+      "baseline": 444.5,
+      "inkBounds": [
+        38.0,
+        430.0,
+        186.71,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fpasskey-note",
+      "role": "text",
+      "rect": [
+        26.0,
+        472.0,
+        338.0,
+        48.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/passkey-note",
+      "text": "Creating an account with a passkey also stores a copy of your vault key on Private Base, locked by that passkey. Use email instead if you don't want that.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        336.56,
+        48.0
+      ],
+      "baseline": 484.0,
+      "inkBounds": [
+        26.0,
+        472.0,
+        338.0,
+        48.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Fsignin-div",
+      "role": "group",
+      "rect": [
+        26.0,
+        530.0,
+        338.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "settings/account/signin-div"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field",
+      "role": "group",
+      "rect": [
+        26.0,
+        541.0,
+        338.0,
+        68.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/email-field",
+      "label": "Email",
+      "baseline": 553.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/label",
+      "role": "group",
+      "rect": [
+        26.0,
+        541.0,
+        338.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 553.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/label/text",
+      "role": "text",
+      "rect": [
+        26.0,
+        541.0,
+        34.6,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Email",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.6,
+        16.0
+      ],
+      "baseline": 553.5,
+      "inkBounds": [
+        26.0,
+        541.0,
+        34.6,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/#!settings%2Faccount%2Femail-input",
+      "role": "textbox",
+      "rect": [
+        26.0,
+        565.0,
+        338.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "settings/account/email-input",
+      "baseline": 587.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/#!settings%2Faccount%2Femail-input/value",
+      "role": "group",
+      "rect": [
+        26.0,
+        565.0,
+        330.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "value",
+      "baseline": 587.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/#!settings%2Faccount%2Femail-input/value/#0",
+      "role": "group",
+      "rect": [
+        26.0,
+        587.0,
+        2.0,
+        0.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-field/#!settings%2Faccount%2Femail-input/value/input",
+      "role": "textbox",
+      "rect": [
+        34.0,
+        579.0,
+        322.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "input",
+      "label": "Email",
+      "text": "",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        0.0,
+        16.0
+      ],
+      "baseline": 591.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-actions",
+      "role": "group",
+      "rect": [
+        26.0,
+        619.0,
+        338.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/email-actions",
+      "baseline": 645.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-actions/#!settings%2Faccount%2Femail-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        619.0,
+        136.64,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/email-btn",
+      "label": "Sign in with email",
+      "baseline": 645.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fsignin-card/#!settings%2Faccount%2Femail-actions/#!settings%2Faccount%2Femail-btn/label",
+      "role": "text",
+      "rect": [
+        38.0,
+        631.0,
+        112.64,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sign in with email",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        112.64,
+        20.0
+      ],
+      "baseline": 645.5,
+      "inkBounds": [
+        38.0,
+        631.0,
+        112.64,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fhandle-card",
+      "role": "group",
+      "rect": [
+        14.0,
+        685.0,
+        362.0,
+        58.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "settings/account/handle-card",
+      "borderColor": "#332b24ff",
+      "baseline": 706.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fhandle-card/#!settings%2Faccount%2Fhandle-card%2Ftitle",
+      "role": "text",
+      "rect": [
+        26.0,
+        695.0,
+        338.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/handle-card/title",
+      "text": "Your handle",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.44,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        83.84,
+        14.0
+      ],
+      "baseline": 706.0,
+      "inkBounds": [
+        26.0,
+        695.0,
+        83.83,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fhandle-card/#!settings%2Faccount%2Fhandle-signed-out-hint",
+      "role": "text",
+      "rect": [
+        26.0,
+        719.0,
+        338.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/handle-signed-out-hint",
+      "text": "Sign in above to claim a handle.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        172.68,
+        14.0
+      ],
+      "baseline": 730.0,
+      "inkBounds": [
+        26.0,
+        719.0,
+        172.67,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card",
+      "role": "group",
+      "rect": [
+        14.0,
+        755.0,
+        362.0,
+        130.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "settings/account/link-card",
+      "borderColor": "#332b24ff",
+      "baseline": 776.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-card%2Ftitle",
+      "role": "text",
+      "rect": [
+        26.0,
+        765.0,
+        338.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/link-card/title",
+      "text": "Contact link",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.44,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        87.01,
+        14.0
+      ],
+      "baseline": 776.0,
+      "inkBounds": [
+        26.0,
+        765.0,
+        87.01,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-body",
+      "role": "text",
+      "rect": [
+        26.0,
+        789.0,
+        338.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/link-body",
+      "text": "Anyone with this link can send you a contact request. Reset it to stop old copies working.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        337.26,
+        32.0
+      ],
+      "baseline": 801.0,
+      "inkBounds": [
+        26.0,
+        789.0,
+        338.0,
+        32.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-create-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        831.0,
+        338.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/link-create-row",
+      "baseline": 861.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-create-row/#!settings%2Faccount%2Flink-create-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        831.0,
+        167.44,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/link-create-btn",
+      "label": "Create contact link",
+      "disabled": true,
+      "baseline": 861.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-create-row/#!settings%2Faccount%2Flink-create-btn/icon",
+      "role": "icon",
+      "rect": [
+        38.0,
+        845.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#9c8d77ff",
+      "disabled": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Flink-card/#!settings%2Faccount%2Flink-create-row/#!settings%2Faccount%2Flink-create-btn/label",
+      "role": "text",
+      "rect": [
+        60.0,
+        843.0,
+        121.44,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Create contact link",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "disabled": true,
+      "textSize": [
+        121.44,
+        20.0
+      ],
+      "baseline": 857.5,
+      "inkBounds": [
+        60.0,
+        843.0,
+        121.43,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card",
+      "role": "group",
+      "rect": [
+        14.0,
+        897.0,
+        362.0,
+        245.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "settings/account/directory-card",
+      "borderColor": "#332b24ff",
+      "baseline": 918.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-card%2Ftitle",
+      "role": "text",
+      "rect": [
+        26.0,
+        907.0,
+        338.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-card/title",
+      "text": "Directory & security code",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.44,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        175.7,
+        14.0
+      ],
+      "baseline": 918.0,
+      "inkBounds": [
+        26.0,
+        907.0,
+        175.69,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        931.0,
+        338.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-status-row",
+      "baseline": 942.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Flabel",
+      "role": "text",
+      "rect": [
+        26.0,
+        931.0,
+        338.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-status-row/label",
+      "text": "Directory",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        50.02,
+        15.0
+      ],
+      "baseline": 942.5,
+      "inkBounds": [
+        26.0,
+        931.0,
+        50.01,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Fbody",
+      "role": "group",
+      "rect": [
+        26.0,
+        950.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-status-row/body",
+      "baseline": 964.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Fbody/#!settings%2Faccount%2Fdirectory-status-row%2Fvalue",
+      "role": "group",
+      "rect": [
+        26.0,
+        950.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-status-row/value",
+      "baseline": 964.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Fbody/#!settings%2Faccount%2Fdirectory-status-row%2Fvalue/#!settings%2Faccount%2Fdirectory-pill",
+      "role": "group",
+      "rect": [
+        26.0,
+        950.0,
+        118.14,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#211c17ff",
+      "key": "settings/account/directory-pill",
+      "borderColor": "#332b24ff",
+      "baseline": 964.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Fbody/#!settings%2Faccount%2Fdirectory-status-row%2Fvalue/#!settings%2Faccount%2Fdirectory-pill/#!settings%2Faccount%2Fdirectory-pill%2Ficon",
+      "role": "icon",
+      "rect": [
+        33.0,
+        953.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-pill/icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-status-row/#!settings%2Faccount%2Fdirectory-status-row%2Fbody/#!settings%2Faccount%2Fdirectory-status-row%2Fvalue/#!settings%2Faccount%2Fdirectory-pill/#!settings%2Faccount%2Fdirectory-pill%2Flabel",
+      "role": "text",
+      "rect": [
+        48.0,
+        952.0,
+        89.14,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-pill/label",
+      "text": "Not checked yet",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        89.14,
+        14.0
+      ],
+      "baseline": 963.0,
+      "inkBounds": [
+        48.0,
+        952.0,
+        89.14,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-quota-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        978.0,
+        338.0,
+        35.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-quota-row",
+      "baseline": 989.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-quota-row/#!settings%2Faccount%2Fdirectory-quota-row%2Flabel",
+      "role": "text",
+      "rect": [
+        26.0,
+        978.0,
+        338.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-quota-row/label",
+      "text": "Daily quota",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        61.09,
+        15.0
+      ],
+      "baseline": 989.5,
+      "inkBounds": [
+        26.0,
+        978.0,
+        61.09,
+        15.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-quota-row/#!settings%2Faccount%2Fdirectory-quota-row%2Fbody",
+      "role": "group",
+      "rect": [
+        26.0,
+        997.0,
+        338.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-quota-row/body",
+      "baseline": 1009.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-quota-row/#!settings%2Faccount%2Fdirectory-quota-row%2Fbody/#!settings%2Faccount%2Fdirectory-quota-row%2Fvalue",
+      "role": "group",
+      "rect": [
+        26.0,
+        997.0,
+        338.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-quota-row/value",
+      "baseline": 1009.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-quota-row/#!settings%2Faccount%2Fdirectory-quota-row%2Fbody/#!settings%2Faccount%2Fdirectory-quota-row%2Fvalue/#!settings%2Faccount%2Fdirectory-quota-text",
+      "role": "text",
+      "rect": [
+        26.0,
+        997.0,
+        338.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-quota-text",
+      "text": "0 lookups · 0 connect requests left",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        196.12,
+        16.0
+      ],
+      "baseline": 1009.0,
+      "inkBounds": [
+        26.0,
+        997.0,
+        196.11,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-actions",
+      "role": "group",
+      "rect": [
+        26.0,
+        1023.0,
+        338.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-actions",
+      "baseline": 1052.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-actions/#!settings%2Faccount%2Fdirectory-check-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        1023.0,
+        100.76,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/directory-check-btn",
+      "label": "Check now",
+      "baseline": 1052.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-actions/#!settings%2Faccount%2Fdirectory-check-btn/icon",
+      "role": "icon",
+      "rect": [
+        36.0,
+        1038.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fdirectory-actions/#!settings%2Faccount%2Fdirectory-check-btn/label",
+      "role": "text",
+      "rect": [
+        56.0,
+        1038.0,
+        60.76,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Check now",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        60.76,
+        14.0
+      ],
+      "baseline": 1049.0,
+      "inkBounds": [
+        56.0,
+        1038.0,
+        60.76,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fidentity-div",
+      "role": "group",
+      "rect": [
+        26.0,
+        1077.0,
+        338.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "settings/account/identity-div"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fidentity-actions",
+      "role": "group",
+      "rect": [
+        26.0,
+        1088.0,
+        338.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "settings/account/identity-actions",
+      "baseline": 1117.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fidentity-actions/#!settings%2Faccount%2Fidentity-reset-btn",
+      "role": "button",
+      "rect": [
+        26.0,
+        1088.0,
+        168.15,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "settings/account/identity-reset-btn",
+      "label": "Reset my security code",
+      "baseline": 1117.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fidentity-actions/#!settings%2Faccount%2Fidentity-reset-btn/icon",
+      "role": "icon",
+      "rect": [
+        36.0,
+        1103.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#eb5e63ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!settings%2Froot/#!settings%2Fpanel/#!settings%2Fpanel-inner/#!settings%2Faccount%2Fdirectory-card/#!settings%2Faccount%2Fidentity-actions/#!settings%2Faccount%2Fidentity-reset-btn/label",
+      "role": "text",
+      "rect": [
+        56.0,
+        1103.0,
+        128.15,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Reset my security code",
+      "color": "#eb5e63ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        128.15,
+        14.0
+      ],
+      "baseline": 1114.0,
+      "inkBounds": [
+        56.0,
+        1103.0,
+        128.14,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs",
+      "role": "tablist",
+      "rect": [
+        0.0,
+        790.0,
+        390.0,
+        54.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/bottom-tabs",
+      "label": "Primary navigation",
+      "borderColor": "#332b24ff",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault",
+      "role": "tab",
+      "rect": [
+        4.0,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/vault",
+      "label": "Vault",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/icon",
+      "role": "icon",
+      "rect": [
+        31.6,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/label",
+      "role": "text",
+      "rect": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Vault",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        27.85,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator",
+      "role": "tab",
+      "rect": [
+        81.2,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/generator",
+      "label": "Generator",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/icon",
+      "role": "icon",
+      "rect": [
+        108.8,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/label",
+      "role": "text",
+      "rect": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Generator",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        54.73,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends",
+      "role": "tab",
+      "rect": [
+        158.4,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/sends",
+      "label": "Sends",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/icon",
+      "role": "icon",
+      "rect": [
+        186.0,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/label",
+      "role": "text",
+      "rect": [
+        177.99,
+        820.0,
+        34.02,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sends",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.02,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        177.99,
+        820.0,
+        34.01,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower",
+      "role": "tab",
+      "rect": [
+        235.6,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/watchtower",
+      "label": "Watchtower",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/icon",
+      "role": "icon",
+      "rect": [
+        263.2,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/label",
+      "role": "text",
+      "rect": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Watchtower",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        65.25,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings",
+      "role": "tab",
+      "rect": [
+        312.8,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "responsive/tab/settings",
+      "label": "Settings",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/icon",
+      "role": "icon",
+      "rect": [
+        340.4,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/label",
+      "role": "text",
+      "rect": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Settings",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.91,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "truncate": true
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      390.0,
+      844.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          390.0,
+          844.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              390.0,
+              844.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  0.0,
+                  0.0,
+                  390.0,
+                  38.0
+                ],
+                "key": "responsive/phone-titlebar-drag",
+                "role": "group"
+              },
+              {
+                "bounds": [
+                  0.0,
+                  38.0,
+                  390.0,
+                  56.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      6.0,
+                      44.0,
+                      44.0,
+                      44.0
+                    ],
+                    "key": "responsive/nav-drawer-btn",
+                    "name": "Open navigation menu",
+                    "role": "button"
+                  },
+                  {
+                    "bounds": [
+                      56.0,
+                      56.5,
+                      70.3,
+                      19.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          81.0,
+                          56.5,
+                          45.3,
+                          19.0
+                        ],
+                        "key": "responsive/phone-brand/text",
+                        "name": "Arxiph",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "responsive/phone-brand",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      240.0,
+                      44.0,
+                      44.0,
+                      44.0
+                    ],
+                    "key": "responsive/new-item-btn",
+                    "name": "New vault item",
+                    "role": "button"
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      290.0,
+                      44.0,
+                      44.0,
+                      44.0
+                    ],
+                    "key": "responsive/search-toggle-btn",
+                    "name": "Search vault",
+                    "role": "button"
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      340.0,
+                      44.0,
+                      44.0,
+                      44.0
+                    ],
+                    "key": "responsive/lock-btn",
+                    "name": "Lock vault",
+                    "role": "button"
+                  }
+                ],
+                "key": "responsive/phone-topbar",
+                "role": "banner"
+              },
+              {
+                "bounds": [
+                  0.0,
+                  94.0,
+                  390.0,
+                  696.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      0.0,
+                      94.0,
+                      390.0,
+                      696.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          0.0,
+                          94.0,
+                          390.0,
+                          186.0
+                        ],
+                        "children": [
+                          {
+                            "bounds": [
+                              14.0,
+                              104.0,
+                              362.0,
+                              60.0
+                            ],
+                            "children": [
+                              {
+                                "bounds": [
+                                  14.0,
+                                  104.0,
+                                  362.0,
+                                  26.0
+                                ],
+                                "key": "settings/title",
+                                "name": "Settings",
+                                "role": "label"
+                              },
+                              {
+                                "bounds": [
+                                  14.0,
+                                  132.0,
+                                  362.0,
+                                  32.0
+                                ],
+                                "key": "settings/subtitle",
+                                "name": "Appearance, unlock & recovery, device sync, vault migration, and post-quantum architecture.",
+                                "role": "label"
+                              }
+                            ],
+                            "key": "settings/header-copy",
+                            "role": "group"
+                          },
+                          {
+                            "bounds": [
+                              14.0,
+                              174.0,
+                              362.0,
+                              94.0
+                            ],
+                            "children": [
+                              {
+                                "bounds": [
+                                  14.0,
+                                  174.0,
+                                  362.0,
+                                  94.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      14.0,
+                                      174.0,
+                                      57.6,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/0",
+                                    "name": "Theme",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      77.6,
+                                      174.0,
+                                      65.7,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/1",
+                                    "name": "Security",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      149.3,
+                                      174.0,
+                                      58.5,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/2",
+                                    "name": "Agents",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      213.8,
+                                      174.0,
+                                      47.3,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/3",
+                                    "name": "Sync",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      267.1,
+                                      174.0,
+                                      55.7,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/4",
+                                    "name": "Import",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      14.0,
+                                      224.0,
+                                      65.6,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/5",
+                                    "name": "Account",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus"
+                                    ],
+                                    "bounds": [
+                                      85.6,
+                                      224.0,
+                                      52.7,
+                                      44.0
+                                    ],
+                                    "key": "settings/tab/6",
+                                    "name": "About",
+                                    "role": "button"
+                                  }
+                                ],
+                                "key": "settings/tabs",
+                                "role": "tab-list"
+                              }
+                            ],
+                            "key": "settings/tabs-wrap",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "settings/header",
+                        "role": "group"
+                      },
+                      {
+                        "actions": [
+                          "scroll-up",
+                          "scroll-down",
+                          "set-scroll-offset"
+                        ],
+                        "bounds": [
+                          0.0,
+                          280.0,
+                          390.0,
+                          510.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              0.0,
+                              280.0,
+                              390.0,
+                              876.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  14.0,
+                                  294.0,
+                                  362.0,
+                                  379.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      304.0,
+                                      338.0,
+                                      14.0
+                                    ],
+                                    "key": "settings/account/signin-card/title",
+                                    "name": "Private Base account",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      328.0,
+                                      338.0,
+                                      28.0
+                                    ],
+                                    "key": "settings/account/body",
+                                    "name": "Sign in to claim a handle and find people by theirs. Your vault never depends on this account.",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      366.0,
+                                      338.0,
+                                      96.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          366.0,
+                                          177.6,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/passkey-btn",
+                                        "name": "Sign in with passkey",
+                                        "role": "button"
+                                      },
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          418.0,
+                                          210.7,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/create-passkey-btn",
+                                        "name": "Create account with passkey",
+                                        "role": "button"
+                                      }
+                                    ],
+                                    "key": "settings/account/passkey-actions",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      472.0,
+                                      338.0,
+                                      48.0
+                                    ],
+                                    "key": "settings/account/passkey-note",
+                                    "name": "Creating an account with a passkey also stores a copy of your vault key on Private Base, locked by that passkey. Use email instead if you don't want that.",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      541.0,
+                                      338.0,
+                                      68.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          565.0,
+                                          338.0,
+                                          44.0
+                                        ],
+                                        "children": [
+                                          {
+                                            "actions": [
+                                              "scroll-into-view"
+                                            ],
+                                            "bounds": [
+                                              26.0,
+                                              565.0,
+                                              330.0,
+                                              44.0
+                                            ],
+                                            "children": [
+                                              {
+                                                "actions": [
+                                                  "click",
+                                                  "focus",
+                                                  "set-value",
+                                                  "replace-selected-text",
+                                                  "set-text-selection",
+                                                  "scroll-into-view"
+                                                ],
+                                                "bounds": [
+                                                  34.0,
+                                                  579.0,
+                                                  322.0,
+                                                  16.0
+                                                ],
+                                                "key": "input",
+                                                "name": "Email",
+                                                "placeholder": "you@example.com",
+                                                "role": "text-input",
+                                                "selection": [
+                                                  1,
+                                                  0,
+                                                  1,
+                                                  0
+                                                ],
+                                                "value": ""
+                                              }
+                                            ],
+                                            "key": "value",
+                                            "role": "group"
+                                          }
+                                        ],
+                                        "key": "settings/account/email-input",
+                                        "role": "group"
+                                      }
+                                    ],
+                                    "key": "settings/account/email-field",
+                                    "name": "Email",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      619.0,
+                                      338.0,
+                                      44.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          619.0,
+                                          136.7,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/email-btn",
+                                        "name": "Sign in with email",
+                                        "role": "button"
+                                      }
+                                    ],
+                                    "key": "settings/account/email-actions",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "settings/account/signin-card",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  14.0,
+                                  685.0,
+                                  362.0,
+                                  58.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      695.0,
+                                      338.0,
+                                      14.0
+                                    ],
+                                    "key": "settings/account/handle-card/title",
+                                    "name": "Your handle",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      719.0,
+                                      338.0,
+                                      14.0
+                                    ],
+                                    "key": "settings/account/handle-signed-out-hint",
+                                    "name": "Sign in above to claim a handle.",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "settings/account/handle-card",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  14.0,
+                                  755.0,
+                                  362.0,
+                                  130.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      765.0,
+                                      338.0,
+                                      14.0
+                                    ],
+                                    "key": "settings/account/link-card/title",
+                                    "name": "Contact link",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      789.0,
+                                      338.0,
+                                      32.0
+                                    ],
+                                    "key": "settings/account/link-body",
+                                    "name": "Anyone with this link can send you a contact request. Reset it to stop old copies working.",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      831.0,
+                                      338.0,
+                                      44.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          831.0,
+                                          167.4,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/link-create-btn",
+                                        "name": "Create contact link",
+                                        "role": "button",
+                                        "states": [
+                                          "disabled"
+                                        ]
+                                      }
+                                    ],
+                                    "key": "settings/account/link-create-row",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "settings/account/link-card",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  14.0,
+                                  897.0,
+                                  362.0,
+                                  245.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      907.0,
+                                      338.0,
+                                      14.0
+                                    ],
+                                    "key": "settings/account/directory-card/title",
+                                    "name": "Directory & security code",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      931.0,
+                                      338.0,
+                                      37.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          931.0,
+                                          338.0,
+                                          15.0
+                                        ],
+                                        "key": "settings/account/directory-status-row/label",
+                                        "name": "Directory",
+                                        "role": "label"
+                                      },
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          950.0,
+                                          338.0,
+                                          18.0
+                                        ],
+                                        "children": [
+                                          {
+                                            "actions": [
+                                              "scroll-into-view"
+                                            ],
+                                            "bounds": [
+                                              26.0,
+                                              950.0,
+                                              338.0,
+                                              18.0
+                                            ],
+                                            "children": [
+                                              {
+                                                "actions": [
+                                                  "scroll-into-view"
+                                                ],
+                                                "bounds": [
+                                                  26.0,
+                                                  950.0,
+                                                  118.2,
+                                                  18.0
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "actions": [
+                                                      "scroll-into-view"
+                                                    ],
+                                                    "bounds": [
+                                                      48.0,
+                                                      952.0,
+                                                      89.2,
+                                                      14.0
+                                                    ],
+                                                    "key": "settings/account/directory-pill/label",
+                                                    "name": "Not checked yet",
+                                                    "role": "label"
+                                                  }
+                                                ],
+                                                "key": "settings/account/directory-pill",
+                                                "role": "group"
+                                              }
+                                            ],
+                                            "key": "settings/account/directory-status-row/value",
+                                            "role": "group"
+                                          }
+                                        ],
+                                        "key": "settings/account/directory-status-row/body",
+                                        "role": "group"
+                                      }
+                                    ],
+                                    "key": "settings/account/directory-status-row",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      978.0,
+                                      338.0,
+                                      35.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          978.0,
+                                          338.0,
+                                          15.0
+                                        ],
+                                        "key": "settings/account/directory-quota-row/label",
+                                        "name": "Daily quota",
+                                        "role": "label"
+                                      },
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          997.0,
+                                          338.0,
+                                          16.0
+                                        ],
+                                        "children": [
+                                          {
+                                            "actions": [
+                                              "scroll-into-view"
+                                            ],
+                                            "bounds": [
+                                              26.0,
+                                              997.0,
+                                              338.0,
+                                              16.0
+                                            ],
+                                            "children": [
+                                              {
+                                                "actions": [
+                                                  "scroll-into-view"
+                                                ],
+                                                "bounds": [
+                                                  26.0,
+                                                  997.0,
+                                                  338.0,
+                                                  16.0
+                                                ],
+                                                "key": "settings/account/directory-quota-text",
+                                                "name": "0 lookups · 0 connect requests left",
+                                                "role": "label"
+                                              }
+                                            ],
+                                            "key": "settings/account/directory-quota-row/value",
+                                            "role": "group"
+                                          }
+                                        ],
+                                        "key": "settings/account/directory-quota-row/body",
+                                        "role": "group"
+                                      }
+                                    ],
+                                    "key": "settings/account/directory-quota-row",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      1023.0,
+                                      338.0,
+                                      44.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          1023.0,
+                                          100.8,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/directory-check-btn",
+                                        "name": "Check now",
+                                        "role": "button"
+                                      }
+                                    ],
+                                    "key": "settings/account/directory-actions",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      26.0,
+                                      1088.0,
+                                      338.0,
+                                      44.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          26.0,
+                                          1088.0,
+                                          168.2,
+                                          44.0
+                                        ],
+                                        "key": "settings/account/identity-reset-btn",
+                                        "name": "Reset my security code",
+                                        "role": "button"
+                                      }
+                                    ],
+                                    "key": "settings/account/identity-actions",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "settings/account/directory-card",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "settings/panel-inner",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "settings/panel",
+                        "role": "tab-panel",
+                        "scroll": [
+                          0.0,
+                          0.0,
+                          366.0
+                        ],
+                        "states": [
+                          "clips"
+                        ]
+                      }
+                    ],
+                    "key": "settings/root",
+                    "role": "group"
+                  }
+                ],
+                "key": "responsive/phone-feature-pane",
+                "role": "main"
+              },
+              {
+                "bounds": [
+                  0.0,
+                  790.0,
+                  390.0,
+                  54.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      4.0,
+                      794.0,
+                      73.2,
+                      46.0
+                    ],
+                    "key": "responsive/tab/vault",
+                    "name": "Vault",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      81.2,
+                      794.0,
+                      73.2,
+                      46.0
+                    ],
+                    "key": "responsive/tab/generator",
+                    "name": "Generator",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      158.4,
+                      794.0,
+                      73.2,
+                      46.0
+                    ],
+                    "key": "responsive/tab/sends",
+                    "name": "Sends",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      235.6,
+                      794.0,
+                      73.2,
+                      46.0
+                    ],
+                    "key": "responsive/tab/watchtower",
+                    "name": "Watchtower",
+                    "role": "tab",
+                    "states": [
+                      "unselected"
+                    ]
+                  },
+                  {
+                    "actions": [
+                      "click",
+                      "focus"
+                    ],
+                    "bounds": [
+                      312.8,
+                      794.0,
+                      73.2,
+                      46.0
+                    ],
+                    "key": "responsive/tab/settings",
+                    "name": "Settings",
+                    "role": "tab",
+                    "states": [
+                      "selected"
+                    ]
+                  }
+                ],
+                "key": "responsive/bottom-tabs",
+                "name": "Primary navigation",
+                "role": "tab-list"
+              }
+            ],
+            "key": "responsive/phone-shell",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}

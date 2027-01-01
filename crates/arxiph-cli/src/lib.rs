@@ -117,6 +117,15 @@ pub enum Command {
     Sends(commands::sends::SendsArgs),
     /// Create, list, poll, inspect, import, and revoke post-quantum Data Requests.
     Requests(commands::requests::RequestsArgs),
+    /// Sign in to a Private Base account on this device (needed for handles).
+    Account(commands::account::AccountArgs),
+    /// Claim, change, release, and inspect your handle and contact link.
+    Handle(commands::handle::HandleArgs),
+    /// Add, verify, and manage contacts; read your contacts Inbox.
+    #[command(visible_alias = "contact")]
+    Contacts(commands::contacts::ContactsArgs),
+    /// Share an item, shared vault, or Request with a contact or @handle.
+    Share(commands::share::ShareArgs),
     /// Manage scoped AI agent seats, proposals, and metadata-only audit activity.
     #[command(visible_alias = "agent")]
     Seats(agent::AgentArgs),
@@ -295,6 +304,10 @@ pub async fn dispatch_cli(cli: Cli) -> Result<CommandOutput, CliError> {
         Some(Command::Export(args)) => commands::portability::run_export(args).await,
         Some(Command::Sends(args)) => commands::sends::run_sends(args).await,
         Some(Command::Requests(args)) => commands::requests::run_requests(args).await,
+        Some(Command::Account(args)) => commands::account::run_account(args).await,
+        Some(Command::Handle(args)) => commands::handle::run_handle(args).await,
+        Some(Command::Contacts(args)) => commands::contacts::run_contacts(args).await,
+        Some(Command::Share(args)) => commands::share::run_share(args).await,
         Some(Command::Seats(args)) => agent::run_agent_command(args).await,
         Some(Command::Browser(args)) => browser::run_browser_command(args),
         Some(Command::Completions(args)) => {

@@ -18,6 +18,7 @@
 //!    preview and result count.
 //! 7. **Done**: transitions into the unlocked workspace with a guiding empty state.
 
+mod handle_step;
 mod master_password;
 mod optional_steps;
 pub(crate) mod recovery_kit;
@@ -94,6 +95,7 @@ pub fn view(
         OnboardingStep::MasterPassword => master_password::step_view(ob, k, ext, compact),
         OnboardingStep::RecoveryKit => recovery_kit::step_view(ob, k, ext, compact),
         OnboardingStep::Biometrics => optional_steps::biometrics_step(ob, k, ext, compact),
+        OnboardingStep::Handle => handle_step::handle_step(state, ob, k, ext, compact),
         OnboardingStep::Import => optional_steps::import_step(ob, k, ext, compact),
     };
 

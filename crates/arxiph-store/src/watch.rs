@@ -54,6 +54,8 @@ pub enum ItemChangeEvent {
     ActivityRecorded,
     /// A sealed blob finished arriving from a peer device.
     BlobArrived { blob_id: String },
+    /// Contact nicknames or the share-by-handle delivery log changed.
+    ContactsChanged,
 }
 
 /// Lock-state listener that immediately zeroizes and evicts the in-memory search index on

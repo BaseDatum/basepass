@@ -4,10 +4,14 @@
 //! Pure Rune view tree for Arxiph: Faience eclipse lock screen, 3-pane vault workspace,
 //! Resend-style Secret Wells, BP-48 Agent Seats management, and unified Audit Trail.
 
+pub mod account_settings;
 pub mod agent_secrets;
 pub mod attachments;
 pub mod audit;
 pub mod components;
+pub mod contacts;
+pub mod contacts_inbox;
+pub mod contacts_modals;
 pub mod detail;
 pub mod emergency_access;
 pub mod generator;
@@ -21,6 +25,7 @@ pub mod responsive;
 pub mod seats;
 pub mod sends;
 pub mod settings;
+pub mod share_to_contact;
 pub mod shared_vaults;
 pub mod sidebar;
 pub mod sync_diagnostics;

@@ -454,10 +454,10 @@ fn wrong_confirmation_words_rejected_correct_ones_advance_and_clear_phrase_buffe
         poll_until(&mut rt, Duration::from_secs(10), |s| {
             s.onboarding().is_some_and(|ob| {
                 ob.recovery_kit_confirmed
-                    && matches!(ob.step, OnboardingStep::Biometrics | OnboardingStep::Import)
+                    && matches!(ob.step, OnboardingStep::Biometrics | OnboardingStep::Handle)
             })
         }),
-        "correct confirmation words must confirm kit and advance to Biometrics or Import"
+        "correct confirmation words must confirm kit and advance to Biometrics or Handle"
     );
 
     let ob = rt.state.onboarding().expect("still in onboarding");
@@ -526,7 +526,15 @@ fn skipping_biometrics_and_import_lands_in_workspace_with_guiding_empty_state() 
         settle(&mut rt);
     }
 
-    // Step 6: Bitwarden Import -> skip to enter Step 7.
+    // Step 6 (new vault only): optional handle step -> skip.
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Handle)
+    );
+    rt.click("onboarding/handle/skip-btn");
+    settle(&mut rt);
+
+    // Step 7: Bitwarden Import -> skip to enter Step 8.
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),
         Some(OnboardingStep::Import)
@@ -596,6 +604,13 @@ fn onboarding_bitwarden_import_shows_result_count_and_populates_workspace() {
         rt.click("onboarding/biometrics-skip-btn");
         settle(&mut rt);
     }
+    // Step 6 (new vault only): optional handle step -> skip.
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Handle)
+    );
+    rt.click("onboarding/handle/skip-btn");
+    settle(&mut rt);
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),
         Some(OnboardingStep::Import)
@@ -776,6 +791,13 @@ fn onboarding_generic_csv_auto_detect_column_mapping_preview_and_commit() {
         rt.click("onboarding/biometrics-skip-btn");
         settle(&mut rt);
     }
+    // Step 6 (new vault only): optional handle step -> skip.
+    assert_eq!(
+        rt.state.onboarding().map(|o| o.step),
+        Some(OnboardingStep::Handle)
+    );
+    rt.click("onboarding/handle/skip-btn");
+    settle(&mut rt);
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),
         Some(OnboardingStep::Import)
@@ -1334,7 +1356,7 @@ fn onboarding_scenes_render_cleanly_at_desktop_tablet_and_phone_widths() {
     settle(&mut rt);
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),
-        Some(OnboardingStep::Import),
+        Some(OnboardingStep::Handle),
         "when neither biometrics nor passkey is available, Step 5 must be hidden/auto-skipped"
     );
     let _ = WorkerInbox::new();

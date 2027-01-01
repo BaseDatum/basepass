@@ -21,7 +21,12 @@ use privatebase::{BiometricProvider, PlatformKeyStore, UnsupportedBiometricProvi
 use arxiph_crypto::secret::secret_bytes;
 use arxiph_store::invite_transfer::ScanStatus;
 
-use crate::worker::{VaultWorkerHandle, WorkerCommand};
+use crate::worker::{VaultWorkerHandle, WorkerCommand, WorkerEvent};
+
+/// Native backup-exclusion callback (see [`MobileHostHooks::on_backup_exclude`]).
+pub type BackupExcludeHook = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Native AutoFill identity sync callback (see [`MobileHostHooks::on_autofill_sync`]).
+pub type AutoFillSyncHook = Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>;
 
 /// Host-supplied native adapters and lifecycle callbacks registered by `arxiph-ios-host` (or a
 /// future Android Rune host) before mounting the Rune view.
@@ -40,10 +45,10 @@ pub struct MobileHostHooks {
     pub platform_key_store: Option<Arc<dyn PlatformKeyStore>>,
     /// Native backup-exclusion hook invoked after opening or creating a vault so the SQLite file
     /// and Private Base sidecars are marked `isExcludedFromBackup = true`.
-    pub on_backup_exclude: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
+    pub on_backup_exclude: Option<BackupExcludeHook>,
     /// Native AutoFill identity sync hook invoked after unlock or item mutation so iOS
     /// `ASCredentialIdentityStore` stays synchronized with the vault.
-    pub on_autofill_sync: Option<Arc<dyn Fn(Vec<AutoFillIdentitySummary>) + Send + Sync>>,
+    pub on_autofill_sync: Option<AutoFillSyncHook>,
     /// Present the native full-screen camera QR scanner (iOS AVFoundation / Android CameraX).
     /// Decoded payloads come back through [`submit_scanned_payload`].
     pub open_invite_scanner: Option<OpenScannerHook>,
@@ -296,12 +301,17 @@ pub fn notify_invite_scan(status: &ScanStatus) {
     }
 }
 
-/// Scan entry point: feed one camera-decoded QR payload into the active worker's join flow.
+/// Scan entry point: hand one camera-decoded QR payload to the UI thread, which routes it to
+/// contacts (add / verify) when a contacts scan is pending, else to the device-invite join flow.
 pub fn submit_scanned_payload(payload: Vec<u8>) -> bool {
-    send_worker_command(WorkerCommand::InviteScanSubmit {
+    let handle = worker_lock().lock().ok().and_then(|g| g.clone());
+    let Some(worker) = handle else {
+        return false;
+    };
+    worker.inbox().push(WorkerEvent::ScannedPayload {
         payload: secret_bytes(payload),
-        pasted: false,
-    })
+    });
+    true
 }
 
 /// Cancel the active invite scan (native scanner closed by the user).

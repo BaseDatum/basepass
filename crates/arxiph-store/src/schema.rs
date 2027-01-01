@@ -412,6 +412,7 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
     {
         crate::travel::ensure_schema(pb)?;
         crate::emergency::ensure_schema(pb)?;
+        crate::contacts::schema::ensure_schema(pb)?;
     }
 
     // 6. Release transient DDL/schema-init SQLite page buffers immediately on mobile profiles.
@@ -433,6 +434,8 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[
     crate::account_password::ACCOUNT_PASSWORD_TABLE,
     "travel_mode_policies",
     "emergency_access_grants",
+    crate::contacts::types::CONTACT_LABELS_TABLE,
+    crate::contacts::types::CONTACT_DELIVERIES_TABLE,
 ];
 /// Extra tables registered by [`initialize_schema`] outside `full` builds.
 #[cfg(not(feature = "full"))]

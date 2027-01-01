@@ -546,7 +546,13 @@ pub fn inspector_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) 
                                 },
                             )
                             .key("requests/copy-link-btn"),
-                        ),
+                        )
+                        .child(crate::views::share_to_contact::share_button(
+                            "requests/ask-contact-btn",
+                            "Ask a contact…",
+                            crate::contacts_dispatch::open_share_for_created_request,
+                            k,
+                        )),
                 )
                 .child(
                     text("Responses are sealed to this link's ephemeral X-Wing pk_req; only your vault holds sk_req.")

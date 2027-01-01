@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent_handle;
 pub mod audit;
 pub mod disclosure;
 pub mod manager;
@@ -33,6 +34,9 @@ pub use device_keys::agent_types::{AgentCapabilities, AgentModelDisclosure, Agen
 #[cfg(feature = "mcp")]
 pub use rmcp;
 
+pub use agent_handle::{
+    AGENT_DELIVERY_ACCESS_MODE, agent_address_for, delivery_scope, is_agent_address,
+};
 pub use audit::AgentAuditEntry;
 pub use disclosure::{
     CLOUD_MODEL_DISCLOSURE_PREFIX, SeatAccessMode, USE_ONLY_CALM_NOTE, cloud_model_warning,
