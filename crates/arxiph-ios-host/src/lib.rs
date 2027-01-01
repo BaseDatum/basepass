@@ -537,6 +537,8 @@ pub unsafe extern "C" fn arxiph_ios_rune_configure(callbacks: *const ArxiphIosNa
         on_autofill_sync,
         open_invite_scanner,
         on_invite_scan_status,
+        invite_scanner_only: false,
+        scanner_available: None,
     });
 }
 

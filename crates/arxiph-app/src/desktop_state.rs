@@ -696,6 +696,8 @@ pub struct DesktopState {
     pub outbound_proxy: OutboundProxyUiState,
     pub protocol_endpoints: Vec<ProtocolEndpointUiRow>,
     pub connect_tools: Vec<ToolConnectUiRow>,
+    /// Desktop camera scanner panel (device-invite join).
+    pub camera_scan: crate::desktop_scanner::CameraScanSheet,
 }
 
 impl Default for DesktopState {
@@ -721,6 +723,7 @@ impl Default for DesktopState {
             outbound_proxy: OutboundProxyUiState::default(),
             protocol_endpoints: Vec::new(),
             connect_tools: ToolConnectUiRow::default_tool_rows(),
+            camera_scan: crate::desktop_scanner::CameraScanSheet::default(),
         }
     }
 }
@@ -728,6 +731,8 @@ impl Default for DesktopState {
 impl DesktopState {
     /// Clean transient unlocked-session desktop overlays and armed clipboard countdowns on lock.
     pub fn on_vault_locked(&mut self, tx: &mut Tx) {
+        crate::desktop_scanner::close();
+        self.camera_scan = crate::desktop_scanner::CameraScanSheet::default();
         self.quick_access.clear_and_close();
         self.security.settings_modal_open = false;
         self.clipboard_countdown = None;

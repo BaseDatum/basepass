@@ -41,6 +41,7 @@ arxiph-native-host = { path = "crates/arxiph-native-host" }
 arxiph-import = { path = "crates/arxiph-import" }
 arxiph-ssh = { path = "crates/arxiph-ssh" }
 arxiph-proxy = { path = "crates/arxiph-proxy" }
+arxiph-camera = { path = "crates/arxiph-camera" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
 privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "2f333fb383c2d12b578baa0998886209f0d48bf1", default-features = false }
@@ -138,6 +139,9 @@ debug = 0
 # Measured hot at opt-level 0 in Private Base
 keccak = { opt-level = 2 }
 sha3 = { opt-level = 2 }
+# Desktop camera QR decoding runs on every captured frame.
+rqrr = { opt-level = 3 }
+g2p = { opt-level = 3 }
 ml-dsa = { opt-level = 2 }
 ml-kem = { opt-level = 2 }
 module-lattice = { opt-level = 2 }

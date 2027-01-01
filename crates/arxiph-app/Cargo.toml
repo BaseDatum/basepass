@@ -90,6 +90,11 @@ arxiph-proxy.workspace = true
 privatebase = { workspace = true, features = ["bundled", "full", "mcp"] }
 privatebase-native = { workspace = true, optional = true }
 
+# Desktop camera QR scanner (AVFoundation / Media Foundation / V4L2 + rqrr); never compiled for
+# iOS or Android, whose hosts bring their own native scanners.
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+arxiph-camera.workspace = true
+
 # Wave 4 Ruling #4: FIDO2 CTAP2 is enabled by default on macOS and Windows desktop builds,
 # while staying opt-in (`--features fido2`) on Linux so headless Linux CI needs no libudev.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]

@@ -23,6 +23,7 @@ pub mod contacts_strings;
 pub mod contacts_worker;
 mod contacts_worker_share;
 pub mod desktop;
+pub mod desktop_scanner;
 pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
@@ -69,11 +70,14 @@ fn take_pending_or_default() -> AppState {
 }
 
 fn setup_app(state: &mut AppState, waker: Waker) {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    desktop_scanner::set_waker(waker.clone());
     state.attach_waker(waker);
 }
 
 fn poll_app(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-    state.poll(now, tx)
+    let changed = state.poll(now, tx);
+    desktop_scanner::poll(state) || changed
 }
 
 /// Global capture-phase keymap (Rune step 2, before focused `TextEdit` consumes keys).
@@ -94,6 +98,12 @@ fn on_key_capture(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && state.session.is_unlocked()
     {
         state.lock(tx);
+        return true;
+    }
+
+    // The camera scanner panel closes on Escape everywhere, onboarding included.
+    if ev.key == Key::Escape && state.desktop.camera_scan.open {
+        desktop_scanner::cancel_scan(state, tx);
         return true;
     }
 

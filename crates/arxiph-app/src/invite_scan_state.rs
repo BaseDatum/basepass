@@ -182,7 +182,7 @@ pub struct PhoneScanView {
     pub paste_edit: TextEdit,
     /// Secondary path: show this device's own approval QR.
     pub show_device_code: bool,
-    /// The host registered a native camera scanner (iOS / Android).
+    /// A camera scanner can take invite scans (iOS native, desktop camera panel).
     pub camera_available: bool,
 }
 
@@ -195,7 +195,7 @@ impl Default for PhoneScanView {
             link: LinkState::Idle,
             paste_edit: TextEdit::new(String::new()).secure(),
             show_device_code: false,
-            camera_available: crate::mobile_bridge::has_native_scanner(),
+            camera_available: crate::mobile_bridge::has_invite_scanner(),
         }
     }
 }

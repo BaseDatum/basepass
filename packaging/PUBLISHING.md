@@ -27,7 +27,8 @@ zero legacy or mismatched identifiers.
   (`group.com.arxiph`), `ArxiphKeychainAccessGroup` (`8H548FVL95.com.arxiph.shared`),
   `ITSAppUsesNonExemptEncryption = true`, `AppIcon.icns` from `assets/brand/out/macos/AppIcon.icns`.
 - `platforms/apple/macOS/Arxiph.entitlements`: Hardened Runtime compatible, `network.client`,
-  `network.server` (loopback MCP/proxy/protocol endpoints), `group.com.arxiph`,
+  `network.server` (loopback MCP/proxy/protocol endpoints), `device.camera` (Scan Device
+  Invite; signed with or without a provisioning profile), `group.com.arxiph`,
   `$(AppIdentifierPrefix)com.arxiph.shared`, `applinks:link.arxiph.com`,
   `webcredentials:arxiph.com`.
 - `platforms/apple/ArxiphApp/PrivacyInfo.xcprivacy`: required privacy manifest.

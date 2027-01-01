@@ -1367,7 +1367,8 @@ pub struct ZeroizingVaultState {
     pub invite_broadcast: Option<crate::invite_scan_state::InviteBroadcastView>,
     /// Settings > Sync & Devices **Scan Device Invite** progress (receiving side of the invite).
     pub settings_invite_scan: Option<crate::invite_scan_state::PhoneScanView>,
-    /// The host registered a native camera QR scanner (iOS); gates every Settings Scan button.
+    /// A camera QR scanner can take invite scans (iOS, desktop with a camera); gates every
+    /// Settings Scan button.
     pub camera_scanner: bool,
     pub lan_pairing_offer: Option<LanPairingOffer>,
     pub pending_lan_confirmations: Vec<PendingPairingConfirmation>,
@@ -1438,7 +1439,7 @@ impl ZeroizingVaultState {
             pending_device_invite: None,
             invite_broadcast: None,
             settings_invite_scan: None,
-            camera_scanner: crate::mobile_bridge::has_native_scanner(),
+            camera_scanner: crate::mobile_bridge::has_invite_scanner(),
             lan_pairing_offer: None,
             pending_lan_confirmations: Vec::new(),
             known_peers: Vec::new(),
@@ -5082,6 +5083,18 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "folders-delete-confirm-empty",
         crate::folders_state::scene_folders_delete_confirm_empty,
+    ),
+    (
+        "settings-sync-scan-camera",
+        crate::desktop_scanner::scene_settings_sync_scan_camera,
+    ),
+    (
+        "settings-sync-scan-camera-denied",
+        crate::desktop_scanner::scene_settings_sync_scan_camera_denied,
+    ),
+    (
+        "settings-sync-scan-no-camera",
+        crate::desktop_scanner::scene_settings_sync_scan_no_camera,
     ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),

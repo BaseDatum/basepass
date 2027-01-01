@@ -41,6 +41,10 @@ fn main() {
             version = env!("CARGO_PKG_VERSION"),
             "Arxiph desktop starting"
         );
+        // Desktop camera QR scanner behind Scan Device Invite / onboarding Scan Invite. Before
+        // any scan view is built so they see it; the camera probe runs on its own thread.
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        arxiph_app::desktop_scanner::register_system_camera();
         let persisted = load_persisted_settings(&default_settings_path());
         let db_path = default_personal_vault_path();
         state = state.with_client_config(PrivateBaseClientConfig::from_env());
@@ -52,6 +56,9 @@ fn main() {
 
         match VaultWorkerHandle::spawn(state.inbox.clone()) {
             Ok(worker) => {
+                // Camera-decoded QR payloads reach the worker through the same scanner entry
+                // point the iOS host uses.
+                arxiph_app::mobile_bridge::register_active_worker(worker.clone());
                 let initial_stage =
                     arxiph_app::onboarding_state::vault_initial_onboarding_stage(&db_path);
                 match initial_stage {

@@ -55,7 +55,15 @@ pub struct MobileHostHooks {
     pub open_invite_scanner: Option<OpenScannerHook>,
     /// Native scanner overlay update (progress bar, SAS hand-off, failure, close).
     pub on_invite_scan_status: Option<ScanStatusHook>,
+    /// The registered scanner serves only device-invite scans (the desktop camera panel):
+    /// contacts keep their paste paths and [`open_native_scanner`] reports no scanner.
+    pub invite_scanner_only: bool,
+    /// Cheap camera-presence check (desktop); `None` means the scanner is always available.
+    pub scanner_available: Option<ScannerAvailableHook>,
 }
+
+/// Host callback answering whether a camera is present right now (never prompts).
+pub type ScannerAvailableHook = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Host callback presenting the native camera scanner.
 pub type OpenScannerHook = Arc<dyn Fn() + Send + Sync>;
@@ -276,13 +284,28 @@ pub fn request_resume() -> bool {
     )
 }
 
-/// Returns `true` when the host registered a native camera QR scanner.
+/// Returns `true` when the host registered a camera QR scanner for every scan target (iOS):
+/// contacts add / verify show their Scan buttons.
 #[must_use]
 pub fn has_native_scanner() -> bool {
-    hooks_lock()
-        .read()
-        .ok()
-        .is_some_and(|g| g.open_invite_scanner.is_some())
+    scanner_state().is_some_and(|invite_only| !invite_only)
+}
+
+/// Returns `true` when a camera QR scanner can take a device-invite scan (iOS, or a desktop
+/// with a camera): gates Settings **Scan Device Invite** and onboarding **Scan Invite**.
+#[must_use]
+pub fn has_invite_scanner() -> bool {
+    scanner_state().is_some()
+}
+
+/// `Some(invite_only)` when a scanner is registered and available.
+fn scanner_state() -> Option<bool> {
+    let (invite_only, available) = {
+        let guard = hooks_lock().read().ok()?;
+        guard.open_invite_scanner.as_ref()?;
+        (guard.invite_scanner_only, guard.scanner_available.clone())
+    };
+    available.is_none_or(|f| f()).then_some(invite_only)
 }
 
 /// Who consumes payloads from the native camera scanner that is currently open.
@@ -316,8 +339,12 @@ pub fn open_native_scanner_for_invite() -> bool {
     open_native_scanner_inner()
 }
 
-/// Ask the host to present its native camera scanner. Returns `false` when none is registered.
+/// Ask the host to present its native camera scanner. Returns `false` when none is registered
+/// or the registered scanner only takes device-invite scans.
 pub fn open_native_scanner() -> bool {
+    if !has_native_scanner() {
+        return false;
+    }
     SCAN_TARGET.store(ScanTarget::Ui as u8, Ordering::Release);
     open_native_scanner_inner()
 }

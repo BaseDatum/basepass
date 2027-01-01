@@ -24,7 +24,7 @@
 #   It refuses to sign if a restricted entitlement the profile does not grant is requested.
 #   Defaults to ~/.arxiph-signing/Arxiph_Mac.provisionprofile when that file exists; set
 #   ARXIPH_MACOS_PROFILE= (empty) to sign without a profile.
-#   Without ARXIPH_MACOS_PROFILE only the network client/server entitlements are signed.
+#   Without ARXIPH_MACOS_PROFILE only the network client/server and camera entitlements are signed.
 #
 # Usage:
 #   scripts/package-macos.sh [--profile debug|release] [--output <dir>] [--skip-build] [--dmg]
@@ -174,7 +174,7 @@ fi
 #     restricted entitlement requested in Arxiph.entitlements is not granted by the
 #     profile (or the profile is for another app/team, unreadable, or expired).
 #   - Without it: keep the legacy behaviour - no embedded profile and only the
-#     non-restricted (network client/server) entitlements, which AMFI accepts on a
+#     non-restricted (network client/server, camera) entitlements, which AMFI accepts on a
 #     Developer ID bundle that carries no provisioning profile.
 REQUESTED_ENTITLEMENTS="${REPO_ROOT}/platforms/apple/macOS/Arxiph.entitlements"
 STAGE_ENTITLEMENTS="${OUTPUT_DIR}/Arxiph.resolved.entitlements"
@@ -209,6 +209,7 @@ PROFILE_ISSUED = (
 PASSTHROUGH = (
     "com.apple.security.network.client",
     "com.apple.security.network.server",
+    "com.apple.security.device.camera",
 )
 
 
@@ -230,7 +231,7 @@ def subst(value):
 requested = subst(plistlib.loads(Path(requested_path).read_bytes()))
 
 if not profile_path:
-    mode = "no provisioning profile; restricted entitlements stripped (network-only)"
+    mode = "no provisioning profile; restricted entitlements stripped (network + camera only)"
     resolved = {k: v for k, v in requested.items() if k in PASSTHROUGH}
 else:
     proc = subprocess.run(

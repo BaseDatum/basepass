@@ -8,6 +8,7 @@ pub mod account_settings;
 pub mod agent_secrets;
 pub mod attachments;
 pub mod audit;
+pub mod camera_scan;
 pub mod components;
 pub mod contacts;
 pub mod contacts_inbox;
@@ -68,6 +69,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             }
         };
 
+        camera_scan::mount(state, &kit, &ext, &mut layer);
         rune_kit_core::root(body, layer)
     })
 }

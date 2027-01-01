@@ -108,6 +108,10 @@ fn identity_toml_matches_apple_macos_and_ios_packaging() {
     assert_no_legacy_ids("platforms/apple/macOS/Arxiph.entitlements", &mac_ent, false);
     assert!(mac_ent.contains("<key>com.apple.security.network.client</key>"));
     assert!(mac_ent.contains("<key>com.apple.security.network.server</key>"));
+    // Camera for Scan Device Invite (Hardened Runtime requires it; NSCameraUsageDescription
+    // carries the consent text).
+    assert!(mac_ent.contains("<key>com.apple.security.device.camera</key>"));
+    assert!(mac_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(mac_ent.contains("<key>com.apple.security.application-groups</key>"));
     assert!(mac_ent.contains("<key>keychain-access-groups</key>"));
     assert!(mac_ent.contains("<key>com.apple.developer.associated-domains</key>"));
@@ -135,6 +139,7 @@ fn identity_toml_matches_apple_macos_and_ios_packaging() {
     assert!(pkg_script.contains("keychain-access-groups"));
     assert!(pkg_script.contains("associated-domains"));
     assert!(pkg_script.contains("application-groups"));
+    assert!(pkg_script.contains("\"com.apple.security.device.camera\","));
     assert!(pkg_script.contains("notarytool"));
     assert!(pkg_script.contains("stapler"));
     assert!(
