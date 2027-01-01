@@ -87,6 +87,31 @@ impl<'a> AccountService<'a> {
         })
     }
 
+    /// [`status`](Self::status) without the network: sign-in methods are the offline fallback
+    /// (`passkey` when a platform authenticator is installed, `email_code` always). Used for
+    /// snapshots taken on unlock, which must never wait on the hosted-auth service.
+    pub fn local_status(&self) -> Result<AccountStatus, StoreError> {
+        self.vault.ensure_unlocked()?;
+        let pb = self.vault.privatebase();
+        if self.vault.contacts_setup_cell().get().is_none() {
+            return Ok(AccountStatus::default());
+        }
+        let auth_status = pb.auth().status().map_err(StoreError::from_privatebase)?;
+        let passkey_authenticator = auth_status.passkey_available;
+        Ok(AccountStatus {
+            configured: true,
+            signed_in: matches!(
+                auth_status.state,
+                AuthState::SignedInLocked | AuthState::SignedInUnlocked
+            ),
+            methods: SignInMethods {
+                passkey: passkey_authenticator,
+                email_code: true,
+            },
+            passkey_authenticator,
+        })
+    }
+
     /// Sign in to an existing Private Base account with a passkey on this device.
     pub async fn sign_in_passkey(&self) -> Result<AccountStatus, StoreError> {
         self.vault.ensure_unlocked()?;

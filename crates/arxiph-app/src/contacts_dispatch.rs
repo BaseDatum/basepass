@@ -1062,11 +1062,11 @@ pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, t
             let c = &mut unlocked.contacts;
             c.busy = false;
             c.error_message = None;
-            let signed_in = status.signed_in;
+            let newly_signed_in = status.signed_in && !c.account.signed_in;
             c.account = status;
             c.email_code = None;
             c.email_code_edit.replace_text(String::new());
-            if signed_in {
+            if newly_signed_in {
                 unlocked.set_toast(strings::ACCOUNT_SIGNED_IN, now, tx);
             }
         }

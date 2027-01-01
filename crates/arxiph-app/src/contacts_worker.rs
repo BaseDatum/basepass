@@ -285,8 +285,7 @@ pub async fn push_snapshot(vault: &ArxiphVault, inbox: &WorkerInbox) {
         return;
     }
     let account = AccountService::new(vault)
-        .status()
-        .await
+        .local_status()
         .unwrap_or_default();
     let handle_svc = HandleService::new(vault);
     let my_handle = handle_svc.mine().ok().flatten();

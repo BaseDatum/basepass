@@ -3081,7 +3081,14 @@ fn refresh_settings_section(s: &AppState, section: SettingsSection) {
     let cmd = match section {
         SettingsSection::SyncAndDevices => WorkerCommand::RefreshSyncStatus,
         SettingsSection::Security => WorkerCommand::RefreshRecoveryCenter,
-        SettingsSection::Account | SettingsSection::Agents => {
+        SettingsSection::Account => {
+            // Refresh (snapshot) plus the hosted-auth sign-in methods, which need the network.
+            let _ = worker.send(WorkerCommand::Contacts(
+                crate::contacts_state::ContactsCommand::Refresh,
+            ));
+            WorkerCommand::Contacts(crate::contacts_state::ContactsCommand::RefreshAccount)
+        }
+        SettingsSection::Agents => {
             WorkerCommand::Contacts(crate::contacts_state::ContactsCommand::Refresh)
         }
         SettingsSection::Appearance | SettingsSection::ImportExport | SettingsSection::About => {
