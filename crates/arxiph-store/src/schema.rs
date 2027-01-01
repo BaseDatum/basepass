@@ -358,18 +358,18 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
 
     // 0b. Private Base's own share/request link tables must exist and be registered before any
     // remote change for them is applied; see [`ensure_private_base_link_tables`]. Runs before the
-    // mobile fast path so already-affected devices heal on their next open or unlock.
+    // mobile fast path so already-affected devices heal on their next open or unlock. Builds
+    // without `sync` never receive remote changes, so nothing can park for these tables.
+    #[cfg(feature = "sync")]
     ensure_private_base_link_tables(&db)?;
 
-    if profile == VaultProfile::Mobile {
-        if mobile_schema_already_initialized(&db, profile) {
-            db.with_connection(|conn| {
-                conn.execute_batch("PRAGMA shrink_memory;")
-                    .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-            })
-            .map_err(|err| StoreError::Schema(err.to_string()))?;
-            return Ok(());
-        }
+    if profile == VaultProfile::Mobile && mobile_schema_already_initialized(&db, profile) {
+        db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA shrink_memory;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
+        return Ok(());
     }
 
     // 1. Create tables and non-unique indexes.
@@ -460,6 +460,7 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PA
 /// through the raw capture `sync_table`, which does not replay parked changes, so they stayed
 /// parked forever. Registering up front (before the first sync applies anything) avoids
 /// parking; re-registering through `SyncedDatabase::sync_table` replays what already parked.
+#[cfg(feature = "sync")]
 pub fn ensure_private_base_link_tables(
     db: &privatebase::sync_engine::SyncedDatabase,
 ) -> Result<(), StoreError> {

@@ -622,6 +622,7 @@ fn build_sync_summary(
 }
 
 /// Why one parked change is waiting.
+#[cfg(feature = "sync")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParkedCause {
     /// Reported by Private Base as its own condition (merge-rule agreement pending).
@@ -632,6 +633,7 @@ enum ParkedCause {
     NeedsUpdate,
 }
 
+#[cfg(feature = "sync")]
 fn classify_parked(reason: &crdt_merge::ParkedReason, table: &str) -> ParkedCause {
     use crdt_merge::ParkedReason;
     let private_base_owned =
@@ -644,6 +646,7 @@ fn classify_parked(reason: &crdt_merge::ParkedReason, table: &str) -> ParkedCaus
 }
 
 /// Plain-language attention summary: one headline per cause plus copyable raw detail.
+#[cfg(feature = "sync")]
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct AttentionSummary {
     pub headlines: Vec<String>,
@@ -651,6 +654,7 @@ pub(crate) struct AttentionSummary {
     pub finishing_first_sync: bool,
 }
 
+#[cfg(feature = "sync")]
 fn group_thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -663,6 +667,7 @@ fn group_thousands(n: u64) -> String {
     out
 }
 
+#[cfg(feature = "sync")]
 fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{} {}", group_thousands(n), if n == 1 { one } else { many })
 }
@@ -670,6 +675,7 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 /// Collapse Private Base conditions into one human sentence per cause. Parked-change
 /// conditions (one per table column) collapse into at most two sentences using `breakdown`;
 /// a per-peer failure names that peer and never blocks the others.
+#[cfg(feature = "sync")]
 pub(crate) fn summarize_attention(
     blocking: &[&privatebase::sync_engine::SyncConditionKind],
     breakdown: &ParkedBreakdown,
