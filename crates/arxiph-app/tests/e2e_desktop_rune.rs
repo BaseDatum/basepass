@@ -227,6 +227,9 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "settings-sync-scan-progress",
         "settings-sync-scan-sas",
         "settings-sync-scan-wrong-type",
+        "settings-sync-lan-code",
+        "onboarding-join-lan-code",
+        "settings-sync-lan-limited",
         "settings-sync-relay-account",
         "settings-sync-relay-exempt",
         "settings-sync-no-devices",
@@ -349,8 +352,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(
         actual_names.len(),
-        124,
-        "must preserve all 124 named scenes"
+        127,
+        "must preserve all 127 named scenes"
     );
     assert_eq!(actual_names, expected_scene_names);
 

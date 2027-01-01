@@ -25,6 +25,7 @@ pub mod hosted_sign_in;
 #[cfg(feature = "sync")]
 pub mod invite_transfer;
 pub mod items;
+pub mod lan_status;
 #[cfg(feature = "full")]
 pub mod requests;
 pub mod schema;
@@ -60,6 +61,10 @@ pub use emergency::{
 };
 pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
+pub use lan_status::{
+    IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
+    lan_discovery_for_os,
+};
 pub use privatebase;
 pub use search::{SearchHit, SearchQuery};
 pub use security_level::{

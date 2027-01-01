@@ -195,6 +195,10 @@ pub(super) fn join_step(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         PhoneScanPhase::AwaitingConfirmation(_) => {
             "Check that your other device shows the same four words, then confirm there.".to_owned()
         }
+        PhoneScanPhase::ConfirmCode(_) => {
+            "Check that your other device shows the same 6-digit code, then confirm there."
+                .to_owned()
+        }
         PhoneScanPhase::Joining | PhoneScanPhase::Joined => {
             "Linking this device to your account...".to_owned()
         }
@@ -231,6 +235,7 @@ pub(super) fn join_step(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
     let body = match &scan.phase {
         PhoneScanPhase::Scanning => scan_progress_section(scan, k, ext),
         PhoneScanPhase::AwaitingConfirmation(words) => sas_section(words, k, ext, compact),
+        PhoneScanPhase::ConfirmCode(code) => code_section(code, k, ext, compact),
         PhoneScanPhase::Joining | PhoneScanPhase::Joined => joining_section(scan, k, ext),
         PhoneScanPhase::Idle | PhoneScanPhase::Failed(_) if scan.show_device_code => {
             device_code_section(ob, k, ext, compact)
@@ -633,6 +638,49 @@ fn sas_section(words: &[String; 4], k: &Kit, ext: &ArxiphExt, compact: bool) -> 
                 .on_press(|s: &mut AppState, tx: &mut Tx| s.cancel_invite_scan(tx))
                 .build(k)
                 .key("onboarding/join-sas-cancel")
+                .w_full(),
+        )
+        .build(k, ext)
+}
+
+fn code_section(code: &str, k: &Kit, ext: &ArxiphExt, compact: bool) -> El {
+    field_card("onboarding/join-code-card")
+        .well()
+        .gap(12.0)
+        .child(
+            text("WI-FI PAIRING CODE")
+                .key("onboarding/join-code-label")
+                .font(ext.section_label)
+                .color(k.c.text_faint)
+                .nowrap(),
+        )
+        .child(crate::views::sync_scan::confirmation_code_text(
+            "onboarding/join-code",
+            code,
+            k,
+            ext,
+        ))
+        .child(
+            text("If your other device shows this same code, confirm there to finish. This device then joins your account and starts syncing. If the codes differ, cancel.")
+                .key("onboarding/join-code-hint")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .control_size(if compact {
+                    ControlSize::Large
+                } else {
+                    ControlSize::Regular
+                })
+                .icon(&icons::raw::X)
+                .press_on_return(true)
+                .on_press(|s: &mut AppState, tx: &mut Tx| s.cancel_invite_scan(tx))
+                .build(k)
+                .key("onboarding/join-code-cancel")
                 .w_full(),
         )
         .build(k, ext)

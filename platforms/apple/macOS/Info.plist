@@ -35,6 +35,12 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Arxiph uses the camera to scan QR codes when linking devices or adding two-factor authenticator secrets.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Arxiph finds your other devices on this network to sync your vault directly, without a relay, and to show linking progress when you add a device.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_privatebase._udp</string>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Arxiph uses Touch ID to unlock your encrypted vault and authorize local secrets access.</string>
 	<key>ArxiphAppGroup</key>

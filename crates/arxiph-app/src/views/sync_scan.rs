@@ -38,13 +38,92 @@ pub fn scan_invite_button(
     has_worker: bool,
     k: &Kit,
 ) -> Option<El> {
+    scan_button(
+        "Scan Device Invite",
+        "sync-diag/scan-invite-btn",
+        camera_available,
+        scan,
+        has_worker,
+        k,
+    )
+}
+
+/// **Scan LAN Pairing QR** beside **Show LAN Pairing QR**, or `None` without a camera scanner.
+/// Same scanner and worker session as [`scan_invite_button`]: either button takes either code.
+#[must_use]
+pub fn scan_lan_button(
+    camera_available: bool,
+    scan: Option<&PhoneScanView>,
+    has_worker: bool,
+    k: &Kit,
+) -> Option<El> {
+    scan_button(
+        "Scan LAN Pairing QR",
+        "sync-diag/lan-scan-btn",
+        camera_available,
+        scan,
+        has_worker,
+        k,
+    )
+}
+
+/// **Join with Clipboard Code** fallback for the LAN card (also accepts device invites).
+#[must_use]
+pub fn clipboard_join_button(
+    label: &'static str,
+    key: &'static str,
+    has_worker: bool,
+    k: &Kit,
+) -> El {
+    scroll_safe_disabled(
+        Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::LINK)
+            .press_on_return(true)
+            .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                tx.read_clipboard(|_s: &mut AppState, content, tx: &mut Tx| {
+                    let code = content.text().trim().to_owned();
+                    if code.is_empty() {
+                        tx.announce(
+                            "Copy a device invite or Wi-Fi pairing code first",
+                            rune::LiveRegion::Assertive,
+                        );
+                        return;
+                    }
+                    tx.save_file(
+                        join_vault_path_dialog(),
+                        move |s: &mut AppState, res, tx: &mut Tx| {
+                            if let Ok(Some(path)) = res {
+                                s.join_settings_with_code(path, code, tx);
+                            }
+                        },
+                    );
+                });
+            }),
+        !has_worker,
+        ButtonVariant::Outline,
+        k,
+    )
+    .build(k)
+    .key(key)
+}
+
+fn scan_button(
+    label: &'static str,
+    key: &'static str,
+    camera_available: bool,
+    scan: Option<&PhoneScanView>,
+    has_worker: bool,
+    k: &Kit,
+) -> Option<El> {
     if !camera_available {
         return None;
     }
     let busy = scan.is_some_and(|v| !matches!(v.phase, PhoneScanPhase::Failed(_)));
     Some(
         scroll_safe_disabled(
-            Button::new("Scan Device Invite")
+            Button::new(label)
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .icon(&icons::raw::CAMERA)
@@ -64,8 +143,31 @@ pub fn scan_invite_button(
             k,
         )
         .build(k)
-        .key("sync-diag/scan-invite-btn"),
+        .key(key),
     )
+}
+
+/// The 6-digit Wi-Fi pairing confirmation code, large and spaced for comparing across devices.
+pub(crate) fn confirmation_code_text(key: &str, code: &str, k: &Kit, ext: &ArxiphExt) -> El {
+    let spaced = if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_owned()
+    };
+    row()
+        .key(format!("{key}-wrap"))
+        .w_full()
+        .justify_center()
+        .child(
+            text(spaced)
+                .key(key.to_owned())
+                .role("status")
+                .label(format!("Confirmation code {code}"))
+                .font(ext.totp_hero)
+                .color(k.c.text_accent)
+                .selectable(true)
+                .nowrap(),
+        )
 }
 
 /// Row of the four SAS words (shared by the showing and the scanning side).
@@ -191,6 +293,16 @@ pub fn scan_status_well(view: &PhoneScanView, k: &Kit, ext: &ArxiphExt) -> El {
                         .to_owned(),
                 ))
                 .child(actions(cancel_button("Cancel Scan", k)));
+        }
+        PhoneScanPhase::ConfirmCode(code) => {
+            well = well
+                .child(head("Compare the code".to_owned()))
+                .child(confirmation_code_text("sync-diag/scan-code", code, k, ext))
+                .child(detail(
+                    "Confirm on your other device only if it shows this same code. This device then joins your account and starts syncing."
+                        .to_owned(),
+                ))
+                .child(actions(cancel_button("Cancel", k)));
         }
         PhoneScanPhase::Joining | PhoneScanPhase::Joined => {
             well = well

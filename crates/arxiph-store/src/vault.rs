@@ -168,7 +168,9 @@ impl PrivateBaseProjectConfig {
     }
 
     /// Apply `relay_endpoint`, `virtual_device`, `lan_discovery`, and `relay_presence_discovery`
-    /// onto [`privatebase::Options`] (`QuickstartOptions`).
+    /// onto [`privatebase::Options`] (`QuickstartOptions`). LAN discovery follows
+    /// [`crate::lan_discovery_enabled`] (on for every app platform; iOS behind
+    /// [`crate::IOS_LAN_DISCOVERY`]).
     #[must_use]
     pub fn apply_to_privatebase_options(
         &self,
@@ -190,7 +192,8 @@ impl PrivateBaseProjectConfig {
         {
             opts = opts.virtual_device(vd);
         }
-        opts.lan_discovery(true).relay_presence_discovery(true)
+        opts.lan_discovery(crate::lan_discovery_enabled())
+            .relay_presence_discovery(true)
     }
 
     /// Resolve the canonical Send/Request viewer base URL (`https://<link_host>/s/`).

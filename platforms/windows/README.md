@@ -85,6 +85,19 @@ Arxiph integrates with Windows 11's native third-party passkey manager architect
    arxiph-win-plugin.exe --unregister
    ```
 
+## Local network (LAN discovery)
+
+Arxiph finds the account's other devices on the local network with Private Base LAN discovery
+(multicast DNS, service `_privatebase._udp`). Windows Defender Firewall (or any third-party
+firewall) must allow **inbound and outbound UDP 5353** for `arxiph.exe`; otherwise
+Settings > Devices & sync shows *Local network: Limited* and devices sync over the relay instead.
+The dev MSIX has no installer step that adds firewall rules. Windows normally asks on first run;
+to add the rule by hand (elevated PowerShell):
+
+```powershell
+New-NetFirewallRule -DisplayName "Arxiph LAN discovery (mDNS)" -Direction Inbound -Protocol UDP -LocalPort 5353 -Action Allow
+```
+
 ## Cross-Platform Verification
 
 The pure-Rust CTAP2 CBOR codec, ceremony handler, cancellation state machine, X-Wing IPC

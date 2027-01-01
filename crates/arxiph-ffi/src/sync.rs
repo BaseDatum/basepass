@@ -311,6 +311,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn synced_mobile_open_turns_lan_discovery_on() {
+        let opts = build_mobile_synced_open_options(
+            "Personal".to_owned(),
+            &crate::config::FfiClientConfig::default(),
+        );
+        assert!(opts.privatebase_options.lan_discovery);
+        assert!(opts.privatebase_options.network_enabled);
+    }
+
+    #[test]
     fn apns_token_decoder_handles_hex_and_rejects_invalid_lengths() {
         let hex32 = "aa".repeat(32);
         let decoded = decode_apns_token_bytes(&hex32).expect("32-byte APNs token decodes");

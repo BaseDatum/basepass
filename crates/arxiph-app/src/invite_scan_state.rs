@@ -160,6 +160,9 @@ pub enum PhoneScanPhase {
     Scanning,
     /// Invite verified; compare the words and confirm on the other device.
     AwaitingConfirmation([String; 4]),
+    /// A Wi-Fi (LAN) pairing code reached the showing device; compare this 6-digit code and
+    /// confirm there.
+    ConfirmCode(String),
     /// Invite unlocked; joining the account.
     Joining,
     /// Joined.
@@ -359,14 +362,32 @@ pub fn scene_settings_sync_scan_sas(state: &mut AppState) {
     );
 }
 
-/// Scene `settings-sync-scan-wrong-type`: a LAN pairing QR was scanned in the invite scanner.
+/// Scene `settings-sync-scan-wrong-type`: an unusable code ended the scan with a plain reason.
 pub fn scene_settings_sync_scan_wrong_type(state: &mut AppState) {
     scene_settings_scan(
         state,
         Some(settings_scan_view(PhoneScanPhase::Failed(
-            "This is a Wi-Fi pairing code, not a device invite.".to_owned(),
+            "This is a contact security code, not a device invite.".to_owned(),
         ))),
     );
+}
+
+/// Scene `settings-sync-lan-code`: a scanned Wi-Fi pairing code reached the showing device;
+/// compare the 6-digit code.
+pub fn scene_settings_sync_lan_code(state: &mut AppState) {
+    scene_settings_scan(
+        state,
+        Some(settings_scan_view(PhoneScanPhase::ConfirmCode(
+            "482913".to_owned(),
+        ))),
+    );
+}
+
+/// Scene `onboarding-join-lan-code`: joining from a scanned Wi-Fi pairing code during setup.
+pub fn scene_onboarding_join_lan_code(state: &mut AppState) {
+    scene_join(state, |scan| {
+        scan.phase = PhoneScanPhase::ConfirmCode("482913".to_owned());
+    });
 }
 
 /// Scene `sync-invite-animated`: animated invite on frame 17, waiting for the phone.

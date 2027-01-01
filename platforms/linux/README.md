@@ -105,6 +105,16 @@ bash platforms/linux/flatpak/build-flatpak.sh \
   xdg-desktop-portal WebExtensions portal (`org.freedesktop.portal.WebExtensions`), or users can
   install the host-side manifests via `install-native-messaging.sh --user` or `arx browser install`.
 
+## Local network (LAN discovery)
+
+Arxiph finds the account's other devices on the local network with Private Base LAN discovery
+(multicast DNS, service `_privatebase._udp`, raw mDNS backend). The host firewall must allow
+UDP 5353 (for example `sudo ufw allow 5353/udp` or
+`sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload`); otherwise
+Settings > Devices & sync shows *Local network: Limited* and devices sync over the relay. The
+`.deb`/`.rpm`/AppImage packages do not change firewall rules. Flatpak's `--share=network` already
+permits multicast.
+
 ## Native Messaging & FIDO2 Hardware Key Setup
 
 Install per-user WebExtension native messaging manifests (overriding the development Chrome

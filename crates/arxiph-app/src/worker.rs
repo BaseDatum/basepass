@@ -51,6 +51,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod lan_join;
+pub use lan_join::LanJoinProgress;
+
 use crate::onboarding_state::{
     OnboardingStage, load_onboarding_stage, resolve_vault_onboarding_stage, save_onboarding_stage,
     vault_initial_onboarding_stage,
@@ -248,6 +251,8 @@ pub enum WorkerCommand {
     InviteScanCancel,
     /// Internal loopback: phone-side back-channel event.
     InviteScanLink(arxiph_store::invite_transfer::LinkEvent),
+    /// Internal loopback: progress of a join from a scanned offline LAN pairing code.
+    LanJoinProgress(LanJoinProgress),
     /// Internal loopback: desktop broadcast listener event.
     InviteBroadcast(arxiph_store::invite_transfer::BroadcastEvent),
     /// Desktop: release (`approve`) or refuse the invite key after comparing the SAS.
@@ -551,6 +556,7 @@ impl fmt::Debug for WorkerCommand {
             Self::InviteScanBegin { .. } => f.write_str("InviteScanBegin"),
             Self::InviteScanCancel => f.write_str("InviteScanCancel"),
             Self::InviteScanLink(ev) => f.debug_tuple("InviteScanLink").field(ev).finish(),
+            Self::LanJoinProgress(p) => f.debug_tuple("LanJoinProgress").field(p).finish(),
             Self::InviteBroadcast(ev) => f.debug_tuple("InviteBroadcast").field(ev).finish(),
             Self::ConfirmInviteScan { approve } => f
                 .debug_struct("ConfirmInviteScan")
@@ -855,6 +861,9 @@ pub enum WorkerEvent {
     InviteScanUpdate(arxiph_store::invite_transfer::ScanStatus),
     /// The phone joined the account from a scanned or pasted invite.
     InviteScanJoined,
+    /// A scanned LAN pairing code reached the showing device: show this 6-digit code while the
+    /// owner confirms it there.
+    LanJoinCode(String),
     /// A master password now protects a vault that previously had no unlock method (joined
     /// device or legacy vault); onboarding is `Complete`.
     MasterPasswordConfigured,
@@ -1098,6 +1107,7 @@ impl fmt::Debug for WorkerEvent {
                 f.debug_tuple("InviteScanUpdate").field(status).finish()
             }
             Self::InviteScanJoined => f.write_str("InviteScanJoined"),
+            Self::LanJoinCode(_) => f.write_str("LanJoinCode(..)"),
             Self::MasterPasswordConfigured => f.write_str("MasterPasswordConfigured"),
             Self::VaultSuspended { closed } => f
                 .debug_struct("VaultSuspended")
@@ -1452,6 +1462,8 @@ struct WorkerState {
     last_scan_status: Option<arxiph_store::invite_transfer::ScanStatus>,
     /// Settings scan ([`WorkerCommand::InviteScanBegin`]): the verified invite joins here.
     invite_scan_join_path: Option<PathBuf>,
+    /// Join from a scanned offline LAN pairing code, waiting on the showing device.
+    lan_join: Option<lan_join::LanJoinTask>,
     /// The vault was closed by [`WorkerCommand::Suspend`] and reopens on `Resume`.
     suspended: bool,
     /// Owner opted in to the synchronizable platform recovery key store (default off).
@@ -1556,6 +1568,7 @@ async fn run_worker_loop(
         invite_scan: None,
         last_scan_status: None,
         invite_scan_join_path: None,
+        lan_join: None,
         suspended: false,
         recovery_platform_key_opt_in: false,
         pending_account_password: None,
@@ -2282,12 +2295,17 @@ async fn run_worker_loop(
                     publish_scan_status(&mut state, status, &inbox).await;
                 }
             }
+            WorkerCommand::LanJoinProgress(progress) => {
+                lan_join::on_progress(&mut state, progress, &inbox).await;
+            }
             WorkerCommand::InviteScanBegin { join_path } => {
+                lan_join::cancel(&mut state);
                 state.invite_scan = None;
                 state.last_scan_status = None;
                 state.invite_scan_join_path = Some(join_path);
             }
             WorkerCommand::InviteScanCancel => {
+                lan_join::cancel(&mut state);
                 state.invite_scan = None;
                 state.last_scan_status = None;
                 state.invite_scan_join_path = None;
@@ -4260,6 +4278,18 @@ async fn join_vault_with_invite(
         .with_profile(state.vault_profile)
         .with_privatebase_options(pb_opts);
     let joined = ArxiphVault::join_with_invite(&path, invite_token, open_opts).await?;
+    adopt_joined_vault(state, path, joined, completes_onboarding, inbox)
+}
+
+/// Make a freshly joined vault at `path` (device invite or LAN pairing) the active vault: it
+/// opens locked until an unlock method exists, its first sync is watched, and the UI follows.
+fn adopt_joined_vault(
+    state: &mut WorkerState,
+    path: PathBuf,
+    joined: ArxiphVault,
+    completes_onboarding: bool,
+    inbox: &WorkerInbox,
+) -> Result<(), StoreError> {
     let vault = Arc::new(joined);
     crate::mobile_bridge::notify_backup_exclude(&path);
     // Recovery Kits belong to the account; joining never creates a second kit. The joined vault
@@ -4334,9 +4364,17 @@ async fn handle_invite_scan_submit(
     if pasted {
         // A pasted code always starts a fresh attempt (the onboarding paste; never a Settings
         // scan's join path).
+        lan_join::cancel(state);
         state.invite_scan = None;
         state.last_scan_status = None;
         state.invite_scan_join_path = None;
+    }
+    if lan_join::is_lan_pairing_payload(payload.expose_secret()) {
+        let text = String::from_utf8_lossy(payload.expose_secret())
+            .trim()
+            .to_owned();
+        lan_join::begin(state, text, cmd_tx);
+        return;
     }
     let relay = state.client_config.relay_endpoint.clone();
     let session = state

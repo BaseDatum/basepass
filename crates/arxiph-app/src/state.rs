@@ -2261,6 +2261,46 @@ impl AppState {
         }
     }
 
+    /// **Join with Clipboard Invite** / **Join with Clipboard Code**: join at `join_path` from
+    /// pasted `code`. A device invite takes the existing `JoinVaultWithInvite` path unchanged; a
+    /// Wi-Fi (LAN) pairing code starts the LAN join, whose 6-digit code and result show in the
+    /// same card as a camera scan.
+    pub fn join_settings_with_code(
+        &mut self,
+        join_path: std::path::PathBuf,
+        code: String,
+        tx: &mut Tx,
+    ) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        if !code.starts_with(arxiph_core::contact_qr::LAN_PAIR_PREFIX) {
+            let _ = worker.send(WorkerCommand::JoinVaultWithInvite {
+                path: join_path,
+                invite_token: arxiph_crypto::secret::secret_string(code),
+            });
+            tx.announce(
+                "Joining Private Base account via invite",
+                LiveRegion::Polite,
+            );
+            return;
+        }
+        let _ = worker.send(WorkerCommand::InviteScanBegin { join_path });
+        let _ = worker.send(WorkerCommand::InviteScanSubmit {
+            payload: arxiph_crypto::secret::secret_bytes(code.into_bytes()),
+            pasted: false,
+        });
+        if let Some(unlocked) = self.unlocked_mut() {
+            let mut view = crate::invite_scan_state::PhoneScanView::default();
+            view.phase = crate::invite_scan_state::PhoneScanPhase::Joining;
+            unlocked.settings_invite_scan = Some(view);
+        }
+        tx.announce(
+            "Contacting your other device over Wi-Fi",
+            LiveRegion::Polite,
+        );
+    }
+
     /// Cancel (or dismiss the result of) a Settings device-invite scan.
     pub fn cancel_settings_invite_scan(&mut self, tx: &mut Tx) {
         let active = self
@@ -4666,6 +4706,21 @@ impl AppState {
                     }
                 }
             }
+            WorkerEvent::LanJoinCode(code) => {
+                let phase = crate::invite_scan_state::PhoneScanPhase::ConfirmCode(code.clone());
+                if let Some(unlocked) = self.unlocked_mut()
+                    && let Some(scan) = unlocked.settings_invite_scan.as_mut()
+                {
+                    scan.phase = phase.clone();
+                }
+                if let Some(ob) = self.onboarding_mut() {
+                    ob.scan.phase = phase;
+                }
+                tx.announce(
+                    format!("Wi-Fi pairing code {code}. Confirm it on your other device."),
+                    LiveRegion::Assertive,
+                );
+            }
             WorkerEvent::InviteScanJoined => {
                 if let Some(ob) = self.onboarding_mut() {
                     ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Joined;
@@ -5054,6 +5109,15 @@ pub const SCENES: &[SceneEntry] = &[
         "settings-sync-scan-wrong-type",
         crate::invite_scan_state::scene_settings_sync_scan_wrong_type,
     ),
+    (
+        "settings-sync-lan-code",
+        crate::invite_scan_state::scene_settings_sync_lan_code,
+    ),
+    (
+        "onboarding-join-lan-code",
+        crate::invite_scan_state::scene_onboarding_join_lan_code,
+    ),
+    ("settings-sync-lan-limited", scene_settings_sync_lan_limited),
     (
         "settings-sync-relay-account",
         scene_settings_sync_relay_account,
@@ -5603,6 +5667,19 @@ pub fn scene_settings_sync_relay_exempt(state: &mut AppState) {
     });
 }
 
+/// Scene `settings-sync-lan-limited`: Local network discovery limited because the owner turned
+/// off Local Network access for Arxiph.
+pub fn scene_settings_sync_lan_limited(state: &mut AppState) {
+    scene_settings_sync_with(state, |summary| {
+        summary.lan_discovery = arxiph_store::LanDiscoverySummary {
+            health: arxiph_store::LanHealthState::Degraded,
+            reason: Some(arxiph_store::LanReason::LocalNetworkDenied),
+            peers_seen: 0,
+            updated_unix_ms: SCENE_UNIX_MS,
+        };
+    });
+}
+
 /// Scene `settings-sync-no-devices`: no other device yet and no relay traffic recorded.
 pub fn scene_settings_sync_no_devices(state: &mut AppState) {
     scene_settings_sync_with(state, |summary| {
@@ -6126,6 +6203,12 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         blocking_details: Vec::new(),
         finishing_first_sync: false,
         virtual_device: arxiph_store::VirtualDeviceAccessStatus::default(),
+        lan_discovery: arxiph_store::LanDiscoverySummary {
+            health: arxiph_store::LanHealthState::Active,
+            reason: None,
+            peers_seen: 1,
+            updated_unix_ms: SCENE_UNIX_MS,
+        },
     });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).

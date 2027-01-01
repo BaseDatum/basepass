@@ -103,6 +103,25 @@ impl FfiVaultHandle {
     }
 }
 
+/// Private Base options of the local-only mobile open (the iOS AutoFill extension and other
+/// memory-bound hosts): no networking, so no LAN discovery, no Local Network prompt and no mDNS
+/// memory in a process near its 30 MiB limit.
+pub(crate) fn local_only_privatebase_options(keystore: privatebase::QuickstartKeystore) -> Options {
+    Options {
+        // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
+        // derives the OS-keystore key slot from `(path, database_name)`.
+        database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
+        keystore,
+        lan_discovery: false,
+        network_enabled: false,
+        relay_presence_discovery: false,
+        #[cfg(feature = "sync")]
+        wake: privatebase::sync_engine::push_wake::Wake::Off,
+        platform_key_store: registered_platform_key_store(),
+        ..Options::default()
+    }
+}
+
 /// [`FfiVaultHandle::open_mobile`] with an explicit keystore (tests use
 /// `QuickstartKeystore::InMemoryTest` so they never touch the host keychain).
 pub(crate) async fn open_mobile_with_keystore(
@@ -123,19 +142,7 @@ pub(crate) async fn open_mobile_with_keystore(
         vault_name.trim().to_owned()
     };
 
-    let privatebase_options = Options {
-        // Must match arxiph-app's vault worker (`LOCAL_VAULT_DATABASE_NAME`): Private Base
-        // derives the OS-keystore key slot from `(path, database_name)`.
-        database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
-        keystore,
-        lan_discovery: false,
-        network_enabled: false,
-        relay_presence_discovery: false,
-        #[cfg(feature = "sync")]
-        wake: privatebase::sync_engine::push_wake::Wake::Off,
-        platform_key_store: registered_platform_key_store(),
-        ..Options::default()
-    };
+    let privatebase_options = local_only_privatebase_options(keystore);
 
     let open_options = VaultOpenOptions {
         profile: VaultProfile::Mobile,
@@ -1624,6 +1631,14 @@ impl FfiVaultHandle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn autofill_local_open_keeps_lan_discovery_off() {
+        let opts = super::local_only_privatebase_options(QuickstartKeystore::InMemoryTest);
+        assert!(!opts.lan_discovery);
+        assert!(!opts.network_enabled);
+        assert!(!opts.relay_presence_discovery);
+    }
+
     use super::*;
     use privatebase::QuickstartKeystore;
 

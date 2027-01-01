@@ -14,7 +14,7 @@
 //! and expandable `inspect_sync()` diagnostics.
 
 use arxiph_core::qr::{ErrorCorrection, QrMatrix};
-use arxiph_crypto::secret::{ExposeSecret, SecretString, secret_string};
+use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use arxiph_store::{
     DeviceLinkState, RelayBalanceScope, RelayBalanceSummary, SyncBadgeState, VaultSyncSummary,
 };
@@ -225,6 +225,7 @@ fn build_sync_status_card(
             k,
             ext,
         ));
+        card = card.child(build_local_network_row(&summary.lan_discovery, compact, k));
 
         if let Some(peer_addr) = &summary.local_peer_addr {
             card = card.child(
@@ -636,19 +637,10 @@ fn build_device_linking_card(
                                     }
                                     let opts = crate::views::sync_scan::join_vault_path_dialog();
                                     tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| {
-                                        if let Ok(Some(path)) = res
-                                            && let Some(worker) = &s.worker
-                                    {
-                                        let _ = worker.send(WorkerCommand::JoinVaultWithInvite {
-                                            path,
-                                            invite_token: secret_string(token),
-                                        });
-                                        tx.announce(
-                                            "Joining Private Base account via invite",
-                                            LiveRegion::Polite,
-                                        );
-                                    }
-                                });
+                                        if let Ok(Some(path)) = res {
+                                            s.join_settings_with_code(path, token, tx);
+                                        }
+                                    });
                             });
                         }),
                         !has_worker,
@@ -1071,6 +1063,7 @@ fn build_lan_pairing_card(
                 .key("sync-diag/lan-actions")
                 .w_full()
                 .gap(8.0)
+                .flex_wrap()
                 .items_center()
                 .child(
                     crate::views::components::scroll_safe_disabled(
@@ -1094,7 +1087,19 @@ fn build_lan_pairing_card(
                     )
                     .build(k)
                     .key("sync-diag/lan-offer-btn"),
-                ),
+                )
+                .children(crate::views::sync_scan::scan_lan_button(
+                    unlocked.camera_scanner,
+                    unlocked.settings_invite_scan.as_ref(),
+                    has_worker,
+                    k,
+                ))
+                .child(crate::views::sync_scan::clipboard_join_button(
+                    "Join with Clipboard Code",
+                    "sync-diag/lan-join-clipboard-btn",
+                    has_worker,
+                    k,
+                )),
         );
 
     if let Some(offer) = &unlocked.lan_pairing_offer {
@@ -1284,6 +1289,39 @@ fn build_lan_pairing_card(
     }
 
     card.build(k, ext)
+}
+
+/// **Local network** row: whether this device finds the account's other devices on the local
+/// network (Private Base LAN discovery), in plain words, refreshed with the rest of the card.
+fn build_local_network_row(lan: &arxiph_store::LanDiscoverySummary, compact: bool, k: &Kit) -> El {
+    let headline_color = if lan.needs_attention() {
+        k.c.text_strong
+    } else {
+        k.c.text_base
+    };
+    let value = col()
+        .key("sync-diag/lan-status-value")
+        .w_full()
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            text(lan.headline())
+                .key("sync-diag/lan-status")
+                .role("status")
+                .font(k.ty.ui_compact)
+                .color(headline_color)
+                .wrap(),
+        )
+        .children(lan.explanation().map(|sentence| {
+            text(sentence)
+                .key("sync-diag/lan-status-detail")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+        }));
+    field_row("sync-diag/lan-status-row", "Local network", value)
+        .stacked(compact)
+        .build(k)
 }
 
 fn build_relay_balance(balance: &RelayBalanceSummary, k: &Kit, ext: &ArxiphExt) -> El {

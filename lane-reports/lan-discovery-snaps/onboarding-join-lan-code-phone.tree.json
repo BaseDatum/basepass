@@ -1,0 +1,1510 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    390.0,
+    844.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": false,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "onboarding/root",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "onboarding/titlebar-drag",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/bar",
+      "baseline": 37.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fdrag-left",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        94.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/drag-left"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Ftitle",
+      "role": "text",
+      "rect": [
+        168.55,
+        10.5,
+        52.89,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/title",
+      "text": "Arxiph",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        36.89,
+        16.0
+      ],
+      "baseline": 22.5,
+      "inkBounds": [
+        176.55,
+        10.5,
+        36.88,
+        16.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        221.45,
+        0.0,
+        94.55,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fbar/#!onboarding%2Ftitlebar-drag%2Fbalance",
+      "role": "group",
+      "rect": [
+        316.0,
+        0.0,
+        74.0,
+        37.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/titlebar-drag/balance"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Ftitlebar-drag/#!onboarding%2Ftitlebar-drag%2Fdivider",
+      "role": "group",
+      "rect": [
+        0.0,
+        37.0,
+        390.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/titlebar-drag/divider"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        806.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/scroll",
+      "baseline": 287.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport",
+      "role": "group",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        806.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/viewport",
+      "baseline": 287.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard",
+      "role": "main",
+      "rect": [
+        12.0,
+        258.0,
+        366.0,
+        356.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 14.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "onboarding/card",
+      "label": "Arxiph Setup — Join from another device",
+      "borderColor": "#332b24ff",
+      "baseline": 287.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator",
+      "role": "group",
+      "rect": [
+        30.0,
+        276.0,
+        330.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-indicator",
+      "baseline": 287.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots",
+      "role": "group",
+      "rect": [
+        30.0,
+        281.0,
+        104.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-dots",
+      "baseline": 287.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F1",
+      "role": "group",
+      "rect": [
+        30.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c08c",
+      "key": "onboarding/step-dot/1"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F2",
+      "role": "group",
+      "rect": [
+        42.0,
+        281.0,
+        20.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "onboarding/step-dot/2"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F3",
+      "role": "group",
+      "rect": [
+        68.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/3"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F4",
+      "role": "group",
+      "rect": [
+        80.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/4"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F5",
+      "role": "group",
+      "rect": [
+        92.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/5"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F6",
+      "role": "group",
+      "rect": [
+        104.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/6"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F7",
+      "role": "group",
+      "rect": [
+        116.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/7"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-dots/#!onboarding%2Fstep-dot%2F8",
+      "role": "group",
+      "rect": [
+        128.0,
+        281.0,
+        6.0,
+        6.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 3.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "onboarding/step-dot/8"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-indicator/#!onboarding%2Fstep-label",
+      "role": "text",
+      "rect": [
+        297.28,
+        276.0,
+        62.72,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-label",
+      "text": "Step 2 of 8",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        62.72,
+        16.0
+      ],
+      "baseline": 288.0,
+      "inkBounds": [
+        297.28,
+        276.0,
+        62.72,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join",
+      "role": "group",
+      "rect": [
+        30.0,
+        304.0,
+        330.0,
+        292.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/step-join",
+      "baseline": 327.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-header",
+      "role": "group",
+      "rect": [
+        30.0,
+        304.0,
+        330.0,
+        62.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-header",
+      "baseline": 327.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-header/#!onboarding%2Fjoin-title",
+      "role": "heading",
+      "rect": [
+        30.0,
+        304.0,
+        330.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-title",
+      "text": "Join from another device",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 24.0,
+        "weight": 600.0,
+        "lineHeight": 30.0,
+        "tracking": -0.48,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        279.27,
+        30.0
+      ],
+      "baseline": 327.0,
+      "inkBounds": [
+        30.0,
+        304.0,
+        279.26,
+        30.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-header/#!onboarding%2Fjoin-subtitle",
+      "role": "text",
+      "rect": [
+        30.0,
+        338.0,
+        330.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-subtitle",
+      "text": "Check that your other device shows the same 6-digit code, then confirm there.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        322.94,
+        28.0
+      ],
+      "baseline": 349.0,
+      "inkBounds": [
+        30.0,
+        338.0,
+        326.09,
+        28.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card",
+      "role": "group",
+      "rect": [
+        30.0,
+        380.0,
+        330.0,
+        170.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#2a241dff",
+      "key": "onboarding/join-code-card",
+      "borderColor": "#332b24ff",
+      "baseline": 401.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-label",
+      "role": "text",
+      "rect": [
+        42.0,
+        390.0,
+        306.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-code-label",
+      "text": "WI-FI PAIRING CODE",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.44,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        117.13,
+        14.0
+      ],
+      "baseline": 401.0,
+      "inkBounds": [
+        42.0,
+        390.0,
+        117.13,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-wrap",
+      "role": "group",
+      "rect": [
+        42.0,
+        416.0,
+        306.0,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-code-wrap",
+      "baseline": 439.5
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-wrap/#!onboarding%2Fjoin-code",
+      "role": "status",
+      "rect": [
+        139.56,
+        416.0,
+        110.88,
+        30.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-code",
+      "label": "Confirmation code 482913",
+      "text": "482 913",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 24.0,
+        "weight": 500.0,
+        "lineHeight": 30.0,
+        "tracking": 1.44,
+        "italic": false,
+        "family": "JetBrains Mono"
+      },
+      "textSize": [
+        110.88,
+        30.0
+      ],
+      "baseline": 439.5,
+      "inkBounds": [
+        139.56,
+        416.0,
+        110.88,
+        30.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-hint",
+      "role": "text",
+      "rect": [
+        42.0,
+        458.0,
+        306.0,
+        42.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-code-hint",
+      "text": "If your other device shows this same code, confirm there to finish. This device then joins your account and starts syncing. If the codes differ, cancel.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        299.95,
+        42.0
+      ],
+      "baseline": 469.0,
+      "inkBounds": [
+        42.0,
+        458.0,
+        303.11,
+        42.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-cancel",
+      "role": "button",
+      "rect": [
+        42.0,
+        512.0,
+        306.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 12.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-code-cancel",
+      "label": "Cancel",
+      "baseline": 534.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-cancel/icon",
+      "role": "icon",
+      "rect": [
+        161.59,
+        518.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-code-card/#!onboarding%2Fjoin-code-cancel/label",
+      "role": "text",
+      "rect": [
+        183.59,
+        516.0,
+        44.81,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Cancel",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.81,
+        20.0
+      ],
+      "baseline": 530.5,
+      "inkBounds": [
+        183.59,
+        516.0,
+        44.81,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-footer",
+      "role": "group",
+      "rect": [
+        30.0,
+        564.0,
+        330.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-footer",
+      "baseline": 590.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-footer/#!onboarding%2Fjoin-back-btn",
+      "role": "button",
+      "rect": [
+        30.0,
+        568.0,
+        330.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 12.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "onboarding/join-back-btn",
+      "label": "Back",
+      "baseline": 590.0
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-footer/#!onboarding%2Fjoin-back-btn/icon",
+      "role": "icon",
+      "rect": [
+        168.23,
+        574.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!onboarding%2Froot/#!onboarding%2Fscroll/#!onboarding%2Fviewport/#!onboarding%2Fcard/#!onboarding%2Fstep-join/#!onboarding%2Fjoin-footer/#!onboarding%2Fjoin-back-btn/label",
+      "role": "text",
+      "rect": [
+        190.23,
+        572.0,
+        31.54,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Back",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        31.54,
+        20.0
+      ],
+      "baseline": 586.5,
+      "inkBounds": [
+        190.23,
+        572.0,
+        31.54,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      390.0,
+      844.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          390.0,
+          844.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              390.0,
+              844.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  0.0,
+                  0.0,
+                  390.0,
+                  38.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      0.0,
+                      0.0,
+                      390.0,
+                      37.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          168.6,
+                          10.5,
+                          52.9,
+                          16.0
+                        ],
+                        "key": "onboarding/titlebar-drag/title",
+                        "name": "Arxiph",
+                        "role": "label"
+                      }
+                    ],
+                    "key": "onboarding/titlebar-drag/bar",
+                    "role": "group"
+                  }
+                ],
+                "key": "onboarding/titlebar-drag",
+                "role": "group"
+              },
+              {
+                "actions": [
+                  "scroll-up",
+                  "scroll-down",
+                  "set-scroll-offset"
+                ],
+                "bounds": [
+                  0.0,
+                  38.0,
+                  390.0,
+                  806.0
+                ],
+                "children": [
+                  {
+                    "actions": [
+                      "scroll-into-view"
+                    ],
+                    "bounds": [
+                      0.0,
+                      38.0,
+                      390.0,
+                      806.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          12.0,
+                          258.0,
+                          366.0,
+                          356.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              30.0,
+                              276.0,
+                              330.0,
+                              16.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  297.3,
+                                  276.0,
+                                  62.7,
+                                  16.0
+                                ],
+                                "key": "onboarding/step-label",
+                                "name": "Step 2 of 8",
+                                "role": "label"
+                              }
+                            ],
+                            "key": "onboarding/step-indicator",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              30.0,
+                              304.0,
+                              330.0,
+                              292.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  30.0,
+                                  304.0,
+                                  330.0,
+                                  62.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      30.0,
+                                      304.0,
+                                      330.0,
+                                      30.0
+                                    ],
+                                    "key": "onboarding/join-title",
+                                    "name": "Join from another device",
+                                    "role": "heading"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      30.0,
+                                      338.0,
+                                      330.0,
+                                      28.0
+                                    ],
+                                    "key": "onboarding/join-subtitle",
+                                    "name": "Check that your other device shows the same 6-digit code, then confirm there.",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "onboarding/join-header",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  30.0,
+                                  380.0,
+                                  330.0,
+                                  170.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      42.0,
+                                      390.0,
+                                      306.0,
+                                      14.0
+                                    ],
+                                    "key": "onboarding/join-code-label",
+                                    "name": "WI-FI PAIRING CODE",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      42.0,
+                                      416.0,
+                                      306.0,
+                                      30.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          139.6,
+                                          416.0,
+                                          110.9,
+                                          30.0
+                                        ],
+                                        "key": "onboarding/join-code",
+                                        "name": "Confirmation code 482913",
+                                        "role": "status",
+                                        "states": [
+                                          "live-polite"
+                                        ]
+                                      }
+                                    ],
+                                    "key": "onboarding/join-code-wrap",
+                                    "role": "group"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      42.0,
+                                      458.0,
+                                      306.0,
+                                      42.0
+                                    ],
+                                    "key": "onboarding/join-code-hint",
+                                    "name": "If your other device shows this same code, confirm there to finish. This device then joins your account and starts syncing. If the codes differ, cancel.",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      42.0,
+                                      512.0,
+                                      306.0,
+                                      28.0
+                                    ],
+                                    "key": "onboarding/join-code-cancel",
+                                    "name": "Cancel",
+                                    "role": "button"
+                                  }
+                                ],
+                                "key": "onboarding/join-code-card",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  30.0,
+                                  564.0,
+                                  330.0,
+                                  32.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      30.0,
+                                      568.0,
+                                      330.0,
+                                      28.0
+                                    ],
+                                    "key": "onboarding/join-back-btn",
+                                    "name": "Back",
+                                    "role": "button"
+                                  }
+                                ],
+                                "key": "onboarding/join-footer",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "onboarding/step-join",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "onboarding/card",
+                        "name": "Arxiph Setup — Join from another device",
+                        "role": "main"
+                      }
+                    ],
+                    "key": "onboarding/viewport",
+                    "role": "group"
+                  }
+                ],
+                "key": "onboarding/scroll",
+                "role": "scroll-view",
+                "scroll": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "states": [
+                  "clips"
+                ]
+              }
+            ],
+            "key": "onboarding/root",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}

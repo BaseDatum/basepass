@@ -225,6 +225,9 @@ fn sync_panel_offers_email_sign_in_only_when_the_virtual_device_needs_it() {
             u.contacts.email_edit.text = "user@example.com".to_owned();
         }
     });
+    // The Sync & Devices page is taller than the window: bring the button on screen first.
+    rt.update(|_s, tx| tx.scroll_into_view("settings/account/email-btn"));
+    rt.settle_all();
     rt.frame(1.0 / 60.0);
     rt.click("settings/account/email-btn");
     rt.frame(1.0 / 60.0);

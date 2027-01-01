@@ -22,8 +22,8 @@ use privatebase::{ActionableError, ParkStatusSnapshot, SyncEngineError};
 #[cfg(feature = "sync")]
 use privatebase::{
     KnownPeerRecord, LanPairingAcceptResult, LanPairingOffer, LanPairingPurpose, PeerAddr,
-    PendingPairingConfirmation, PrivateBase, RelayBalanceStatus, SyncInspectorReport,
-    SyncStatusSnapshot,
+    PendingLanPairingEnrol, PendingPairingConfirmation, PrivateBase, RelayBalanceStatus,
+    SyncInspectorReport, SyncStatusSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,10 @@ pub struct VaultSyncSummary {
     /// Hosted Private Base Virtual Device status (`Unknown` while locked).
     #[serde(default)]
     pub virtual_device: crate::virtual_device::VirtualDeviceAccessStatus,
+    /// Finding this account's devices on the local network (Private Base
+    /// `lan_discovery_status()`); reported while locked too.
+    #[serde(default)]
+    pub lan_discovery: crate::lan_status::LanDiscoverySummary,
 }
 
 /// Where a [`RelayBalanceSummary`]'s numbers come from (Private Base `RelayBalanceSource`).
@@ -90,7 +94,8 @@ pub enum RelayBalanceSource {
     /// Only the bytes this device relayed itself, counted locally and never synced: other
     /// devices' use of the shared account allowance is not included.
     LocalEstimate,
-    /// The account's balance as reported by the relay (today: when it refused traffic).
+    /// The account's balance as reported by the relay (after every relay connect, on Sync Now,
+    /// and when it refused traffic).
     RelayAuthoritative,
     /// The account is linked to a developer app and exempt from the free allowance.
     DeveloperAppExempt,
@@ -435,6 +440,7 @@ impl ArxiphVault {
         let park = pb.park_status();
         let local_peer_addr = pb.local_peer_addr().map(|addr| format_peer_addr(&addr));
         let virtual_device_endpoint = pb.virtual_device_endpoint().map(str::to_owned);
+        let lan_discovery = self.lan_discovery_status();
 
         if self.is_locked() {
             let parked_updates = park.parked_count;
@@ -467,6 +473,7 @@ impl ArxiphVault {
                 blocking_details: Vec::new(),
                 finishing_first_sync: false,
                 virtual_device: crate::virtual_device::VirtualDeviceAccessStatus::default(),
+                lan_discovery,
             });
         }
 
@@ -508,7 +515,16 @@ impl ArxiphVault {
         );
         summary.virtual_device = virtual_device;
         summary.devices = build_device_rows(&snapshot.peers, &paths);
+        summary.lan_discovery = lan_discovery;
         Ok(summary)
+    }
+
+    /// Finding this account's devices on the local network, as Private Base reports it. Never
+    /// fails: a sealed vault or stopped sync reports `Off` / not started.
+    #[cfg(feature = "sync")]
+    #[must_use]
+    pub fn lan_discovery_status(&self) -> crate::lan_status::LanDiscoverySummary {
+        crate::lan_status::LanDiscoverySummary::from(&self.privatebase().lan_discovery_status())
     }
 
     /// First-sync progress for a joined device (works while this device still has no unlock
@@ -677,6 +693,9 @@ impl ArxiphVault {
                 .await
                 .map_err(StoreError::from_privatebase)?;
         }
+        // Ask the relay for the account's authoritative balance (protocol v7+); an older or
+        // unreachable relay leaves the local estimate, so a failure here is not a sync failure.
+        let _refreshed = self.privatebase().refresh_relay_balance().await;
         self.sync_summary()
     }
 
@@ -742,6 +761,39 @@ impl ArxiphVault {
             .map_err(StoreError::from_privatebase)
     }
 
+    /// Begin joining an account from a scanned `EnrolDevice` LAN pairing code: dials the showing
+    /// device and sends the enrolment request. The returned request carries the 6-digit
+    /// [`PendingLanPairingEnrol::confirmation_code`] both devices show; nothing is enrolled until
+    /// the showing device confirms ([`PendingLanPairingEnrol::complete`]), and the credentials
+    /// it returns open the vault with [`Self::open_lan_joined`].
+    #[cfg(feature = "sync")]
+    pub async fn begin_lan_join(
+        payload: &str,
+        timeout_ms: Option<u64>,
+    ) -> Result<PendingLanPairingEnrol, StoreError> {
+        let trimmed = payload.trim();
+        if trimmed.is_empty() {
+            return Err(StoreError::Validation(
+                "LAN pairing payload must not be empty".to_owned(),
+            ));
+        }
+        PrivateBase::begin_pairing_enrol(trimmed, None, timeout_ms)
+            .await
+            .map_err(StoreError::from_privatebase)
+    }
+
+    /// Open (create) the vault at `path` with the joined credentials of a completed LAN
+    /// enrolment. Private Base saves the credentials beside `path`, so later plain opens reload
+    /// them; the showing device becomes a bootstrap and known peer, and sync starts.
+    #[cfg(feature = "sync")]
+    pub async fn open_lan_joined(
+        path: impl AsRef<Path>,
+        result: &LanPairingAcceptResult,
+        options: VaultOpenOptions,
+    ) -> Result<Self, StoreError> {
+        open_lan_joined_inner(path.as_ref(), result, options).await
+    }
+
     /// List permanently paired known peers stored by Private Base.
     #[cfg(feature = "sync")]
     pub fn known_peers(&self) -> Result<Vec<KnownPeerRecord>, StoreError> {
@@ -756,6 +808,57 @@ impl ArxiphVault {
     pub fn diagnose_store_error(err: &SyncEngineError) -> ActionableError {
         privatebase::diagnose_error(err)
     }
+}
+
+#[cfg(feature = "sync")]
+async fn open_lan_joined_inner(
+    path: &Path,
+    result: &LanPairingAcceptResult,
+    options: VaultOpenOptions,
+) -> Result<ArxiphVault, StoreError> {
+    use privatebase::sync_engine::{format_peer_addr_compact, upsert_known_peer};
+
+    crate::security_level::validate_sync_transport_policy(
+        options.security_level,
+        options.require_pq_transport,
+        &options.privatebase_options,
+    )?;
+    let relay_ws_url = crate::vault::link_relay_ws_url_for(&options.privatebase_options);
+    let pb_options = options
+        .privatebase_options
+        .lan_joined(result)
+        .map_err(StoreError::from_privatebase)?;
+    let pb = Arc::new(
+        PrivateBase::open_with(path, pb_options)
+            .await
+            .map_err(StoreError::from_privatebase)?,
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let db = pb.database().map_err(StoreError::from_privatebase)?;
+    upsert_known_peer(
+        &db,
+        &KnownPeerRecord {
+            peer_id: result.remote_peer_id,
+            device_id: None,
+            peer_addr_compact: format_peer_addr_compact(&result.remote_peer_addr),
+            purpose: LanPairingPurpose::EnrolDevice,
+            paired_at_unix_secs: now,
+            last_seen_unix_secs: now,
+        },
+    )
+    .map_err(StoreError::from_privatebase)?;
+    let vault = ArxiphVault::build_from_privatebase(
+        pb,
+        options.profile,
+        options.vault_name,
+        options.lock_config,
+        options.insecure_allow_unprotected,
+        false,
+    )?;
+    vault.set_link_relay_ws_url(relay_ws_url);
+    Ok(vault)
 }
 
 #[cfg(feature = "sync")]
@@ -893,6 +996,7 @@ fn build_sync_summary(
         blocking_details: attention.details,
         finishing_first_sync: attention.finishing_first_sync,
         virtual_device: crate::virtual_device::VirtualDeviceAccessStatus::default(),
+        lan_discovery: crate::lan_status::LanDiscoverySummary::default(),
     }
 }
 
@@ -1248,6 +1352,8 @@ mod tests {
             pending_outbound_changes: 0,
             pending_inbound_records: inbound,
             last_error: (state == PeerSyncState::Error).then(|| "protocol mismatch".to_owned()),
+            device_name: None,
+            current_path: None,
         }
     }
 
