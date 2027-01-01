@@ -140,7 +140,11 @@ fn settings_scan_opens_the_native_scanner_and_feeds_the_invite_scan_handler() {
     ));
     assert!(shown(&rt, "sync-diag/scan-failed"));
 
-    // Dismiss returns to the card (no dead end); the scan button is usable again.
+    // Dismiss returns to the card (no dead end); the scan button is usable again. The Sync &
+    // Devices page is taller than the window, so bring the button on screen first.
+    rt.update(|_s, tx| tx.scroll_into_view("sync-diag/scan-cancel-btn"));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
     rt.click("sync-diag/scan-cancel-btn");
     rt.frame(1.0 / 60.0);
     assert_eq!(settings_scan_phase(&rt), None);
