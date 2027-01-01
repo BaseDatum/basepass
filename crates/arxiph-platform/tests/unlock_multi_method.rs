@@ -312,7 +312,7 @@ async fn biometric_unlock_roundtrip_and_failure_modes() {
     bio.set_next_outcome(TestBiometricOutcome::UserCancelled);
     let cancel_err = UnlockController::unlock_with_biometric(&db, &prompt, &bio)
         .expect_err("cancelled biometric must fail");
-    assert!(matches!(cancel_err, UnlockError::BiometricFailed));
+    assert!(matches!(cancel_err, UnlockError::BiometricFailed(_)));
     assert_eq!(cancel_err.privatebase_code(), Some(7205));
     assert!(db.is_locked());
 
@@ -535,7 +535,7 @@ fn m22_passkey_90_day_self_test_schedule_and_live_verification() {
     auth.set_behavior(PrfBehavior::WrongCredentialOnGet);
     let wrong_cred_err = UnlockController::run_passkey_self_test(&gate, &cred_id)
         .expect_err("mismatched credential must fail self-test");
-    assert!(matches!(wrong_cred_err, UnlockError::BiometricFailed));
+    assert!(matches!(wrong_cred_err, UnlockError::BiometricFailed(_)));
 
     // Unavailable authenticator fails with BiometricUnavailable (E7204).
     auth.set_behavior(PrfBehavior::Unavailable);

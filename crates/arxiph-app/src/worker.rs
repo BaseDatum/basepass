@@ -223,7 +223,9 @@ pub enum WorkerCommand {
     SetSyncRunning {
         running: bool,
     },
-    SyncNowVirtualDevice,
+    /// Sync now: peer sync keeps running in the background; a configured (optional) Virtual
+    /// Device is flushed and caught up. No Virtual Device is not an error.
+    SyncNow,
     CreateDeviceInvite,
     JoinVaultWithInvite {
         path: PathBuf,
@@ -515,7 +517,7 @@ impl fmt::Debug for WorkerCommand {
                 .debug_struct("SetSyncRunning")
                 .field("running", running)
                 .finish(),
-            Self::SyncNowVirtualDevice => f.write_str("SyncNowVirtualDevice"),
+            Self::SyncNow => f.write_str("SyncNow"),
             Self::CreateDeviceInvite => f.write_str("CreateDeviceInvite"),
             Self::JoinVaultWithInvite { path, .. } => f
                 .debug_struct("JoinVaultWithInvite")
@@ -725,6 +727,12 @@ pub enum WorkerEvent {
     OnboardingPasskeyEnrolled,
     /// Whether PIN unlock can be offered on the lock screen (enrolled and not exhausted).
     PinUnlockAvailability { available: bool },
+    /// Whether a biometric unlock gate is enrolled (published on vault open, readable while
+    /// locked, and after enroll/remove). `message` is a non-empty user toast after a change.
+    BiometricEnrollmentChanged { enrolled: bool, message: String },
+    /// Biometric enrollment did not complete (scan failed/cancelled or wrong password); nothing
+    /// was saved. `message` is short and readable.
+    BiometricEnrollmentFailed { message: String },
     /// Whether another device already shared the account master password (a joined device then
     /// enters it instead of creating one).
     AccountPasswordStatus { shared: bool },
@@ -905,6 +913,14 @@ impl fmt::Debug for WorkerEvent {
             Self::PinUnlockAvailability { available } => f
                 .debug_struct("PinUnlockAvailability")
                 .field("available", available)
+                .finish(),
+            Self::BiometricEnrollmentChanged { enrolled, .. } => f
+                .debug_struct("BiometricEnrollmentChanged")
+                .field("enrolled", enrolled)
+                .finish_non_exhaustive(),
+            Self::BiometricEnrollmentFailed { message } => f
+                .debug_struct("BiometricEnrollmentFailed")
+                .field("message", message)
                 .finish(),
             Self::PinEnrollmentChanged { enrolled } => f
                 .debug_struct("PinEnrollmentChanged")
@@ -1893,9 +1909,8 @@ async fn run_worker_loop(
                         Ok(summary) => {
                             inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
                         }
-                        Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("failed to refresh sync status: {err}"),
-                        }),
+                        // Refreshed automatically while the panel is visible: never toast.
+                        Err(err) => tracing::debug!(error = %err, "sync status refresh failed"),
                     }
                     if !vault.is_locked() {
                         if let Ok(peers) = vault.known_peers() {
@@ -1937,14 +1952,14 @@ async fn run_worker_loop(
                     }
                 }
             }
-            WorkerCommand::SyncNowVirtualDevice => {
+            WorkerCommand::SyncNow => {
                 if let Some(vault) = state.vault.as_ref() {
-                    match vault.sync_now_virtual_device().await {
+                    match vault.sync_now().await {
                         Ok(summary) => {
                             inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
                         }
                         Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("virtual device sync failed: {err}"),
+                            message: format!("Sync failed: {err}"),
                         }),
                     }
                 }
@@ -2241,29 +2256,24 @@ async fn run_worker_loop(
                         });
                         continue;
                     }
-                    let prompt = BiometricPromptOptions {
-                        title: "Enroll Biometric Unlock".to_owned(),
-                        subtitle: Some(state.vault_name.clone()),
-                        reason: "Authenticate to enroll OS biometric unlock for Arxiph".to_owned(),
-                        allow_device_credential_fallback: false,
-                    };
-                    match UnlockController::configure_biometric(
+                    let label = biometric_platform_label(&state.adapters);
+                    match enroll_biometric_unlock(
                         vault.privatebase(),
                         &current_password,
-                        &prompt,
+                        &state.vault_name,
+                        &label,
                         state.adapters.biometric.as_ref(),
                     ) {
                         Ok(()) => {
                             tracing::info!("biometric unlock enrolled successfully");
+                            inbox.push(WorkerEvent::BiometricEnrollmentChanged {
+                                enrolled: true,
+                                message: format!("{label} unlock is on."),
+                            });
                             refresh_recovery_center_state(vault, &inbox);
                         }
-                        Err(err) => {
-                            let message = crate::desktop::ctap_prompt::format_biometric_error(
-                                "Biometric enrollment",
-                                &err,
-                            );
-                            tracing::warn!(error = %err, formatted = %message, "biometric enrollment failed");
-                            inbox.push(WorkerEvent::Error { message });
+                        Err(message) => {
+                            inbox.push(WorkerEvent::BiometricEnrollmentFailed { message });
                         }
                     }
                 }
@@ -2300,7 +2310,16 @@ async fn run_worker_loop(
                         vault.privatebase(),
                         state.adapters.biometric.as_ref(),
                     ) {
-                        Ok(()) => refresh_recovery_center_state(vault, &inbox),
+                        Ok(()) => {
+                            inbox.push(WorkerEvent::BiometricEnrollmentChanged {
+                                enrolled: false,
+                                message: format!(
+                                    "{} unlock is off.",
+                                    biometric_platform_label(&state.adapters)
+                                ),
+                            });
+                            refresh_recovery_center_state(vault, &inbox);
+                        }
                         Err(err) => inbox.push(WorkerEvent::Error {
                             message: format!("Failed to remove biometric unlock: {err}"),
                         }),
@@ -2744,16 +2763,12 @@ async fn run_worker_loop(
                         });
                         continue;
                     };
-                    let prompt = BiometricPromptOptions {
-                        title: "Enable Biometric Unlock".to_owned(),
-                        subtitle: Some(state.vault_name.clone()),
-                        reason: "Authenticate to enable biometric unlock for Arxiph".to_owned(),
-                        allow_device_credential_fallback: false,
-                    };
-                    match UnlockController::configure_biometric(
+                    let label = biometric_platform_label(&state.adapters);
+                    match enroll_biometric_unlock(
                         vault.privatebase(),
                         password,
-                        &prompt,
+                        &state.vault_name,
+                        &label,
                         state.adapters.biometric.as_ref(),
                     ) {
                         Ok(()) => {
@@ -2761,14 +2776,7 @@ async fn run_worker_loop(
                             inbox.push(WorkerEvent::OnboardingBiometricEnrolled);
                             refresh_recovery_center_state(vault, &inbox);
                         }
-                        Err(err) => {
-                            let message = crate::desktop::ctap_prompt::format_biometric_error(
-                                "Biometric enrollment",
-                                &err,
-                            );
-                            tracing::warn!(error = %err, formatted = %message, "onboarding biometric enrollment failed");
-                            inbox.push(WorkerEvent::Error { message });
-                        }
+                        Err(message) => inbox.push(WorkerEvent::Error { message }),
                     }
                 }
             }
@@ -4963,6 +4971,83 @@ fn publish_pin_availability(state: &WorkerState, inbox: &WorkerInbox) {
     };
     let available = pin_gate_enrolled(vault) && !PinAttemptTracker::for_vault(path).is_exhausted();
     inbox.push(WorkerEvent::PinUnlockAvailability { available });
+    inbox.push(WorkerEvent::BiometricEnrollmentChanged {
+        enrolled: biometric_gate_enrolled(vault.privatebase()),
+        message: String::new(),
+    });
+}
+
+/// `true` when a biometric (Face ID / Touch ID / Windows Hello) gate is enrolled on the vault
+/// (readable while locked).
+#[must_use]
+pub fn biometric_gate_enrolled(pb: &privatebase::PrivateBase) -> bool {
+    pb.list_key_gates().is_ok_and(|gates| {
+        gates
+            .iter()
+            .any(|g| matches!(g.kind, privatebase::KeyGateKind::Biometric(_)))
+    })
+}
+
+/// Enroll biometric unlock after the platform confirms a real biometric scan.
+///
+/// The platform provider runs the Face ID / Touch ID scan inside `seal_biometric_secret` (iOS
+/// `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)` before storing the key),
+/// and Private Base only writes the biometric slot after the seal succeeds, so a failed or
+/// cancelled scan never saves a biometric key. Returns a short, readable message on failure.
+pub fn enroll_biometric_unlock(
+    pb: &privatebase::PrivateBase,
+    current_password: &SecretString,
+    vault_name: &str,
+    label: &str,
+    provider: &dyn privatebase::BiometricProvider,
+) -> Result<(), String> {
+    if !matches!(
+        provider.availability(),
+        privatebase::BiometricAvailability::Available
+    ) {
+        return Err(format!(
+            "{label} isn't available. Check that it's set up in system settings."
+        ));
+    }
+    let prompt = BiometricPromptOptions {
+        title: format!("Turn on {label}"),
+        subtitle: Some(vault_name.to_owned()),
+        reason: format!("Confirm with {label} to unlock Arxiph"),
+        allow_device_credential_fallback: false,
+    };
+    UnlockController::configure_biometric(pb, current_password, &prompt, provider).map_err(|err| {
+        tracing::warn!(error = %err, "biometric enrollment failed");
+        biometric_enrollment_message(label, &err)
+    })
+}
+
+/// Short user-facing reason for a failed biometric enrollment (never leaves it half enabled).
+fn biometric_enrollment_message(label: &str, err: &UnlockError) -> String {
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("wrong master password")
+        || err.privatebase_code() == Some(privatebase::error_codes::WRONG_MASTER_PASSWORD)
+    {
+        return format!("Wrong master password. {label} was not turned on.");
+    }
+    if lower.contains("cancel") || raw.contains("-128") {
+        return format!("{label} scan cancelled. {label} was not turned on.");
+    }
+    if raw.contains("-34018") || lower.contains("keychain-access-groups") {
+        return format!(
+            "{label} needs a signed Arxiph app to store its key. {label} was not turned on."
+        );
+    }
+    if lower.contains("unavailable")
+        || lower.contains("not enrolled")
+        || lower.contains("unsupported")
+    {
+        return format!("{label} isn't available on this device. {label} was not turned on.");
+    }
+    if lower.contains("fail") || lower.contains("not recognized") || lower.contains("mismatch") {
+        return format!("{label} didn't recognize you. {label} was not turned on.");
+    }
+    format!("{label} was not turned on: {raw}")
 }
 
 /// After a master-password unlock: clear the wrong-PIN counter, and remove a PIN that was
@@ -5188,8 +5273,17 @@ async fn handle_unlock_biometric(
             }
         }
         Err(err) => {
-            let message =
-                crate::desktop::ctap_prompt::format_biometric_error("Biometric unlock", &err);
+            let raw = err.to_string().to_ascii_lowercase();
+            let message = if raw.contains("cancel") || raw.contains("-128") {
+                // Cancelled Face ID / Touch ID: calm message; the lock screen keeps the retry
+                // button plus PIN / master password.
+                format!(
+                    "{} cancelled. Try again, or use your PIN or master password.",
+                    biometric_platform_label(&state.adapters)
+                )
+            } else {
+                crate::desktop::ctap_prompt::format_biometric_error("Biometric unlock", &err)
+            };
             tracing::warn!(error = %err, formatted = %message, "biometric unlock failed");
             let (_, rate_limited) = format_unlock_error(&err);
             inbox.push(WorkerEvent::UnlockRejected {

@@ -189,6 +189,37 @@ impl ArxiphVault {
         self.sync_summary()
     }
 
+    /// "Sync now" for the Sync & Devices panel: flush to and catch up from the Virtual Device
+    /// only when one is configured on the running sync service, then return the refreshed
+    /// [`VaultSyncSummary`].
+    ///
+    /// No Virtual Device is the normal free peer-to-peer setup (the Virtual Device is an optional
+    /// paid off-device copy), so its absence is never an error: peer sync keeps running in the
+    /// background service and the summary reports its real state.
+    #[cfg(feature = "sync")]
+    pub async fn sync_now(&self) -> Result<VaultSyncSummary, StoreError> {
+        self.ensure_unlocked()?;
+        if self.has_active_virtual_device() {
+            let pb = self.privatebase();
+            pb.flush_virtual_device()
+                .await
+                .map_err(StoreError::from_privatebase)?;
+            pb.catch_up_from_virtual_device()
+                .await
+                .map_err(StoreError::from_privatebase)?;
+        }
+        self.sync_summary()
+    }
+
+    /// `true` when the running sync service has a Virtual Device configured (`false` for the
+    /// default peer-to-peer setup or while sync is stopped).
+    #[cfg(feature = "sync")]
+    #[must_use]
+    pub fn has_active_virtual_device(&self) -> bool {
+        self.privatebase()
+            .with_service(|svc| svc.is_some_and(|s| s.virtual_device_config().is_some()))
+    }
+
     /// Return the database's current [`ParkStatusSnapshot`] (callable while locked or unlocked).
     #[must_use]
     pub fn park_status(&self) -> ParkStatusSnapshot {

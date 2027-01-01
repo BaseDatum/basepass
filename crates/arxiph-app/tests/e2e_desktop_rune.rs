@@ -219,6 +219,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "lock-unlock-animating",
         "lock-unlock-animating-light",
         "lock-passkey-failed",
+        "lock-faceid-cancelled",
+        "settings-sync-no-vd",
         "workspace-dark",
         "workspace-light",
         "workspace-contrast",
@@ -301,7 +303,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
-    assert_eq!(actual_names.len(), 78, "must preserve all 78 named scenes");
+    assert_eq!(actual_names.len(), 80, "must preserve all 80 named scenes");
     assert_eq!(actual_names, expected_scene_names);
 
     for &(scene_name, apply_scene) in SCENES {

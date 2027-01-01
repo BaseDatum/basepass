@@ -68,6 +68,12 @@ public final class ArxiphAppleBiometricProvider: FfiBiometricProvider, @unchecke
             throw FfiError.Platform(detail: "biometric hardware is unavailable or not enrolled on this Apple device")
         }
 
+        // Enrollment must be confirmed by a real Face ID / Touch ID scan before any key is
+        // stored. The first evaluation also shows the system Face ID permission prompt
+        // (`NSFaceIDUsageDescription`). A failed or cancelled scan throws, so Private Base never
+        // writes the biometric slot and nothing is saved in the Keychain.
+        try confirmBiometricScan(prompt: prompt)
+
         var cfError: Unmanaged<CFError>?
         guard let accessControl = SecAccessControlCreateWithFlags(
             kCFAllocatorDefault,
@@ -112,6 +118,49 @@ public final class ArxiphAppleBiometricProvider: FfiBiometricProvider, @unchecke
         throw FfiError.Platform(detail: "Apple Security / LocalAuthentication unavailable on this platform")
         #endif
     }
+
+    #if canImport(Security) && canImport(LocalAuthentication)
+    /// Run `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)` and block until
+    /// the user finishes the scan. Called from the Rust vault worker thread, never the main thread.
+    private func confirmBiometricScan(prompt: String) throws {
+        let context = LAContext()
+        // Biometrics only: no device-passcode fallback button during enrollment.
+        context.localizedFallbackTitle = ""
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = trimmed.isEmpty ? "Confirm to turn on biometric unlock for Arxiph" : trimmed
+
+        let done = DispatchSemaphore(value: 0)
+        var scanError: Error?
+        var succeeded = false
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
+            succeeded = ok
+            scanError = error
+            done.signal()
+        }
+        done.wait()
+        guard succeeded else {
+            throw Self.mapScanError(scanError)
+        }
+    }
+
+    private static func mapScanError(_ error: Error?) -> FfiError {
+        guard let laError = error as? LAError else {
+            return .InvalidCredentials(detail: "biometric authentication failed")
+        }
+        switch laError.code {
+        case .userCancel, .systemCancel, .appCancel, .userFallback:
+            return .InvalidCredentials(detail: "biometric authentication cancelled by user")
+        case .authenticationFailed:
+            return .InvalidCredentials(detail: "biometric authentication failed: not recognized")
+        case .biometryNotAvailable, .biometryNotEnrolled, .passcodeNotSet:
+            return .Platform(detail: "biometric unlock unavailable: not set up on this device")
+        case .biometryLockout:
+            return .Platform(detail: "biometric unlock unavailable: locked out, unlock the device with its passcode first")
+        default:
+            return .InvalidCredentials(detail: "biometric authentication failed (LAError \(laError.code.rawValue))")
+        }
+    }
+    #endif
 
     public func unsealSecret(label: String, prompt: String, sealed: Data) throws -> Data {
         guard !label.isEmpty else {

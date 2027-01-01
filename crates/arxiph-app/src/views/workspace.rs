@@ -254,6 +254,7 @@ pub fn view(
         let toast_max_w = (cx.window_width() - 40.0).clamp(200.0, 360.0);
         layer.push(build_workspace_toast(
             toast_msg,
+            unlocked.toast_is_error,
             bottom_offset,
             toast_max_w,
             k,
@@ -401,32 +402,51 @@ const fn desktop_main_mode(nav: &NavSection) -> DesktopMainMode {
     }
 }
 
-fn build_workspace_toast(toast_msg: &str, bottom_offset: f32, max_w: f32, k: &Kit) -> El {
+fn build_workspace_toast(
+    toast_msg: &str,
+    is_error: bool,
+    bottom_offset: f32,
+    max_w: f32,
+    k: &Kit,
+) -> El {
+    let icon = if is_error {
+        icons::triangle_alert(16.0, k.c.danger.icon)
+    } else {
+        icons::circle_check(16.0, k.c.success.icon)
+    };
+    // Long messages (e.g. a failed Face ID enrollment on a phone) wrap instead of truncating.
     row()
         .key("workspace/toast")
         .pin(None, None, Some(20.0), Some(bottom_offset))
         .wheel_passes_below()
-        .role("status")
-        .live_region(LiveRegion::Polite)
+        .role(if is_error { "alert" } else { "status" })
+        .live_region(if is_error {
+            LiveRegion::Assertive
+        } else {
+            LiveRegion::Polite
+        })
         .max_w(max_w)
         .px(14.0)
         .py(8.0)
         .gap(8.0)
-        .items_center()
+        .items_start()
         .radius(k.radius.md)
         .fill(k.c.layer_01)
-        .border(1.0, k.c.border_strong)
-        .child(
-            icons::circle_check(16.0, k.c.success.icon)
-                .key("workspace/toast-icon")
-                .a11y_hidden(),
+        .border(
+            1.0,
+            if is_error {
+                k.c.danger.fg
+            } else {
+                k.c.border_strong
+            },
         )
+        .child(icon.key("workspace/toast-icon").a11y_hidden().mt(1.0))
         .child(
             text(toast_msg)
                 .key("workspace/toast-text")
                 .font(k.ty.ui_compact)
                 .color(k.c.text_base)
-                .truncate()
+                .wrap()
                 .shrink()
                 .min_w(0.0),
         )
