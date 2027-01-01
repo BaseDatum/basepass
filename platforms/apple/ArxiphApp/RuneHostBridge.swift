@@ -396,7 +396,7 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
             Self.writeBytes(sealed, to: outPtr, len: outLen)
             return true
         } catch {
-            Self.writeCString(error.localizedDescription, to: outErr)
+            Self.writeCString(Self.describe(error), to: outErr)
             return false
         }
     }
@@ -426,7 +426,7 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
             Self.writeBytes(secret, to: outPtr, len: outLen)
             return true
         } catch {
-            Self.writeCString(error.localizedDescription, to: outErr)
+            Self.writeCString(Self.describe(error), to: outErr)
             return false
         }
     }
@@ -443,7 +443,7 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
             try provider.deleteSecret(label: String(cString: slot))
             return true
         } catch {
-            Self.writeCString(error.localizedDescription, to: outErr)
+            Self.writeCString(Self.describe(error), to: outErr)
             return false
         }
     }
@@ -538,6 +538,15 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
         default:
             return "Face ID"
         }
+    }
+
+    /// Error text forwarded to Rust: keeps `FfiError` associated details (e.g. "cancelled by
+    /// user") that a generic `localizedDescription` would drop.
+    private static func describe(_ error: Error) -> String {
+        if let localized = error as? LocalizedError, let text = localized.errorDescription, !text.isEmpty {
+            return text
+        }
+        return String(describing: error)
     }
 
     private static func writeCString(

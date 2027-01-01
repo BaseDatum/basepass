@@ -22,8 +22,8 @@ pub enum UnlockError {
     #[error("biometric authentication unavailable: {0}")]
     BiometricUnavailable(String),
     /// User cancelled, timed out, or failed biometric authentication (`E7205`).
-    #[error("biometric authentication failed")]
-    BiometricFailed,
+    #[error("biometric authentication failed: {0}")]
+    BiometricFailed(String),
     /// Passkey PRF output did not reproduce across two independent ceremonies (`E2006`).
     #[error("passkey PRF outputs did not match across double ceremony (E2006)")]
     PasskeyPrfMismatch,
@@ -71,7 +71,7 @@ impl UnlockError {
                 retry_after_secs: 1,
             },
             error_codes::BIOMETRIC_UNAVAILABLE => Self::BiometricUnavailable(err.to_string()),
-            error_codes::BIOMETRIC_AUTH_FAILED => Self::BiometricFailed,
+            error_codes::BIOMETRIC_AUTH_FAILED => Self::BiometricFailed(err.to_string()),
             error_codes::PASSKEY_PRF_MISMATCH => Self::PasskeyPrfMismatch,
             error_codes::PASSKEY_SOLE_FACTOR_FORBIDDEN => Self::PasskeySoleFactorForbidden,
             error_codes::UNLOCK_METHOD_NOT_CONFIGURED => Self::MethodNotConfigured,
@@ -96,7 +96,7 @@ impl UnlockError {
             Self::WrongMasterPassword => Some(error_codes::WRONG_MASTER_PASSWORD),
             Self::RateLimited { .. } => Some(error_codes::UNLOCK_RATE_LIMITED),
             Self::BiometricUnavailable(_) => Some(error_codes::BIOMETRIC_UNAVAILABLE),
-            Self::BiometricFailed => Some(error_codes::BIOMETRIC_AUTH_FAILED),
+            Self::BiometricFailed(_) => Some(error_codes::BIOMETRIC_AUTH_FAILED),
             Self::PasskeyPrfMismatch => Some(error_codes::PASSKEY_PRF_MISMATCH),
             Self::PasskeySoleFactorForbidden => Some(error_codes::PASSKEY_SOLE_FACTOR_FORBIDDEN),
             Self::MethodNotConfigured => Some(error_codes::UNLOCK_METHOD_NOT_CONFIGURED),
@@ -150,7 +150,7 @@ mod tests {
         ));
         assert!(matches!(
             UnlockError::from_privatebase(SyncEngineError::BiometricAuthFailed("cancelled".into())),
-            UnlockError::BiometricFailed
+            UnlockError::BiometricFailed(_)
         ));
         assert!(matches!(
             UnlockError::from_privatebase(SyncEngineError::UnlockMethodNotConfigured(

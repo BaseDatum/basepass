@@ -1343,6 +1343,8 @@ pub struct ZeroizingVaultState {
     pub security_level_blocked: Option<(arxiph_crypto::SecurityLevel, Vec<String>)>,
     pub totp_now_unix_secs: u64,
     pub toast_message: Option<String>,
+    /// The current toast reports a failure (alert icon instead of the check mark).
+    pub toast_is_error: bool,
     pub toast_until: Option<f64>,
     pub sync_summary: Option<VaultSyncSummary>,
     pub sync_inspector_text: Option<String>,
@@ -1406,6 +1408,7 @@ impl ZeroizingVaultState {
             security_level_blocked: None,
             totp_now_unix_secs: SCENE_UNIX_SECS,
             toast_message: None,
+            toast_is_error: false,
             toast_until: None,
             sync_summary: None,
             sync_inspector_text: None,
@@ -1644,11 +1647,29 @@ impl ZeroizingVaultState {
 
     /// Set a short-lived polite status toast message.
     pub fn set_toast(&mut self, msg: impl Into<String>, now: f64, tx: &mut Tx) {
-        let text = msg.into();
-        self.toast_message = Some(text.clone());
-        self.toast_until = Some(now + 3.0);
-        tx.announce(text, LiveRegion::Polite);
-        tx.wake_after(Duration::from_secs(3));
+        self.show_toast(msg.into(), false, now, tx);
+    }
+
+    /// Show a transient error toast (alert icon, assertive announcement).
+    pub fn set_error_toast(&mut self, msg: impl Into<String>, now: f64, tx: &mut Tx) {
+        self.show_toast(msg.into(), true, now, tx);
+    }
+
+    fn show_toast(&mut self, text: String, is_error: bool, now: f64, tx: &mut Tx) {
+        // Longer messages stay up long enough to read (3 s, +1 s per 40 chars, max 8 s).
+        let secs = (3.0 + text.chars().count() as f64 / 40.0).min(8.0);
+        tx.announce(
+            text.clone(),
+            if is_error {
+                LiveRegion::Assertive
+            } else {
+                LiveRegion::Polite
+            },
+        );
+        self.toast_message = Some(text);
+        self.toast_is_error = is_error;
+        self.toast_until = Some(now + secs);
+        tx.wake_after(Duration::from_secs_f64(secs));
     }
 }
 
@@ -1766,7 +1787,23 @@ pub struct AppState {
     keystore_status: KeystoreBackendStatus,
     /// A device PIN is enrolled and not disabled by wrong attempts (lock screen offers it).
     pub pin_unlock_available: bool,
+    /// A biometric (Face ID / Touch ID) unlock gate is enrolled on the open vault. Reset while the
+    /// vault is suspended; the worker republishes it after every vault open.
+    pub biometric_unlock_enrolled: bool,
+    /// One-shot arm for the automatic biometric prompt: set at launch and whenever the mobile
+    /// host suspends the vault (app backgrounded), consumed by the first prompt it triggers, so a
+    /// cancelled prompt never loops and launch + foreground never prompt twice.
+    pub auto_biometric_armed: bool,
+    /// `AppSpec::poll` clock of the last automatic sync-status refresh while the Sync & Devices
+    /// panel is visible (`None` while hidden so re-entry refreshes immediately).
+    pub sync_status_polled_at: Option<f64>,
 }
+
+/// Automatic Sync & Devices status refresh interval while the panel is visible.
+pub const SYNC_STATUS_POLL_SECS: f64 = 4.0;
+
+/// Wake key for the Sync & Devices status refresh timer.
+pub const SYNC_STATUS_WAKE_KEY: rune::WakeKey = rune::WakeKey::new(0x4250_5359_4E43_0001);
 
 impl Default for AppState {
     fn default() -> Self {
@@ -1819,6 +1856,9 @@ impl AppState {
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
             pin_unlock_available: false,
+            biometric_unlock_enrolled: false,
+            auto_biometric_armed: true,
+            sync_status_polled_at: None,
         }
     }
 
@@ -1849,6 +1889,9 @@ impl AppState {
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
             pin_unlock_available: false,
+            biometric_unlock_enrolled: false,
+            auto_biometric_armed: true,
+            sync_status_polled_at: None,
         }
     }
 
@@ -2553,6 +2596,9 @@ impl AppState {
     /// pixels fade out on screen.
     pub fn lock(&mut self, tx: &mut Tx) {
         self.search_latest.cancel();
+        // A deliberate lock never auto-prompts biometrics; only launch and returning from the
+        // background (`VaultSuspended`) arm the automatic prompt.
+        self.auto_biometric_armed = false;
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::Lock);
         }
@@ -3581,6 +3627,14 @@ impl AppState {
             }
         }
 
+        // 1b. Launch / return-to-foreground automatic biometric prompt (one-shot per arm).
+        if self.maybe_auto_biometric_unlock(tx) {
+            changed = true;
+        }
+
+        // 1c. Automatic Sync & Devices status refresh, only while that panel is visible.
+        self.poll_sync_status(now, tx);
+
         // 2. Drain debounced `Latest` search results (if any).
         if let Some(indices) = self.search_latest.take()
             && let Some(unlocked) = self.unlocked_mut()
@@ -3664,6 +3718,80 @@ impl AppState {
         }
 
         changed
+    }
+
+    /// Start the Face ID / Touch ID prompt automatically when the app launches or returns to the
+    /// foreground onto a locked vault that has biometric unlock enrolled.
+    ///
+    /// Fires at most once per arm ([`AppState::auto_biometric_armed`]); a cancelled or failed
+    /// prompt leaves the normal lock screen (biometric retry button, PIN, master password).
+    /// Returns `true` when the prompt was started.
+    pub fn maybe_auto_biometric_unlock(&mut self, tx: &mut Tx) -> bool {
+        if !self.auto_biometric_armed
+            || !self.biometric_unlock_enrolled
+            || self.worker.is_none()
+            || self.onboarding_stage != OnboardingStage::Complete
+        {
+            return false;
+        }
+        let Some(locked) = self.locked() else {
+            return false;
+        };
+        if !locked.biometric_available
+            || locked.unlocking
+            || locked.is_first_run
+            || locked.pending_recovery_kit_resume
+            || locked.worker_startup_error.is_some()
+            || locked.recovery_modal.open
+        {
+            return false;
+        }
+        self.auto_biometric_armed = false;
+        self.trigger_biometric_unlock(tx);
+        true
+    }
+
+    /// `true` while the Sync & Devices panel is on screen in a visible window.
+    #[must_use]
+    pub fn sync_panel_visible(&self) -> bool {
+        self.worker.is_some()
+            && self.desktop.window_visible
+            && !self.desktop.window_minimized
+            && self.settings_section == SettingsSection::SyncAndDevices
+            && self
+                .unlocked()
+                .is_some_and(|u| matches!(u.nav, NavSection::Settings))
+    }
+
+    /// Refresh sync status every [`SYNC_STATUS_POLL_SECS`] while the Sync & Devices panel is
+    /// visible (no timer and no worker traffic while it is hidden).
+    fn poll_sync_status(&mut self, now: f64, tx: &mut Tx) {
+        if !self.sync_panel_visible() {
+            if self.sync_status_polled_at.take().is_some() {
+                tx.cancel_wake(SYNC_STATUS_WAKE_KEY);
+            }
+            return;
+        }
+        if self
+            .sync_status_polled_at
+            .is_some_and(|at| now - at < SYNC_STATUS_POLL_SECS)
+        {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+        }
+        self.sync_status_polled_at = Some(now);
+        tx.wake_after_key(
+            SYNC_STATUS_WAKE_KEY,
+            Duration::from_secs_f64(SYNC_STATUS_POLL_SECS),
+        );
+    }
+
+    /// The window (or app) came back to the foreground: refresh a visible Sync & Devices panel on
+    /// the next poll instead of waiting for the timer.
+    pub fn on_foreground(&mut self) {
+        self.sync_status_polled_at = None;
     }
 
     fn apply_worker_event(&mut self, event: WorkerEvent, now: f64, tx: &mut Tx) {
@@ -3781,6 +3909,22 @@ impl AppState {
                 // The lock screen offers the PIN first whenever it is available.
                 self.pin_unlock_available = available;
             }
+            WorkerEvent::BiometricEnrollmentChanged { enrolled, message } => {
+                self.biometric_unlock_enrolled = enrolled;
+                if !message.is_empty()
+                    && let Some(unlocked) = self.unlocked_mut()
+                {
+                    unlocked.set_toast(message, now, tx);
+                }
+            }
+            WorkerEvent::BiometricEnrollmentFailed { message } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_error_toast(message, now, tx);
+                } else if let Some(ob) = self.onboarding_mut() {
+                    ob.biometric_enrolling = false;
+                    ob.error_message = Some(message);
+                }
+            }
             WorkerEvent::PinEnrollmentChanged { enrolled } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.set_toast(
@@ -3808,6 +3952,10 @@ impl AppState {
                 if !closed {
                     tracing::warn!("vault database stayed open while suspending");
                 }
+                // Backgrounded: arm one automatic biometric prompt for the next foreground, and
+                // wait for the worker to republish enrollment once the vault reopens.
+                self.biometric_unlock_enrolled = false;
+                self.auto_biometric_armed = true;
             }
             WorkerEvent::Unlocked(snapshot) => {
                 let mut st = ZeroizingVaultState::from_snapshot(*snapshot);
@@ -3864,6 +4012,8 @@ impl AppState {
                 }
                 self.onboarding_stage = OnboardingStage::Complete;
                 self.session = VaultSession::Unlocked(Box::new(st));
+                // Unlocked by any method: a later manual lock must not auto-prompt biometrics.
+                self.auto_biometric_armed = false;
                 crate::desktop::tray::sync_active_tray_menu_for_state(self);
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::RefreshSyncStatus);
@@ -4474,6 +4624,8 @@ pub const SCENES: &[SceneEntry] = &[
         scene_lock_unlock_animating_light,
     ),
     ("lock-passkey-failed", scene_lock_passkey_failed),
+    ("lock-faceid-cancelled", scene_lock_faceid_cancelled),
+    ("settings-sync-no-vd", scene_settings_sync_no_vd),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),
     ("workspace-contrast", scene_workspace_contrast),
@@ -4775,6 +4927,37 @@ pub fn scene_lock_passkey_failed(state: &mut AppState) {
             .to_owned(),
     );
     state.session = VaultSession::Locked(locked);
+}
+
+/// Scene `lock-faceid-cancelled`: the automatic Face ID prompt was cancelled -> normal lock
+/// screen with a calm message, the Face ID retry button, and PIN / master password.
+pub fn scene_lock_faceid_cancelled(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    state.biometric_label = "Face ID".to_owned();
+    state.pin_unlock_available = true;
+    let mut locked = LockedState::default();
+    locked.biometric_label = "Face ID".to_owned();
+    locked.error_message =
+        Some("Face ID cancelled. Try again, or use your PIN or master password.".to_owned());
+    state.session = VaultSession::Locked(locked);
+    state.desktop = crate::desktop_state::DesktopState::default();
+}
+
+/// Scene `settings-sync-no-vd`: Settings › Sync & Devices on the normal free peer-to-peer setup
+/// (two linked devices, no Virtual Device): healthy status, Virtual Device "Not set up".
+pub fn scene_settings_sync_no_vd(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    state.client_config.virtual_device = None;
+    state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+    state.select_nav(NavSection::Settings);
+    state.set_settings_section(SettingsSection::SyncAndDevices);
+    state.desktop = crate::desktop_state::DesktopState::default();
 }
 
 /// Scene `workspace-dark`: 3-pane unlocked vault workspace in Dark Ink mode.

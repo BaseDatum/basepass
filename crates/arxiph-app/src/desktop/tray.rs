@@ -215,6 +215,7 @@ pub fn handle_window_focus(state: &mut AppState, focused: bool, _tx: &mut Tx) {
     if focused {
         state.desktop.window_visible = true;
         state.desktop.window_minimized = false;
+        state.on_foreground();
     } else {
         refresh_window_visibility_from_os(state);
     }

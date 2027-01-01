@@ -3,8 +3,10 @@
 
 //! Sync & Devices panel (`views/sync_diagnostics.rs`, Seam `W10-S5` / `G01` + P0/P1 Showcases).
 //!
-//! Displays real Private Base sync status (`VaultSyncSummary`), manual **Sync Now**
-//! (`SyncNowVirtualDevice`), Pause/Resume sync (`SetSyncRunning`), Relay Balance usage bar,
+//! Displays real Private Base sync status (`VaultSyncSummary`, refreshed automatically every few
+//! seconds while visible via `AppState::poll`), manual **Sync Now** (`SyncNow`; the optional
+//! Virtual Device shows as "Not set up", never an error), Pause/Resume sync (`SetSyncRunning`),
+//! Relay Balance usage bar,
 //! Relay / Virtual Device endpoint configuration (persisted via `settings_store`), **Link a
 //! Device** (`CreateDeviceInvite` QR + copy + `JoinVaultWithInvite`), **Pair on Same Wi-Fi
 //! (Offline LAN QR)** (`CreateLanPairingOffer`, pending 6-digit confirmations, `known_peers`),
@@ -25,6 +27,9 @@ use crate::state::{AppState, ZeroizingVaultState};
 use crate::views::components::{PillTone, field_card, field_row, status_pill};
 use crate::views::totp_well;
 use crate::worker::WorkerCommand;
+
+/// Neutral detail shown when no (optional, paid) Virtual Device is configured.
+pub const VD_NOT_SET_UP_DETAIL: &str = "Peer-to-peer sync · no off-device copy. A Virtual Device is an optional extra for offline, always-on storage.";
 
 /// Render the Sync & Devices panel (`Settings -> Sync & Devices`, `§4.5` frozen entry point).
 #[must_use]
@@ -85,11 +90,8 @@ fn build_sync_status_card(
                     .press_on_return(true)
                     .on_press(|s: &mut AppState, tx: &mut Tx| {
                         if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::SyncNowVirtualDevice);
-                            tx.announce(
-                                "Syncing with Virtual Device and peers",
-                                LiveRegion::Polite,
-                            );
+                            let _ = worker.send(WorkerCommand::SyncNow);
+                            tx.announce("Syncing with your devices", LiveRegion::Polite);
                         }
                     }),
                 !has_worker,
@@ -130,25 +132,6 @@ fn build_sync_status_card(
             )
             .build(k)
             .key("sync-diag/toggle-sync-btn"),
-        )
-        .child(
-            crate::views::components::scroll_safe_disabled(
-                Button::new("Refresh")
-                    .variant(ButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        if let Some(worker) = &s.worker {
-                            let _ = worker.send(WorkerCommand::RefreshSyncStatus);
-                            tx.announce("Refreshing sync status", LiveRegion::Polite);
-                        }
-                    }),
-                !has_worker,
-                ButtonVariant::GhostMuted,
-                k,
-            )
-            .build(k)
-            .key("sync-diag/refresh-btn"),
         );
 
     if let Some(summary) = &unlocked.sync_summary {
@@ -224,22 +207,42 @@ fn build_sync_status_card(
             );
         }
 
-        let vd_display = summary
+        // The Virtual Device is an optional paid off-device copy; peer-to-peer sync between the
+        // owner's devices is the normal free setup, so "none" is a quiet neutral status.
+        let vd_endpoint = summary
             .virtual_device_endpoint
             .as_deref()
-            .or(state.client_config.virtual_device.as_deref())
-            .unwrap_or("Not configured (peer-to-peer / relay only)");
+            .or(state.client_config.virtual_device.as_deref());
+        let vd_value = match vd_endpoint {
+            Some(endpoint) => text(endpoint)
+                .key("sync-diag/vd-value")
+                .font(ext.secret_mono)
+                .color(k.c.text_muted)
+                .truncate(),
+            None => col()
+                .key("sync-diag/vd-value")
+                .w_full()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text("Not set up")
+                        .key("sync-diag/vd-status")
+                        .font(k.ty.ui_compact)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
+                .child(
+                    text(VD_NOT_SET_UP_DETAIL)
+                        .key("sync-diag/vd-detail")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+        };
         card = card.child(
-            field_row(
-                "sync-diag/vd-endpoint",
-                "Virtual Device",
-                text(vd_display)
-                    .font(ext.secret_mono)
-                    .color(k.c.text_muted)
-                    .truncate(),
-            )
-            .stacked(compact)
-            .build(k),
+            field_row("sync-diag/vd-endpoint", "Virtual Device", vd_value)
+                .stacked(compact)
+                .build(k),
         );
 
         let relay_display = state
@@ -357,7 +360,7 @@ fn build_sync_status_card(
                 .gap(8.0)
                 .flex_wrap()
                 .child(
-                    text("Local-only mode or sync status not yet loaded. Press Refresh to query Private Base.")
+                    text("Checking sync status…")
                         .key("sync-diag/empty-text")
                         .font(k.ty.text_xsmall)
                         .color(k.c.text_muted)

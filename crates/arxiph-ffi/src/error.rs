@@ -90,7 +90,7 @@ pub(crate) fn map_unlock_error(err: UnlockError) -> FfiError {
     match err {
         UnlockError::WrongMasterPassword
         | UnlockError::RateLimited { .. }
-        | UnlockError::BiometricFailed
+        | UnlockError::BiometricFailed(_)
         | UnlockError::MethodNotConfigured => FfiError::InvalidCredentials {
             detail: err.to_string(),
         },
