@@ -452,7 +452,7 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PA
 /// `privatebase_link_members`, `privatebase_request_links`, …) and replay remote changes that
 /// parked before they existed.
 ///
-/// Private Base (pinned rev 88a9953) creates these synced tables only when this device first
+/// Private Base before rev 2f333fb3 created these synced tables only when this device first
 /// creates or publishes a link (`sync_engine::links::registry::ensure_link_tables`). A device
 /// that joined an account whose other devices already made Sends or Request links therefore
 /// receives changes for a table it does not have: every column change parks in
@@ -460,6 +460,8 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PA
 /// through the raw capture `sync_table`, which does not replay parked changes, so they stayed
 /// parked forever. Registering up front (before the first sync applies anything) avoids
 /// parking; re-registering through `SyncedDatabase::sync_table` replays what already parked.
+/// Since 2f333fb3 Private Base registers them itself at open/join and replays parked changes
+/// (reporting leftovers as `ParkedUnknownTable`); this stays as an idempotent safety net.
 #[cfg(feature = "sync")]
 pub fn ensure_private_base_link_tables(
     db: &privatebase::sync_engine::SyncedDatabase,

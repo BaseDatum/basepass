@@ -22,6 +22,8 @@
 #   profile (application-identifier, team-identifier, keychain-access-groups,
 #   associated-domains, application-groups when granted, plus network client/server).
 #   It refuses to sign if a restricted entitlement the profile does not grant is requested.
+#   Defaults to ~/.arxiph-signing/Arxiph_Mac.provisionprofile when that file exists; set
+#   ARXIPH_MACOS_PROFILE= (empty) to sign without a profile.
 #   Without ARXIPH_MACOS_PROFILE only the network client/server entitlements are signed.
 #
 # Usage:
@@ -176,7 +178,11 @@ fi
 #     Developer ID bundle that carries no provisioning profile.
 REQUESTED_ENTITLEMENTS="${REPO_ROOT}/platforms/apple/macOS/Arxiph.entitlements"
 STAGE_ENTITLEMENTS="${OUTPUT_DIR}/Arxiph.resolved.entitlements"
-PROFILE_PATH="${ARXIPH_MACOS_PROFILE:-${ARXIPH_PROVISIONING_PROFILE:-}}"
+DEFAULT_PROFILE_PATH="${HOME}/.arxiph-signing/Arxiph_Mac.provisionprofile"
+if [ ! -f "${DEFAULT_PROFILE_PATH}" ]; then
+  DEFAULT_PROFILE_PATH=""
+fi
+PROFILE_PATH="${ARXIPH_MACOS_PROFILE-${ARXIPH_PROVISIONING_PROFILE-${DEFAULT_PROFILE_PATH}}}"
 if [ -n "${PROFILE_PATH}" ]; then
   if [ ! -f "${PROFILE_PATH}" ]; then
     printf 'package-macos.sh: provisioning profile not found: %s\n' "${PROFILE_PATH}" >&2

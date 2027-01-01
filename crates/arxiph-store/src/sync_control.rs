@@ -489,6 +489,7 @@ impl ArxiphVault {
                 matches!(
                     c.kind,
                     privatebase::sync_engine::SyncConditionKind::ParkedNewerFormat { .. }
+                        | privatebase::sync_engine::SyncConditionKind::ParkedUnknownTable { .. }
                 )
             }) {
             self.parked_breakdown()?
@@ -583,13 +584,7 @@ impl ArxiphVault {
             .map_err(StoreError::from_privatebase)?;
         let mut out = ParkedBreakdown::default();
         for entry in &entries {
-            let table = entry
-                .change
-                .as_ref()
-                .map(|c| c.table.as_str())
-                .or_else(|| entry.delete.as_ref().map(|d| d.table.as_str()))
-                .unwrap_or_default();
-            match classify_parked(&entry.reason, table) {
+            match classify_parked(&entry.reason) {
                 ParkedCause::RuleMismatch => {}
                 ParkedCause::SelfHealing => out.self_healing += 1,
                 ParkedCause::NeedsUpdate => {
@@ -605,7 +600,8 @@ impl ArxiphVault {
     }
 
     /// Register Private Base tables that are created on first use and replay changes that
-    /// parked before they existed (a no-op when nothing is parked for them).
+    /// parked before they existed (a no-op when nothing is parked for them). Private Base
+    /// 2f333fb3+ does this itself at open/join; kept as an idempotent safety net.
     #[cfg(feature = "sync")]
     pub fn heal_parked_private_base_tables(&self) -> Result<(), StoreError> {
         if self.is_locked() {
@@ -866,8 +862,8 @@ fn build_sync_summary(
         virtual_device_endpoint.is_some(),
     );
 
-    // Only self-healing parked changes (first sync still registering Private Base tables): a
-    // neutral progress state, never "needs attention".
+    // Only self-healing parked changes (tables this device does not sync yet; they replay once
+    // registered): a neutral progress state, never "needs attention".
     let (badge, label) = if attention.finishing_first_sync
         && matches!(
             badge,
@@ -906,20 +902,21 @@ fn build_sync_summary(
 enum ParkedCause {
     /// Reported by Private Base as its own condition (merge-rule agreement pending).
     RuleMismatch,
-    /// A Private Base-owned table this device creates on first use; Arxiph registers it.
+    /// A table this device does not sync yet (Private Base's lazily created link tables, or any
+    /// table reported as `ParkedUnknownTable`); replays once the table is registered.
     SelfHealing,
     /// A newer build authored it.
     NeedsUpdate,
 }
 
 #[cfg(feature = "sync")]
-fn classify_parked(reason: &crdt_merge::ParkedReason, table: &str) -> ParkedCause {
+fn classify_parked(reason: &crdt_merge::ParkedReason) -> ParkedCause {
     use crdt_merge::ParkedReason;
-    let private_base_owned =
-        table.starts_with("privatebase_") || table.starts_with("_privatebase_");
+    // Private Base reports unknown-table parks as `ParkedUnknownTable`, explicitly not an
+    // app-version problem: they wait for the table's data from another device.
     match reason {
         ParkedReason::RuleMismatch => ParkedCause::RuleMismatch,
-        ParkedReason::UnknownTable if private_base_owned => ParkedCause::SelfHealing,
+        ParkedReason::UnknownTable => ParkedCause::SelfHealing,
         _ => ParkedCause::NeedsUpdate,
     }
 }
@@ -964,11 +961,16 @@ pub(crate) fn summarize_attention(
     use privatebase::sync_engine::SyncConditionKind as K;
     let mut out = AttentionSummary::default();
     let mut parked_conditions = 0_u64;
+    let mut parked_unknown_table = 0_u64;
     for kind in blocking {
         out.details.push(format!("{kind:?}"));
         let headline = match kind {
             K::ParkedNewerFormat { parked_count, .. } => {
                 parked_conditions = parked_conditions.saturating_add(*parked_count);
+                continue;
+            }
+            K::ParkedUnknownTable { parked_count, .. } => {
+                parked_unknown_table = parked_unknown_table.saturating_add(*parked_count);
                 continue;
             }
             K::TransactionAppliedInPart { .. } => continue,
@@ -1014,10 +1016,13 @@ pub(crate) fn summarize_attention(
             ),
         );
     }
-    if self_healing > 0 {
+    if self_healing > 0 || parked_unknown_table > 0 {
         out.details.insert(
             0,
-            format!("{self_healing} change(s) parked for Private Base tables not yet created on this device (replayed automatically)"),
+            format!(
+                "{} change(s) parked for tables this device does not sync yet (replayed automatically)",
+                self_healing.max(parked_unknown_table)
+            ),
         );
         out.finishing_first_sync = out.headlines.is_empty();
     }
@@ -1182,6 +1187,23 @@ mod tests {
             ..ParkedBreakdown::default()
         };
         let out = summarize_attention(&refs, &breakdown, false, &[]);
+        assert!(out.headlines.is_empty(), "{:?}", out.headlines);
+        assert!(out.finishing_first_sync);
+        assert!(out.details.iter().any(|d| d.contains("privatebase_links")));
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn parked_unknown_table_reads_as_finishing_first_sync_never_update_the_app() {
+        let kinds = [
+            privatebase::sync_engine::SyncConditionKind::ParkedUnknownTable {
+                table_name: "privatebase_links".to_owned(),
+                parked_count: 26,
+            },
+        ];
+        let refs: Vec<_> = kinds.iter().collect();
+        // Breakdown unavailable: the condition alone must still read as neutral.
+        let out = summarize_attention(&refs, &ParkedBreakdown::default(), false, &[]);
         assert!(out.headlines.is_empty(), "{:?}", out.headlines);
         assert!(out.finishing_first_sync);
         assert!(out.details.iter().any(|d| d.contains("privatebase_links")));

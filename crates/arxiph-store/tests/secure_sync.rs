@@ -399,8 +399,11 @@ fn parked_link_changes(pb: &PrivateBase) -> i64 {
     if has_parked == 0 {
         return 0;
     }
-    pb.query("SELECT COUNT(*) FROM _privatebase_parked", ())
-        .expect("count parked")
+    pb.query(
+        "SELECT COUNT(*) FROM _privatebase_parked WHERE table_name LIKE 'privatebase\\_%link%' ESCAPE '\\'",
+        (),
+    )
+    .expect("count parked link changes")
         .rows
         .first()
         .and_then(|r| r.as_i64(0))
@@ -461,18 +464,21 @@ async fn joined_vault_applies_existing_link_rows_without_parking() {
         !status.active_conditions.iter().any(|c| matches!(
             c.kind,
             privatebase::sync_engine::SyncConditionKind::ParkedNewerFormat { .. }
+                | privatebase::sync_engine::SyncConditionKind::ParkedUnknownTable { .. }
         )),
-        "no ParkedNewerFormat condition on B"
+        "no ParkedNewerFormat or ParkedUnknownTable condition on B"
     );
 
     vault_b.close().await;
     vault_a.close().await;
 }
 
-/// A device that already parked link changes (joined with an earlier build) drains them on its
-/// next vault open, with no user action.
+/// A raw Private Base join (nothing in Arxiph registers the link tables, as on the owner's iPad)
+/// receives every link row with nothing left parked: since 2f333fb3 the engine registers its link
+/// tables when their rows arrive and replays what parked. Arxiph's own registration on open
+/// stays idempotent on top of that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn link_changes_parked_before_the_table_existed_drain_on_open() {
+async fn raw_privatebase_join_receives_link_rows_without_parking() {
     let dir_a = TempDir::new().expect("tempdir A");
     let dir_b = TempDir::new().expect("tempdir B");
 
@@ -498,16 +504,27 @@ async fn link_changes_parked_before_the_table_existed_drain_on_open() {
         .await
         .expect("join device B"),
     );
-    wait_until("link changes parked on B", Duration::from_secs(30), || {
-        parked_link_changes(&pb_b) >= 4 * 26
-    })
+    // Arxiph's own tables (e.g. `vault_meta`) still park here: nothing registered them yet.
+    wait_until(
+        "link rows applied on B by the engine, no link change parked",
+        Duration::from_secs(30),
+        || link_row_count(&pb_b) == 4 && parked_link_changes(&pb_b) == 0,
+    )
     .await;
-    assert_eq!(link_row_count(&pb_b), -1, "B has no link table yet");
 
     let vault_b = ArxiphVault::from_privatebase(Arc::clone(&pb_b), VaultProfile::Mobile)
-        .expect("wrap device B (schema init heals)");
-    assert_eq!(link_row_count(&pb_b), 4, "parked link rows replayed");
-    assert_eq!(parked_link_changes(&pb_b), 0, "nothing stays parked");
+        .expect("wrap device B (schema init re-registers link tables)");
+    assert_eq!(
+        link_row_count(&pb_b),
+        4,
+        "link rows intact after Arxiph's registration"
+    );
+    assert_eq!(parked_link_changes(&pb_b), 0, "no link change parked");
+    assert_eq!(
+        pb_b.status().expect("status on B").parked_change_count,
+        0,
+        "Arxiph's schema init replays its own parked tables"
+    );
 
     drop(vault_b);
     drop(pb_b);
