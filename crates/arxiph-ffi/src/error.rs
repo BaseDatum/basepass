@@ -58,6 +58,9 @@ pub(crate) fn map_store_error(err: StoreError) -> FfiError {
         StoreError::NotFound { kind, id } => FfiError::NotFound {
             detail: format!("{kind} {id}"),
         },
+        StoreError::NotYetSynced(what) => FfiError::NotFound {
+            detail: format!("still syncing: {what}"),
+        },
         StoreError::Passkey(inner) => map_passkey_error(inner),
         StoreError::PrivateBase { code, message } => map_privatebase_code(code, message),
         StoreError::Validation(detail) => FfiError::InvalidCredentials { detail },

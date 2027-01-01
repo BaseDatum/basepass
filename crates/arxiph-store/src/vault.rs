@@ -1137,9 +1137,8 @@ impl ArxiphVault {
     pub(crate) fn require_vault_meta(&self) -> Result<(VaultId, VaultItemKey, u32), StoreError> {
         self.ensure_unlocked()?;
         let Some((vault_id, key_ver)) = self.load_vault_meta_header()? else {
-            return Err(StoreError::Schema(
-                "vault_meta is not initialized yet".to_owned(),
-            ));
+            // On a joined device the vault key row arrives with the first sync.
+            return Err(StoreError::NotYetSynced("vault key".to_owned()));
         };
         self.set_cached_vault_id(vault_id);
         let vik = self.read_vault_item_key(vault_id)?;
@@ -1165,6 +1164,10 @@ impl ArxiphVault {
         let raw = handle
             .reveal_bytes()
             .map_err(StoreError::from_privatebase)?;
+        if raw.as_slice().is_empty() {
+            // The row synced before its wrapped key (columns arrive independently).
+            return Err(StoreError::NotYetSynced(format!("item {id_str} key")));
+        }
         let wrapped = decode_wrapped_item_key(raw.as_slice())?;
         drop(raw);
         handle.close();

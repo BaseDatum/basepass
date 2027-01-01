@@ -89,6 +89,44 @@ pub struct ParkedBreakdown {
     pub needs_update_origins: Vec<String>,
 }
 
+/// Progress of a joined device's first sync, readable before this device has an unlock method
+/// (reads only counts, peer states, and whether the account password envelope arrived).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstSyncProgress {
+    /// Item rows fully received.
+    pub items_ready: u64,
+    /// Item rows present but still missing columns.
+    pub items_syncing: u64,
+    /// Peers this device knows about (0 for a device that never joined another one).
+    pub known_peers: usize,
+    /// At least one peer is connected right now.
+    pub any_peer_connected: bool,
+    /// At least one peer finished catch-up with nothing left to send us (see
+    /// [`first_sync_caught_up`]); other peers being offline or failing never block this.
+    pub caught_up: bool,
+    /// Peers that reported an error, as "device 3f2a9c01: <error>".
+    pub failing_peers: Vec<String>,
+    /// Another device published the account master password envelope.
+    pub account_password_shared: bool,
+}
+
+/// First sync is complete once **any** peer is `Synced` with no inbound records pending and no
+/// settle pass or partial item rows remain. One offline, stale, or failing peer never holds a
+/// device back that already synced with another peer.
+#[cfg(feature = "sync")]
+#[must_use]
+pub fn first_sync_caught_up(
+    peers: &[privatebase::sync_engine::PeerSyncStatus],
+    settle_in_progress: bool,
+    items_syncing: u64,
+) -> bool {
+    !settle_in_progress
+        && items_syncing == 0
+        && peers
+            .iter()
+            .any(|p| p.state == PeerSyncState::Synced && p.pending_inbound_records == 0)
+}
+
 /// Short, stable device label for messages ("device 3f2a9c01").
 #[must_use]
 pub fn short_device_label(device_hex: &str) -> String {
@@ -187,6 +225,62 @@ impl ArxiphVault {
             relay_balance.as_ref(),
             &breakdown,
         ))
+    }
+
+    /// First-sync progress for a joined device (works while this device still has no unlock
+    /// method, never while sealed).
+    #[cfg(feature = "sync")]
+    pub fn first_sync_progress(&self) -> Result<FirstSyncProgress, StoreError> {
+        use privatebase::QueryRowExt as _;
+        let pb = self.privatebase();
+        if pb.is_locked() {
+            return Err(StoreError::Locked);
+        }
+        let res = pb
+            .query(
+                "SELECT COALESCE(SUM(created_at_ms > 0 AND updated_at_ms > 0), 0), \
+                        COALESCE(SUM(created_at_ms = 0 OR updated_at_ms = 0), 0) \
+                 FROM vault_items WHERE trashed_at_ms = 0",
+                (),
+            )
+            .map_err(StoreError::from_privatebase)?;
+        let count = |i: usize| {
+            res.rows
+                .first()
+                .and_then(|r| r.as_i64(i))
+                .and_then(|n| u64::try_from(n).ok())
+                .unwrap_or(0)
+        };
+        let (items_ready, items_syncing) = (count(0), count(1));
+        let snapshot = pb.status().map_err(StoreError::from_privatebase)?;
+        let failing_peers = snapshot
+            .peers
+            .iter()
+            .filter(|p| p.state == PeerSyncState::Error)
+            .map(|p| {
+                format!(
+                    "{}: {}",
+                    short_device_label(&p.peer_device_id.to_string()),
+                    p.last_error.as_deref().unwrap_or("sync error")
+                )
+            })
+            .collect();
+        Ok(FirstSyncProgress {
+            items_ready,
+            items_syncing,
+            known_peers: snapshot.peers.len(),
+            any_peer_connected: snapshot
+                .peers
+                .iter()
+                .any(|p| matches!(p.state, PeerSyncState::Synced | PeerSyncState::CatchingUp)),
+            caught_up: first_sync_caught_up(
+                &snapshot.peers,
+                snapshot.settle_progress.in_progress,
+                items_syncing,
+            ),
+            failing_peers,
+            account_password_shared: matches!(self.account_password_envelope(), Ok(Some(_))),
+        })
     }
 
     /// Classify the remote changes parked in `_privatebase_parked` (reads only table/column
@@ -832,6 +926,46 @@ mod tests {
         );
         assert!(!out.finishing_first_sync);
         assert_eq!(out.details.len(), 4, "raw detail kept for support");
+    }
+
+    #[cfg(feature = "sync")]
+    fn peer(
+        byte: u8,
+        state: PeerSyncState,
+        inbound: u64,
+    ) -> privatebase::sync_engine::PeerSyncStatus {
+        privatebase::sync_engine::PeerSyncStatus {
+            peer_device_id: crdt_merge::DeviceId([byte; 32]),
+            state,
+            last_sync_unix_ms: None,
+            pending_outbound_changes: 0,
+            pending_inbound_records: inbound,
+            last_error: (state == PeerSyncState::Error).then(|| "protocol mismatch".to_owned()),
+        }
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn one_bad_peer_never_blocks_first_sync_with_another() {
+        let peers = [
+            peer(1, PeerSyncState::Offline, 0),
+            peer(2, PeerSyncState::Error, 0),
+            peer(3, PeerSyncState::Synced, 0),
+        ];
+        assert!(first_sync_caught_up(&peers, false, 0));
+        // Still receiving from the good peer, or rows still partial: not yet.
+        assert!(!first_sync_caught_up(&peers, true, 0));
+        assert!(!first_sync_caught_up(&peers, false, 3));
+        let catching = [
+            peer(1, PeerSyncState::Offline, 0),
+            peer(3, PeerSyncState::Synced, 12),
+        ];
+        assert!(!first_sync_caught_up(&catching, false, 0));
+        assert!(!first_sync_caught_up(
+            &[peer(2, PeerSyncState::Error, 0)],
+            false,
+            0
+        ));
     }
 
     #[test]

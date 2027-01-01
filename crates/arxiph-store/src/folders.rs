@@ -21,7 +21,7 @@ pub(crate) fn list_folders(vault: &ArxiphVault) -> Result<Vec<Folder>, StoreErro
         .query(
             "SELECT id, name, created_at_ms, updated_at_ms \
              FROM folders \
-             WHERE trashed_at_ms = 0 \
+             WHERE trashed_at_ms = 0 AND created_at_ms > 0 \
              ORDER BY sort_order ASC, name ASC, id ASC",
             (),
         )

@@ -200,6 +200,7 @@ pub(crate) fn list_activity(
         .query(
             "SELECT id, item_id, action, actor_device_id, detail_json, occurred_at_ms \
              FROM activity_events \
+             WHERE occurred_at_ms > 0 AND action != '' \
              ORDER BY occurred_at_ms DESC, id DESC \
              LIMIT ?1",
             (limit_i64,),

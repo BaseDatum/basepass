@@ -513,3 +513,52 @@ async fn link_changes_parked_before_the_table_existed_drain_on_open() {
     drop(pb_b);
     vault_a.close().await;
 }
+
+/// A joined device can hold an item row whose columns arrived only in part (first sync sends
+/// cells independently). It must not be listed as a blank/placeholder item, and opening it
+/// reports the transient `NotYetSynced` instead of a wrapped-key decoding error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partially_synced_item_rows_are_hidden_and_report_not_yet_synced() {
+    let dir = TempDir::new().expect("tempdir");
+    let vault = ArxiphVault::open(
+        dir.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(offline_pb_options("secure-sync-partial")),
+    )
+    .await
+    .expect("open vault");
+    let id = arxiph_core::ids::ItemId::new_v7(1_767_052_800_000, [7; 10]);
+    let id_str = id.to_string();
+    // Only the primary key and type arrived: every other column still has its default.
+    vault
+        .privatebase()
+        .execute(
+            "INSERT INTO vault_items (id, item_type) VALUES (?1, 1)",
+            (&id_str,),
+        )
+        .expect("partial row");
+    let listed = vault
+        .list_items(&ItemFilter::default())
+        .await
+        .expect("list items");
+    assert!(
+        listed.iter().all(|m| m.id != id),
+        "a half-received row is never listed"
+    );
+    // Metadata columns arrive, the wrapped key has not yet.
+    vault
+        .privatebase()
+        .execute(
+            "UPDATE vault_items SET title = 'Bank', created_at_ms = 5, updated_at_ms = 5 WHERE id = ?1",
+            (&id_str,),
+        )
+        .expect("metadata arrives");
+    let err = vault.get_item(id).await.expect_err("key still syncing");
+    assert!(
+        matches!(err, StoreError::NotYetSynced(_)),
+        "transient first-sync state, not a decoding error: {err:?}"
+    );
+    vault.close().await;
+}

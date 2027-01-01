@@ -58,6 +58,11 @@ pub(crate) fn load_all_metadata(vault: &ArxiphVault) -> Result<Vec<ItemMetadata>
     let mut out = Vec::with_capacity(rows.rows.len());
     for row in &rows.rows {
         let mut meta = decode_metadata_row(row, vault_id)?;
+        if !is_complete_row(&meta) {
+            // Still arriving from another device (columns sync independently): never list a
+            // half row as a blank/placeholder item; the next sync change refreshes the list.
+            continue;
+        }
         let id_str = meta.id.to_string();
         if let Some(uris) = uris_by_item.remove(&id_str) {
             meta.primary_domain = uris
@@ -77,6 +82,14 @@ pub(crate) fn load_all_metadata(vault: &ArxiphVault) -> Result<Vec<ItemMetadata>
         out.push(meta);
     }
     Ok(out)
+}
+
+/// `true` once an item row carries the columns every create writes (`created_at_ms`,
+/// `updated_at_ms`). A joined device can hold a row whose other columns have not synced yet:
+/// those still read the table defaults (`0`).
+#[must_use]
+pub(crate) fn is_complete_row(meta: &ItemMetadata) -> bool {
+    meta.created_at_ms > 0 && meta.updated_at_ms > 0
 }
 
 /// Load a single item's hydrated non-secret [`ItemMetadata`].
@@ -134,6 +147,9 @@ pub(crate) fn get_item(vault: &ArxiphVault, id: ItemId) -> Result<VaultItem, Sto
     let sealed_bytes = payload_handle
         .reveal_bytes()
         .map_err(StoreError::from_privatebase)?;
+    if sealed_bytes.as_slice().is_empty() {
+        return Err(StoreError::NotYetSynced(format!("item {id_str} payload")));
+    }
     let sealed = decode_sealed_payload(sealed_bytes.as_slice())?;
     drop(sealed_bytes);
     payload_handle.close();
