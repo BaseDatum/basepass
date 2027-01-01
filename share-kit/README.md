@@ -2,7 +2,7 @@
 
 Declarative branded viewer kit for Arxiph Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
 
-> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine, website viewer and platform routes are live in production (checked 2027-01-01, see `lane-reports/share-kit-publish/REPORT.md`).
+> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine and website viewer are live in production. The platform still accepts theme releases only and rejects kits (checked 2027-01-01, see `lane-reports/share-kit-publish/REPORT.md`). The signing key is registered with the app.
 
 ## Signing key
 

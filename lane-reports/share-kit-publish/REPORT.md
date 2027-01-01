@@ -1,58 +1,51 @@
-# Share kit publish: blocked at step 3 (owner API key needed)
+# Share kit publish: blocked, production platform refuses kit releases
 
 Date: 2027-01-01. App `16b298ce987a15b1100107555f7a8ca2`, production API `https://api.privatebase.io`.
 
-## 1. Production support: live
+## Result
 
-| Check | Result |
+| Step | State |
 | :--- | :--- |
-| Engine `origin/main` (`e76fb8a43`) | share-page-kit merged (`41abe125d`, `250c599fd` CLI `--kit-dir`). Platform pins `link-core` at `2f333fb3`, which contains it. |
-| Platform `origin/main` (`fc9248fe`) | `3468be51` branded viewer server; `validate_release_upload` calls `link_core::validate_viewer_release` (kit-aware). Content types `json/png/webp` (no fonts; this kit ships none). |
-| Production API | `openapi.json` lists `/v1/console/apps/{id}/link-viewer{,/keys,/releases,…}`; `GET …/link-viewer` without auth → `401 PB_AUTH_REQUIRED`. |
-| `/s/r/<app>/<key>/release` on `privatebase.io` and `link.arxiph.com` | `404`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: attachment` (I2 header set). |
-| `/s/` and `/s/b/<app>/<key>/` on `link.arxiph.com` | `200`, CSP `… require-trusted-types-for 'script'; trusted-types pb-viewer; frame-ancestors 'none'`, `COOP same-origin`, `X-DNS-Prefetch-Control off`, `no-store`, `no-referrer`, `noindex, nofollow` (share-page-kit §7 exactly); `index.html` loads `viewer/kit.css` and has `#pb-trust-bar`, `#kit-root`. |
-| `pb viewer verify https://link.arxiph.com/s/b/<app>/<key>/` | every stock file `[PASS] sha256 match`; `[FAIL] release: HTTP 404` (nothing published yet). |
+| Signing key created | done. Key ID `1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259` |
+| Key registered with the app | done. `POST …/link-viewer/keys` → `201 {"key_id":"1dc3822a…1259"}` |
+| Kit release published | **refused**: `422 PB_LINK_VIEWER_RELEASE_INVALID "kind: only theme releases are accepted by this platform"` |
+| `pb viewer verify` release | not reached (no release served) |
+| App change (`branded_viewer`) | not made; it waits on a served release |
+| Production screenshot | not taken |
 
-## 2. Dry run: passes, no kit changes needed
+## 1. What is and is not deployed
 
-`pb` built from engine `origin/main` (`cargo build -p privatebase-cli --bin pb`, debug).
+An earlier version of this report said production supports kits. That was wrong. The engine side is live. The platform side is not: the platform validates kits but still refuses them at upload.
 
-```
-pb viewer --config-dir ~/.config/arxiph/pb-viewer --app 16b298ce987a15b1100107555f7a8ca2 publish \
-  --theme share-kit/theme.json --logo share-kit/images/logo.png --logo-dark share-kit/images/logo-dark.png \
-  --favicon share-kit/images/favicon.png --kit-dir share-kit --dry-run
-Sequence        : 1
-Release Digest  : 16568562d7558a5d4bd05ce7f1b694a55174dda34bb8b4a23186be8742b0f389
-Release Size    : 7 file(s), 54311 bytes
-```
+| Part | State | Evidence |
+| :--- | :--- | :--- |
+| Engine (`privatebase` `origin/main` `e76fb8a43`) | kit-ready | share-page-kit merged (`41abe125d`, CLI `--kit-dir` `250c599fd`) |
+| Website viewer on `link.arxiph.com` | kit-ready | `/s/` and `/s/b/…/` serve the share-page-kit §7 headers exactly (CSP with `require-trusted-types-for 'script'; trusted-types pb-viewer; frame-ancestors 'none'`, COOP, DNS-prefetch off, `no-store`, `no-referrer`, `noindex`); `index.html` has `#pb-trust-bar`, `#kit-root`, `kit.css`; `pb viewer verify` passes every stock file |
+| Platform (`privatebase-platform` `origin/main` `fc9248fe`, deployed) | **theme only** | `crates/privatebase-control-plane/src/link_viewer/validate.rs:206-212` rejects every `kind != Theme` before calling `validate_viewer_release`. No `0036_link_viewer_kit.sql` (only `0043_link_viewer_branding.sql`), no `KitInvalid`/`KitAssetInvalid` codes (`codes.rs` stops at `E7827`), per-file cap still `VIEWER_MAX_LOGO_BYTES`, no `validated_with` revalidation. This is share-page-kit contract lane 6 (§12.7), and no platform branch has it. |
 
-The digest depends on `created_at`, so the real publish prints a different one. README fix: `pb` has no `--key` flag (it reads the key from `--config-dir`), so the commands now use `--config-dir` and `--app`.
+The app is entitled: `GET …/link-viewer` → `{"entitled":true,"keys":[],"served":[],"bases":{"default":"https://privatebase.io/s/b/16b298ce…/","custom":["https://link.arxiph.com/s/b/16b298ce…/"]}}`, before registration.
 
-`pb viewer preview` with the kit renders the Arxiph header, logo, palette, feature cards, footer links, trust bar and attribution footer: `local-preview-unsigned.png` (local, ephemeral key, no fragment, so the page is in the error state). It is not a production screenshot.
+## 2. Kit validation (engine side): passes
 
-## 3. Publish: blocked on auth
+`pb` built from engine `origin/main` (`cargo build -p privatebase-cli --bin pb`). The dry run and the signed seq 1 build both validate with no kit changes: 7 files, 54,311 B. The dry-run digest is `16568562d7558a5d4bd05ce7f1b694a55174dda34bb8b4a23186be8742b0f389`. The digest changes with `created_at`, so the rejected upload had a different one. `local-preview-unsigned.png` is `pb viewer preview` output from a local ephemeral key, not production.
 
-- Signing key: created with `pb viewer keys create --no-pin`. Key ID `1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259`. The private key is at `~/.config/arxiph/pb-viewer/viewer-signing-key.json` (file `0600`, dirs `0700`). It never appeared in output and is not committed.
-- `pb viewer keys register` → `missing developer API key: run pb login or set PRIVATEBASE_API_KEY`. There is no Private Base developer API key for the Arxiph account in the theuth vault, and no saved `pb login`. I did not work around this.
+## 3. How the upload was done
 
-### Owner steps
+The developer API key is only usable through theuth's `http_request` header placeholder. It is never in a shell, a file or the output. `pb viewer … --api-url http://127.0.0.1:<port>` with a dummy key wrote its request bodies to a local capture server. Those bodies hold only the public verifying key and the signed release with its public kit files. The bodies were then POSTed to production with `Authorization: Bearer {{secret:privatebase.production.arxiph-developer-api-key}}`. The captures were deleted afterwards. Seq 1 is still unused.
 
-1. Console `https://privatebase.io` → app Arxiph (`16b298ce…`) → confirm the plan includes branded link pages (`link_viewer_branding_enabled`). Without it, publish fails with `E7827` (402).
-2. Console → API keys → create a developer key with `apps:write` for this app. Save it to the vault (for example as `privatebase.production.arxiph-developer-api-key`), or run `pb login --api-key-stdin --config-dir ~/.config/arxiph/pb-viewer` yourself.
-   - Alternative to `keys register`: Console → Arxiph → Link viewer → Signing keys → Register. Paste the verifying key from `pb viewer --config-dir ~/.config/arxiph/pb-viewer keys show`, with the label `arxiph-share-kit`.
-3. Then run (scoped to this one app and key):
+## 4. Signing key
+
+`~/.config/arxiph/pb-viewer/viewer-signing-key.json` (file `0600`, dirs `0700`) on this Mac. It was never printed and never committed. `pb` reads it through `--config-dir ~/.config/arxiph/pb-viewer`.
+
+## 5. What unblocks this
+
+1. **Platform (needed for the kit):** land and deploy share-page-kit lane 6 in `privatebase-platform`. Remove the theme-only gate in `validate_release_upload`, add the kit caps, add the `E7829`/`E7830` codes, add migration `0036`-equivalent `kind`/`validated_with`, and add the serve-time revalidation (contract §12.7). Then re-run, scoped to this app and key:
    ```
-   PRIVATEBASE_API_KEY=… pb viewer --config-dir ~/.config/arxiph/pb-viewer --app 16b298ce987a15b1100107555f7a8ca2 keys register --label arxiph-share-kit
-   PRIVATEBASE_API_KEY=… pb viewer --config-dir ~/.config/arxiph/pb-viewer --app 16b298ce987a15b1100107555f7a8ca2 publish \
+   pb viewer --config-dir ~/.config/arxiph/pb-viewer --app 16b298ce987a15b1100107555f7a8ca2 publish \
      --theme share-kit/theme.json --logo share-kit/images/logo.png --logo-dark share-kit/images/logo-dark.png \
      --favicon share-kit/images/favicon.png --kit-dir share-kit
    pb viewer verify https://link.arxiph.com/s/b/16b298ce987a15b1100107555f7a8ca2/1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259/
    ```
-
-## 4. App-side change still needed (applies even after publish)
-
-Branding applies only on `/s/b/<app>/<key>/` URLs (branded-link-viewer §2, share-page-kit D4). Arxiph sets neither `branded_viewer` nor a `/s/b/` base: it uses `DEFAULT_LINK_BASE_URL = https://link.arxiph.com/s/` in `crates/arxiph-core/src/project.rs`. Every link Arxiph makes today opens the stock page, whether or not the kit is published. After step 3 succeeds, set `LinkConfig.branded_viewer = { app_id: "16b298ce987a15b1100107555f7a8ca2", key_id: "1dc3822a…1259" }` with `hosted_viewer_host = link.arxiph.com`. Do not ship that change before the publish: until a release exists, branded links show the stock page with the `E7828` "could not be verified" notice.
-
-## Not done
-
-- No production publish, no production screenshot and no throwaway Send. All three wait on the owner steps above.
+   Send the upload through the placeholder path in §3, or use `pb login --config-dir ~/.config/arxiph/pb-viewer` in a shell that expands the placeholder.
+2. **Interim option (owner decision):** publish a theme-only release now, without `--kit-dir`: palette, logos, favicon and copy, but no kit layout. The platform accepts that today. A later kit release at a higher `seq` replaces it.
+3. **App change after a release is served:** `LinkConfig.branded_viewer = { app_id, key_id }` with `hosted_viewer_host = link.arxiph.com`. Arxiph links today use plain `https://link.arxiph.com/s/` (`DEFAULT_LINK_BASE_URL` in `crates/arxiph-core/src/project.rs`), so they stay stock until this ships.
