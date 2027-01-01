@@ -83,6 +83,7 @@ fn all_views_scenes_render_cleanly_at_rest_in_dark_light_and_contrast() {
         "views-sends-create-off",
         "views-sends-create-on",
         "views-sends-create-disabled",
+        "views-sends-create-vd-sign-in",
         "views-requests",
     ];
     let actual_names: Vec<&str> = VIEWS_SCENES.iter().map(|&(name, _)| name).collect();
@@ -470,7 +471,7 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
     assert!(rt.find("sends/availability-note").is_some());
     let disabled_text = painted_texts(&disabled_snap).join(" ");
     assert!(disabled_text.contains("Available while I'm offline"));
-    assert!(disabled_text.contains("Needs a Virtual Device (paid tier)."));
+    assert!(disabled_text.contains("Needs a Virtual Device."));
     assert!(disabled_text.contains("Opens only while one of your devices is online."));
 
     // Clicking the disabled switch must NOT enable offline mode.

@@ -7,9 +7,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use privatebase::{AuthConfig, ContactEvent, HandlesConfig};
+use privatebase::{ContactEvent, HandlesConfig};
 
 use crate::contacts::types::ContactsNotice;
+use crate::hosted_sign_in::hosted_auth_config;
 use crate::{ArxiphVault, StoreError};
 
 /// Authentication mode bound into Private Base before building the handles/contacts engines.
@@ -99,11 +100,7 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
     // 1. Hosted or external auth (must run before handles/contacts engines are built).
     match setup.auth {
         ContactsAuth::Hosted { passkey } => {
-            let auth_cfg = AuthConfig::new(&setup.app_id_hex, &setup.publishable_key)
-                .map_err(|err| StoreError::from_privatebase(privatebase::Error::from(err)))?;
-            pb.auth()
-                .configure(auth_cfg)
-                .map_err(StoreError::from_privatebase)?;
+            vault.configure_hosted_sign_in(&setup.app_id_hex, &setup.publishable_key)?;
             if let Some(authenticator) = passkey {
                 pb.auth()
                     .set_passkey_authenticator(Some(authenticator))
@@ -114,8 +111,7 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
             auth_base_url,
             provider,
         } => {
-            let auth_cfg = AuthConfig::new(&setup.app_id_hex, &setup.publishable_key)
-                .map_err(|err| StoreError::from_privatebase(privatebase::Error::from(err)))?
+            let auth_cfg = hosted_auth_config(&setup.app_id_hex, &setup.publishable_key)?
                 .with_base_url(&auth_base_url);
             pb.auth()
                 .configure(auth_cfg)

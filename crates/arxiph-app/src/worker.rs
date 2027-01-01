@@ -2115,15 +2115,22 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::SyncNow => {
-                if let Some(vault) = state.vault.as_ref() {
-                    match vault.sync_now().await {
-                        Ok(summary) => {
-                            inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                    let inbox = inbox.clone();
+                    // Off the worker loop: the hosted Virtual Device connect does network I/O.
+                    tokio::spawn(async move {
+                        // No Virtual Device (signed out, not enabled, unreachable) is a status,
+                        // never a sync failure; a locked vault is reported by `sync_now` below.
+                        let _ = vault.connect_virtual_device().await;
+                        match vault.sync_now().await {
+                            Ok(summary) => {
+                                inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                            }
+                            Err(err) => inbox.push(WorkerEvent::Error {
+                                message: format!("Sync failed: {err}"),
+                            }),
                         }
-                        Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("Sync failed: {err}"),
-                        }),
-                    }
+                    });
                 }
             }
             WorkerCommand::CreateDeviceInviteWithPassword { password } => {
@@ -5788,6 +5795,29 @@ async fn attach_contacts(state: &mut WorkerState, inbox: &WorkerInbox) {
         },
     };
     crate::contacts_worker::on_vault_unlocked(&vault, setup, &mut state.contacts, inbox).await;
+    spawn_virtual_device_connect(vault, inbox.clone());
+}
+
+/// Connect the hosted Private Base Virtual Device off the worker loop, then push a fresh sync
+/// summary carrying its status (after unlock, sign-in, and sign-out).
+pub(crate) fn spawn_virtual_device_connect(vault: Arc<ArxiphVault>, inbox: WorkerInbox) {
+    tokio::spawn(async move {
+        match vault.connect_virtual_device().await {
+            Ok(status) => tracing::debug!(
+                access = ?status.access,
+                code = ?status.code,
+                "hosted virtual device status"
+            ),
+            // Locked again before the connect ran: the next unlock connects.
+            Err(err) => {
+                tracing::debug!(error = %err, "hosted virtual device connect skipped");
+                return;
+            }
+        }
+        if let Ok(summary) = vault.sync_summary() {
+            inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+        }
+    });
 }
 
 /// Drop the contact-notice subscription and wipe in-memory lookups and delivery URLs (lock,

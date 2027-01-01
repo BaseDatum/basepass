@@ -20,6 +20,56 @@ fn p2p_options(key_slot: &str) -> Options {
         .ephemeral(true)
 }
 
+/// Signed out of Private Base (hosted auth configured for the production Arxiph app, no
+/// session): the hosted Virtual Device reports `SignInRequired` as a status, the sync summary
+/// carries it, and "Sync now" still succeeds without any needs-attention condition.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signed_out_hosted_virtual_device_is_a_status_not_an_error() {
+    use arxiph_store::contacts::{ContactsAuth, ContactsSetup, configure_contacts};
+    use arxiph_store::{
+        DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY, VirtualDeviceAccess,
+    };
+
+    let dir = TempDir::new().expect("tempdir");
+    let vault = ArxiphVault::open(
+        dir.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Desktop)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_options("hosted-vd-signed-out")),
+    )
+    .await
+    .expect("open vault");
+    configure_contacts(
+        &vault,
+        ContactsSetup {
+            app_id_hex: DEFAULT_PRIVATEBASE_APP_ID.to_owned(),
+            publishable_key: DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY.to_owned(),
+            handles_base_url: Some("http://127.0.0.1:1".to_owned()),
+            auth: ContactsAuth::Hosted { passkey: None },
+        },
+    )
+    .expect("configure hosted auth");
+
+    let status = vault
+        .connect_virtual_device()
+        .await
+        .expect("signed-out connect is a status");
+    assert_eq!(status.access, VirtualDeviceAccess::SignInRequired);
+    assert_eq!(status.code, Some(5011));
+    assert!(!status.is_attached());
+
+    let summary = vault.sync_now().await.expect("sync now without a VD");
+    assert_eq!(
+        summary.virtual_device.access,
+        VirtualDeviceAccess::SignInRequired
+    );
+    assert!(summary.virtual_device_endpoint.is_none());
+    assert_ne!(summary.badge, SyncBadgeState::Attention, "{summary:?}");
+    assert!(summary.blocking_conditions.is_empty(), "{summary:?}");
+    vault.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sync_now_without_virtual_device_is_healthy_peer_to_peer() {
     let dir_a = TempDir::new().expect("tempdir A");

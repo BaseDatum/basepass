@@ -28,8 +28,14 @@ use crate::views::components::{PillTone, field_card, field_row, status_pill};
 use crate::views::totp_well;
 use crate::worker::WorkerCommand;
 
-/// Neutral detail shown when no (optional, paid) Virtual Device is configured.
-pub const VD_NOT_SET_UP_DETAIL: &str = "Peer-to-peer sync · no off-device copy. A Virtual Device is an optional extra for offline, always-on storage.";
+/// `true` when the hosted Virtual Device waits only on a Private Base sign-in (signed out).
+#[must_use]
+pub fn needs_virtual_device_sign_in(unlocked: &ZeroizingVaultState) -> bool {
+    !unlocked.contacts.account.signed_in
+        && unlocked.sync_summary.as_ref().is_some_and(|s| {
+            s.virtual_device.access == arxiph_store::VirtualDeviceAccess::SignInRequired
+        })
+}
 
 /// Render the Sync & Devices panel (`Settings -> Sync & Devices`, `§4.5` frozen entry point).
 #[must_use]
@@ -47,6 +53,16 @@ pub fn panel_view(
     }
 
     let status_card = build_sync_status_card(state, unlocked, has_worker, compact, k, ext);
+    let vd_signin_card = needs_virtual_device_sign_in(unlocked).then(|| {
+        crate::views::account_settings::signin_card(
+            unlocked,
+            compact,
+            k.text_size(arxiph_theme::metrics::FIELD_LABEL_W),
+            crate::views::account_settings::SigninPlacement::VirtualDevice,
+            k,
+            ext,
+        )
+    });
     let link_device_card = build_device_linking_card(unlocked, has_worker, compact, k, ext);
     let lan_pairing_card = build_lan_pairing_card(unlocked, has_worker, compact, k, ext);
     let inspector_card = build_inspector_card(unlocked, has_worker, k, ext);
@@ -55,9 +71,15 @@ pub fn panel_view(
     if unlocked.pending_device_invite.is_some() {
         // Surface an active device invite QR immediately at the top so desktop and phone users
         // can scan or copy it without scrolling past sync diagnostics.
-        root = root.child(link_device_card).child(status_card);
+        root = root
+            .child(link_device_card)
+            .child(status_card)
+            .children(vd_signin_card);
     } else {
-        root = root.child(status_card).child(link_device_card);
+        root = root
+            .child(status_card)
+            .children(vd_signin_card)
+            .child(link_device_card);
     }
     root.child(lan_pairing_card).child(inspector_card)
 }
@@ -210,12 +232,19 @@ fn build_sync_status_card(
             );
         }
 
-        // The Virtual Device is an optional paid off-device copy; peer-to-peer sync between the
-        // owner's devices is the normal free setup, so "none" is a quiet neutral status.
+        // The Virtual Device is an optional off-device copy; peer-to-peer sync between the
+        // owner's devices is the normal free setup, so "none" is a quiet neutral status. The
+        // hosted Private Base Virtual Device reports its own status; a self-configured endpoint
+        // (settings or `ARXIPH_PRIVATEBASE_VD_ADDR`) shows as before.
+        let hosted = &summary.virtual_device;
         let vd_endpoint = summary
             .virtual_device_endpoint
             .as_deref()
-            .or(state.client_config.virtual_device.as_deref());
+            .or(state.client_config.virtual_device.as_deref())
+            .filter(|_| !hosted.is_attached());
+        let (vd_headline, vd_detail) = hosted
+            .access
+            .status_text(unlocked.contacts.account.signed_in);
         let vd_value = match vd_endpoint {
             Some(endpoint) => text(endpoint)
                 .key("sync-diag/vd-value")
@@ -228,19 +257,25 @@ fn build_sync_status_card(
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    text("Not set up")
+                    text(vd_headline)
                         .key("sync-diag/vd-status")
                         .font(k.ty.ui_compact)
                         .color(k.c.text_base)
                         .wrap(),
                 )
                 .child(
-                    text(VD_NOT_SET_UP_DETAIL)
+                    text(vd_detail)
                         .key("sync-diag/vd-detail")
                         .font(k.ty.text_xsmall)
                         .color(k.c.text_muted)
                         .wrap(),
-                ),
+                )
+                .children(hosted.is_attached().then(|| {
+                    crate::views::account_settings::virtual_device_pricing_notice(
+                        "sync-diag/vd-pricing-notice",
+                        k,
+                    )
+                })),
         };
         card = card.child(
             field_row("sync-diag/vd-endpoint", "Virtual Device", vd_value)

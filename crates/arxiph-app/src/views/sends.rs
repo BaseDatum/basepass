@@ -1170,13 +1170,55 @@ fn mount_create_send_modal(
         .child(offline_row);
 
     if !vd_configured {
+        let needs_sign_in = crate::views::sync_diagnostics::needs_virtual_device_sign_in(unlocked);
         availability_box = availability_box.child(
-            text("Needs a Virtual Device (paid tier).")
-                .key("sends/offline-disabled-note")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
-                .wrap()
-                .w_full(),
+            text(if needs_sign_in {
+                "Needs a Virtual Device. Sign in with your email to add one."
+            } else {
+                "Needs a Virtual Device."
+            })
+            .key("sends/offline-disabled-note")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+        );
+        if needs_sign_in {
+            availability_box = availability_box
+                .child(
+                    crate::views::account_settings::virtual_device_pricing_notice(
+                        "sends/vd-pricing-notice",
+                        k,
+                    ),
+                )
+                .child(
+                    Button::new("Sign in")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::KEY_ROUND)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.views.sends.reset_create_modal();
+                            }
+                            s.select_nav(crate::state::NavSection::Settings);
+                            s.set_settings_section(crate::state::SettingsSection::SyncAndDevices);
+                            tx.announce("Opened Sync and Devices to sign in", LiveRegion::Polite);
+                        })
+                        .build(k)
+                        .key("sends/offline-sign-in-btn"),
+                );
+        }
+    } else if unlocked
+        .sync_summary
+        .as_ref()
+        .is_some_and(|s| s.virtual_device.is_attached())
+    {
+        availability_box = availability_box.child(
+            crate::views::account_settings::virtual_device_pricing_notice(
+                "sends/vd-pricing-notice",
+                k,
+            ),
         );
     }
 

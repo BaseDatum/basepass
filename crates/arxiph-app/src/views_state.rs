@@ -1669,6 +1669,10 @@ pub const VIEWS_SCENES: &[SceneEntry] = &[
         "views-sends-create-disabled",
         scene_views_sends_create_disabled,
     ),
+    (
+        "views-sends-create-vd-sign-in",
+        scene_views_sends_create_vd_sign_in,
+    ),
     ("views-requests", scene_views_requests),
 ];
 
@@ -1880,9 +1884,22 @@ pub fn scene_views_sends_create_on(state: &mut AppState) {
 }
 
 /// Scene `views-sends-create-disabled`: Create Send dialog with no Virtual Device configured,
-/// showing "Available while I'm offline" disabled with the paid-tier explanation.
+/// showing "Available while I'm offline" disabled with its explanation.
 pub fn scene_views_sends_create_disabled(state: &mut AppState) {
     populate_create_send_scene(state, None, false);
+}
+
+/// Scene `views-sends-create-vd-sign-in`: Create Send dialog while signed out of Private Base:
+/// the offline option explains the Virtual Device, shows the free-for-now notice and "Sign in".
+pub fn scene_views_sends_create_vd_sign_in(state: &mut AppState) {
+    populate_create_send_scene(state, None, false);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.contacts.account.signed_in = false;
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device.access = arxiph_store::VirtualDeviceAccess::SignInRequired;
+            summary.virtual_device.code = Some(5011);
+        }
+    }
 }
 
 /// Scene `views-requests`: Unlocked dark workspace navigated to `NavSection::Requests` showing

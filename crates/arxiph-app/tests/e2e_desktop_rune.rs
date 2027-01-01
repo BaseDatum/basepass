@@ -221,6 +221,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "lock-passkey-failed",
         "lock-faceid-cancelled",
         "settings-sync-no-vd",
+        "settings-sync-vd-sign-in",
+        "settings-sync-vd-connected",
         "workspace-dark",
         "workspace-light",
         "workspace-contrast",
@@ -239,6 +241,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "views-sends-create-off",
         "views-sends-create-on",
         "views-sends-create-disabled",
+        "views-sends-create-vd-sign-in",
         "views-requests",
         // Desktop shell, local MCP & invite QR (7)
         "desktop-quick-access",
@@ -330,8 +333,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(
         actual_names.len(),
-        105,
-        "must preserve all 105 named scenes"
+        108,
+        "must preserve all 108 named scenes"
     );
     assert_eq!(actual_names, expected_scene_names);
 

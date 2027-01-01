@@ -73,6 +73,9 @@ pub struct VaultSyncSummary {
     /// tables that are created on first use); shown as a neutral "Finishing first sync…".
     #[serde(default)]
     pub finishing_first_sync: bool,
+    /// Hosted Private Base Virtual Device status (`Unknown` while locked).
+    #[serde(default)]
+    pub virtual_device: crate::virtual_device::VirtualDeviceAccessStatus,
 }
 
 /// Why remote changes are parked in Private Base's `_privatebase_parked`, grouped so each cause
@@ -199,9 +202,18 @@ impl ArxiphVault {
                 blocking_conditions: Vec::new(),
                 blocking_details: Vec::new(),
                 finishing_first_sync: false,
+                virtual_device: crate::virtual_device::VirtualDeviceAccessStatus::default(),
             });
         }
 
+        // A hosted Virtual Device attaches at runtime; report its endpoint like a configured one.
+        let virtual_device = self.virtual_device_status();
+        let virtual_device_endpoint = virtual_device_endpoint.or_else(|| {
+            virtual_device
+                .is_attached()
+                .then(|| virtual_device.endpoint.clone())
+                .flatten()
+        });
         let snapshot = pb.status().map_err(StoreError::from_privatebase)?;
         let relay_balance = pb.relay_balance().ok().flatten();
         let breakdown = if snapshot.parked_change_count > 0
@@ -216,7 +228,7 @@ impl ArxiphVault {
             ParkedBreakdown::default()
         };
 
-        Ok(build_sync_summary(
+        let mut summary = build_sync_summary(
             &snapshot,
             is_sync_running,
             &park,
@@ -224,7 +236,9 @@ impl ArxiphVault {
             virtual_device_endpoint,
             relay_balance.as_ref(),
             &breakdown,
-        ))
+        );
+        summary.virtual_device = virtual_device;
+        Ok(summary)
     }
 
     /// First-sync progress for a joined device (works while this device still has no unlock
@@ -618,6 +632,7 @@ fn build_sync_summary(
         blocking_conditions,
         blocking_details: attention.details,
         finishing_first_sync: attention.finishing_first_sync,
+        virtual_device: crate::virtual_device::VirtualDeviceAccessStatus::default(),
     }
 }
 

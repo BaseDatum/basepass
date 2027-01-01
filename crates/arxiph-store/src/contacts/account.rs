@@ -5,8 +5,8 @@
 
 use std::fmt;
 
-use arxiph_crypto::secret::{ExposeSecret as _, SecretString};
-use privatebase::{AuthError, AuthState, OtpTarget, SyncEngineError};
+use arxiph_crypto::secret::SecretString;
+use privatebase::{AuthError, AuthState, SyncEngineError};
 
 use crate::contacts::types::{AccountStatus, EmailCodeStarted, SignInMethods};
 use crate::{ArxiphVault, StoreError, VaultStore as _};
@@ -16,9 +16,6 @@ const PASSKEY_SIGN_UP_LABEL: &str = "Arxiph";
 
 /// Upper bound for the hosted-auth "enabled methods" lookup in [`AccountService::status`].
 const ENABLED_METHODS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Validation error shown when an email address is missing or malformed.
-const MSG_ENTER_EMAIL: &str = "Enter your email address.";
 
 /// Service managing the optional per-device Private Base account session.
 pub struct AccountService<'a> {
@@ -145,23 +142,7 @@ impl<'a> AccountService<'a> {
     /// Trims `email` and rejects empty values or values without `'@'` with
     /// `StoreError::Validation("Enter your email address.")`.
     pub async fn start_email_sign_in(&self, email: &str) -> Result<EmailCodeStarted, StoreError> {
-        self.vault.ensure_unlocked()?;
-        let trimmed = email.trim();
-        let Some((local, domain)) = trimmed.split_once('@') else {
-            return Err(StoreError::Validation(MSG_ENTER_EMAIL.to_owned()));
-        };
-        if local.is_empty() || domain.is_empty() || trimmed.chars().any(char::is_whitespace) {
-            return Err(StoreError::Validation(MSG_ENTER_EMAIL.to_owned()));
-        }
-
-        let started = self
-            .vault
-            .privatebase()
-            .auth()
-            .sign_in_with_otp(OtpTarget::Email(trimmed.to_owned()), true)
-            .await
-            .map_err(StoreError::from_privatebase)?;
-
+        let started = self.vault.start_email_sign_in(email).await?;
         Ok(EmailCodeStarted {
             otp_id: started.otp_id,
             expires_at_unix_secs: started.expires_at_unix_secs,
@@ -176,38 +157,14 @@ impl<'a> AccountService<'a> {
         otp_id: &str,
         code: &SecretString,
     ) -> Result<AccountStatus, StoreError> {
-        self.vault.ensure_unlocked()?;
-        let trimmed_otp_id = otp_id.trim();
-        if trimmed_otp_id.is_empty() {
-            return Err(StoreError::Validation(
-                "Request a sign-in code first.".to_owned(),
-            ));
-        }
-        let trimmed_code = code.expose_secret().trim();
-        if trimmed_code.is_empty() {
-            return Err(StoreError::Validation(
-                "Enter the code from your email.".to_owned(),
-            ));
-        }
-
-        self.vault
-            .privatebase()
-            .auth()
-            .verify_otp(trimmed_otp_id, trimmed_code)
-            .await
-            .map_err(StoreError::from_privatebase)?;
+        self.vault.verify_email_sign_in(otp_id, code).await?;
         self.status().await
     }
 
-    /// Sign out on this device only (`sign_out(false)`), keeping local keys, contacts, and handle.
+    /// Sign out on this device only, keeping local keys, contacts, and handle; detaches the
+    /// hosted Virtual Device ([`ArxiphVault::sign_out_hosted`]).
     pub async fn sign_out(&self) -> Result<AccountStatus, StoreError> {
-        self.vault.ensure_unlocked()?;
-        self.vault
-            .privatebase()
-            .auth()
-            .sign_out(false)
-            .await
-            .map_err(StoreError::from_privatebase)?;
+        self.vault.sign_out_hosted().await?;
         self.status().await
     }
 }

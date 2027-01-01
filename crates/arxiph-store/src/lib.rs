@@ -21,6 +21,8 @@ pub mod error;
 pub mod folders;
 pub mod history;
 #[cfg(feature = "sync")]
+pub mod hosted_sign_in;
+#[cfg(feature = "sync")]
 pub mod invite_transfer;
 pub mod items;
 #[cfg(feature = "full")]
@@ -41,6 +43,7 @@ pub mod travel;
 pub(crate) mod util;
 pub mod vault;
 pub mod viewer_branding;
+pub mod virtual_device;
 pub mod watch;
 
 pub use activity::{ActivityAction, ActivityEvent};
@@ -95,5 +98,9 @@ pub use vault::{
 };
 pub use viewer_branding::{
     BrandedViewerConfig, ENV_PRIVATEBASE_VIEWER_HOST, ENV_PRIVATEBASE_VIEWER_KEY_ID,
+};
+pub use virtual_device::{
+    VIRTUAL_DEVICE_NEEDS_VERIFIED_EMAIL_DETAIL, VIRTUAL_DEVICE_NOT_SET_UP_DETAIL,
+    VIRTUAL_DEVICE_PRICING_NOTICE, VirtualDeviceAccess, VirtualDeviceAccessStatus,
 };
 pub use watch::ItemChangeEvent;

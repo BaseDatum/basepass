@@ -4866,6 +4866,11 @@ pub const SCENES: &[SceneEntry] = &[
     ("lock-passkey-failed", scene_lock_passkey_failed),
     ("lock-faceid-cancelled", scene_lock_faceid_cancelled),
     ("settings-sync-no-vd", scene_settings_sync_no_vd),
+    ("settings-sync-vd-sign-in", scene_settings_sync_vd_sign_in),
+    (
+        "settings-sync-vd-connected",
+        scene_settings_sync_vd_connected,
+    ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),
     ("workspace-contrast", scene_workspace_contrast),
@@ -4894,6 +4899,10 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "views-sends-create-disabled",
         crate::views_state::scene_views_sends_create_disabled,
+    ),
+    (
+        "views-sends-create-vd-sign-in",
+        crate::views_state::scene_views_sends_create_vd_sign_in,
     ),
     ("views-requests", crate::views_state::scene_views_requests),
     (
@@ -5301,6 +5310,43 @@ pub fn scene_settings_sync_no_vd(state: &mut AppState) {
     state.select_nav(NavSection::Settings);
     state.set_settings_section(SettingsSection::SyncAndDevices);
     state.desktop = crate::desktop_state::DesktopState::default();
+}
+
+/// Scene `settings-sync-vd-sign-in`: Sync & Devices signed out of Private Base: the hosted
+/// Virtual Device reports `SignInRequired`, so the optional email sign-in (with the free-for-now
+/// notice) is offered below the status card.
+pub fn scene_settings_sync_vd_sign_in(state: &mut AppState) {
+    scene_settings_sync_no_vd(state);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.contacts.account.configured = true;
+        unlocked.contacts.account.signed_in = false;
+        unlocked.contacts.account.methods.email_code = true;
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device = arxiph_store::VirtualDeviceAccessStatus {
+                access: arxiph_store::VirtualDeviceAccess::SignInRequired,
+                endpoint: None,
+                code: Some(5011),
+            };
+        }
+    }
+}
+
+/// Scene `settings-sync-vd-connected`: Sync & Devices signed in with the hosted Virtual Device
+/// connected.
+pub fn scene_settings_sync_vd_connected(state: &mut AppState) {
+    scene_settings_sync_no_vd(state);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.contacts.account.configured = true;
+        unlocked.contacts.account.signed_in = true;
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device = arxiph_store::VirtualDeviceAccessStatus {
+                access: arxiph_store::VirtualDeviceAccess::Connected,
+                endpoint: Some("tls://vd.example.invalid:443".to_owned()),
+                code: None,
+            };
+            summary.virtual_device_endpoint = Some("tls://vd.example.invalid:443".to_owned());
+        }
+    }
 }
 
 /// Scene `workspace-dark`: 3-pane unlocked vault workspace in Dark Ink mode.
@@ -5794,6 +5840,7 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         blocking_conditions: Vec::new(),
         blocking_details: Vec::new(),
         finishing_first_sync: false,
+        virtual_device: arxiph_store::VirtualDeviceAccessStatus::default(),
     });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).

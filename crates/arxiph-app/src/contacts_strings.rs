@@ -146,6 +146,8 @@ pub const ACCOUNT_SIGNED_IN: &str = "Signed in on this device";
 pub const ACCOUNT_SIGN_OUT: &str = "Sign out on this device";
 pub const ACCOUNT_PASSKEY_NOTE: &str = "Creating an account with a passkey also stores a copy of your vault key on Private Base, locked by that passkey. Use email instead if you don't want that.";
 pub const SIGN_IN_FAILED: &str = "Couldn't sign in. Check your connection and try again.";
+pub const VD_SIGNIN_TITLE: &str = "Add an always-on copy";
+pub const VD_SIGNIN_BODY: &str = "Sign in to Private Base with your email to keep an encrypted copy on a Virtual Device, so your devices sync even when they are never online at the same time. Your vault never depends on this account.";
 
 pub const HANDLE_TITLE: &str = "Your handle";
 pub const HANDLE_FIELD_PLACEHOLDER: &str = "yourname";

@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use arxiph_app::onboarding_state::OnboardingStage;
 use arxiph_app::state::{NavSection, SYNC_STATUS_POLL_SECS, SettingsSection, UnlockMethod};
-use arxiph_app::views::sync_diagnostics::VD_NOT_SET_UP_DETAIL;
 use arxiph_app::worker::{
     VaultWorkerHandle, WorkerCommand, WorkerEvent, WorkerInbox, biometric_gate_enrolled,
     enroll_biometric_unlock,
@@ -24,6 +23,10 @@ use arxiph_app::worker::{
 use arxiph_app::{AppState, DEFAULT_WINDOW_SIZE, build_app};
 use arxiph_crypto::secret::secret_string;
 use arxiph_platform::unlock::{KdfTargetProfile, KeystoreBackendStatus, UnlockController};
+use arxiph_store::{
+    VIRTUAL_DEVICE_NOT_SET_UP_DETAIL as VD_NOT_SET_UP_DETAIL, VirtualDeviceAccess,
+    VirtualDeviceAccessStatus,
+};
 use privatebase::{
     InMemoryKeystore, Keystore, Options, PrivateBase, QuickstartKeystore, TestBiometricOutcome,
     TestBiometricProvider,
@@ -112,6 +115,181 @@ fn no_virtual_device_is_a_neutral_status_without_refresh_button() {
         "no error text for a missing VD"
     );
     assert!(!tree.contains("needs attention"));
+}
+
+/// Hosted Private Base Virtual Device states render as one plain line in the Virtual Device row;
+/// only `Connected` / `GracePeriod` describe a copy, and no state is an error callout.
+#[test]
+fn hosted_virtual_device_status_renders_neutral_one_liners() {
+    let cases = [
+        (VirtualDeviceAccess::Connected, "Connected"),
+        (VirtualDeviceAccess::GracePeriod, "Read-only"),
+        (VirtualDeviceAccess::NotEnabled, "Not set up"),
+        (VirtualDeviceAccess::SignInRequired, "Not set up"),
+        (VirtualDeviceAccess::Unavailable, "Not connected"),
+        (VirtualDeviceAccess::Revoked, "Not set up"),
+        (VirtualDeviceAccess::NeedsPurchase, "Not set up"),
+        (VirtualDeviceAccess::Unknown, "Not set up"),
+    ];
+    for (access, headline) in cases {
+        let mut state = sync_panel_state();
+        let summary = state
+            .unlocked_mut()
+            .and_then(|u| u.sync_summary.as_mut())
+            .expect("demo sync summary");
+        summary.virtual_device = VirtualDeviceAccessStatus {
+            access,
+            endpoint: Some("tls://vd.example.invalid:443".to_owned()),
+            code: None,
+        };
+        if access == VirtualDeviceAccess::Connected {
+            summary.virtual_device_endpoint = Some("tls://vd.example.invalid:443".to_owned());
+        }
+
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+
+        let (_, detail) = access.status_text(false);
+        assert_eq!(
+            text_of(&rt, "sync-diag/vd-status").as_deref(),
+            Some(headline),
+            "{access:?}"
+        );
+        assert_eq!(
+            text_of(&rt, "sync-diag/vd-detail").as_deref(),
+            Some(detail),
+            "{access:?}"
+        );
+        assert!(
+            !detail.contains('\n') && !detail.is_empty(),
+            "{access:?}: one plain line"
+        );
+        assert!(
+            rt.find("sync-diag/blocking-callout").is_none(),
+            "{access:?}: a Virtual Device state never needs attention"
+        );
+    }
+    assert_eq!(
+        VirtualDeviceAccess::Unknown.status_text(false).1,
+        VD_NOT_SET_UP_DETAIL
+    );
+}
+
+fn sync_panel_with_vd(access: VirtualDeviceAccess, signed_in: bool) -> AppState {
+    let mut state = sync_panel_state();
+    let unlocked = state.unlocked_mut().expect("unlocked demo vault");
+    unlocked.contacts.account.configured = true;
+    unlocked.contacts.account.signed_in = signed_in;
+    unlocked.contacts.account.methods.email_code = true;
+    unlocked
+        .sync_summary
+        .as_mut()
+        .expect("demo sync summary")
+        .virtual_device = VirtualDeviceAccessStatus {
+        access,
+        endpoint: None,
+        code: None,
+    };
+    state
+}
+
+/// Signed out with `SignInRequired`: Sync & Devices offers the email sign-in inline (no passkey
+/// sign-up, which would create an account without a verified contact); pressing it sends the
+/// real `StartEmailSignIn` command. Signed in, or any other status: no sign-in card.
+#[test]
+fn sync_panel_offers_email_sign_in_only_when_the_virtual_device_needs_it() {
+    use arxiph_app::contacts_state::ContactsCommand;
+
+    let mut state = sync_panel_with_vd(VirtualDeviceAccess::SignInRequired, false);
+    // Idle auto-lock would lock the vault once a worker is attached and frames settle.
+    state.desktop.security.auto_lock_enabled = false;
+    let (_inbox, mut rx) = stub_worker(&mut state);
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("sync-diag/vd-signin-card").is_some());
+    assert!(rt.find("settings/account/email-input").is_some());
+    assert!(rt.find("settings/account/create-passkey-btn").is_none());
+    assert_eq!(
+        text_of(&rt, "settings/account/vd-pricing-notice").as_deref(),
+        Some(arxiph_store::VIRTUAL_DEVICE_PRICING_NOTICE),
+        "free-for-now notice precedes the email entry"
+    );
+    let _ = drain(&mut rx);
+
+    rt.update(|s, _tx| {
+        if let Some(u) = s.unlocked_mut() {
+            u.contacts.email_edit.text = "user@example.com".to_owned();
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    rt.click("settings/account/email-btn");
+    rt.frame(1.0 / 60.0);
+    let sent = drain(&mut rx);
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            WorkerCommand::Contacts(ContactsCommand::StartEmailSignIn { email })
+                if email == "user@example.com"
+        )),
+        "email sign-in must reach the worker: {sent:?}"
+    );
+
+    for (access, signed_in) in [
+        (VirtualDeviceAccess::SignInRequired, true),
+        (VirtualDeviceAccess::NotEnabled, false),
+        (VirtualDeviceAccess::Connected, true),
+        (VirtualDeviceAccess::Unknown, false),
+    ] {
+        let state = sync_panel_with_vd(access, signed_in);
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.find("sync-diag/vd-signin-card").is_none(),
+            "{access:?} signed_in={signed_in}"
+        );
+    }
+}
+
+/// Create Send without a Virtual Device while signed out: the offline option explains why and
+/// its "Sign in" button closes the dialog and opens Settings › Sync & Devices.
+#[test]
+fn create_send_without_virtual_device_links_to_sign_in() {
+    let mut state = AppState::default();
+    arxiph_app::views_state::scene_views_sends_create_disabled(&mut state);
+    {
+        let unlocked = state.unlocked_mut().expect("unlocked demo vault");
+        unlocked.contacts.account.signed_in = false;
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device.access = VirtualDeviceAccess::SignInRequired;
+        }
+    }
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        text_of(&rt, "sends/offline-disabled-note").as_deref(),
+        Some("Needs a Virtual Device. Sign in with your email to add one.")
+    );
+    assert_eq!(
+        text_of(&rt, "sends/vd-pricing-notice").as_deref(),
+        Some(arxiph_store::VIRTUAL_DEVICE_PRICING_NOTICE)
+    );
+    rt.click("sends/offline-sign-in-btn");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.settings_section(), SettingsSection::SyncAndDevices);
+    assert!(
+        rt.state
+            .unlocked()
+            .is_some_and(|u| matches!(u.nav, NavSection::Settings)),
+        "Sign in must open Settings"
+    );
 }
 
 #[test]

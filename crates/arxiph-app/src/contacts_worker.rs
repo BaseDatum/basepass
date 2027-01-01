@@ -146,7 +146,7 @@ fn push_sign_in_error(inbox: &WorkerInbox, err: StoreError) {
 }
 
 async fn emit_sign_in_result(
-    vault: &ArxiphVault,
+    vault: &Arc<ArxiphVault>,
     inbox: &WorkerInbox,
     res: Result<AccountStatus, StoreError>,
 ) {
@@ -154,6 +154,9 @@ async fn emit_sign_in_result(
         Ok(status) => {
             inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
             push_snapshot(vault, inbox).await;
+            // A signed-in identity (with a verified contact) is what the hosted Virtual Device
+            // assigns to.
+            crate::worker::spawn_virtual_device_connect(Arc::clone(vault), inbox.clone());
         }
         Err(err) => push_sign_in_error(inbox, err),
     }
@@ -405,6 +408,8 @@ pub async fn handle_contacts_command(
                     state.clear_pending_otp_id();
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
                     push_snapshot(vault, inbox).await;
+                    // Signed out (Virtual Device detached): record `SignInRequired`.
+                    crate::worker::spawn_virtual_device_connect(Arc::clone(vault), inbox.clone());
                 }
                 Err(err) => push_contacts_error(inbox, err),
             }

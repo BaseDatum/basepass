@@ -35,7 +35,7 @@ pub fn account_section(
     let label_w = k.text_size(metrics::FIELD_LABEL_W);
     mount_account_dialogs(unlocked, compact, k, layer);
     vec![
-        build_signin_card(unlocked, compact, label_w, k, ext),
+        signin_card(unlocked, compact, label_w, SigninPlacement::Account, k, ext),
         build_handle_card(unlocked, compact, label_w, k, ext),
         build_link_card(unlocked, compact, k, ext),
         build_directory_card(unlocked, compact, label_w, k, ext),
@@ -137,17 +137,52 @@ pub fn agent_address_card(
     card.build(k, ext)
 }
 
-fn build_signin_card(
+/// The shared "free for now, paid later" Virtual Device notice
+/// ([`arxiph_store::VIRTUAL_DEVICE_PRICING_NOTICE`]), shown wherever sign-in or the Virtual
+/// Device is offered.
+pub(crate) fn virtual_device_pricing_notice(key: &'static str, k: &Kit) -> El {
+    text(arxiph_store::VIRTUAL_DEVICE_PRICING_NOTICE)
+        .key(key)
+        .font(k.ty.text_xsmall)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
+}
+
+/// Where the Private Base sign-in card is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SigninPlacement {
+    /// Settings › Account (handles, contacts).
+    Account,
+    /// Settings › Sync & Devices when the hosted Virtual Device needs a signed-in account.
+    /// Rendered in a different settings section than [`Self::Account`], never together, so the
+    /// shared control keys stay unique.
+    VirtualDevice,
+}
+
+/// Private Base sign-in card (email code, plus passkey where the platform has an authenticator).
+pub(crate) fn signin_card(
     unlocked: &ZeroizingVaultState,
     compact: bool,
     label_w: f32,
+    placement: SigninPlacement,
     k: &Kit,
     ext: &ArxiphExt,
 ) -> El {
     let c = &unlocked.contacts;
-    let mut card = field_card("settings/account/signin-card")
-        .title(strings::ACCOUNT_TITLE)
-        .gap(10.0);
+    let (card_key, title, body) = match placement {
+        SigninPlacement::Account => (
+            "settings/account/signin-card",
+            strings::ACCOUNT_TITLE,
+            strings::ACCOUNT_BODY,
+        ),
+        SigninPlacement::VirtualDevice => (
+            "sync-diag/vd-signin-card",
+            strings::VD_SIGNIN_TITLE,
+            strings::VD_SIGNIN_BODY,
+        ),
+    };
+    let mut card = field_card(card_key).title(title).gap(10.0);
 
     if c.account.signed_in {
         let pill = status_pill(
@@ -183,7 +218,7 @@ fn build_signin_card(
                     .build(k),
             )
             .child(
-                text(strings::ACCOUNT_BODY)
+                text(body)
                     .key("settings/account/body")
                     .font(k.ty.text_xsmall)
                     .color(k.c.text_muted)
@@ -193,15 +228,24 @@ fn build_signin_card(
     } else {
         let show_passkey = c.account.methods.passkey && c.account.passkey_authenticator;
         let show_email = c.account.methods.email_code || !show_passkey;
+        // A passkey-only account has no verified contact, which the hosted Virtual Device
+        // requires by default: offer only signing in to an existing account there.
+        let offer_passkey_sign_up = placement == SigninPlacement::Account;
 
-        card = card.child(
-            text(strings::ACCOUNT_BODY)
-                .key("settings/account/body")
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-        );
+        card = card
+            .child(
+                text(body)
+                    .key("settings/account/body")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            // Before any email or passkey entry: the Virtual Device is free for now, paid later.
+            .child(virtual_device_pricing_notice(
+                "settings/account/vd-pricing-notice",
+                k,
+            ));
 
         if show_passkey {
             let passkey_row = row()
@@ -227,7 +271,7 @@ fn build_signin_card(
                     .build(k)
                     .key("settings/account/passkey-btn"),
                 )
-                .child(
+                .children(offer_passkey_sign_up.then(|| {
                     scroll_safe_disabled(
                         Button::new(strings::ACCOUNT_CREATE_PASSKEY)
                             .variant(ButtonVariant::Outline)
@@ -241,17 +285,20 @@ fn build_signin_card(
                         k,
                     )
                     .build(k)
-                    .key("settings/account/create-passkey-btn"),
-                );
+                    .key("settings/account/create-passkey-btn")
+                }));
 
-            card = card.child(passkey_row).child(
-                text(strings::ACCOUNT_PASSKEY_NOTE)
-                    .key("settings/account/passkey-note")
-                    .font(k.ty.text_xsmall)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
+            card = card.child(passkey_row);
+            if offer_passkey_sign_up {
+                card = card.child(
+                    text(strings::ACCOUNT_PASSKEY_NOTE)
+                        .key("settings/account/passkey-note")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+            }
         }
 
         if show_email {
