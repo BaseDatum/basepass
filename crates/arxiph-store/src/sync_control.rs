@@ -307,19 +307,22 @@ async fn join_with_invite_inner(
         &options.privatebase_options,
     )?;
 
+    let relay_ws_url = crate::vault::link_relay_ws_url_for(&options.privatebase_options);
     let pb = Arc::new(
         PrivateBase::join_with(path, trimmed, options.privatebase_options)
             .await
             .map_err(StoreError::from_privatebase)?,
     );
-    ArxiphVault::build_from_privatebase(
+    let vault = ArxiphVault::build_from_privatebase(
         pb,
         options.profile,
         options.vault_name,
         options.lock_config,
         options.insecure_allow_unprotected,
         false,
-    )
+    )?;
+    vault.set_link_relay_ws_url(relay_ws_url);
+    Ok(vault)
 }
 
 #[cfg(feature = "sync")]

@@ -61,6 +61,14 @@ pub use arxiph_core::project::{
     ENV_PRIVATEBASE_VD_ADDR,
 };
 
+/// Browser relay WebSocket URL for link relay hints derived from the configured sync relay.
+pub(crate) fn link_relay_ws_url_for(options: &Options) -> Option<String> {
+    options
+        .relay_endpoint
+        .as_deref()
+        .and_then(arxiph_core::project::hosted_relay_ws_url)
+}
+
 /// Public client-side Private Base project configuration for Arxiph.
 ///
 /// Contains only public project identifiers (never any secret key). Defaults to the
@@ -390,6 +398,9 @@ pub struct ArxiphVault {
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
     blob_bridge_active: Arc<AtomicBool>,
+    /// Browser relay WebSocket URL for link relay hints, derived from the sync relay endpoint
+    /// at open (`None` when no hosted relay is configured).
+    link_relay_ws_url: std::sync::OnceLock<Option<String>>,
     /// Set once `contacts::configure_contacts` has configured hosted auth and the handles engine
     /// on this handle (Private Base accepts that configuration only once per handle).
     #[cfg(feature = "full")]
@@ -430,12 +441,13 @@ impl ArxiphVault {
             &options.privatebase_options,
         )?;
         let is_join = options.privatebase_options.invite.is_some();
+        let relay_ws_url = link_relay_ws_url_for(&options.privatebase_options);
         let pb = Arc::new(
             PrivateBase::open_with(path, options.privatebase_options)
                 .await
                 .map_err(StoreError::from_privatebase)?,
         );
-        Self::build_from_privatebase_with_level(
+        let vault = Self::build_from_privatebase_with_level(
             pb,
             options.profile,
             options.vault_name,
@@ -443,7 +455,31 @@ impl ArxiphVault {
             options.lock_config,
             options.insecure_allow_unprotected,
             !is_join,
-        )
+        )?;
+        vault.set_link_relay_ws_url(relay_ws_url);
+        Ok(vault)
+    }
+
+    /// Record the browser relay WebSocket URL used for Send/Request link relay hints and apply
+    /// it to the open handle's [`privatebase::LinkConfig`] (re-applied on every unlock).
+    pub(crate) fn set_link_relay_ws_url(&self, relay_ws_url: Option<String>) {
+        let _ = self.link_relay_ws_url.set(relay_ws_url);
+        if !self.pb.is_locked() {
+            self.apply_link_relay_ws_url();
+        }
+    }
+
+    /// Set `LinkConfig.relay_ws_url` when it is unset, so links made with no Virtual Device are
+    /// relay-reachable (`WhileYourDevicesAreOnline`) instead of LAN only.
+    fn apply_link_relay_ws_url(&self) {
+        #[cfg(feature = "full")]
+        if let Some(Some(ws_url)) = self.link_relay_ws_url.get()
+            && let Ok(mut link_cfg) = self.pb.link_config()
+            && link_cfg.relay_ws_url.is_none()
+        {
+            link_cfg.relay_ws_url = Some(ws_url.clone());
+            let _ = self.pb.set_link_config(link_cfg);
+        }
     }
 
     /// Wrap an already-open [`Arc<PrivateBase>`] handle as a [`ArxiphVault`].
@@ -525,6 +561,7 @@ impl ArxiphVault {
             changes_tx,
             revision,
             blob_bridge_active: Arc::new(AtomicBool::new(false)),
+            link_relay_ws_url: std::sync::OnceLock::new(),
             #[cfg(feature = "full")]
             contacts_setup: std::sync::OnceLock::new(),
             _lock_sub: Some(lock_sub),
@@ -950,6 +987,7 @@ impl ArxiphVault {
             link_cfg.hosted_viewer_host = Some(DEFAULT_LINK_HOST.to_owned());
             let _ = self.pb.set_link_config(link_cfg);
         }
+        self.apply_link_relay_ws_url();
         if let Some((vault_id, _key_ver)) = self.load_vault_meta_header()? {
             self.set_cached_vault_id(vault_id);
         } else if eager_init_meta {
