@@ -1,0 +1,6171 @@
+{
+  "t": 0.0,
+  "anim_t": 0.0,
+  "viewport": [
+    390.0,
+    844.0
+  ],
+  "scale": 2.0,
+  "dark_system": true,
+  "reduced_motion": false,
+  "time_scale": 1.0,
+  "animating": false,
+  "elements": [
+    {
+      "path": "kit-root",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "kit-root",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "responsive/phone-shell",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-titlebar-drag",
+      "baseline": 38.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Finset",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        74.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/inset"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-titlebar-drag/#!responsive%2Fphone-titlebar-drag%2Fdrag",
+      "role": "group",
+      "rect": [
+        74.0,
+        0.0,
+        316.0,
+        38.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-titlebar-drag/drag"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar",
+      "role": "banner",
+      "rect": [
+        0.0,
+        38.0,
+        390.0,
+        56.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/phone-topbar",
+      "borderColor": "#332b24ff",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn",
+      "role": "button",
+      "rect": [
+        6.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/nav-drawer-btn",
+      "label": "Open navigation menu",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnav-drawer-btn/icon",
+      "role": "icon",
+      "rect": [
+        19.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand",
+      "role": "group",
+      "rect": [
+        56.0,
+        56.5,
+        70.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Fmark",
+      "role": "icon",
+      "rect": [
+        56.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/mark",
+      "color": "#ffffffff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-brand/#!responsive%2Fphone-brand%2Ftext",
+      "role": "text",
+      "rect": [
+        81.0,
+        56.5,
+        45.34,
+        19.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-brand/text",
+      "text": "Arxiph",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 15.0,
+        "weight": 700.0,
+        "lineHeight": 19.0,
+        "tracking": -0.3,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        45.34,
+        19.0
+      ],
+      "baseline": 71.0,
+      "inkBounds": [
+        81.0,
+        56.5,
+        45.33,
+        19.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fphone-spacer",
+      "role": "group",
+      "rect": [
+        132.34,
+        44.0,
+        101.66,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-spacer"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn",
+      "role": "button",
+      "rect": [
+        240.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/new-item-btn",
+      "label": "New vault item",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fnew-item-btn/icon",
+      "role": "icon",
+      "rect": [
+        253.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn",
+      "role": "button",
+      "rect": [
+        290.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/search-toggle-btn",
+      "label": "Search vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Fsearch-toggle-btn/icon",
+      "role": "icon",
+      "rect": [
+        303.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn",
+      "role": "button",
+      "rect": [
+        340.0,
+        44.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/lock-btn",
+      "label": "Lock vault",
+      "baseline": 75.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-topbar/#!responsive%2Flock-btn/icon",
+      "role": "icon",
+      "rect": [
+        353.0,
+        57.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane",
+      "role": "main",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/phone-feature-pane",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        696.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "sends/root",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader",
+      "role": "group",
+      "rect": [
+        0.0,
+        94.0,
+        390.0,
+        142.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/header",
+      "baseline": 125.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Ftitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        106.0,
+        362.0,
+        26.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/title",
+      "text": "Sends",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 20.0,
+        "weight": 600.0,
+        "lineHeight": 26.0,
+        "tracking": -0.4,
+        "italic": false,
+        "family": "Space Grotesk"
+      },
+      "textSize": [
+        57.37,
+        26.0
+      ],
+      "baseline": 125.5,
+      "inkBounds": [
+        14.0,
+        106.0,
+        57.36,
+        26.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fsubtitle",
+      "role": "text",
+      "rect": [
+        14.0,
+        140.0,
+        362.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/subtitle",
+      "text": "Ephemeral end-to-end encrypted links served through Private Base.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        351.61,
+        32.0
+      ],
+      "baseline": 152.0,
+      "inkBounds": [
+        14.0,
+        140.0,
+        354.98,
+        32.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions",
+      "role": "group",
+      "rect": [
+        14.0,
+        180.0,
+        362.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/header-actions",
+      "baseline": 211.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!sends%2Frefresh-btn",
+      "role": "button",
+      "rect": [
+        14.0,
+        180.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/refresh-btn",
+      "label": "Refresh Sends",
+      "baseline": 211.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!sends%2Frefresh-btn/icon",
+      "role": "icon",
+      "rect": [
+        27.0,
+        193.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!sends%2Fnew-btn",
+      "role": "button",
+      "rect": [
+        66.0,
+        180.0,
+        111.83,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "sends/new-btn",
+      "label": "New Send",
+      "baseline": 210.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!sends%2Fnew-btn/icon",
+      "role": "icon",
+      "rect": [
+        78.0,
+        194.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#12100eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!sends%2Fnew-btn/#1",
+      "role": "text",
+      "rect": [
+        100.0,
+        192.0,
+        65.83,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "New Send",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        65.83,
+        20.0
+      ],
+      "baseline": 206.5,
+      "inkBounds": [
+        100.0,
+        192.0,
+        65.83,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!responsive%2Fopen-inspector-btn",
+      "role": "button",
+      "rect": [
+        185.83,
+        180.0,
+        90.08,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "responsive/open-inspector-btn",
+      "label": "Details",
+      "baseline": 210.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!responsive%2Fopen-inspector-btn/icon",
+      "role": "icon",
+      "rect": [
+        197.83,
+        194.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fheader/#!sends%2Fheader-actions/#!responsive%2Fopen-inspector-btn/#1",
+      "role": "text",
+      "rect": [
+        219.83,
+        192.0,
+        44.08,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Details",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.08,
+        20.0
+      ],
+      "baseline": 206.5,
+      "inkBounds": [
+        219.83,
+        192.0,
+        44.07,
+        20.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fdivider",
+      "role": "separator",
+      "rect": [
+        0.0,
+        236.0,
+        390.0,
+        1.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#332b24ff",
+      "key": "sends/divider"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll",
+      "role": "group",
+      "rect": [
+        0.0,
+        237.0,
+        390.0,
+        553.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/scroll",
+      "baseline": 277.5,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist",
+      "role": "list",
+      "rect": [
+        0.0,
+        237.0,
+        390.0,
+        297.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/list",
+      "label": "Encrypted Sends",
+      "baseline": 277.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151",
+      "role": "button",
+      "rect": [
+        14.0,
+        251.0,
+        362.0,
+        83.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "sends/row/51515151-5151-5151-5151-515151515151",
+      "label": "Staging API Key Handoff — Credential · 1 / 3 opens · Expires in 2d",
+      "borderColor": "#44c4c059",
+      "baseline": 277.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/title-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        261.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "title-row",
+      "baseline": 277.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/title-row/icon",
+      "role": "icon",
+      "rect": [
+        26.0,
+        262.5,
+        15.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/title-row/name",
+      "role": "text",
+      "rect": [
+        47.0,
+        261.0,
+        297.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "name",
+      "text": "Staging API Key Handoff",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        158.24,
+        18.0
+      ],
+      "baseline": 274.5,
+      "inkBounds": [
+        47.0,
+        261.0,
+        158.24,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/title-row/chevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        263.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/status-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        285.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status-row",
+      "baseline": 299.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/status-row/status",
+      "role": "group",
+      "rect": [
+        26.0,
+        285.0,
+        63.48,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#5bc27724",
+      "key": "status",
+      "borderColor": "#5bc27759",
+      "baseline": 299.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/status-row/status/#!status%2Ficon",
+      "role": "icon",
+      "rect": [
+        33.0,
+        288.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/icon",
+      "color": "#5bc277ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/status-row/status/#!status%2Flabel",
+      "role": "text",
+      "rect": [
+        48.0,
+        287.0,
+        34.48,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/label",
+      "text": "Active",
+      "color": "#5bc277ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.48,
+        14.0
+      ],
+      "baseline": 298.0,
+      "inkBounds": [
+        48.0,
+        287.0,
+        34.47,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F51515151-5151-5151-5151-515151515151/meta",
+      "role": "text",
+      "rect": [
+        26.0,
+        309.0,
+        338.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "meta",
+      "text": "Credential · 1 / 3 opens · Expires in 2d",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        204.3,
+        15.0
+      ],
+      "baseline": 320.5,
+      "inkBounds": [
+        26.0,
+        309.0,
+        204.3,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353",
+      "role": "button",
+      "rect": [
+        14.0,
+        344.0,
+        362.0,
+        83.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "sends/row/53535353-5353-5353-5353-535353535353",
+      "label": "Office Guest Wi-Fi Passphrase — Text · 5 / 5 opens · Expired",
+      "borderColor": "#332b24ff",
+      "baseline": 370.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/title-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        354.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "title-row",
+      "baseline": 370.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/title-row/icon",
+      "role": "icon",
+      "rect": [
+        26.0,
+        355.5,
+        15.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/title-row/name",
+      "role": "text",
+      "rect": [
+        47.0,
+        354.0,
+        297.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "name",
+      "text": "Office Guest Wi-Fi Passphrase",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        197.87,
+        18.0
+      ],
+      "baseline": 367.5,
+      "inkBounds": [
+        47.0,
+        354.0,
+        197.87,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/title-row/chevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        356.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/status-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        378.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status-row",
+      "baseline": 392.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/status-row/status",
+      "role": "group",
+      "rect": [
+        26.0,
+        378.0,
+        70.18,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#e5ab3c24",
+      "key": "status",
+      "borderColor": "#e5ab3c59",
+      "baseline": 392.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/status-row/status/#!status%2Ficon",
+      "role": "icon",
+      "rect": [
+        33.0,
+        381.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/icon",
+      "color": "#e5ab3cff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/status-row/status/#!status%2Flabel",
+      "role": "text",
+      "rect": [
+        48.0,
+        380.0,
+        41.18,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/label",
+      "text": "Expired",
+      "color": "#e5ab3cff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        41.18,
+        14.0
+      ],
+      "baseline": 391.0,
+      "inkBounds": [
+        48.0,
+        380.0,
+        41.18,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F53535353-5353-5353-5353-535353535353/meta",
+      "role": "text",
+      "rect": [
+        26.0,
+        402.0,
+        338.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "meta",
+      "text": "Text · 5 / 5 opens · Expired",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        144.7,
+        15.0
+      ],
+      "baseline": 413.5,
+      "inkBounds": [
+        26.0,
+        402.0,
+        144.7,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555",
+      "role": "button",
+      "rect": [
+        14.0,
+        437.0,
+        362.0,
+        83.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 10.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "sends/row/55555555-5555-5555-5555-555555555555",
+      "label": "Temporary Bastion Cert — File · 0 / 1 opens · Expires in 1d",
+      "borderColor": "#332b24ff",
+      "baseline": 463.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/title-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        447.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "title-row",
+      "baseline": 463.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/title-row/icon",
+      "role": "icon",
+      "rect": [
+        26.0,
+        448.5,
+        15.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/title-row/name",
+      "role": "text",
+      "rect": [
+        47.0,
+        447.0,
+        297.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "name",
+      "text": "Temporary Bastion Cert",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 18.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        153.35,
+        18.0
+      ],
+      "baseline": 460.5,
+      "inkBounds": [
+        47.0,
+        447.0,
+        153.35,
+        18.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/title-row/chevron",
+      "role": "icon",
+      "rect": [
+        350.0,
+        449.0,
+        14.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "chevron",
+      "color": "#9c8d77ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/status-row",
+      "role": "group",
+      "rect": [
+        26.0,
+        471.0,
+        338.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status-row",
+      "baseline": 485.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/status-row/status",
+      "role": "group",
+      "rect": [
+        26.0,
+        471.0,
+        75.7,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#eb5e6326",
+      "key": "status",
+      "borderColor": "#eb5e6359",
+      "baseline": 485.5
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/status-row/status/#!status%2Ficon",
+      "role": "icon",
+      "rect": [
+        33.0,
+        474.5,
+        11.0,
+        11.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/icon",
+      "color": "#eb5e63ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/status-row/status/#!status%2Flabel",
+      "role": "text",
+      "rect": [
+        48.0,
+        473.0,
+        46.7,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "status/label",
+      "text": "Revoked",
+      "color": "#eb5e63ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        46.7,
+        14.0
+      ],
+      "baseline": 484.0,
+      "inkBounds": [
+        48.0,
+        473.0,
+        46.69,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fphone-feature-pane/#!sends%2Froot/#!sends%2Fscroll/#!sends%2Flist/#!sends%2Frow%2F55555555-5555-5555-5555-555555555555/meta",
+      "role": "text",
+      "rect": [
+        26.0,
+        495.0,
+        338.0,
+        15.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "meta",
+      "text": "File · 0 / 1 opens · Expires in 1d",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.5,
+        "weight": 400.0,
+        "lineHeight": 15.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        165.62,
+        15.0
+      ],
+      "baseline": 506.5,
+      "inkBounds": [
+        26.0,
+        495.0,
+        165.61,
+        15.0
+      ]
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs",
+      "role": "tablist",
+      "rect": [
+        0.0,
+        790.0,
+        390.0,
+        54.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/bottom-tabs",
+      "label": "Primary navigation",
+      "borderColor": "#332b24ff",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault",
+      "role": "tab",
+      "rect": [
+        4.0,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/vault",
+      "label": "Vault",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/icon",
+      "role": "icon",
+      "rect": [
+        31.6,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fvault/label",
+      "role": "text",
+      "rect": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Vault",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        27.85,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        26.67,
+        820.0,
+        27.85,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator",
+      "role": "tab",
+      "rect": [
+        81.2,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/generator",
+      "label": "Generator",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/icon",
+      "role": "icon",
+      "rect": [
+        108.8,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fgenerator/label",
+      "role": "text",
+      "rect": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Generator",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        54.73,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        90.43,
+        820.0,
+        54.73,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends",
+      "role": "tab",
+      "rect": [
+        158.4,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#44c4c024",
+      "key": "responsive/tab/sends",
+      "label": "Sends",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/icon",
+      "role": "icon",
+      "rect": [
+        186.0,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsends/label",
+      "role": "text",
+      "rect": [
+        177.99,
+        820.0,
+        34.02,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Sends",
+      "color": "#44c4c0ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.02,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        177.99,
+        820.0,
+        34.01,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower",
+      "role": "tab",
+      "rect": [
+        235.6,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/watchtower",
+      "label": "Watchtower",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/icon",
+      "role": "icon",
+      "rect": [
+        263.2,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fwatchtower/label",
+      "role": "text",
+      "rect": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Watchtower",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        65.25,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        239.6,
+        820.0,
+        65.2,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings",
+      "role": "tab",
+      "rect": [
+        312.8,
+        794.0,
+        73.2,
+        46.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "responsive/tab/settings",
+      "label": "Settings",
+      "baseline": 818.0
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/icon",
+      "role": "icon",
+      "rect": [
+        340.4,
+        800.0,
+        18.0,
+        18.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#c4b59eff"
+    },
+    {
+      "path": "kit-root/#!responsive%2Fphone-shell/#!responsive%2Fbottom-tabs/#!responsive%2Ftab%2Fsettings/label",
+      "role": "text",
+      "rect": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Settings",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.91,
+        14.0
+      ],
+      "baseline": 831.0,
+      "inkBounds": [
+        326.95,
+        820.0,
+        44.91,
+        14.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-scrim",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#12100ea6",
+      "key": "sends/create-modal-scrim"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer",
+      "role": "group",
+      "rect": [
+        0.0,
+        0.0,
+        390.0,
+        844.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": true,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-modal-layer",
+      "baseline": 143.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal",
+      "role": "dialog",
+      "rect": [
+        16.0,
+        112.0,
+        358.0,
+        620.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "sends/create-modal",
+      "label": "Create Encrypted Send",
+      "description": "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
+      "baseline": 143.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 8.0,
+          "blur": 16.0,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/surface-shield",
+      "role": "none",
+      "rect": [
+        16.0,
+        112.0,
+        358.0,
+        620.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "surface-shield"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header",
+      "role": "group",
+      "rect": [
+        16.0,
+        112.0,
+        358.0,
+        96.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "header",
+      "baseline": 143.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header/#0",
+      "role": "group",
+      "rect": [
+        32.0,
+        128.0,
+        308.0,
+        64.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "baseline": 143.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header/#0/#0",
+      "role": "text",
+      "rect": [
+        32.0,
+        128.0,
+        308.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Create Encrypted Send",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 15.0,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": -0.13,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        162.94,
+        20.0
+      ],
+      "baseline": 143.5,
+      "inkBounds": [
+        32.0,
+        128.0,
+        162.94,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header/#0/#1",
+      "role": "text",
+      "rect": [
+        32.0,
+        152.0,
+        308.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "text": "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        280.62,
+        40.0
+      ],
+      "baseline": 166.5,
+      "inkBounds": [
+        32.0,
+        152.0,
+        280.61,
+        40.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header/close",
+      "role": "button",
+      "rect": [
+        340.0,
+        126.0,
+        20.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": true,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "close",
+      "label": "Close",
+      "baseline": 144.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/header/close/icon",
+      "role": "icon",
+      "rect": [
+        342.0,
+        128.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#e8dcc8ff"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body",
+      "role": "group",
+      "rect": [
+        16.0,
+        208.0,
+        358.0,
+        468.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "body",
+      "baseline": 220.5,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0",
+      "role": "group",
+      "rect": [
+        16.0,
+        208.0,
+        358.0,
+        558.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "baseline": 220.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form",
+      "role": "group",
+      "rect": [
+        32.0,
+        208.0,
+        326.0,
+        542.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-form",
+      "baseline": 220.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field",
+      "role": "group",
+      "rect": [
+        32.0,
+        208.0,
+        326.0,
+        52.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-kind-field",
+      "label": "Send Type",
+      "baseline": 220.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/label",
+      "role": "group",
+      "rect": [
+        32.0,
+        208.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 220.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/label/text",
+      "role": "text",
+      "rect": [
+        32.0,
+        208.0,
+        68.73,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Send Type",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        68.73,
+        16.0
+      ],
+      "baseline": 220.5,
+      "inkBounds": [
+        32.0,
+        208.0,
+        68.73,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg",
+      "role": "radiogroup",
+      "rect": [
+        32.0,
+        232.0,
+        326.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "sends/create-kind-seg",
+      "label": "Send Type",
+      "baseline": 250.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#332b24ff",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment0",
+      "role": "radio",
+      "rect": [
+        32.0,
+        232.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "segment0",
+      "label": "Text",
+      "itemSelected": true,
+      "baseline": 250.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#7a6b5cff",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment0/label",
+      "role": "text",
+      "rect": [
+        72.7,
+        239.5,
+        27.28,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Text",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        27.28,
+        13.0
+      ],
+      "baseline": 250.5,
+      "inkBounds": [
+        72.7,
+        239.5,
+        27.28,
+        13.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment1",
+      "role": "radio",
+      "rect": [
+        140.66,
+        232.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "segment1",
+      "label": "Credential",
+      "baseline": 250.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment1/label",
+      "role": "text",
+      "rect": [
+        162.38,
+        239.5,
+        65.24,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Credential",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        65.24,
+        13.0
+      ],
+      "baseline": 250.5,
+      "inkBounds": [
+        162.38,
+        239.5,
+        65.24,
+        13.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment2",
+      "role": "radio",
+      "rect": [
+        249.34,
+        232.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "segment2",
+      "label": "File",
+      "baseline": 250.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-kind-field/#!sends%2Fcreate-kind-seg/segment2/label",
+      "role": "text",
+      "rect": [
+        292.48,
+        239.5,
+        22.38,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "File",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        22.38,
+        13.0
+      ],
+      "baseline": 250.5,
+      "inkBounds": [
+        292.48,
+        239.5,
+        22.38,
+        13.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field",
+      "role": "group",
+      "rect": [
+        32.0,
+        272.0,
+        326.0,
+        52.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-name-field",
+      "label": "Send Name",
+      "baseline": 284.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/label",
+      "role": "group",
+      "rect": [
+        32.0,
+        272.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 284.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/label/text",
+      "role": "text",
+      "rect": [
+        32.0,
+        272.0,
+        74.52,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Send Name",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        74.52,
+        16.0
+      ],
+      "baseline": 284.5,
+      "inkBounds": [
+        32.0,
+        272.0,
+        74.51,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/#!sends%2Fcreate-name-input",
+      "role": "textbox",
+      "rect": [
+        32.0,
+        296.0,
+        326.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "sends/create-name-input",
+      "baseline": 310.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/#!sends%2Fcreate-name-input/value",
+      "role": "group",
+      "rect": [
+        32.0,
+        296.0,
+        318.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "value",
+      "baseline": 310.0,
+      "clips": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/#!sends%2Fcreate-name-input/value/#0",
+      "role": "group",
+      "rect": [
+        32.0,
+        310.0,
+        2.0,
+        0.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-name-field/#!sends%2Fcreate-name-input/value/input",
+      "role": "textbox",
+      "rect": [
+        40.0,
+        302.0,
+        310.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "input",
+      "label": "Send Name",
+      "text": "Staging API Key Handoff",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        150.83,
+        16.0
+      ],
+      "baseline": 314.5,
+      "inkBounds": [
+        40.0,
+        302.0,
+        150.83,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-text-field",
+      "role": "group",
+      "rect": [
+        32.0,
+        336.0,
+        326.0,
+        104.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-text-field",
+      "label": "Secret Text",
+      "baseline": 348.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-text-field/label",
+      "role": "group",
+      "rect": [
+        32.0,
+        336.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 348.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-text-field/label/text",
+      "role": "text",
+      "rect": [
+        32.0,
+        336.0,
+        73.28,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Secret Text",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        73.28,
+        16.0
+      ],
+      "baseline": 348.5,
+      "inkBounds": [
+        32.0,
+        336.0,
+        73.28,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-text-field/#!sends%2Fcreate-text-input",
+      "role": "textbox",
+      "rect": [
+        32.0,
+        360.0,
+        326.0,
+        80.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "sends/create-text-input",
+      "baseline": 381.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#ffffff0d",
+          "inset": false
+        },
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-text-field/#!sends%2Fcreate-text-input/input",
+      "role": "textbox",
+      "rect": [
+        40.0,
+        368.0,
+        310.0,
+        17.5
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "input",
+      "label": "Secret Text",
+      "text": "Rotate key after Friday maintenance window.",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 17.5,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        285.02,
+        17.5
+      ],
+      "baseline": 381.5,
+      "inkBounds": [
+        40.0,
+        368.0,
+        285.01,
+        17.5
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section",
+      "role": "group",
+      "rect": [
+        32.0,
+        452.0,
+        326.0,
+        102.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#2a241dff",
+      "key": "sends/availability-section",
+      "borderColor": "#332b24ff",
+      "baseline": 488.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Foffline-row",
+      "role": "group",
+      "rect": [
+        44.0,
+        462.0,
+        302.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/offline-row",
+      "baseline": 488.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Foffline-row/#!sends%2Foffline-label",
+      "role": "text",
+      "rect": [
+        44.0,
+        476.0,
+        246.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/offline-label",
+      "text": "Available while I'm offline",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        155.33,
+        16.0
+      ],
+      "baseline": 488.5,
+      "inkBounds": [
+        44.0,
+        476.0,
+        155.33,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Foffline-row/#!sends%2Foffline-switch",
+      "role": "switch",
+      "rect": [
+        302.0,
+        462.0,
+        44.0,
+        44.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/offline-switch",
+      "label": "Available while I'm offline",
+      "baseline": 492.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Foffline-row/#!sends%2Foffline-switch/control",
+      "role": "group",
+      "rect": [
+        302.0,
+        476.0,
+        36.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "control"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Foffline-row/#!sends%2Foffline-switch/control/thumb",
+      "role": "group",
+      "rect": [
+        316.0,
+        477.0,
+        21.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 7.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#fafafaff",
+      "key": "thumb",
+      "borderColor": "#ffffffff",
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.5,
+          "blur": 0.5,
+          "spread": 0.0,
+          "color": "#0000004d",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Favailability-note",
+      "role": "group",
+      "rect": [
+        44.0,
+        512.0,
+        302.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/availability-note",
+      "baseline": 534.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Favailability-note/icon",
+      "role": "icon",
+      "rect": [
+        44.0,
+        521.5,
+        13.0,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#44c4c0ff"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Favailability-section/#!sends%2Favailability-note/text",
+      "role": "text",
+      "rect": [
+        63.0,
+        512.0,
+        283.0,
+        32.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Stored encrypted on your Virtual Device so it opens even when your devices are offline.",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 12.0,
+        "weight": 400.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        254.33,
+        32.0
+      ],
+      "baseline": 524.0,
+      "inkBounds": [
+        63.0,
+        512.0,
+        257.7,
+        32.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field",
+      "role": "group",
+      "rect": [
+        32.0,
+        566.0,
+        326.0,
+        52.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-pw-mode-field",
+      "label": "Link Access Password",
+      "baseline": 578.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/label",
+      "role": "group",
+      "rect": [
+        32.0,
+        566.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "baseline": 578.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/label/text",
+      "role": "text",
+      "rect": [
+        32.0,
+        566.0,
+        144.66,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "text",
+      "text": "Link Access Password",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        144.66,
+        16.0
+      ],
+      "baseline": 578.5,
+      "inkBounds": [
+        32.0,
+        566.0,
+        144.66,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg",
+      "role": "radiogroup",
+      "rect": [
+        32.0,
+        590.0,
+        326.0,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "sends/create-pw-mode-seg",
+      "label": "Link Access Password Mode",
+      "baseline": 608.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#332b24ff",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment0",
+      "role": "radio",
+      "rect": [
+        32.0,
+        590.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#12100eff",
+      "key": "segment0",
+      "label": "None",
+      "itemSelected": true,
+      "baseline": 608.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 0.5,
+          "color": "#7a6b5cff",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment0/label",
+      "role": "text",
+      "rect": [
+        69.27,
+        597.5,
+        34.12,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "None",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        34.12,
+        13.0
+      ],
+      "baseline": 608.5,
+      "inkBounds": [
+        69.27,
+        597.5,
+        34.11,
+        13.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment1",
+      "role": "radio",
+      "rect": [
+        140.66,
+        590.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "segment1",
+      "label": "Auto-Generate",
+      "baseline": 608.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment1/label",
+      "role": "text",
+      "rect": [
+        152.66,
+        597.5,
+        84.66,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Auto-Generate",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        81.34,
+        13.0
+      ],
+      "baseline": 608.5,
+      "inkBounds": [
+        152.66,
+        597.5,
+        81.34,
+        13.0
+      ],
+      "truncate": true,
+      "textCut": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment2",
+      "role": "radio",
+      "rect": [
+        249.34,
+        590.0,
+        108.66,
+        28.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "segment2",
+      "label": "Custom",
+      "baseline": 608.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fcreate-pw-mode-field/#!sends%2Fcreate-pw-mode-seg/segment2/label",
+      "role": "text",
+      "rect": [
+        279.08,
+        597.5,
+        49.18,
+        13.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Custom",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 400.0,
+        "lineHeight": 13.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        49.18,
+        13.0
+      ],
+      "baseline": 608.5,
+      "inkBounds": [
+        279.08,
+        597.5,
+        49.17,
+        13.0
+      ],
+      "truncate": true
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fhide-sender-switch",
+      "role": "switch",
+      "rect": [
+        32.0,
+        630.0,
+        326.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/hide-sender-switch",
+      "label": "Hide sender identity from recipient",
+      "baseline": 642.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fhide-sender-switch/label",
+      "role": "text",
+      "rect": [
+        32.0,
+        630.0,
+        190.29,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Hide sender identity from recipient",
+      "color": "#9c8d77ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 16.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        190.29,
+        16.0
+      ],
+      "baseline": 642.0,
+      "inkBounds": [
+        32.0,
+        630.0,
+        190.28,
+        16.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fhide-sender-switch/control",
+      "role": "group",
+      "rect": [
+        230.29,
+        630.0,
+        36.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#1a1612ff",
+      "key": "control"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fhide-sender-switch/control/thumb",
+      "role": "group",
+      "rect": [
+        231.29,
+        631.0,
+        21.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 7.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#fafafaff",
+      "key": "thumb",
+      "borderColor": "#ffffffff",
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.5,
+          "blur": 0.5,
+          "spread": 0.0,
+          "color": "#0000004d",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group",
+      "role": "group",
+      "rect": [
+        32.0,
+        658.0,
+        326.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/expiry-group",
+      "baseline": 669.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/label",
+      "role": "text",
+      "rect": [
+        32.0,
+        658.0,
+        326.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Expiration",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        54.77,
+        14.0
+      ],
+      "baseline": 669.0,
+      "inkBounds": [
+        32.0,
+        658.0,
+        54.76,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row",
+      "role": "group",
+      "rect": [
+        32.0,
+        678.0,
+        326.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/expiry-row",
+      "baseline": 692.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F1",
+      "role": "button",
+      "rect": [
+        32.0,
+        678.0,
+        52.95,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/expiry/1",
+      "label": "1 hour",
+      "baseline": 692.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F1/label",
+      "role": "text",
+      "rect": [
+        42.0,
+        681.0,
+        32.95,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "1 hour",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        32.95,
+        14.0
+      ],
+      "baseline": 692.0,
+      "inkBounds": [
+        42.0,
+        681.0,
+        32.95,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F24",
+      "role": "button",
+      "rect": [
+        90.95,
+        678.0,
+        68.58,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/expiry/24",
+      "label": "24 hours",
+      "baseline": 692.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F24/label",
+      "role": "text",
+      "rect": [
+        100.95,
+        681.0,
+        48.58,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "24 hours",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        48.58,
+        14.0
+      ],
+      "baseline": 692.0,
+      "inkBounds": [
+        100.95,
+        681.0,
+        48.57,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F168",
+      "role": "button",
+      "rect": [
+        165.53,
+        678.0,
+        55.66,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "sends/expiry/168",
+      "label": "7 days",
+      "baseline": 692.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F168/label",
+      "role": "text",
+      "rect": [
+        175.53,
+        681.0,
+        35.66,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "7 days",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        35.66,
+        14.0
+      ],
+      "baseline": 692.0,
+      "inkBounds": [
+        175.53,
+        681.0,
+        35.66,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F720",
+      "role": "button",
+      "rect": [
+        227.2,
+        678.0,
+        63.6,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/expiry/720",
+      "label": "30 days",
+      "baseline": 692.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fexpiry-group/#!sends%2Fexpiry-row/#!sends%2Fexpiry%2F720/label",
+      "role": "text",
+      "rect": [
+        237.2,
+        681.0,
+        43.6,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "30 days",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        43.6,
+        14.0
+      ],
+      "baseline": 692.0,
+      "inkBounds": [
+        237.2,
+        681.0,
+        43.6,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group",
+      "role": "group",
+      "rect": [
+        32.0,
+        710.0,
+        326.0,
+        40.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/opens-group",
+      "baseline": 721.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/label",
+      "role": "text",
+      "rect": [
+        32.0,
+        710.0,
+        326.0,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Open Limit",
+      "color": "#c4b59eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        58.73,
+        14.0
+      ],
+      "baseline": 721.0,
+      "inkBounds": [
+        32.0,
+        710.0,
+        58.72,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row",
+      "role": "group",
+      "rect": [
+        32.0,
+        730.0,
+        326.0,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/opens-row",
+      "baseline": 744.0
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2FUnlimited",
+      "role": "button",
+      "rect": [
+        32.0,
+        730.0,
+        71.73,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "sends/max-opens/Unlimited",
+      "label": "Unlimited",
+      "baseline": 744.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2FUnlimited/label",
+      "role": "text",
+      "rect": [
+        42.0,
+        733.0,
+        51.73,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Unlimited",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        51.73,
+        14.0
+      ],
+      "baseline": 744.0,
+      "inkBounds": [
+        42.0,
+        733.0,
+        51.72,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F1 open",
+      "role": "button",
+      "rect": [
+        109.73,
+        730.0,
+        55.34,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/max-opens/1 open",
+      "label": "1 open",
+      "baseline": 744.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F1 open/label",
+      "role": "text",
+      "rect": [
+        119.73,
+        733.0,
+        35.34,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "1 open",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        35.34,
+        14.0
+      ],
+      "baseline": 744.0,
+      "inkBounds": [
+        119.73,
+        733.0,
+        35.34,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F5 opens",
+      "role": "button",
+      "rect": [
+        171.07,
+        730.0,
+        63.55,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/max-opens/5 opens",
+      "label": "5 opens",
+      "baseline": 744.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F5 opens/label",
+      "role": "text",
+      "rect": [
+        181.07,
+        733.0,
+        43.55,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "5 opens",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        43.55,
+        14.0
+      ],
+      "baseline": 744.0,
+      "inkBounds": [
+        181.07,
+        733.0,
+        43.55,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F10 opens",
+      "role": "button",
+      "rect": [
+        240.63,
+        730.0,
+        68.81,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 6.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/max-opens/10 opens",
+      "label": "10 opens",
+      "baseline": 744.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/body/#0/#!sends%2Fcreate-form/#!sends%2Fopens-group/#!sends%2Fopens-row/#!sends%2Fmax-opens%2F10 opens/label",
+      "role": "text",
+      "rect": [
+        250.63,
+        733.0,
+        48.81,
+        14.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "10 opens",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 11.0,
+        "weight": 500.0,
+        "lineHeight": 14.0,
+        "tracking": 0.22,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        48.81,
+        14.0
+      ],
+      "baseline": 744.0,
+      "inkBounds": [
+        250.63,
+        733.0,
+        48.81,
+        14.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer",
+      "role": "group",
+      "rect": [
+        16.0,
+        676.0,
+        358.0,
+        56.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "footer",
+      "borderColor": "#332b24ff",
+      "baseline": 708.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer",
+      "role": "group",
+      "rect": [
+        155.48,
+        692.0,
+        202.52,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-footer",
+      "baseline": 708.5
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer/#!sends%2Fcreate-cancel-btn",
+      "role": "button",
+      "rect": [
+        155.48,
+        692.0,
+        68.81,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "sends/create-cancel-btn",
+      "label": "Cancel",
+      "baseline": 708.5,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "blur": 0.0,
+          "spread": 1.0,
+          "color": "#332b24ff",
+          "inset": true
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer/#!sends%2Fcreate-cancel-btn/label",
+      "role": "text",
+      "rect": [
+        167.48,
+        694.0,
+        44.81,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Cancel",
+      "color": "#e8dcc8ff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        44.81,
+        20.0
+      ],
+      "baseline": 708.5,
+      "inkBounds": [
+        167.48,
+        694.0,
+        44.81,
+        20.0
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer/#!sends%2Fcreate-submit-btn",
+      "role": "button",
+      "rect": [
+        232.3,
+        692.0,
+        125.7,
+        24.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 8.0,
+      "focusable": true,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#44c4c0ff",
+      "key": "sends/create-submit-btn",
+      "label": "Create Send",
+      "baseline": 712.0,
+      "shadows": [
+        {
+          "x": 0.0,
+          "y": 1.0,
+          "blur": 1.5,
+          "spread": 0.0,
+          "color": "#0000006b",
+          "inset": false
+        }
+      ]
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer/#!sends%2Fcreate-submit-btn/icon",
+      "role": "icon",
+      "rect": [
+        244.3,
+        696.0,
+        16.0,
+        16.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "icon",
+      "color": "#12100eff"
+    },
+    {
+      "path": "kit-root/#!sends%2Fcreate-modal-layer/#!sends%2Fcreate-modal/footer/#!sends%2Fcreate-footer/#!sends%2Fcreate-submit-btn/label",
+      "role": "text",
+      "rect": [
+        266.3,
+        694.0,
+        79.7,
+        20.0
+      ],
+      "opacity": 1.0,
+      "layerOpacity": 1.0,
+      "scale": 1.0,
+      "blur": 0.0,
+      "backdropBlur": 0.0,
+      "radius": 0.0,
+      "focusable": false,
+      "focused": false,
+      "focusVisible": false,
+      "inert": false,
+      "loopPhase": null,
+      "fill": "#00000000",
+      "key": "label",
+      "text": "Create Send",
+      "color": "#12100eff",
+      "textStyle": {
+        "size": 13.5,
+        "weight": 500.0,
+        "lineHeight": 20.0,
+        "tracking": 0.0,
+        "italic": false,
+        "family": "Inter Variable"
+      },
+      "textSize": [
+        79.7,
+        20.0
+      ],
+      "baseline": 708.5,
+      "inkBounds": [
+        266.3,
+        694.0,
+        79.7,
+        20.0
+      ]
+    }
+  ],
+  "warnings": [],
+  "title": "Arxiph",
+  "accessibility": {
+    "bounds": [
+      0.0,
+      0.0,
+      390.0,
+      844.0
+    ],
+    "children": [
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          390.0,
+          844.0
+        ],
+        "children": [
+          {
+            "bounds": [
+              0.0,
+              0.0,
+              390.0,
+              844.0
+            ],
+            "children": [
+              {
+                "bounds": [
+                  16.0,
+                  112.0,
+                  358.0,
+                  620.0
+                ],
+                "children": [
+                  {
+                    "bounds": [
+                      16.0,
+                      112.0,
+                      358.0,
+                      96.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          32.0,
+                          128.0,
+                          308.0,
+                          20.0
+                        ],
+                        "name": "Create Encrypted Send",
+                        "role": "label"
+                      },
+                      {
+                        "bounds": [
+                          32.0,
+                          152.0,
+                          308.0,
+                          40.0
+                        ],
+                        "name": "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
+                        "role": "label"
+                      },
+                      {
+                        "actions": [
+                          "click",
+                          "focus"
+                        ],
+                        "bounds": [
+                          340.0,
+                          126.0,
+                          20.0,
+                          20.0
+                        ],
+                        "key": "close",
+                        "name": "Close",
+                        "role": "button",
+                        "states": [
+                          "focused"
+                        ]
+                      }
+                    ],
+                    "key": "header",
+                    "role": "group"
+                  },
+                  {
+                    "actions": [
+                      "scroll-up",
+                      "scroll-down",
+                      "set-scroll-offset"
+                    ],
+                    "bounds": [
+                      16.0,
+                      208.0,
+                      358.0,
+                      468.0
+                    ],
+                    "children": [
+                      {
+                        "actions": [
+                          "scroll-into-view"
+                        ],
+                        "bounds": [
+                          32.0,
+                          208.0,
+                          326.0,
+                          542.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              208.0,
+                              326.0,
+                              52.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  232.0,
+                                  326.0,
+                                  28.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      32.0,
+                                      232.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment0",
+                                    "name": "Text",
+                                    "position": 1,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "checked"
+                                    ]
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      140.7,
+                                      232.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment1",
+                                    "name": "Credential",
+                                    "position": 2,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "unchecked"
+                                    ]
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      249.3,
+                                      232.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment2",
+                                    "name": "File",
+                                    "position": 3,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "unchecked"
+                                    ]
+                                  }
+                                ],
+                                "key": "sends/create-kind-seg",
+                                "name": "Send Type",
+                                "role": "radio-group",
+                                "setSize": 3
+                              }
+                            ],
+                            "key": "sends/create-kind-field",
+                            "name": "Send Type",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              272.0,
+                              326.0,
+                              52.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  296.0,
+                                  326.0,
+                                  28.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      32.0,
+                                      296.0,
+                                      318.0,
+                                      28.0
+                                    ],
+                                    "children": [
+                                      {
+                                        "actions": [
+                                          "click",
+                                          "focus",
+                                          "set-value",
+                                          "replace-selected-text",
+                                          "set-text-selection",
+                                          "scroll-into-view"
+                                        ],
+                                        "bounds": [
+                                          40.0,
+                                          302.0,
+                                          310.0,
+                                          16.0
+                                        ],
+                                        "key": "input",
+                                        "name": "Send Name",
+                                        "placeholder": "e.g. Staging API Key Handoff",
+                                        "role": "text-input",
+                                        "selection": [
+                                          1,
+                                          23,
+                                          1,
+                                          23
+                                        ],
+                                        "value": "Staging API Key Handoff"
+                                      }
+                                    ],
+                                    "key": "value",
+                                    "role": "group"
+                                  }
+                                ],
+                                "key": "sends/create-name-input",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "sends/create-name-field",
+                            "name": "Send Name",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              336.0,
+                              326.0,
+                              104.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  360.0,
+                                  326.0,
+                                  80.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "set-value",
+                                      "replace-selected-text",
+                                      "set-text-selection",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      40.0,
+                                      368.0,
+                                      310.0,
+                                      17.5
+                                    ],
+                                    "key": "input",
+                                    "name": "Secret Text",
+                                    "placeholder": "Enter the sensitive text to share...",
+                                    "role": "multiline-text-input",
+                                    "selection": [
+                                      1,
+                                      43,
+                                      1,
+                                      43
+                                    ],
+                                    "value": "Rotate key after Friday maintenance window."
+                                  }
+                                ],
+                                "key": "sends/create-text-input",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "sends/create-text-field",
+                            "name": "Secret Text",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              452.0,
+                              326.0,
+                              102.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  44.0,
+                                  462.0,
+                                  302.0,
+                                  44.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      44.0,
+                                      476.0,
+                                      246.0,
+                                      16.0
+                                    ],
+                                    "key": "sends/offline-label",
+                                    "name": "Available while I'm offline",
+                                    "role": "label"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      302.0,
+                                      462.0,
+                                      44.0,
+                                      44.0
+                                    ],
+                                    "key": "sends/offline-switch",
+                                    "name": "Available while I'm offline",
+                                    "role": "switch",
+                                    "states": [
+                                      "checked"
+                                    ]
+                                  }
+                                ],
+                                "key": "sends/offline-row",
+                                "role": "group"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  44.0,
+                                  512.0,
+                                  302.0,
+                                  32.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      44.0,
+                                      521.5,
+                                      13.0,
+                                      13.0
+                                    ],
+                                    "key": "icon",
+                                    "role": "image"
+                                  },
+                                  {
+                                    "actions": [
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      63.0,
+                                      512.0,
+                                      283.0,
+                                      32.0
+                                    ],
+                                    "key": "text",
+                                    "name": "Stored encrypted on your Virtual Device so it opens even when your devices are offline.",
+                                    "role": "label"
+                                  }
+                                ],
+                                "key": "sends/availability-note",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "sends/availability-section",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              566.0,
+                              326.0,
+                              52.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  590.0,
+                                  326.0,
+                                  28.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      32.0,
+                                      590.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment0",
+                                    "name": "None",
+                                    "position": 1,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "checked"
+                                    ]
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      140.7,
+                                      590.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment1",
+                                    "name": "Auto-Generate",
+                                    "position": 2,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "unchecked"
+                                    ]
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      249.3,
+                                      590.0,
+                                      108.7,
+                                      28.0
+                                    ],
+                                    "key": "segment2",
+                                    "name": "Custom",
+                                    "position": 3,
+                                    "role": "radio-button",
+                                    "states": [
+                                      "unchecked"
+                                    ]
+                                  }
+                                ],
+                                "key": "sends/create-pw-mode-seg",
+                                "name": "Link Access Password Mode",
+                                "role": "radio-group",
+                                "setSize": 3
+                              }
+                            ],
+                            "key": "sends/create-pw-mode-field",
+                            "name": "Link Access Password",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "click",
+                              "focus",
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              630.0,
+                              326.0,
+                              16.0
+                            ],
+                            "key": "sends/hide-sender-switch",
+                            "name": "Hide sender identity from recipient",
+                            "role": "switch",
+                            "states": [
+                              "unchecked"
+                            ]
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              658.0,
+                              326.0,
+                              40.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  658.0,
+                                  326.0,
+                                  14.0
+                                ],
+                                "key": "label",
+                                "name": "Expiration",
+                                "role": "label"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  678.0,
+                                  326.0,
+                                  20.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      32.0,
+                                      678.0,
+                                      53.0,
+                                      20.0
+                                    ],
+                                    "key": "sends/expiry/1",
+                                    "name": "1 hour",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      91.0,
+                                      678.0,
+                                      68.6,
+                                      20.0
+                                    ],
+                                    "key": "sends/expiry/24",
+                                    "name": "24 hours",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      165.5,
+                                      678.0,
+                                      55.7,
+                                      20.0
+                                    ],
+                                    "key": "sends/expiry/168",
+                                    "name": "7 days",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      227.2,
+                                      678.0,
+                                      63.6,
+                                      20.0
+                                    ],
+                                    "key": "sends/expiry/720",
+                                    "name": "30 days",
+                                    "role": "button"
+                                  }
+                                ],
+                                "key": "sends/expiry-row",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "sends/expiry-group",
+                            "role": "group"
+                          },
+                          {
+                            "actions": [
+                              "scroll-into-view"
+                            ],
+                            "bounds": [
+                              32.0,
+                              710.0,
+                              326.0,
+                              40.0
+                            ],
+                            "children": [
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  710.0,
+                                  326.0,
+                                  14.0
+                                ],
+                                "key": "label",
+                                "name": "Open Limit",
+                                "role": "label"
+                              },
+                              {
+                                "actions": [
+                                  "scroll-into-view"
+                                ],
+                                "bounds": [
+                                  32.0,
+                                  730.0,
+                                  326.0,
+                                  20.0
+                                ],
+                                "children": [
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      32.0,
+                                      730.0,
+                                      71.7,
+                                      20.0
+                                    ],
+                                    "key": "sends/max-opens/Unlimited",
+                                    "name": "Unlimited",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      109.7,
+                                      730.0,
+                                      55.3,
+                                      20.0
+                                    ],
+                                    "key": "sends/max-opens/1 open",
+                                    "name": "1 open",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      171.1,
+                                      730.0,
+                                      63.6,
+                                      20.0
+                                    ],
+                                    "key": "sends/max-opens/5 opens",
+                                    "name": "5 opens",
+                                    "role": "button"
+                                  },
+                                  {
+                                    "actions": [
+                                      "click",
+                                      "focus",
+                                      "scroll-into-view"
+                                    ],
+                                    "bounds": [
+                                      240.6,
+                                      730.0,
+                                      68.8,
+                                      20.0
+                                    ],
+                                    "key": "sends/max-opens/10 opens",
+                                    "name": "10 opens",
+                                    "role": "button"
+                                  }
+                                ],
+                                "key": "sends/opens-row",
+                                "role": "group"
+                              }
+                            ],
+                            "key": "sends/opens-group",
+                            "role": "group"
+                          }
+                        ],
+                        "key": "sends/create-form",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "body",
+                    "role": "scroll-view",
+                    "scroll": [
+                      0.0,
+                      0.0,
+                      90.0
+                    ],
+                    "states": [
+                      "clips"
+                    ]
+                  },
+                  {
+                    "bounds": [
+                      16.0,
+                      676.0,
+                      358.0,
+                      56.0
+                    ],
+                    "children": [
+                      {
+                        "bounds": [
+                          155.5,
+                          692.0,
+                          202.5,
+                          24.0
+                        ],
+                        "children": [
+                          {
+                            "actions": [
+                              "click",
+                              "focus"
+                            ],
+                            "bounds": [
+                              155.5,
+                              692.0,
+                              68.8,
+                              24.0
+                            ],
+                            "key": "sends/create-cancel-btn",
+                            "name": "Cancel",
+                            "role": "button"
+                          },
+                          {
+                            "actions": [
+                              "click",
+                              "focus"
+                            ],
+                            "bounds": [
+                              232.3,
+                              692.0,
+                              125.7,
+                              24.0
+                            ],
+                            "key": "sends/create-submit-btn",
+                            "name": "Create Send",
+                            "role": "button"
+                          }
+                        ],
+                        "key": "sends/create-footer",
+                        "role": "group"
+                      }
+                    ],
+                    "key": "footer",
+                    "role": "group"
+                  }
+                ],
+                "description": "Encrypted client-side with a one-time #1 fragment key and auto-shredded on revoke.",
+                "key": "sends/create-modal",
+                "name": "Create Encrypted Send",
+                "role": "dialog",
+                "states": [
+                  "modal"
+                ]
+              }
+            ],
+            "key": "sends/create-modal-layer",
+            "role": "group"
+          }
+        ],
+        "key": "kit-root",
+        "role": "group"
+      },
+      {
+        "bounds": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "role": "status",
+        "states": [
+          "live-polite"
+        ]
+      }
+    ],
+    "name": "Arxiph",
+    "role": "window"
+  }
+}
