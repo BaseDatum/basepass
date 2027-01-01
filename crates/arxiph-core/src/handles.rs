@@ -18,9 +18,9 @@ pub const RESERVED_HUMAN_SUFFIX: &str = "_agent";
 /// Maximum input length accepted by client pre-checks (directory max is 32).
 pub const HANDLE_INPUT_MAX_LEN: usize = 48;
 /// Canonical Arxiph host for HTTPS contact links.
-pub const CONTACT_LINK_HOST: &str = "u.arxiph.com";
+pub const CONTACT_LINK_HOST: &str = "link.arxiph.com";
 /// Canonical HTTPS prefix for Arxiph contact links.
-pub const CONTACT_LINK_HTTPS_PREFIX: &str = "https://u.arxiph.com/c/#";
+pub const CONTACT_LINK_HTTPS_PREFIX: &str = "https://link.arxiph.com/c/#";
 /// Private Base app-URI prefix for contact links.
 pub const CONTACT_LINK_APP_URI_PREFIX: &str = "privatebase://contact/v1/";
 /// Header prefix for Arxiph metadata inside Private Base contact delivery notes.
@@ -210,7 +210,7 @@ pub fn format_security_code(code: &str, per_row: usize) -> String {
 
 /// Rewrite a Private Base contact app URI (`privatebase://contact/v1/<b64>`) or any HTTPS
 /// contact link (`https://<host>/c/#<b64>`) onto [`CONTACT_LINK_HOST`]
-/// (`https://u.arxiph.com/c/#<b64>`). Returns `None` for any other URL or an empty payload.
+/// (`https://link.arxiph.com/c/#<b64>`). Returns `None` for any other URL or an empty payload.
 #[must_use]
 pub fn contact_link_https(link: &str) -> Option<String> {
     let trimmed = link.trim();

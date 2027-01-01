@@ -181,7 +181,7 @@ async fn handle_status_signed_out_json() {
     assert!(doc["directory"].is_object());
     assert!(doc["directory"]["alarm"].is_null());
     assert_eq!(doc["directory"]["lookups_left"], 0);
-    assert_eq!(doc["directory"]["connect_requests_left"], 0);
+    assert!(doc["directory"]["last_check_unix_secs"].is_null());
 
     let text_out = execute_handle(
         &vault,
@@ -194,6 +194,10 @@ async fn handle_status_signed_out_json() {
     .await
     .expect("handle status text");
     assert!(text_out.stdout.contains("Your handle"));
+    // Never checked: no fake "OK" directory and no zero quota that is really unknown.
+    assert!(text_out.stdout.contains("Not checked yet"));
+    assert!(text_out.stdout.contains("Not loaded yet"));
+    assert!(!text_out.stdout.contains("Lookups left"));
 
     vault.close().await;
 }

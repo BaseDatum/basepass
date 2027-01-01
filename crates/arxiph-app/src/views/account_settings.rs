@@ -7,7 +7,7 @@
 use arxiph_core::handles::{check_claimable_by_human, display_agent_address, display_handle};
 use arxiph_core::qr::{ErrorCorrection, QrMatrix};
 use arxiph_crypto::secret::{ExposeSecret, secret_string};
-use arxiph_store::contacts::HandlesAlarm;
+use arxiph_store::contacts::{HandleDirectoryStatus, HandlesAlarm};
 use arxiph_theme::{ArxiphExt, Kit, icons, metrics};
 use rune::{El, LiveRegion, Tx, col, el, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Dialog, Field, TextInput};
@@ -209,6 +209,11 @@ pub(crate) fn signin_card(
         .build(k)
         .key("settings/account/signout-btn");
 
+        let identity = c
+            .account
+            .email
+            .as_deref()
+            .unwrap_or(strings::ACCOUNT_IDENTITY_PASSKEY);
         card = card
             .child(
                 field_row("settings/account/status-row", "Status", pill)
@@ -216,6 +221,22 @@ pub(crate) fn signin_card(
                     .stacked(compact)
                     .trailing(signout_btn)
                     .build(k),
+            )
+            .child(
+                field_row(
+                    "settings/account/identity-row",
+                    strings::ACCOUNT_IDENTITY_LABEL,
+                    text(identity)
+                        .key("settings/account/identity-text")
+                        .font(k.ty.ui)
+                        .color(k.c.text_strong)
+                        .selectable(true)
+                        .truncate()
+                        .w_full(),
+                )
+                .label_width(label_w)
+                .stacked(compact)
+                .build(k),
             )
             .child(
                 text(body)
@@ -231,6 +252,19 @@ pub(crate) fn signin_card(
         // A passkey-only account has no verified contact, which the hosted Virtual Device
         // requires by default: offer only signing in to an existing account there.
         let offer_passkey_sign_up = placement == SigninPlacement::Account;
+
+        // Sign-in is per device and never syncs: a handle synced from another device does not
+        // sign this one in.
+        if c.my_handle.is_some() {
+            card = card.child(
+                Callout::info()
+                    .description(strings::ACCOUNT_DEVICE_NEEDS_SIGN_IN)
+                    .icon(&icons::raw::INFO)
+                    .build(k)
+                    .key("settings/account/device-needs-sign-in")
+                    .w_full(),
+            );
+        }
 
         card = card
             .child(
@@ -464,7 +498,7 @@ fn build_handle_card(
         let state_pill = if mine.published {
             status_pill(
                 "settings/account/handle-state-pill",
-                "Active",
+                strings::HANDLE_ACTIVE,
                 Some(&icons::raw::CIRCLE_CHECK),
                 PillTone::Success,
                 k,
@@ -847,7 +881,7 @@ fn build_directory_card(
     let c = &unlocked.contacts;
     let dir = &c.directory;
     let mut card = field_card("settings/account/directory-card")
-        .title("Directory & security code")
+        .title(strings::DIRECTORY_TITLE)
         .gap(10.0);
 
     if let Some(alarm) = dir.alarm {
@@ -891,23 +925,51 @@ fn build_directory_card(
                     ),
             );
     } else {
-        let (pill_label, pill_icon, pill_tone) = if dir.last_check_unix_secs.is_some() {
-            ("Verified", &icons::raw::SHIELD_CHECK, PillTone::Success)
+        let status_el = if c.my_handle.is_none() || !c.account.signed_in {
+            let hint = if c.my_handle.is_none() {
+                strings::DIRECTORY_NEEDS_HANDLE
+            } else {
+                strings::DIRECTORY_NEEDS_SIGN_IN
+            };
+            text(hint)
+                .key("settings/account/directory-hint")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full()
         } else {
-            ("Not checked yet", &icons::raw::SHIELD, PillTone::Muted)
+            let (pill_label, pill_icon, pill_tone) = if c.directory_checking {
+                (
+                    strings::DIRECTORY_CHECKING,
+                    &icons::raw::REFRESH_CW,
+                    PillTone::Accent,
+                )
+            } else if dir.last_check_unix_secs.is_some() {
+                (
+                    strings::DIRECTORY_VERIFIED,
+                    &icons::raw::SHIELD_CHECK,
+                    PillTone::Success,
+                )
+            } else {
+                (
+                    strings::DIRECTORY_NOT_CHECKED,
+                    &icons::raw::SHIELD,
+                    PillTone::Muted,
+                )
+            };
+            status_pill(
+                "settings/account/directory-pill",
+                pill_label,
+                Some(pill_icon),
+                pill_tone,
+                k,
+                ext,
+            )
         };
-        let status_el = status_pill(
-            "settings/account/directory-pill",
-            pill_label,
-            Some(pill_icon),
-            pill_tone,
-            k,
-            ext,
-        );
         card = card.child(
             field_row(
                 "settings/account/directory-status-row",
-                "Directory",
+                strings::DIRECTORY_LABEL,
                 status_el,
             )
             .label_width(label_w)
@@ -919,17 +981,14 @@ fn build_directory_card(
     card = card
         .child(
             field_row(
-                "settings/account/directory-quota-row",
-                "Daily quota",
-                text(format!(
-                    "{} lookups · {} connect requests left",
-                    dir.lookups_left, dir.connect_requests_left
-                ))
-                .key("settings/account/directory-quota-text")
-                .font(ext.ui_tabular)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
+                "settings/account/directory-lookups-row",
+                strings::DIRECTORY_LOOKUPS_LABEL,
+                text(lookups_label(dir))
+                    .key("settings/account/directory-lookups-text")
+                    .font(ext.ui_tabular)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
             )
             .label_width(label_w)
             .stacked(compact)
@@ -943,7 +1002,7 @@ fn build_directory_card(
                 .gap(8.0)
                 .child(
                     scroll_safe_disabled(
-                        Button::new("Check now")
+                        Button::new(strings::DIRECTORY_CHECK_NOW)
                             .variant(ButtonVariant::Outline)
                             .control_size(ControlSize::Small)
                             .icon(&icons::raw::REFRESH_CW)
@@ -955,7 +1014,10 @@ fn build_directory_card(
                                     tx,
                                 );
                             }),
-                        c.busy,
+                        c.busy
+                            || c.directory_checking
+                            || c.my_handle.is_none()
+                            || !c.account.signed_in,
                         ButtonVariant::Outline,
                         k,
                     )
@@ -1172,6 +1234,18 @@ pub(crate) fn render_check_result(
             .color(k.c.danger.fg)
             .wrap()
             .w_full(),
+    }
+}
+
+/// What the lookups row says: this device's cached blind lookup tokens, never a server quota.
+/// Before the first directory check nothing is known, and `0` means "fetched when needed".
+fn lookups_label(dir: &HandleDirectoryStatus) -> String {
+    if dir.last_check_unix_secs.is_none() {
+        strings::DIRECTORY_LOOKUPS_NOT_LOADED.to_owned()
+    } else if dir.lookups_left == 0 {
+        strings::DIRECTORY_LOOKUPS_ON_DEMAND.to_owned()
+    } else {
+        strings::DIRECTORY_LOOKUPS_READY.replace("{count}", &dir.lookups_left.to_string())
     }
 }
 

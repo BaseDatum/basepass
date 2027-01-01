@@ -358,7 +358,10 @@ fn empty_contacts_card(
     k: &Kit,
     ext: &ArxiphExt,
 ) -> El {
-    let body = if !contacts.account.signed_in {
+    let body = if !contacts.account.signed_in && contacts.my_handle.is_some() {
+        // The handle synced from another device; sign-in does not (it is per device).
+        strings::ACCOUNT_DEVICE_NEEDS_SIGN_IN.to_owned()
+    } else if !contacts.account.signed_in {
         strings::EMPTY_CONTACTS_SIGNED_OUT_BODY.to_owned()
     } else if let Some(mine) = &contacts.my_handle {
         strings::EMPTY_CONTACTS_BODY.replace("{handle}", &display_handle(&mine.handle))
@@ -423,15 +426,27 @@ fn empty_contacts_card(
                 |s: &mut AppState, tx: &mut Tx| open_add_contact(s, tx),
             ));
     } else {
-        actions = actions.child(action_btn(
-            "contacts/empty-primary-btn",
-            strings::CONTACTS_ADD,
-            ButtonVariant::Contrast,
-            Some(&icons::raw::PLUS),
-            compact,
-            k,
-            |s: &mut AppState, tx: &mut Tx| open_add_contact(s, tx),
-        ));
+        actions = actions
+            .child(action_btn(
+                "contacts/empty-primary-btn",
+                strings::CONTACTS_ADD,
+                ButtonVariant::Contrast,
+                Some(&icons::raw::PLUS),
+                compact,
+                k,
+                |s: &mut AppState, tx: &mut Tx| open_add_contact(s, tx),
+            ))
+            .child(action_btn(
+                "contacts/empty-secondary-btn",
+                strings::CONTACTS_ADD_IN_PERSON,
+                ButtonVariant::Outline,
+                Some(&icons::raw::QR_CODE),
+                compact,
+                k,
+                |s: &mut AppState, tx: &mut Tx| {
+                    dispatch_contacts_command(s, ContactsCommand::ShowLanOffer, tx);
+                },
+            ));
     }
 
     field_card("contacts/empty")

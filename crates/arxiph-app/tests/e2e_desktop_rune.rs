@@ -261,6 +261,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "views-sends-create-on",
         "views-sends-create-disabled",
         "views-sends-create-vd-sign-in",
+        "views-sends-create-vd-unavailable",
         "views-requests",
         // Desktop shell, local MCP & invite QR (7)
         "desktop-quick-access",
@@ -347,13 +348,21 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "responsive-phone-contacts-inbox",
         "responsive-phone-contacts-verify",
         "responsive-phone-settings-account",
+        "settings-account-synced-handle-signed-out",
+        "settings-account-publishing",
+        "settings-security-kit-elsewhere-dark",
+        "settings-security-kit-elsewhere-light",
+        "settings-security-kit-here",
+        "settings-security-kit-confirmed",
+        "responsive-phone-sends-created",
+        "responsive-phone-sends-share-handle",
     ];
 
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(
         actual_names.len(),
-        127,
-        "must preserve all 127 named scenes"
+        136,
+        "must preserve all 136 named scenes"
     );
     assert_eq!(actual_names, expected_scene_names);
 

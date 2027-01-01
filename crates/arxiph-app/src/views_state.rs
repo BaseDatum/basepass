@@ -1889,6 +1889,21 @@ pub fn scene_views_sends_create_disabled(state: &mut AppState) {
     populate_create_send_scene(state, None, false);
 }
 
+/// Scene `views-sends-create-vd-unavailable`: Create Send dialog signed in while Private Base
+/// reports the hosted Virtual Device unavailable: the offline option says why, with the Private
+/// Base code, and offers Retry.
+pub fn scene_views_sends_create_vd_unavailable(state: &mut AppState) {
+    populate_create_send_scene(state, None, false);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.contacts.account.configured = true;
+        unlocked.contacts.account.signed_in = true;
+        if let Some(summary) = unlocked.sync_summary.as_mut() {
+            summary.virtual_device.access = arxiph_store::VirtualDeviceAccess::Unavailable;
+            summary.virtual_device.code = Some(5015);
+        }
+    }
+}
+
 /// Scene `views-sends-create-vd-sign-in`: Create Send dialog while signed out of Private Base:
 /// the offline option explains the Virtual Device, shows the free-for-now notice and "Sign in".
 pub fn scene_views_sends_create_vd_sign_in(state: &mut AppState) {

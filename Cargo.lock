@@ -702,6 +702,7 @@ dependencies = [
  "thiserror 2.0.27",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "uuid",
  "virtual-device-protocol",
  "zeroize",

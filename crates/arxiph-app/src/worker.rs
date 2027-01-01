@@ -44,7 +44,8 @@ use privatebase::agents::AgentEvent;
 use privatebase::{
     BiometricPromptOptions, BlobSubscription, KeyGateSummary, KnownPeerRecord, LanPairingOffer,
     LanPairingPurpose, PendingApproval, PendingPairingConfirmation, PlatformLockSignal,
-    PrivateBase, Recover, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus, WatchEvent,
+    PrivateBase, Recover, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus,
+    RecoveryStatusSubscription, WatchEvent,
 };
 use rune::Waker;
 use tokio::sync::mpsc;
@@ -131,6 +132,13 @@ pub enum WorkerCommand {
     UnlockPasskeyPrf {
         rp_id: String,
     },
+    /// Connect the hosted Virtual Device again ("Retry" where offline Sends explain why they are
+    /// unavailable); answered by `WorkerEvent::SyncStatusUpdated`.
+    ConnectVirtualDevice,
+    /// Internal loopback: a security-key unlock task opened the vault; run the post-unlock
+    /// steps every unlock runs ([`complete_unlock`]: subscriptions, snapshot, Private Base
+    /// hosted auth and handles).
+    CompleteUnlock,
     /// Reset vault lock offline using a 24-word BIP-39 Recovery Kit phrase.
     ResetLockWithRecoveryKit {
         kit_words: SecretString,
@@ -450,6 +458,8 @@ impl fmt::Debug for WorkerCommand {
                 .debug_struct("UnlockPasskeyPrf")
                 .field("rp_id", rp_id)
                 .finish(),
+            Self::CompleteUnlock => f.write_str("CompleteUnlock"),
+            Self::ConnectVirtualDevice => f.write_str("ConnectVirtualDevice"),
             Self::ResetLockWithRecoveryKit { .. } => f
                 .debug_struct("ResetLockWithRecoveryKit")
                 .field("kit_words", &REDACTED)
@@ -900,6 +910,11 @@ pub enum WorkerEvent {
         factors: Vec<RecoveryFactorInfo>,
         key_gates: Vec<KeyGateSummary>,
     },
+    /// A "Sync now" finished: `Ok(unix secs)` or a readable error.
+    SyncNowFinished(Result<u64, String>),
+    /// Private Base published a new recovery status (`recovery().subscribe`): kit saved or
+    /// confirmed, kit available on this device, factors or devices changed.
+    RecoveryStatusChanged(Box<RecoveryStatus>),
     /// QR recovery request / SAS comparison words ready.
     QrApprovalChallenge {
         request_code: String,
@@ -1140,6 +1155,15 @@ impl fmt::Debug for WorkerEvent {
             Self::ParkStatusUpdated { parked_updates } => f
                 .debug_struct("ParkStatusUpdated")
                 .field("parked_updates", parked_updates)
+                .finish(),
+            Self::SyncNowFinished(result) => f
+                .debug_tuple("SyncNowFinished")
+                .field(&result.is_ok())
+                .finish(),
+            Self::RecoveryStatusChanged(status) => f
+                .debug_struct("RecoveryStatusChanged")
+                .field("kit_saved", &status.kit_saved)
+                .field("kit_available_here", &status.kit_available_here)
                 .finish(),
             Self::RecoveryCenterUpdated {
                 devices,
@@ -1469,6 +1493,8 @@ struct WorkerState {
     display_watches: Vec<(LiveSurface, privatebase::WatchGuard)>,
     blob_subscription: Option<BlobSubscription>,
     agent_event_sub_id: Option<u64>,
+    /// Live recovery status (kit saved / available here) while unlocked.
+    recovery_status_sub: Option<RecoveryStatusSubscription>,
     contacts: crate::contacts_worker::ContactsWorkerState,
     change_task: Option<tokio::task::JoinHandle<()>>,
     watchtower: WatchtowerEngine,
@@ -1577,6 +1603,7 @@ async fn run_worker_loop(
         display_watches: Vec::new(),
         blob_subscription: None,
         agent_event_sub_id: None,
+        recovery_status_sub: None,
         contacts: crate::contacts_worker::ContactsWorkerState::default(),
         change_task: None,
         watchtower: WatchtowerEngine::new(),
@@ -1685,8 +1712,7 @@ async fn run_worker_loop(
                 // `DesktopCommand::{SubmitCtapPin, SelectCtapAccount, CancelCtapPrompt}`!
                 let bridge = Arc::clone(&state.ctap_bridge);
                 let task_inbox = inbox.clone();
-                let vault_name = state.vault_name.clone();
-                let client_config = state.client_config.clone();
+                let loopback = cmd_tx.clone();
                 tokio::spawn(async move {
                     match crate::desktop::ctap_prompt::run_passkey_prf_unlock(
                         Arc::clone(&vault),
@@ -1695,29 +1721,11 @@ async fn run_worker_loop(
                     )
                     .await
                     {
+                        // The worker loop owns the listeners and the contacts state; finishing
+                        // there gives this unlock the same steps as password, Touch ID and PIN
+                        // (it once skipped Private Base sign-in and handles entirely).
                         Ok(()) => {
-                            if let Err(err) = vault.on_unlocked() {
-                                task_inbox.push(WorkerEvent::Error {
-                                    message: format!(
-                                        "unlocked vault but failed to initialize schema: {err}"
-                                    ),
-                                });
-                                return;
-                            }
-                            restart_sync_after_unlock(&vault).await;
-                            let wt = WatchtowerEngine::new();
-                            match load_snapshot(&vault, &vault_name, &wt, &client_config).await {
-                                Ok(snapshot) => {
-                                    task_inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
-                                }
-                                Err(err) => {
-                                    task_inbox.push(WorkerEvent::Error {
-                                        message: format!(
-                                            "unlocked vault but failed to load items: {err}"
-                                        ),
-                                    });
-                                }
-                            }
+                            let _ = loopback.send(WorkerCommand::CompleteUnlock);
                         }
                         Err(message) => {
                             task_inbox.push(WorkerEvent::UnlockRejected {
@@ -1727,6 +1735,14 @@ async fn run_worker_loop(
                         }
                     }
                 });
+            }
+            WorkerCommand::CompleteUnlock => {
+                complete_unlock(&mut state, &cmd_tx, &inbox).await;
+            }
+            WorkerCommand::ConnectVirtualDevice => {
+                if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                    spawn_virtual_device_connect(vault, inbox.clone());
+                }
             }
             WorkerCommand::ResetLockWithRecoveryKit { kit_words } => {
                 handle_reset_lock_with_kit(&mut state, &kit_words, &cmd_tx, &inbox).await;
@@ -1755,6 +1771,7 @@ async fn run_worker_loop(
                 }
                 state.onboarding_session_password = None;
                 state.blob_subscription = None;
+                state.recovery_status_sub = None;
                 if let (Some(sub_id), Some(vault)) =
                     (state.agent_event_sub_id.take(), state.vault.as_ref())
                 {
@@ -2234,14 +2251,26 @@ async fn run_worker_loop(
                     tokio::spawn(async move {
                         // No Virtual Device (signed out, not enabled, unreachable) is a status,
                         // never a sync failure; a locked vault is reported by `sync_now` below.
-                        let _ = vault.connect_virtual_device().await;
+                        // Logged (and rate-limit gated) in `ArxiphVault::connect_virtual_device`.
+                        if let Err(err) = vault.connect_virtual_device().await {
+                            tracing::info!(
+                                code = ?err.privatebase_code(),
+                                "hosted virtual device connect skipped"
+                            );
+                        }
                         match vault.sync_now().await {
                             Ok(summary) => {
                                 inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                                inbox.push(WorkerEvent::SyncNowFinished(Ok(
+                                    crate::contacts_worker::now_unix_ms() / 1_000,
+                                )));
                             }
-                            Err(err) => inbox.push(WorkerEvent::Error {
-                                message: format!("Sync failed: {err}"),
-                            }),
+                            Err(err) => {
+                                tracing::info!(error = %err, "sync now failed");
+                                inbox.push(WorkerEvent::SyncNowFinished(Err(format!(
+                                    "Sync didn't finish: {err}"
+                                ))));
+                            }
                         }
                     });
                 }
@@ -2915,9 +2944,16 @@ async fn run_worker_loop(
                             inbox.push(WorkerEvent::RecoveryKitReady(Box::new(artifact)));
                             refresh_recovery_center_state(vault, &inbox);
                         }
-                        Err(err) => inbox.push(WorkerEvent::Error {
-                            message: format!("Failed to rotate Recovery Kit: {err}"),
-                        }),
+                        Err(err) => {
+                            tracing::debug!(error = %err, "Recovery Kit not replaced");
+                            inbox.push(WorkerEvent::Error {
+                                message: recovery_kit_error_message(
+                                    &err,
+                                    RECOVERY_KIT_REPLACE_FAILED,
+                                )
+                                .to_owned(),
+                            });
+                        }
                     }
                 }
             }
@@ -4673,6 +4709,7 @@ async fn release_vault_bindings(state: &mut WorkerState) {
     state.ipc_approvals.cancel_all();
     release_vault_listeners(state);
     state.blob_subscription = None;
+    state.recovery_status_sub = None;
     if let (Some(sub_id), Some(vault)) = (state.agent_event_sub_id.take(), state.vault.as_ref()) {
         let _ = vault.privatebase().agents().unsubscribe(sub_id);
     }
@@ -5373,6 +5410,14 @@ fn install_display_watches(state: &mut WorkerState, inbox: &WorkerInbox) {
                 LiveSurface::Vault | LiveSurface::DeviceNames => {
                     schedule_refresh(&refresh_tx, &refresh_flag);
                 }
+                // The handle, its publication and the directory status are shown on several
+                // screens (Settings › Account, Contacts, Agents): always reload the contacts
+                // snapshot, which is local and cheap.
+                LiveSurface::Handles => {
+                    let _ = refresh_tx.send(WorkerCommand::Contacts(
+                        crate::contacts_state::ContactsCommand::Refresh,
+                    ));
+                }
                 other => watch_inbox.push(WorkerEvent::LiveSurfaceChanged(other)),
             },
             // Paused (rows wiped) by Private Base; the lock listener drops it.
@@ -5755,28 +5800,7 @@ async fn handle_unlock_pin(
             if let Err(err) = tracker.reset() {
                 tracing::warn!(error = %err, "failed to reset PIN attempt counter");
             }
-            if let Err(err) = vault.on_unlocked() {
-                inbox.push(WorkerEvent::Error {
-                    message: format!("unlocked vault but failed to initialize schema: {err}"),
-                });
-                return;
-            }
-            restart_sync_after_unlock(&vault).await;
-            attach_unlocked_subscriptions(state, cmd_tx, inbox);
-            match load_snapshot(
-                &vault,
-                &state.vault_name,
-                &state.watchtower,
-                &state.client_config,
-            )
-            .await
-            {
-                Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
-                Err(err) => inbox.push(WorkerEvent::Error {
-                    message: format!("unlocked vault but failed to load items: {err}"),
-                }),
-            }
-            attach_contacts(state, inbox).await;
+            complete_unlock(state, cmd_tx, inbox).await;
         }
         Err(err) => {
             tracing::info!(error = %err, "PIN unlock rejected");
@@ -5934,9 +5958,36 @@ fn handle_prepare_recovery_kit(state: &mut WorkerState, inbox: &WorkerInbox) {
             state.pending_recovery_kit = Some(kit);
             inbox.push(WorkerEvent::RecoveryKitReady(Box::new(artifact)));
         }
-        Err(err) => inbox.push(WorkerEvent::Error {
-            message: format!("unable to prepare Recovery Kit: {err}"),
-        }),
+        Err(err) => {
+            tracing::debug!(error = %err, "Recovery Kit not opened");
+            inbox.push(WorkerEvent::Error {
+                message: recovery_kit_error_message(&err, RECOVERY_KIT_OPEN_FAILED).to_owned(),
+            });
+            // The kit may have moved (confirmed, or this device never held it): show the
+            // action that matches the engine's state now.
+            refresh_recovery_center_state(vault, inbox);
+        }
+    }
+}
+
+/// Shown when Private Base reports the Recovery Kit is not stored on this device (`E7508`).
+pub(crate) const RECOVERY_KIT_NOT_HERE: &str = "Your Recovery Kit isn't stored on this device. It is kept on the device that created your account and can be viewed there.";
+const RECOVERY_KIT_OPEN_FAILED: &str = "Couldn't open your Recovery Kit. Try again.";
+const RECOVERY_KIT_REPLACE_FAILED: &str =
+    "Couldn't replace your Recovery Kit. Check the words you copied and try again.";
+
+/// Readable text for a Recovery Kit failure; never exposes raw Private Base error codes.
+pub(crate) fn recovery_kit_error_message(
+    err: &UnlockError,
+    fallback: &'static str,
+) -> &'static str {
+    match err {
+        UnlockError::PrivateBase { code, .. }
+            if *code == privatebase::error_codes::RECOVERY_KIT_NOT_AVAILABLE =>
+        {
+            RECOVERY_KIT_NOT_HERE
+        }
+        _ => fallback,
     }
 }
 
@@ -5971,11 +6022,51 @@ fn handle_confirm_recovery_kit(
             }
             inbox.push(WorkerEvent::RecoveryKitConfirmed);
             refresh_recovery_center_state(vault, inbox);
+            attach_recovery_status(state, inbox);
         }
         Err(err) => inbox.push(WorkerEvent::RecoveryKitConfirmRejected {
             message: format!("Recovery Kit confirmation failed: {err}"),
         }),
     }
+}
+
+/// Steps every unlock runs once the vault handle is unlocked: schema init, sync restart, live
+/// subscriptions, the unlocked snapshot, then Private Base hosted auth, handles and contacts.
+/// Skipping the last step leaves the Account card signed out with no handle although the
+/// session and the handle are intact on disk.
+async fn complete_unlock(
+    state: &mut WorkerState,
+    cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
+    inbox: &WorkerInbox,
+) {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+        return;
+    };
+    if vault.is_locked() {
+        return;
+    }
+    if let Err(err) = vault.on_unlocked() {
+        inbox.push(WorkerEvent::Error {
+            message: format!("unlocked vault but failed to initialize schema: {err}"),
+        });
+        return;
+    }
+    restart_sync_after_unlock(&vault).await;
+    attach_unlocked_subscriptions(state, cmd_tx, inbox);
+    match load_snapshot(
+        &vault,
+        &state.vault_name,
+        &state.watchtower,
+        &state.client_config,
+    )
+    .await
+    {
+        Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
+        Err(err) => inbox.push(WorkerEvent::Error {
+            message: format!("unlocked vault but failed to load items: {err}"),
+        }),
+    }
+    attach_contacts(state, inbox).await;
 }
 
 /// Configure handles/contacts on the unlocked vault and push the first contacts snapshot.
@@ -6002,15 +6093,16 @@ async fn attach_contacts(state: &mut WorkerState, inbox: &WorkerInbox) {
 /// summary carrying its status (after unlock, sign-in, and sign-out).
 pub(crate) fn spawn_virtual_device_connect(vault: Arc<ArxiphVault>, inbox: WorkerInbox) {
     tokio::spawn(async move {
+        // The outcome (state, PB code, renew/retry times) is logged at info, and repeat
+        // connects are gated, in `ArxiphVault::connect_virtual_device`.
         match vault.connect_virtual_device().await {
-            Ok(status) => tracing::debug!(
-                access = ?status.access,
-                code = ?status.code,
-                "hosted virtual device status"
-            ),
+            Ok(_) => {}
             // Locked again before the connect ran: the next unlock connects.
             Err(err) => {
-                tracing::debug!(error = %err, "hosted virtual device connect skipped");
+                tracing::info!(
+                    code = ?err.privatebase_code(),
+                    "hosted virtual device connect skipped"
+                );
                 return;
             }
         }
@@ -6029,7 +6121,26 @@ fn detach_contacts(state: &mut WorkerState) {
     ) {
         let _ = arxiph_store::contacts::setup::unsubscribe_contact_notices(vault, sub_id);
     }
+    state.contacts.detach_auth();
     state.contacts.wipe();
+}
+
+/// Follow Private Base's recovery status (kit saved / available here) live and push the
+/// current snapshot now.
+fn attach_recovery_status(state: &mut WorkerState, inbox: &WorkerInbox) {
+    let Some(vault) = state.vault.as_ref() else {
+        return;
+    };
+    if state.recovery_status_sub.is_some() {
+        return;
+    }
+    let ev_inbox = inbox.clone();
+    state.recovery_status_sub = Some(vault.privatebase().recovery().subscribe(move |status| {
+        ev_inbox.push(WorkerEvent::RecoveryStatusChanged(Box::new(status)));
+    }));
+    if let Ok(status) = recovery_status(vault.privatebase()) {
+        inbox.push(WorkerEvent::RecoveryStatusChanged(Box::new(status)));
+    }
 }
 
 fn attach_unlocked_subscriptions(
@@ -6037,6 +6148,11 @@ fn attach_unlocked_subscriptions(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
+    // During onboarding the kit is still being created and confirmed; the status stream starts
+    // once onboarding completes (`handle_confirm_recovery_kit`).
+    if state.onboarding_stage == OnboardingStage::Complete {
+        attach_recovery_status(state, inbox);
+    }
     let Some(vault) = state.vault.as_ref() else {
         return;
     };
@@ -6309,7 +6425,23 @@ mod tests {
     use arxiph_platform::unlock::UnlockError;
     use privatebase::error_codes;
 
-    use super::format_unlock_error;
+    use super::{RECOVERY_KIT_NOT_HERE, format_unlock_error, recovery_kit_error_message};
+
+    #[test]
+    fn recovery_kit_not_here_is_readable_not_e7508() {
+        let err = UnlockError::PrivateBase {
+            code: error_codes::RECOVERY_KIT_NOT_AVAILABLE,
+            message: "the kit was already saved or was created on another device".to_owned(),
+        };
+        let msg = recovery_kit_error_message(&err, "fallback");
+        assert_eq!(msg, RECOVERY_KIT_NOT_HERE);
+        assert!(!msg.contains("E7508"));
+        let other = UnlockError::PrivateBase {
+            code: 9999,
+            message: "x".to_owned(),
+        };
+        assert_eq!(recovery_kit_error_message(&other, "fallback"), "fallback");
+    }
 
     #[test]
     fn format_unlock_error_surfaces_e2006_as_passkey_failure() {

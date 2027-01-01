@@ -11,13 +11,15 @@
 use std::borrow::Cow;
 
 use arxiph_core::handles::{display_agent_address, display_handle, parse_recipient};
-use arxiph_store::contacts::{ContactSummary, TrustState};
+use arxiph_store::contacts::{ContactSummary, LookupStatus, TrustState};
 use arxiph_store::shared::VaultRole;
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use rune::{Color, El, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Dialog, Field, TextInput};
 
-use crate::contacts_dispatch::{close_share, submit_share};
+use crate::contacts_dispatch::{
+    ShareRecipientCheck, close_share, resolve_share_recipient, share_recipient_check, submit_share,
+};
 use crate::contacts_state::{ShareModalState, ShareSubjectView};
 use crate::contacts_strings as strings;
 use crate::state::{AppState, ZeroizingVaultState};
@@ -119,6 +121,7 @@ pub fn mount_share_modal(
                         {
                             m.selected_contact_id = None;
                             m.error_message = None;
+                            m.resolved = None;
                         }
                     })
                     .on_submit(|s: &mut AppState, tx: &mut Tx| submit_share(s, tx))
@@ -128,6 +131,11 @@ pub fn mount_share_modal(
             .build(k)
             .key("share-contact/to-field"),
     );
+
+    let recipient_check = share_recipient_check(&unlocked.contacts, modal);
+    if let Some(card) = build_resolve_row(modal, &recipient_check, k, ext) {
+        form = form.child(card);
+    }
 
     let suggestions = matching_suggestions(unlocked, modal);
     if !suggestions.is_empty() {
@@ -260,7 +268,17 @@ pub fn mount_share_modal(
 
     let has_recipient =
         modal.selected_contact_id.is_some() || !modal.recipient_edit.text.trim().is_empty();
-    let can_submit = has_recipient && !modal.busy && !agent_vault_refused;
+    let resolved_unavailable = recipient_check == ShareRecipientCheck::Resolved
+        && modal
+            .resolved
+            .as_ref()
+            .is_some_and(|(_, v)| v.status == LookupStatus::Unavailable);
+    let can_submit = has_recipient
+        && !modal.busy
+        && !modal.resolving
+        && !agent_vault_refused
+        && !resolved_unavailable
+        && !matches!(recipient_check, ShareRecipientCheck::LookUp(_));
 
     let footer = if modal.done_message.is_some() {
         row()
@@ -316,6 +334,112 @@ pub fn mount_share_modal(
         dialog.height(PHONE_SHEET_HEIGHT).build(k, layer);
     } else {
         dialog.fit().build(k, layer);
+    }
+}
+
+/// "Look up" action for a typed handle that is not a contact, then who it resolved to
+/// (directory-verified) before anything is sent.
+fn build_resolve_row(
+    modal: &ShareModalState,
+    check: &ShareRecipientCheck,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> Option<El> {
+    match check {
+        ShareRecipientCheck::NotNeeded => None,
+        ShareRecipientCheck::LookUp(input) => {
+            let shown = parse_recipient(input)
+                .map(|a| display_handle(&a.handle))
+                .unwrap_or_else(|_| input.clone());
+            Some(
+                row()
+                    .key("share-contact/resolve-row")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .flex_wrap()
+                    .child(
+                        text(strings::SHARE_LOOK_UP_FIRST.replace("{handle}", &shown))
+                            .key("share-contact/resolve-hint")
+                            .font(k.ty.text_xsmall)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        Button::new(if modal.resolving {
+                            strings::SHARE_LOOKING_UP
+                        } else {
+                            strings::SHARE_LOOK_UP
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .icon(&icons::raw::SEARCH)
+                        .disabled(modal.resolving)
+                        .press_on_return(true)
+                        .on_press(resolve_share_recipient)
+                        .build(k)
+                        .key("share-contact/resolve-btn"),
+                    ),
+            )
+        }
+        ShareRecipientCheck::Resolved => {
+            let (_, view) = modal.resolved.as_ref()?;
+            let handle = view.handle.as_deref().map_or_else(
+                || modal.recipient_edit.text.trim().to_owned(),
+                |h| {
+                    if view.for_agent {
+                        display_agent_address(h)
+                    } else {
+                        display_handle(h)
+                    }
+                },
+            );
+            let (message, callout) = match view.status {
+                LookupStatus::New | LookupStatus::OwnerChanged => (
+                    strings::SHARE_RESOLVED_NEW.replace("{handle}", &handle),
+                    Callout::info(),
+                ),
+                LookupStatus::KnownContact | LookupStatus::Rotated => (
+                    strings::SHARE_RESOLVED_KNOWN.replace("{handle}", &handle),
+                    Callout::success(),
+                ),
+                LookupStatus::KeyChanged => (
+                    strings::SHARE_RESOLVED_KEY_CHANGED.replace("{handle}", &handle),
+                    Callout::danger(),
+                ),
+                LookupStatus::Unavailable => (
+                    strings::SHARE_RESOLVED_UNAVAILABLE.replace("{handle}", &handle),
+                    Callout::danger(),
+                ),
+            };
+            let code_head: String = view
+                .security_code
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut col_el = col().key("share-contact/resolved").w_full().gap(6.0).child(
+                callout
+                    .description(message)
+                    .icon(&icons::raw::USER)
+                    .build(k)
+                    .key("share-contact/resolved-callout")
+                    .w_full(),
+            );
+            if view.status != LookupStatus::Unavailable && !code_head.is_empty() {
+                col_el = col_el.child(
+                    text(strings::SHARE_RESOLVED_CODE.replace("{code}", &code_head))
+                        .key("share-contact/resolved-code")
+                        .font(ext.secret_mono)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                );
+            }
+            Some(col_el)
+        }
     }
 }
 

@@ -13,6 +13,7 @@ use arxiph_store::contacts::{
     InboxEntryKind, LookupStatus, LookupView, MyHandleSummary, SignInMethods, TrustState,
 };
 use arxiph_store::shared::VaultRole;
+use privatebase::{PlatformKeyState, RecoveryLevel, RecoveryNextStep, RecoveryStatus};
 use rune::TextEdit;
 use uuid::Uuid;
 
@@ -35,7 +36,7 @@ const CID_ERIN: &str = "51515151515151515151515151515105";
 const DEMO_SECURITY_CODE: &str =
     "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
 const DEMO_CONTACT_LINK: &str =
-    "https://u.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+    "https://link.arxiph.com/c/#AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 const DEMO_LAN_OFFER: &str =
     "privatebase-lan-pair://v1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
 const DEMO_VERIFY_QR: &str =
@@ -57,6 +58,7 @@ fn signed_in_account() -> AccountStatus {
             email_code: true,
         },
         passkey_authenticator: true,
+        email: Some("sky@example.com".to_owned()),
     }
 }
 
@@ -69,6 +71,7 @@ fn signed_out_account() -> AccountStatus {
             email_code: true,
         },
         passkey_authenticator: true,
+        email: None,
     }
 }
 
@@ -85,7 +88,6 @@ fn demo_directory_ok() -> HandleDirectoryStatus {
         last_check_unix_secs: Some(SCENE_UNIX_SECS.saturating_sub(3_600)),
         alarm: None,
         lookups_left: 196,
-        connect_requests_left: 19,
     }
 }
 
@@ -393,6 +395,8 @@ pub fn scene_contacts_share_item(state: &mut AppState) {
             pending_new_send: None,
             pending_new_request: None,
             item_picker: None,
+            resolved: None,
+            resolving: false,
         });
     }
 }
@@ -489,4 +493,149 @@ pub fn scene_responsive_phone_settings_account(state: &mut AppState) {
     state.responsive.mobile_pane = MobilePane::List;
     state.responsive.mobile_tab = MobileTab::Settings;
     state.responsive.forced_class = None;
+}
+
+/// Scene `settings-account-synced-handle-signed-out`: Settings › Account on a device that is
+/// signed out while its synced vault already has `@sky` (claimed on another device): the card
+/// says this device needs its own sign-in.
+pub fn scene_settings_account_synced_handle_signed_out(state: &mut AppState) {
+    apply_dark_scene_theme(state);
+    state.set_settings_section(SettingsSection::Account);
+    let mut unlocked = demo_vault_state("Personal Vault");
+    unlocked.nav = NavSection::Settings;
+    unlocked.contacts.loaded = true;
+    unlocked.contacts.account = signed_out_account();
+    unlocked.contacts.my_handle = Some(my_sky_handle());
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Scene `settings-account-publishing`: Settings › Account right after claiming `@sky`: the
+/// handle is not published yet and the automatic directory check is running.
+pub fn scene_settings_account_publishing(state: &mut AppState) {
+    apply_dark_scene_theme(state);
+    state.set_settings_section(SettingsSection::Account);
+    let mut unlocked = demo_vault_state("Personal Vault");
+    unlocked.nav = NavSection::Settings;
+    unlocked.contacts.loaded = true;
+    unlocked.contacts.account = signed_in_account();
+    unlocked.contacts.my_handle = Some(MyHandleSummary {
+        published: false,
+        claimed_at_unix_secs: SCENE_UNIX_SECS,
+        ..my_sky_handle()
+    });
+    unlocked.contacts.directory_checking = true;
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Recovery status as Private Base reports it for the Recovery Kit card scenes.
+#[must_use]
+pub fn demo_recovery_status(kit_available_here: bool, kit_saved: bool) -> RecoveryStatus {
+    RecoveryStatus {
+        level: RecoveryLevel::Recoverable,
+        next_step: RecoveryNextStep::AddSecondFactor,
+        next_step_text: RecoveryNextStep::AddSecondFactor.text().to_owned(),
+        kit_saved,
+        kit_available_here,
+        full_factor_count: u32::from(kit_saved),
+        platform_key: PlatformKeyState::NotEnrolled,
+        other_active_devices: 1,
+        virtual_device_copy: false,
+        last_backup_export_unix_secs: None,
+        os_backup_eligible: false,
+        pending_removals: Vec::new(),
+        rotation_pending: false,
+        legacy_account: false,
+        previous_account_found: false,
+        computed_at_unix_secs: SCENE_UNIX_SECS,
+    }
+}
+
+fn recovery_kit_scene(state: &mut AppState, dark: bool, available_here: bool, saved: bool) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark,
+        increased_contrast: false,
+    }));
+    state.set_settings_section(SettingsSection::Security);
+    let mut unlocked = demo_vault_state("Personal Vault");
+    unlocked.nav = NavSection::Settings;
+    unlocked.recovery_status = Some(demo_recovery_status(available_here, saved));
+    state.session = VaultSession::Unlocked(Box::new(unlocked));
+}
+
+/// Scene `settings-security-kit-elsewhere-dark`: a device that joined the account: the kit is
+/// kept on the device that created it, so no view action is offered.
+pub fn scene_settings_security_kit_elsewhere_dark(state: &mut AppState) {
+    recovery_kit_scene(state, true, false, false);
+}
+
+/// Scene `settings-security-kit-elsewhere-light`: light variant of the joined-device kit card.
+pub fn scene_settings_security_kit_elsewhere_light(state: &mut AppState) {
+    recovery_kit_scene(state, false, false, false);
+}
+
+/// Scene `settings-security-kit-here`: the creating device, kit not confirmed yet.
+pub fn scene_settings_security_kit_here(state: &mut AppState) {
+    recovery_kit_scene(state, true, true, false);
+}
+
+/// Scene `settings-security-kit-confirmed`: the creating device, kit confirmed and still here.
+pub fn scene_settings_security_kit_confirmed(state: &mut AppState) {
+    recovery_kit_scene(state, true, true, true);
+}
+
+/// Scene `responsive-phone-sends-share-handle`: phone Sends right after creating a Send, the
+/// share sheet addressed to `@frank`, looked up and shown before sending.
+pub fn scene_responsive_phone_sends_share_handle(state: &mut AppState) {
+    crate::views_state::scene_views_sends_qr(state);
+    state.responsive = ResponsiveState::default();
+    state.responsive.mobile_pane = MobilePane::List;
+    state.responsive.mobile_tab = MobileTab::Sends;
+    state.responsive.forced_class = None;
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.views.sends.qr_modal_open = false;
+        unlocked.contacts.loaded = true;
+        unlocked.contacts.account = signed_in_account();
+        unlocked.contacts.my_handle = Some(my_sky_handle());
+        unlocked.contacts.contacts = demo_contacts();
+        let (send_id, title, url) = match unlocked.views.sends.last_created.as_ref() {
+            Some(c) => (c.record.id, c.record.name.clone(), c.url.clone()),
+            None => return,
+        };
+        unlocked.contacts.share_modal = Some(ShareModalState {
+            subject: ShareSubjectView::CreatedSend { send_id, title },
+            recipient_edit: TextEdit::new("@frank".to_owned()),
+            selected_contact_id: None,
+            message_edit: TextEdit::new(String::new()),
+            role: VaultRole::Editor,
+            busy: false,
+            error_message: None,
+            done_message: None,
+            pending_url: Some(url),
+            pending_new_send: None,
+            pending_new_request: None,
+            item_picker: None,
+            resolved: Some((
+                "@frank".to_owned(),
+                LookupView {
+                    lookup_id: 7,
+                    handle: Some("frank".to_owned()),
+                    for_agent: false,
+                    status: LookupStatus::New,
+                    security_code: DEMO_SECURITY_CODE.to_owned(),
+                    existing_contact_id: None,
+                    from_link: false,
+                },
+            )),
+            resolving: false,
+        });
+    }
+}
+
+/// Scene `responsive-phone-sends-created`: phone Sends list right after creating a Send, with
+/// "Send to a contact…" on the created card.
+pub fn scene_responsive_phone_sends_created(state: &mut AppState) {
+    scene_responsive_phone_sends_share_handle(state);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.contacts.share_modal = None;
+    }
 }

@@ -408,6 +408,9 @@ pub struct ArxiphVault {
     /// on this handle (Private Base accepts that configuration only once per handle).
     #[cfg(feature = "full")]
     contacts_setup: std::sync::OnceLock<()>,
+    /// When this process may next ask Private Base to connect the hosted Virtual Device
+    /// ([`crate::virtual_device::VdConnectGate`]).
+    vd_gate: std::sync::Mutex<crate::virtual_device::VdConnectGate>,
     _lock_sub: Option<LockStateSubscription>,
     _items_watch: Option<WatchGuard>,
 }
@@ -567,6 +570,7 @@ impl ArxiphVault {
             link_relay_ws_url: std::sync::OnceLock::new(),
             #[cfg(feature = "full")]
             contacts_setup: std::sync::OnceLock::new(),
+            vd_gate: std::sync::Mutex::new(crate::virtual_device::VdConnectGate::default()),
             _lock_sub: Some(lock_sub),
             _items_watch: None,
         };
@@ -602,6 +606,16 @@ impl ArxiphVault {
     #[must_use]
     pub fn lock_controller(&self) -> Arc<LockController> {
         self.pb.lock_controller()
+    }
+
+    /// Virtual Device connect backoff shared by every caller on this handle.
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
+    pub(crate) fn vd_gate(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::virtual_device::VdConnectGate> {
+        self.vd_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// One-shot marker for [`crate::contacts::configure_contacts`].

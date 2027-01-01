@@ -471,7 +471,7 @@ fn sends_offline_switch_states_free_note_and_e6012_fallback_work_on_desktop_and_
     assert!(rt.find("sends/availability-note").is_some());
     let disabled_text = painted_texts(&disabled_snap).join(" ");
     assert!(disabled_text.contains("Available while I'm offline"));
-    assert!(disabled_text.contains("Needs a Virtual Device."));
+    assert!(disabled_text.contains("Offline Sends need your Virtual Device"));
     assert!(disabled_text.contains("Opens only while one of your devices is online."));
 
     // Clicking the disabled switch must NOT enable offline mode.

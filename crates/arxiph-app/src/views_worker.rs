@@ -148,8 +148,23 @@ pub async fn handle_views_command(
         }
         ViewsCommand::CreateSend { request } => {
             let service = SendService::new(vault);
+            let offline = request.available_offline;
+            if offline {
+                let vd = vault.virtual_device_status();
+                tracing::info!(
+                    access = ?vd.access,
+                    code = ?vd.code,
+                    "offline Send requested"
+                );
+            }
             match service.create(*request, now_unix_ms()).await {
                 Ok(created) => {
+                    if offline {
+                        tracing::info!(
+                            availability = ?created.availability,
+                            "offline Send created"
+                        );
+                    }
                     inbox.push(WorkerEvent::Views(ViewsEvent::SendCreated(Box::new(
                         created,
                     ))));
@@ -157,7 +172,12 @@ pub async fn handle_views_command(
                         inbox.push(WorkerEvent::Views(ViewsEvent::SendsLoaded(sends)));
                     }
                 }
-                Err(err) => push_store_error(inbox, "Failed to create Send", err),
+                Err(err) => {
+                    if offline {
+                        tracing::info!(code = ?err.privatebase_code(), "offline Send failed");
+                    }
+                    push_store_error(inbox, "Failed to create Send", err);
+                }
             }
             false
         }

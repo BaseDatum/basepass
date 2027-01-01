@@ -59,6 +59,12 @@ pub enum ContactsCommand {
     LookupHandle {
         input: String,
     },
+    /// Resolve the share modal's typed `@handle` through the directory (verified proofs) so
+    /// the modal shows who it is before sending; answered by
+    /// [`ContactsEvent::ShareRecipientResolved`].
+    ResolveShareRecipient {
+        input: String,
+    },
     OpenContactLink {
         url: SecretString,
     },
@@ -171,6 +177,10 @@ impl fmt::Debug for ContactsCommand {
                 .debug_struct("LookupHandle")
                 .field("input", &REDACTED)
                 .finish(),
+            Self::ResolveShareRecipient { .. } => f
+                .debug_struct("ResolveShareRecipient")
+                .field("input", &REDACTED)
+                .finish(),
             Self::OpenContactLink { .. } => f
                 .debug_struct("OpenContactLink")
                 .field("url", &REDACTED)
@@ -232,6 +242,15 @@ impl fmt::Debug for ContactsCommand {
 pub enum ContactsEvent {
     Loaded(Box<ContactsSnapshot>),
     AccountUpdated(AccountStatus),
+    /// This device's hosted-auth session changed outside a sign-in command (Private Base
+    /// `on_auth_state_change`): updates only `signed_in` and `email`.
+    AccountSessionChanged {
+        signed_in: bool,
+        email: Option<String>,
+    },
+    /// An automatic directory check started (after unlock, sign-in or a claim); the next
+    /// [`Self::DirectoryStatus`] ends it.
+    DirectoryChecking,
     EmailCodeSent {
         email_hint: String,
         started: EmailCodeStarted,
@@ -243,6 +262,10 @@ pub enum ContactsEvent {
     MyHandleUpdated(Option<MyHandleSummary>),
     ContactLinkUpdated(Option<ContactLinkInfo>),
     LookupReady(Box<LookupView>),
+    ShareRecipientResolved {
+        input: String,
+        view: Box<LookupView>,
+    },
     LanOfferReady {
         payload: SecretString,
     },
@@ -290,6 +313,12 @@ impl fmt::Debug for ContactsEvent {
                 .field("has_link", &snap.link.is_some())
                 .finish(),
             Self::AccountUpdated(status) => f.debug_tuple("AccountUpdated").field(status).finish(),
+            Self::AccountSessionChanged { signed_in, email } => f
+                .debug_struct("AccountSessionChanged")
+                .field("signed_in", signed_in)
+                .field("has_email", &email.is_some())
+                .finish(),
+            Self::DirectoryChecking => f.write_str("DirectoryChecking"),
             Self::EmailCodeSent { started, .. } => f
                 .debug_struct("EmailCodeSent")
                 .field("email_hint", &REDACTED)
@@ -308,6 +337,11 @@ impl fmt::Debug for ContactsEvent {
             Self::ContactLinkUpdated(link) => f
                 .debug_struct("ContactLinkUpdated")
                 .field("has_link", &link.is_some())
+                .finish(),
+            Self::ShareRecipientResolved { view, .. } => f
+                .debug_struct("ShareRecipientResolved")
+                .field("input", &REDACTED)
+                .field("status", &view.status)
                 .finish(),
             Self::LookupReady(view) => f
                 .debug_struct("LookupReady")
@@ -480,6 +514,11 @@ pub struct ShareModalState {
     /// Item filter shown when the modal was opened from a contact (no subject chosen by the
     /// caller): lists shareable items so the user picks what to share explicitly.
     pub item_picker: Option<TextEdit>,
+    /// Directory lookup of the typed `@handle` (canonical handle, verified view), shown before
+    /// sending so the user sees who the handle resolves to. Stale once the input changes.
+    pub resolved: Option<(String, LookupView)>,
+    /// A [`ContactsCommand::ResolveShareRecipient`] is in flight.
+    pub resolving: bool,
 }
 
 impl ShareModalState {
@@ -495,6 +534,8 @@ impl ShareModalState {
         self.pending_new_send = None;
         self.pending_new_request = None;
         self.item_picker = None;
+        self.resolved = None;
+        self.resolving = false;
     }
 }
 
@@ -519,6 +560,8 @@ impl fmt::Debug for ShareModalState {
                 "has_pending_new_request",
                 &self.pending_new_request.is_some(),
             )
+            .field("has_resolved", &self.resolved.is_some())
+            .field("resolving", &self.resolving)
             .finish()
     }
 }
@@ -530,6 +573,8 @@ pub struct ContactsViewState {
     pub my_handle: Option<MyHandleSummary>,
     pub contact_link: Option<ContactLinkInfo>,
     pub directory: HandleDirectoryStatus,
+    /// A directory check is running (manual "Check now" or automatic).
+    pub directory_checking: bool,
     pub contacts: Vec<ContactSummary>,
     pub requests: Vec<ConnectRequestSummary>,
     pub inbox: Vec<InboxEntry>,
@@ -580,6 +625,7 @@ impl Default for ContactsViewState {
             my_handle: None,
             contact_link: None,
             directory: HandleDirectoryStatus::default(),
+            directory_checking: false,
             contacts: Vec::new(),
             requests: Vec::new(),
             inbox: Vec::new(),
@@ -753,6 +799,7 @@ impl ContactsViewState {
         self.my_handle = None;
         self.contact_link = None;
         self.directory = HandleDirectoryStatus::default();
+        self.directory_checking = false;
         self.contacts.clear();
         self.requests.clear();
         self.inbox.clear();

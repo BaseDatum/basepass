@@ -53,11 +53,16 @@ pub enum LiveSurface {
     /// device lists, Sync & devices, and the recovery center's enrolled devices. The engine
     /// creates the table on the first name write, so this watch installs after that.
     DeviceNames,
+    /// This account's handle (claimed, published, released), the handle directory monitor
+    /// cache (last check, alarm) and the blind-token wallet, all kept by Private Base in its
+    /// `_privatebase_handle_*` tables. Fires when a monitor run marks the handle published,
+    /// when another device's claim syncs in, and when lookups spend or refill tokens.
+    Handles,
 }
 
 impl LiveSurface {
     /// Every surface, in install order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Vault,
         Self::Sends,
         Self::Requests,
@@ -65,6 +70,7 @@ impl LiveSurface {
         Self::EmergencyAccess,
         Self::TravelMode,
         Self::DeviceNames,
+        Self::Handles,
     ];
 
     /// The non-secret watch SQL for this surface.
@@ -78,6 +84,7 @@ impl LiveSurface {
             Self::EmergencyAccess => EMERGENCY_SURFACE_WATCH_SQL,
             Self::TravelMode => TRAVEL_SURFACE_WATCH_SQL,
             Self::DeviceNames => DEVICE_NAMES_WATCH_SQL,
+            Self::Handles => HANDLES_SURFACE_WATCH_SQL,
         }
     }
 }
@@ -124,6 +131,13 @@ const EMERGENCY_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM emergency_access_gr
 const TRAVEL_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM travel_mode_policies";
 
 const DEVICE_NAMES_WATCH_SQL: &str = "SELECT hex(device_id) AS k, name || '|' || updated_at_unix_ms AS v FROM _privatebase_device_names";
+/// Private Base's handle state, directory-monitor cache and token wallet (created by
+/// `handles().configure()`). The blobs are selected so any rewrite changes the result, even
+/// within the same second (`updated_at_unix_secs` alone would not).
+const HANDLES_SURFACE_WATCH_SQL: &str = "\
+SELECT 'state' AS t, app_id AS k, state_blob AS v FROM _privatebase_handle_state \
+UNION ALL SELECT 'log_cache', app_id, cache_blob FROM _privatebase_handle_log_cache \
+UNION ALL SELECT 'tokens', app_id, COUNT(*) FROM _privatebase_handle_tokens GROUP BY app_id";
 
 /// Open a caller-owned Private Base [`Watch`] over `surface`'s synced tables.
 pub(crate) fn watch_surface(pb: &PrivateBase, surface: LiveSurface) -> Result<Watch, StoreError> {

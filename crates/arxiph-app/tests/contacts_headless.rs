@@ -22,8 +22,12 @@ use arxiph_app::contacts_scenes::{
     scene_contacts_inbox, scene_contacts_inbox_empty, scene_contacts_key_changed,
     scene_contacts_list, scene_contacts_share_item, scene_contacts_verify, scene_onboarding_handle,
     scene_responsive_phone_contacts, scene_responsive_phone_contacts_inbox,
-    scene_responsive_phone_contacts_verify, scene_responsive_phone_settings_account,
-    scene_settings_account_claim, scene_settings_account_handle, scene_settings_account_signed_out,
+    scene_responsive_phone_contacts_verify, scene_responsive_phone_sends_created,
+    scene_responsive_phone_sends_share_handle, scene_responsive_phone_settings_account,
+    scene_settings_account_claim, scene_settings_account_handle, scene_settings_account_publishing,
+    scene_settings_account_signed_out, scene_settings_account_synced_handle_signed_out,
+    scene_settings_security_kit_confirmed, scene_settings_security_kit_elsewhere_dark,
+    scene_settings_security_kit_elsewhere_light, scene_settings_security_kit_here,
 };
 use arxiph_app::contacts_strings::{TRUST_KEY_CHANGED, TRUST_UNVERIFIED, TRUST_VERIFIED};
 use arxiph_app::responsive_state::{MobileTab, PHONE_VIEWPORT_SIZE};
@@ -113,6 +117,46 @@ const CONTACTS_SCENES: &[SceneCase] = &[
     (
         "responsive-phone-settings-account",
         scene_responsive_phone_settings_account,
+        PHONE_VIEWPORT_SIZE,
+    ),
+    (
+        "settings-account-synced-handle-signed-out",
+        scene_settings_account_synced_handle_signed_out,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "settings-account-publishing",
+        scene_settings_account_publishing,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "settings-security-kit-elsewhere-dark",
+        scene_settings_security_kit_elsewhere_dark,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "settings-security-kit-elsewhere-light",
+        scene_settings_security_kit_elsewhere_light,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "settings-security-kit-here",
+        scene_settings_security_kit_here,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "settings-security-kit-confirmed",
+        scene_settings_security_kit_confirmed,
+        DEFAULT_WINDOW_SIZE,
+    ),
+    (
+        "responsive-phone-sends-created",
+        scene_responsive_phone_sends_created,
+        PHONE_VIEWPORT_SIZE,
+    ),
+    (
+        "responsive-phone-sends-share-handle",
+        scene_responsive_phone_sends_share_handle,
         PHONE_VIEWPORT_SIZE,
     ),
 ];
@@ -274,7 +318,7 @@ fn contacts_scenes_render_clean_in_four_modes() {
     let expected_names: Vec<&str> = CONTACTS_SCENES.iter().map(|&(name, _, _)| name).collect();
     assert!(
         registered_names.ends_with(&expected_names),
-        "state::SCENES must append all 17 contacts scenes in §13 order"
+        "state::SCENES must append every contacts scene in order"
     );
 
     for &(scene_name, apply_scene, viewport) in CONTACTS_SCENES {
@@ -708,6 +752,7 @@ fn onboarding_handle_step_follows_contacts_events() {
                 email_code: true,
             },
             passkey_authenticator: false,
+            email: Some("sky@example.com".to_owned()),
         };
         apply_contacts_event(s, ContactsEvent::AccountUpdated(signed_in), now, tx);
         apply_contacts_event(

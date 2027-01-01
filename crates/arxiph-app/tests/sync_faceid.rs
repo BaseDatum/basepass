@@ -141,6 +141,7 @@ fn hosted_virtual_device_status_renders_neutral_one_liners() {
             access,
             endpoint: Some("tls://vd.example.invalid:443".to_owned()),
             code: None,
+            retry_after_unix_secs: None,
         };
         if access == VirtualDeviceAccess::Connected {
             summary.virtual_device_endpoint = Some("tls://vd.example.invalid:443".to_owned());
@@ -191,6 +192,7 @@ fn sync_panel_with_vd(access: VirtualDeviceAccess, signed_in: bool) -> AppState 
         access,
         endpoint: None,
         code: None,
+        retry_after_unix_secs: None,
     };
     state
 }

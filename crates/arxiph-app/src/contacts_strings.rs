@@ -90,6 +90,18 @@ pub const SHARE_TO_LABEL: &str = "To";
 pub const SHARE_TO_PLACEHOLDER: &str = "@handle or contact name";
 pub const SHARE_MESSAGE_LABEL: &str = "Message (optional)";
 pub const SHARE_BUTTON: &str = "Share";
+/// Look up a typed `@handle` in the directory before sharing with it.
+pub const SHARE_LOOK_UP: &str = "Look up";
+pub const SHARE_LOOKING_UP: &str = "Looking up…";
+/// Shown before sending when a typed handle must be looked up first.
+pub const SHARE_LOOK_UP_FIRST: &str = "Look up {handle} to see who you're sending to.";
+pub const SHARE_RESOLVED_NEW: &str =
+    "{handle} found. Not in your contacts yet: sharing sends them a contact request first.";
+pub const SHARE_RESOLVED_KNOWN: &str = "{handle} is already your contact.";
+pub const SHARE_RESOLVED_KEY_CHANGED: &str =
+    "{handle}'s security code changed. Check it before sharing.";
+pub const SHARE_RESOLVED_UNAVAILABLE: &str = "{handle} isn't available.";
+pub const SHARE_RESOLVED_CODE: &str = "Security code starts {code}";
 pub const SHARE_ITEM_SUBJECT: &str = "A copy of “{name}”. It expires in 7 days.";
 pub const SHARE_VAULT_SUBJECT: &str = "An invitation to the shared vault “{name}”.";
 pub const SHARE_REQUEST_SUBJECT: &str = "A request for information: “{name}”.";
@@ -145,6 +157,13 @@ pub const ACCOUNT_CODE_SENT: &str = "We sent a code to {name}.";
 pub const ACCOUNT_SIGNED_IN: &str = "Signed in on this device";
 pub const ACCOUNT_SIGN_OUT: &str = "Sign out on this device";
 pub const ACCOUNT_PASSKEY_NOTE: &str = "Creating an account with a passkey also stores a copy of your vault key on Private Base, locked by that passkey. Use email instead if you don't want that.";
+/// Row label for the signed-in account identity on the account card.
+pub const ACCOUNT_IDENTITY_LABEL: &str = "Account";
+/// Identity shown for a signed-in account that has no email (passkey sign-in).
+pub const ACCOUNT_IDENTITY_PASSKEY: &str = "Passkey";
+/// Shown on a signed-out device whose synced vault already has a handle.
+pub const ACCOUNT_DEVICE_NEEDS_SIGN_IN: &str =
+    "Sign-in is per device. Sign in here too to look people up and share by handle.";
 pub const SIGN_IN_FAILED: &str = "Couldn't sign in. Check your connection and try again.";
 pub const VD_SIGNIN_TITLE: &str = "Add an always-on copy";
 pub const VD_SIGNIN_BODY: &str = "Sign in to Private Base with your email to keep an encrypted copy on a Virtual Device, so your devices sync even when they are never online at the same time. Your vault never depends on this account.";
@@ -162,6 +181,20 @@ pub const HANDLE_RELEASE: &str = "Release handle";
 pub const HANDLE_RELEASE_CONFIRM: &str =
     "Release {handle}? People won't find you by it. Only you can reclaim it for the next 30 days.";
 pub const HANDLE_PUBLISHING: &str = "Publishing…";
+pub const HANDLE_ACTIVE: &str = "Active";
+
+pub const DIRECTORY_TITLE: &str = "Directory & security code";
+pub const DIRECTORY_LABEL: &str = "Directory";
+pub const DIRECTORY_VERIFIED: &str = "Verified";
+pub const DIRECTORY_NOT_CHECKED: &str = "Not checked yet";
+pub const DIRECTORY_CHECKING: &str = "Checking…";
+pub const DIRECTORY_NEEDS_HANDLE: &str = "Claim a handle to check it in the directory.";
+pub const DIRECTORY_NEEDS_SIGN_IN: &str = "Sign in on this device to check the directory.";
+pub const DIRECTORY_LOOKUPS_LABEL: &str = "Lookups";
+pub const DIRECTORY_LOOKUPS_NOT_LOADED: &str = "Not loaded yet";
+pub const DIRECTORY_LOOKUPS_ON_DEMAND: &str = "Fetched on your next lookup";
+pub const DIRECTORY_LOOKUPS_READY: &str = "{count} ready on this device";
+pub const DIRECTORY_CHECK_NOW: &str = "Check now";
 
 pub const LINK_TITLE: &str = "Contact link";
 pub const LINK_BODY: &str =

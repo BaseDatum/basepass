@@ -54,7 +54,7 @@ Branch `handles` (worktree `arxiph-handles`). Lane output committed as-is in `bb
     - `views/requests.rs`: `requests/ask-contact-btn`.
   - `views/responsive.rs`: section titles for Contacts and Inbox.
   - `mobile_bridge.rs`: see 4f.
-- **Platforms**: `applinks:u.arxiph.com` added to the iOS and macOS entitlements. Android has an intent filter for `https://u.arxiph.com/c/` (R21). `arxiph-ffi` was not changed (R19).
+- **Platforms**: contact links live on `link.arxiph.com/c/` (owner decision; the separate contact-link host this lane first added was removed in `handles-account-fixes`). iOS and macOS use the existing `applinks:link.arxiph.com`; Android has an intent filter for `https://link.arxiph.com/c/` (R21). `arxiph-ffi` was not changed (R19).
 
 ## 2. Decisions on the known gaps
 
@@ -186,7 +186,7 @@ All runs used `ARXIPH_KEYSTORE=memory` or `InMemoryTest`. No test touches the lo
 ## 7. Open for a human
 
 - **A-1 / A-4 / G5, console configuration for app `16b298ce…`:** hosted auth (passkey RP `arxiph.com` plus email OTP), handles enabled, blocked list. Not verified. Until it is done, every directory call fails with `E6200`/`E6212`.
-- **A-8:** `u.arxiph.com/c/` landing page and `.well-known` association files.
+- **A-8:** `link.arxiph.com/c/` landing page and `.well-known` association files.
 - **Desktop passkey sign-in:** desktop uses email code only; see §3.2.
 - **A-3:** Apple device-only key-storage change. Only automated tests ran; the macOS and TestFlight smokes (§19) are still to do.
 - **A-9:** LAN AddContact confirmation. Not exercised; it needs two devices.

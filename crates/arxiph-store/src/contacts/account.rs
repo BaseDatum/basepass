@@ -4,9 +4,13 @@
 //! Optional Private Base hosted-auth account sign-in for handle directory calls (§5.1, §11.3.3).
 
 use std::fmt;
+use std::sync::Arc;
 
 use arxiph_crypto::secret::SecretString;
-use privatebase::{AuthError, AuthState, SyncEngineError};
+use privatebase::{
+    AuthChangeEvent, AuthError, AuthState, AuthStateListener, AuthStatus, AuthSubscription,
+    SyncEngineError,
+};
 
 use crate::contacts::types::{AccountStatus, EmailCodeStarted, SignInMethods};
 use crate::{ArxiphVault, StoreError, VaultStore as _};
@@ -71,16 +75,12 @@ impl<'a> AccountService<'a> {
             },
         };
 
-        let signed_in = matches!(
-            auth_status.state,
-            AuthState::SignedInLocked | AuthState::SignedInUnlocked
-        );
-
         Ok(AccountStatus {
             configured: true,
-            signed_in,
+            signed_in: is_signed_in(&auth_status),
             methods,
             passkey_authenticator,
+            email: session_email(&auth_status),
         })
     }
 
@@ -97,16 +97,32 @@ impl<'a> AccountService<'a> {
         let passkey_authenticator = auth_status.passkey_available;
         Ok(AccountStatus {
             configured: true,
-            signed_in: matches!(
-                auth_status.state,
-                AuthState::SignedInLocked | AuthState::SignedInUnlocked
-            ),
+            signed_in: is_signed_in(&auth_status),
             methods: SignInMethods {
                 passkey: passkey_authenticator,
                 email_code: true,
             },
             passkey_authenticator,
+            email: session_email(&auth_status),
         })
+    }
+
+    /// Subscribe to this device's hosted-auth session changes (sign-in, sign-out, user record
+    /// updates, device revocation) so the account card follows the engine live.
+    ///
+    /// `on_change(signed_in, email)` runs on the engine's callback thread; token refreshes,
+    /// which never change either value, are not forwarded. Dropping the returned
+    /// [`AuthSubscription`] unsubscribes. Fails with the engine's error when hosted auth is not
+    /// configured on this handle.
+    pub fn on_session_change(
+        &self,
+        on_change: Arc<dyn Fn(bool, Option<String>) + Send + Sync>,
+    ) -> Result<AuthSubscription, StoreError> {
+        self.vault
+            .privatebase()
+            .auth()
+            .on_auth_state_change(Arc::new(SessionListener { on_change }))
+            .map_err(StoreError::from_privatebase)
     }
 
     /// Sign in to an existing Private Base account with a passkey on this device.
@@ -118,6 +134,7 @@ impl<'a> AccountService<'a> {
             .sign_in_with_passkey()
             .await
             .map_err(StoreError::from_privatebase)?;
+        self.vault.reset_virtual_device_backoff();
         self.status().await
     }
 
@@ -134,6 +151,7 @@ impl<'a> AccountService<'a> {
             .sign_up_with_passkey(Some(PASSKEY_SIGN_UP_LABEL))
             .await
             .map_err(StoreError::from_privatebase)?;
+        self.vault.reset_virtual_device_backoff();
         self.status().await
     }
 
@@ -158,6 +176,7 @@ impl<'a> AccountService<'a> {
         code: &SecretString,
     ) -> Result<AccountStatus, StoreError> {
         self.vault.verify_email_sign_in(otp_id, code).await?;
+        self.vault.reset_virtual_device_backoff();
         self.status().await
     }
 
@@ -166,5 +185,41 @@ impl<'a> AccountService<'a> {
     pub async fn sign_out(&self) -> Result<AccountStatus, StoreError> {
         self.vault.sign_out_hosted().await?;
         self.status().await
+    }
+}
+
+/// `true` in both hosted-auth signed-in states.
+fn is_signed_in(status: &AuthStatus) -> bool {
+    matches!(
+        status.state,
+        AuthState::SignedInLocked | AuthState::SignedInUnlocked
+    )
+}
+
+/// The signed-in user's email from the engine's hosted-auth session, if it has one.
+fn session_email(status: &AuthStatus) -> Option<String> {
+    if !is_signed_in(status) {
+        return None;
+    }
+    status
+        .session
+        .as_ref()
+        .and_then(|session| session.user.email.as_deref())
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(str::to_owned)
+}
+
+/// Forwards session-affecting hosted-auth events as `(signed_in, email)`.
+struct SessionListener {
+    on_change: Arc<dyn Fn(bool, Option<String>) + Send + Sync>,
+}
+
+impl AuthStateListener for SessionListener {
+    fn on_auth_state_change(&self, event: AuthChangeEvent, status: &AuthStatus) {
+        if event == AuthChangeEvent::TokenRefreshed {
+            return;
+        }
+        (self.on_change)(is_signed_in(status), session_email(status));
     }
 }
