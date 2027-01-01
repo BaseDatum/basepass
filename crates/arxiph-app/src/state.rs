@@ -669,6 +669,8 @@ pub enum SecurityPromptKind {
     ChangeMasterPassword,
     EnrollBiometric,
     EnrollPin,
+    /// Confirm the master password once so it can be shared before inviting a device.
+    ShareAccountPassword,
     EnrollPasskeyPrf,
     ConfirmEraseCloudAccount,
 }
@@ -1355,6 +1357,10 @@ pub struct ZeroizingVaultState {
     pub toast_until: Option<f64>,
     pub sync_summary: Option<VaultSyncSummary>,
     pub sync_inspector_text: Option<String>,
+    /// The Sync attention box shows its raw technical detail (support disclosure).
+    pub sync_attention_details_open: bool,
+    /// The selected item exists but its key or payload is still syncing (reload on refresh).
+    pub selected_pending_sync: Option<ItemId>,
     pub pending_device_invite: Option<SecretString>,
     /// Animated fountain-coded invite QR + phone back-channel status.
     pub invite_broadcast: Option<crate::invite_scan_state::InviteBroadcastView>,
@@ -1420,6 +1426,8 @@ impl ZeroizingVaultState {
             toast_until: None,
             sync_summary: None,
             sync_inspector_text: None,
+            sync_attention_details_open: false,
+            selected_pending_sync: None,
             pending_device_invite: None,
             invite_broadcast: None,
             lan_pairing_offer: None,
@@ -1800,6 +1808,8 @@ pub struct AppState {
     keystore_status: KeystoreBackendStatus,
     /// A device PIN is enrolled and not disabled by wrong attempts (lock screen offers it).
     pub pin_unlock_available: bool,
+    /// First sync of a freshly joined device (`None` once finished or on other devices).
+    pub first_sync: Option<FirstSyncUi>,
     /// A biometric (Face ID / Touch ID) unlock gate is enrolled on the open vault. Reset while the
     /// vault is suspended; the worker republishes it after every vault open.
     pub biometric_unlock_enrolled: bool,
@@ -1817,6 +1827,38 @@ pub const SYNC_STATUS_POLL_SECS: f64 = 4.0;
 
 /// Wake key for the Sync & Devices status refresh timer.
 pub const SYNC_STATUS_WAKE_KEY: rune::WakeKey = rune::WakeKey::new(0x4250_5359_4E43_0001);
+
+/// Wake key for the joined device's first-sync timeout.
+pub const FIRST_SYNC_WAKE_KEY: rune::WakeKey = rune::WakeKey::new(0x4250_4653_594E_0001);
+
+/// First sync of a freshly joined device, as shown on screen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FirstSyncUi {
+    /// Latest progress sample from the worker.
+    pub progress: arxiph_store::FirstSyncProgress,
+    /// Clock time of the first sample (the timeout counts from here).
+    pub started_at: f64,
+    /// The owner chose "Continue anyway" on the first-sync screen.
+    pub dismissed: bool,
+    /// The wait passed [`crate::onboarding_state::FIRST_SYNC_TIMEOUT_SECS`] (latched by `poll`
+    /// so the screen rebuilds with the "Continue Anyway" path).
+    pub timeout_reached: bool,
+}
+
+impl FirstSyncUi {
+    /// `true` while the unlocked vault should show the first-sync screen instead of the list.
+    #[must_use]
+    pub fn gates_workspace(&self) -> bool {
+        !self.dismissed && !self.progress.caught_up && self.progress.known_peers > 0
+    }
+
+    /// `true` once the first-sync wait passed the timeout.
+    #[must_use]
+    pub fn timed_out(&self, now: f64) -> bool {
+        self.timeout_reached
+            || now - self.started_at >= crate::onboarding_state::FIRST_SYNC_TIMEOUT_SECS
+    }
+}
 
 impl Default for AppState {
     fn default() -> Self {
@@ -1869,6 +1911,7 @@ impl AppState {
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
             pin_unlock_available: false,
+            first_sync: None,
             biometric_unlock_enrolled: false,
             auto_biometric_armed: true,
             sync_status_polled_at: None,
@@ -1902,6 +1945,7 @@ impl AppState {
             biometric_label: default_platform_biometric_label(),
             keystore_status: KeystoreBackendStatus::NativeHardware,
             pin_unlock_available: false,
+            first_sync: None,
             biometric_unlock_enrolled: false,
             auto_biometric_armed: true,
             sync_status_polled_at: None,
@@ -2016,10 +2060,9 @@ impl AppState {
             ob.creating_vault = false;
             ob.join_request_pending = false;
             ob.error_message = None;
-            ob.status_message = Some(
-                "Create a master password to protect this vault on this device. It is required before the vault can be opened."
-                    .to_owned(),
-            );
+            ob.status_message = None;
+            ob.create_password_anyway = false;
+            self.refresh_join_password_mode(self.clock);
             return;
         }
         let ob = OnboardingState::require_master_password(
@@ -2029,9 +2072,38 @@ impl AppState {
             self.keystore_status,
         );
         self.session = VaultSession::Onboarding(Box::new(ob));
+        self.refresh_join_password_mode(self.clock);
     }
 
-    /// Navigate one step backward inside guided onboarding when permitted.
+    /// Recompute what a joined device's mandatory password step asks for (wait for first sync,
+    /// enter the account password, or create one). Returns `true` when it changed.
+    pub fn refresh_join_password_mode(&mut self, now: f64) -> bool {
+        let first_sync = self.first_sync.clone();
+        let Some(ob) = self.onboarding_mut() else {
+            return false;
+        };
+        if !ob.password_required_only || ob.master_password_set {
+            return false;
+        }
+        let waited = first_sync.as_ref().map_or(0.0, |f| now - f.started_at);
+        let mut changed = false;
+        if let Some(f) = first_sync.as_ref() {
+            let items = f.progress.items_ready + f.progress.items_syncing;
+            if ob.first_sync_items != items
+                || ob.first_sync_connected != f.progress.any_peer_connected
+            {
+                ob.first_sync_items = items;
+                ob.first_sync_connected = f.progress.any_peer_connected;
+                changed = true;
+            }
+        }
+        let mode = crate::onboarding_state::decide_join_password_mode(
+            first_sync.as_ref().map(|f| &f.progress),
+            waited,
+            ob.create_password_anyway,
+        );
+        ob.apply_join_password_mode(mode) || changed
+    }
     ///
     /// On Step 4 (Recovery Kit), Back is strictly disabled once the vault has been created or the
     /// kit has been generated.
@@ -2093,7 +2165,7 @@ impl AppState {
 
     /// Step 2b primary action: open the native camera scanner.
     pub fn start_invite_scan(&mut self, tx: &mut Tx) {
-        let opened = crate::mobile_bridge::open_native_scanner();
+        let opened = crate::mobile_bridge::open_native_scanner_for_invite();
         if let Some(ob) = self.onboarding_mut() {
             ob.error_message = None;
             if opened {
@@ -3691,6 +3763,19 @@ impl AppState {
             changed = true;
         }
 
+        // 1b'. Joined device: the first-sync wait may have timed out.
+        if self.refresh_join_password_mode(now) {
+            changed = true;
+        }
+        if let Some(fs) = self.first_sync.as_mut()
+            && !fs.timeout_reached
+            && fs.gates_workspace()
+            && fs.timed_out(now)
+        {
+            fs.timeout_reached = true;
+            changed = true;
+        }
+
         // 1c. Automatic Sync & Devices status refresh, only while that panel is visible.
         self.poll_sync_status(now, tx);
 
@@ -3847,6 +3932,35 @@ impl AppState {
         );
     }
 
+    /// Record a first-sync sample of a joined device and advance the screens it drives.
+    pub fn apply_first_sync_progress(
+        &mut self,
+        progress: arxiph_store::FirstSyncProgress,
+        now: f64,
+        tx: &mut Tx,
+    ) {
+        let caught_up = progress.caught_up;
+        let unlocked = self.session.is_unlocked();
+        let fs = self.first_sync.get_or_insert_with(|| FirstSyncUi {
+            started_at: now,
+            ..FirstSyncUi::default()
+        });
+        let was_gating = fs.gates_workspace();
+        fs.progress = progress;
+        if !fs.timed_out(now) && !caught_up {
+            let remaining =
+                crate::onboarding_state::FIRST_SYNC_TIMEOUT_SECS - (now - fs.started_at);
+            tx.wake_after_key(
+                FIRST_SYNC_WAKE_KEY,
+                Duration::from_secs_f64(remaining.max(0.05)),
+            );
+        }
+        if was_gating && caught_up && unlocked {
+            tx.announce("Your vault finished syncing", LiveRegion::Polite);
+        }
+        self.refresh_join_password_mode(now);
+    }
+
     /// The window (or app) came back to the foreground: refresh a visible Sync & Devices panel on
     /// the next poll instead of waiting for the timer.
     pub fn on_foreground(&mut self) {
@@ -3916,7 +4030,7 @@ impl AppState {
                             ob.keystore_status = keystore_status;
                         }
                         tx.announce(
-                            "Create a master password to protect this vault",
+                            "A master password is required to open this vault",
                             LiveRegion::Polite,
                         );
                     }
@@ -3958,10 +4072,43 @@ impl AppState {
                 tracing::warn!("ignored Unlocked while master password creation is pending");
             }
             WorkerEvent::AccountPasswordStatus { shared } => {
-                if let Some(ob) = self.onboarding_mut()
-                    && ob.password_required_only
+                if shared {
+                    if let Some(fs) = self.first_sync.as_mut() {
+                        fs.progress.account_password_shared = true;
+                    } else {
+                        self.first_sync = Some(FirstSyncUi {
+                            progress: arxiph_store::FirstSyncProgress {
+                                account_password_shared: true,
+                                ..Default::default()
+                            },
+                            started_at: now,
+                            dismissed: false,
+                            timeout_reached: false,
+                        });
+                    }
+                }
+                self.refresh_join_password_mode(now);
+            }
+            WorkerEvent::FirstSyncProgress(progress) => {
+                self.apply_first_sync_progress(progress, now, tx);
+            }
+            WorkerEvent::ItemPendingSync { item_id } => {
+                if let Some(unlocked) = self.unlocked_mut()
+                    && unlocked.selected_id == Some(item_id)
                 {
-                    ob.account_password_shared = shared;
+                    // Not an error: reloaded once the next sync change lands.
+                    unlocked.selected_pending_sync = Some(item_id);
+                }
+            }
+            WorkerEvent::AccountPasswordNeededForInvite => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked
+                        .security_prompt
+                        .open(SecurityPromptKind::ShareAccountPassword);
+                    tx.announce(
+                        "Confirm your master password to add a device",
+                        LiveRegion::Polite,
+                    );
                 }
             }
             WorkerEvent::PinUnlockAvailability { available } => {
@@ -4101,8 +4248,16 @@ impl AppState {
                 tx.announce("Vault unlocked", LiveRegion::Polite);
             }
             WorkerEvent::VaultRefreshed(snapshot) => {
+                let worker = self.worker.clone();
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.apply_snapshot(*snapshot);
+                    // An item whose key or payload was still syncing: try again now.
+                    if let Some(item_id) = unlocked.selected_pending_sync.take()
+                        && unlocked.selected_id == Some(item_id)
+                        && let Some(worker) = &worker
+                    {
+                        let _ = worker.send(WorkerCommand::LoadItem { item_id });
+                    }
                 } else if let Some(ob) = self.onboarding_mut() {
                     if let Some(pending) = ob.pending_vault.as_mut() {
                         pending.apply_snapshot(*snapshot);
@@ -4389,14 +4544,8 @@ impl AppState {
                 // The joined vault has no unlock method yet: creating this device's master
                 // password is mandatory before the vault can be opened.
                 self.enter_master_password_required();
-                if let Some(ob) = self.onboarding_mut() {
-                    ob.status_message = Some(
-                        "Joined your account. Create a master password for this device to open your vault."
-                            .to_owned(),
-                    );
-                }
                 tx.announce(
-                    "Joined your account. Create a master password for this device.",
+                    "Joined your account. Syncing from your other device.",
                     LiveRegion::Polite,
                 );
             }
@@ -4935,6 +5084,32 @@ pub const SCENES: &[SceneEntry] = &[
         crate::onboarding_state::scene_onboarding_master_password,
     ),
     (
+        "onboarding-joined-syncing",
+        crate::onboarding_state::scene_onboarding_joined_syncing,
+    ),
+    (
+        "onboarding-joined-syncing-timeout",
+        crate::onboarding_state::scene_onboarding_joined_syncing_timeout,
+    ),
+    (
+        "onboarding-joined-enter-password",
+        crate::onboarding_state::scene_onboarding_joined_enter_password,
+    ),
+    (
+        "onboarding-joined-enter-password-light",
+        crate::onboarding_state::scene_onboarding_joined_enter_password_light,
+    ),
+    (
+        "onboarding-joined-create-password",
+        crate::onboarding_state::scene_onboarding_joined_create_password,
+    ),
+    (
+        "onboarding-joined-create-password-light",
+        crate::onboarding_state::scene_onboarding_joined_create_password_light,
+    ),
+    ("first-sync", scene_first_sync),
+    ("first-sync-timeout", scene_first_sync_timeout),
+    (
         "onboarding-recovery-kit",
         crate::onboarding_state::scene_onboarding_recovery_kit,
     ),
@@ -5135,6 +5310,41 @@ pub fn scene_workspace_dark(state: &mut AppState) {
         increased_contrast: false,
     }));
     state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+}
+
+fn scene_first_sync_with(state: &mut AppState, waited_secs: f64, failing: bool) {
+    scene_workspace_dark(state);
+    state.clock = 0.0;
+    state.first_sync = Some(FirstSyncUi {
+        progress: arxiph_store::FirstSyncProgress {
+            items_ready: 184,
+            items_syncing: 28,
+            known_peers: 2,
+            any_peer_connected: true,
+            caught_up: false,
+            failing_peers: if failing {
+                vec!["device 3f2a9c01: connection refused".to_owned()]
+            } else {
+                Vec::new()
+            },
+            account_password_shared: true,
+        },
+        started_at: -waited_secs,
+        dismissed: false,
+        timeout_reached: false,
+    });
+}
+
+/// Scene `first-sync`: unlocked joined device still receiving its vault ("Syncing your
+/// vault… N items") instead of a half-received list.
+pub fn scene_first_sync(state: &mut AppState) {
+    scene_first_sync_with(state, 12.0, false);
+}
+
+/// Scene `first-sync-timeout`: still syncing after the timeout, one peer failing (named), with
+/// the "Continue Anyway" path.
+pub fn scene_first_sync_timeout(state: &mut AppState) {
+    scene_first_sync_with(state, 90.0, true);
 }
 
 /// Scene `workspace-light`: 3-pane unlocked vault workspace in Light Bone mode.
@@ -5582,6 +5792,8 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         relay_balance_limit_bytes: None,
         is_stuck: false,
         blocking_conditions: Vec::new(),
+        blocking_details: Vec::new(),
+        finishing_first_sync: false,
     });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).

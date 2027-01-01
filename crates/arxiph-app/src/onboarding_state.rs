@@ -313,6 +313,45 @@ impl OnboardingStep {
     }
 }
 
+/// Seconds a joined device waits for its first sync to say whether the account already has a
+/// master password before it also offers creating one.
+pub const FIRST_SYNC_TIMEOUT_SECS: f64 = 60.0;
+
+/// What the mandatory master-password step of a joined device asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JoinPasswordMode {
+    /// First sync has not told us yet whether another device has a master password.
+    #[default]
+    WaitingForSync,
+    /// Still no answer after [`FIRST_SYNC_TIMEOUT_SECS`]: keep waiting, or create one anyway.
+    WaitingTimedOut,
+    /// The account's master password arrived: enter it (never create a second one).
+    EnterExisting,
+    /// First sync finished (or there is no other device) and no device has one: create it.
+    CreateNew,
+}
+
+/// Decide the joined device's password step from first-sync progress.
+///
+/// The account password always wins once it is known. "Create" is offered only when first
+/// sync has completed without one, when this device has no peer to wait for, or when the owner
+/// explicitly chose to create one after the timeout (that password stays provisional until
+/// first sync confirms the account had none; see the worker's `resolve_provisional_password`).
+#[must_use]
+pub fn decide_join_password_mode(
+    progress: Option<&arxiph_store::FirstSyncProgress>,
+    waited_secs: f64,
+    create_anyway: bool,
+) -> JoinPasswordMode {
+    match progress {
+        Some(p) if p.account_password_shared => JoinPasswordMode::EnterExisting,
+        Some(p) if p.caught_up || p.known_peers == 0 => JoinPasswordMode::CreateNew,
+        _ if create_anyway => JoinPasswordMode::CreateNew,
+        _ if waited_secs >= FIRST_SYNC_TIMEOUT_SECS => JoinPasswordMode::WaitingTimedOut,
+        _ => JoinPasswordMode::WaitingForSync,
+    }
+}
+
 /// Owned Rune UI state while the guided first-run onboarding flow is active.
 ///
 /// Every sensitive buffer (`password_edit`, `confirm_password_edit`, `confirm_word_edits`,
@@ -330,6 +369,14 @@ pub struct OnboardingState {
     /// Another device already shared the account master password: this device enters it
     /// (verified against the synced envelope) instead of creating a new one.
     pub account_password_shared: bool,
+    /// Joined device: what the master-password step asks for (see [`decide_join_password_mode`]).
+    pub join_password_mode: JoinPasswordMode,
+    /// Joined device: the owner chose to create a new master password after the wait timed out.
+    pub create_password_anyway: bool,
+    /// Joined device: items received so far by the first sync (shown while waiting).
+    pub first_sync_items: u64,
+    /// Joined device: a peer is connected right now.
+    pub first_sync_connected: bool,
 
     // Step 3: Master password creation
     pub password_edit: TextEdit,
@@ -410,6 +457,10 @@ impl OnboardingState {
             password_required_only: false,
             master_password_set: false,
             account_password_shared: false,
+            join_password_mode: JoinPasswordMode::WaitingForSync,
+            create_password_anyway: false,
+            first_sync_items: 0,
+            first_sync_connected: false,
             password_edit: TextEdit::new(String::new()).secure(),
             confirm_password_edit: TextEdit::new(String::new()).secure(),
             show_password: false,
@@ -487,11 +538,30 @@ impl OnboardingState {
         state.step = OnboardingStep::MasterPassword;
         state.joined_existing_account = true;
         state.password_required_only = true;
-        state.status_message = Some(
-            "Create a master password to protect this vault on this device. It is required before the vault can be opened."
-                .to_owned(),
-        );
+        state.status_message = None;
         state
+    }
+
+    /// Apply a joined device's password-step mode (status line and the enter-vs-create
+    /// switch). Returns `true` when anything changed.
+    pub fn apply_join_password_mode(&mut self, mode: JoinPasswordMode) -> bool {
+        if self.join_password_mode == mode {
+            return false;
+        }
+        self.join_password_mode = mode;
+        self.account_password_shared = mode == JoinPasswordMode::EnterExisting;
+        self.status_message = match mode {
+            JoinPasswordMode::WaitingForSync | JoinPasswordMode::WaitingTimedOut => None,
+            JoinPasswordMode::EnterExisting => Some(
+                "Joined your account. Enter the master password you use on your other devices to open your vault here."
+                    .to_owned(),
+            ),
+            JoinPasswordMode::CreateNew => Some(
+                "Create a master password to protect this vault on this device. It is required before the vault can be opened."
+                    .to_owned(),
+            ),
+        };
+        true
     }
 
     /// Returns `true` when at least one optional platform unlock method (biometric or FIDO2
@@ -682,6 +752,86 @@ pub fn scene_onboarding_master_password(state: &mut AppState) {
     state.session = VaultSession::Onboarding(Box::new(ob));
 }
 
+fn scene_joined_password_step(
+    state: &mut AppState,
+    dark: bool,
+    progress: arxiph_store::FirstSyncProgress,
+    waited_secs: f64,
+    create_anyway: bool,
+) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark,
+        increased_contrast: false,
+    }));
+    state.onboarding_stage = OnboardingStage::MasterPasswordRequired;
+    // Headless scenes poll from clock 0: the wait started `waited_secs` before that.
+    state.clock = 0.0;
+    state.first_sync = Some(crate::state::FirstSyncUi {
+        progress,
+        started_at: -waited_secs,
+        dismissed: false,
+        timeout_reached: false,
+    });
+    let mut ob = OnboardingState::require_master_password(
+        true,
+        "Face ID".to_owned(),
+        true,
+        KeystoreBackendStatus::NativeHardware,
+    );
+    ob.create_password_anyway = create_anyway;
+    state.session = VaultSession::Onboarding(Box::new(ob));
+    state.refresh_join_password_mode(0.0);
+}
+
+fn joined_progress(items: u64, connected: bool) -> arxiph_store::FirstSyncProgress {
+    arxiph_store::FirstSyncProgress {
+        items_ready: items,
+        known_peers: 2,
+        any_peer_connected: connected,
+        ..Default::default()
+    }
+}
+
+/// Scene `onboarding-joined-syncing`: joined device waiting for first sync before the
+/// master-password decision ("Syncing from your other device…").
+pub fn scene_onboarding_joined_syncing(state: &mut AppState) {
+    scene_joined_password_step(state, true, joined_progress(212, true), 8.0, false);
+}
+
+/// Scene `onboarding-joined-syncing-timeout`: still no answer after the timeout.
+pub fn scene_onboarding_joined_syncing_timeout(state: &mut AppState) {
+    scene_joined_password_step(state, true, joined_progress(0, false), 75.0, false);
+}
+
+/// Scene `onboarding-joined-enter-password`: the account password arrived; enter it.
+pub fn scene_onboarding_joined_enter_password(state: &mut AppState) {
+    let mut p = joined_progress(212, true);
+    p.account_password_shared = true;
+    scene_joined_password_step(state, true, p, 4.0, false);
+}
+
+/// Scene `onboarding-joined-enter-password-light`: same, Light Bone.
+pub fn scene_onboarding_joined_enter_password_light(state: &mut AppState) {
+    let mut p = joined_progress(212, true);
+    p.account_password_shared = true;
+    scene_joined_password_step(state, false, p, 4.0, false);
+}
+
+/// Scene `onboarding-joined-create-password`: first sync finished and no device has a master
+/// password: the (long, wrapping) status banner plus Create.
+pub fn scene_onboarding_joined_create_password(state: &mut AppState) {
+    let mut p = joined_progress(212, true);
+    p.caught_up = true;
+    scene_joined_password_step(state, true, p, 20.0, false);
+}
+
+/// Scene `onboarding-joined-create-password-light`: same, Light Bone.
+pub fn scene_onboarding_joined_create_password_light(state: &mut AppState) {
+    let mut p = joined_progress(212, true);
+    p.caught_up = true;
+    scene_joined_password_step(state, false, p, 20.0, false);
+}
+
 /// Scene `onboarding-recovery-kit`: Step 4 Mandatory Recovery Kit (24 words + QR + 3-word confirm).
 pub fn scene_onboarding_recovery_kit(state: &mut AppState) {
     apply_dark_onboarding_theme(state);
@@ -824,5 +974,112 @@ mod tests {
         assert!(ob.recovery_artifact.is_none());
         ob.recovery_kit_confirmed = true;
         assert!(ob.can_enter_workspace());
+    }
+}
+
+#[cfg(test)]
+mod join_password_tests {
+    use super::*;
+    use arxiph_store::FirstSyncProgress;
+
+    fn progress(shared: bool, caught_up: bool, known_peers: usize) -> FirstSyncProgress {
+        FirstSyncProgress {
+            account_password_shared: shared,
+            caught_up,
+            known_peers,
+            ..FirstSyncProgress::default()
+        }
+    }
+
+    #[test]
+    fn joined_device_never_offers_create_before_first_sync_answers() {
+        // Right after the join nothing has synced yet (the owner's iPad): wait, don't create.
+        assert_eq!(
+            decide_join_password_mode(None, 0.0, false),
+            JoinPasswordMode::WaitingForSync
+        );
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(false, false, 1)), 5.0, false),
+            JoinPasswordMode::WaitingForSync
+        );
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(false, false, 1)), 61.0, false),
+            JoinPasswordMode::WaitingTimedOut
+        );
+    }
+
+    #[test]
+    fn account_password_always_wins_once_it_arrives() {
+        for waited in [0.0, 90.0] {
+            for anyway in [false, true] {
+                assert_eq!(
+                    decide_join_password_mode(Some(&progress(true, false, 1)), waited, anyway),
+                    JoinPasswordMode::EnterExisting
+                );
+            }
+        }
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(true, true, 1)), 0.0, false),
+            JoinPasswordMode::EnterExisting
+        );
+    }
+
+    #[test]
+    fn create_only_after_first_sync_without_a_password_or_by_explicit_choice() {
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(false, true, 1)), 3.0, false),
+            JoinPasswordMode::CreateNew
+        );
+        // Legacy single-device vault: nobody to wait for.
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(false, false, 0)), 0.0, false),
+            JoinPasswordMode::CreateNew
+        );
+        assert_eq!(
+            decide_join_password_mode(Some(&progress(false, false, 1)), 70.0, true),
+            JoinPasswordMode::CreateNew
+        );
+    }
+
+    #[test]
+    fn applying_the_mode_switches_enter_vs_create_and_status_text() {
+        let mut ob = OnboardingState::require_master_password(
+            false,
+            "Face ID".to_owned(),
+            false,
+            KeystoreBackendStatus::NativeHardware,
+        );
+        assert!(
+            ob.status_message.is_none(),
+            "no 'create' banner before sync answers"
+        );
+        assert!(ob.apply_join_password_mode(JoinPasswordMode::EnterExisting));
+        assert!(ob.account_password_shared);
+        assert!(!ob.apply_join_password_mode(JoinPasswordMode::EnterExisting));
+        assert!(ob.apply_join_password_mode(JoinPasswordMode::CreateNew));
+        assert!(!ob.account_password_shared);
+        assert!(
+            ob.status_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("Create a master password"))
+        );
+    }
+
+    #[test]
+    fn first_sync_screen_gates_until_caught_up_or_dismissed() {
+        let mut fs = crate::state::FirstSyncUi {
+            progress: progress(true, false, 2),
+            started_at: 0.0,
+            dismissed: false,
+            timeout_reached: false,
+        };
+        assert!(fs.gates_workspace());
+        assert!(!fs.timed_out(30.0));
+        assert!(fs.timed_out(61.0));
+        fs.dismissed = true;
+        assert!(!fs.gates_workspace(), "Continue Anyway shows the list");
+        fs.dismissed = false;
+        fs.progress.caught_up = true;
+        assert!(!fs.gates_workspace());
     }
 }

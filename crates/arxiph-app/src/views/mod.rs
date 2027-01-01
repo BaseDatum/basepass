@@ -14,6 +14,7 @@ pub mod contacts_inbox;
 pub mod contacts_modals;
 pub mod detail;
 pub mod emergency_access;
+pub mod first_sync;
 pub mod generator;
 pub mod import_export;
 pub mod lock_screen;
@@ -55,6 +56,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             VaultSession::Onboarding(ob) => onboarding::view(state, ob, cx, &kit, &ext, &mut layer),
             VaultSession::Locked(locked) => {
                 lock_screen::view(state, locked, cx, &kit, &ext, &mut layer)
+            }
+            VaultSession::Unlocked(_)
+                if let Some(fs) = state.first_sync.as_ref().filter(|f| f.gates_workspace()) =>
+            {
+                first_sync::view(state, fs, cx, &kit, &ext)
             }
             VaultSession::Unlocked(unlocked) => {
                 workspace::view(state, unlocked, cx, &kit, &ext, &mut layer)

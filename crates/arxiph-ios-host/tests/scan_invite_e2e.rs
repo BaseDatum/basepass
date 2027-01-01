@@ -33,6 +33,7 @@ use arxiph_store::invite_transfer::BroadcastEvent;
 use arxiph_store::{PrivateBaseProjectConfig, VaultProfile};
 use common::{
     CHILD_MARKER, child_container, configure_ios_host, phone_runtime, poll_until, settle,
+    submit_frame,
 };
 
 static SCANNER_OPENED: AtomicBool = AtomicBool::new(false);
@@ -87,44 +88,6 @@ impl Desktop {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-    }
-}
-
-/// QR byte-mode data codewords (Version 10–26 header layout) carrying `payload`, as iOS
-/// `CIQRCodeDescriptor.errorCorrectedPayload` delivers them.
-fn byte_mode_codewords(payload: &[u8]) -> Vec<u8> {
-    let mut bits = Vec::with_capacity(24 + payload.len() * 8);
-    let mut put = |v: u32, n: usize| {
-        for i in (0..n).rev() {
-            bits.push((v >> i) & 1 == 1);
-        }
-    };
-    put(0b0100, 4);
-    put(u32::try_from(payload.len()).expect("len"), 16);
-    for b in payload {
-        put(u32::from(*b), 8);
-    }
-    put(0, 4);
-    let mut out = vec![0u8; bits.len().div_ceil(8)];
-    for (i, bit) in bits.iter().enumerate() {
-        if *bit {
-            out[i / 8] |= 1 << (7 - (i % 8));
-        }
-    }
-    out.extend([0xEC, 0x11]);
-    out
-}
-
-fn submit_frame(frame: &[u8], as_codewords: bool) {
-    if as_codewords {
-        let cw = byte_mode_codewords(frame);
-        // SAFETY: pointer/length describe a live buffer.
-        unsafe {
-            arxiph_ios_host::arxiph_ios_rune_submit_scanned_qr_codewords(cw.as_ptr(), cw.len(), 20)
-        };
-    } else {
-        // SAFETY: pointer/length describe a live buffer.
-        unsafe { arxiph_ios_host::arxiph_ios_rune_submit_scanned_qr(frame.as_ptr(), frame.len()) };
     }
 }
 

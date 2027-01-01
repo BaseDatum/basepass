@@ -34,6 +34,11 @@ pub enum StoreError {
     /// A previously issued `SecretHandle` was invalidated by vault lock (`E7201`).
     #[error("secret handle invalidated by lock")]
     SecretHandleInvalidated,
+    /// Part of this record has not arrived from the account's other devices yet (first sync
+    /// still running: the row exists but its key, payload, or vault key is still on the way).
+    /// Transient and self-healing: retry after the next sync change instead of reporting it.
+    #[error("still syncing from your other devices: {0}")]
+    NotYetSynced(String),
     /// Requested vault entity does not exist.
     #[error("record not found: {kind} {id}")]
     NotFound { kind: &'static str, id: String },
@@ -122,6 +127,7 @@ impl StoreError {
             | Self::PrivateBase { code, .. } => Some(*code),
             Self::UnlockMethodNotConfigured
             | Self::WrongAccountPassword
+            | Self::NotYetSynced(_)
             | Self::NotFound { .. }
             | Self::IncompatibleParticipants { .. }
             | Self::Validation(_)

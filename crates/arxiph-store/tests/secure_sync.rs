@@ -355,3 +355,210 @@ async fn joined_device_uses_the_account_master_password_and_changes_propagate() 
     vault_b.close().await;
     vault_a.close().await;
 }
+
+/// Write `count` share-link rows (what Sends and shares leave in Private Base's synced
+/// `privatebase_links` table) on `vault` through plain SQL so capture syncs them.
+fn write_link_rows(vault: &ArxiphVault, count: u8) {
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+    // What Private Base itself runs when this device creates its first link.
+    vault
+        .privatebase()
+        .database()
+        .expect("database")
+        .with_connection(privatebase::sync_engine::links::registry::ensure_link_tables)
+        .expect("link tables on the authoring device");
+    for n in 0..count {
+        vault
+            .privatebase()
+            .execute(
+                "INSERT INTO privatebase_links (link_id, app_id, title, url, created_at_ms, live, max_opens) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, 1)",
+                (
+                    vec![n; 16],
+                    vec![0xA5_u8; 16],
+                    format!("Send {n}"),
+                    format!("https://l.arxiph.test/{n}"),
+                    1_767_052_800_000_i64 + i64::from(n),
+                ),
+            )
+            .expect("insert link row");
+    }
+}
+
+fn parked_link_changes(pb: &PrivateBase) -> i64 {
+    let has_parked = pb
+        .query(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_privatebase_parked'",
+            (),
+        )
+        .expect("sqlite_master")
+        .rows
+        .first()
+        .and_then(|r| r.as_i64(0))
+        .unwrap_or(0);
+    if has_parked == 0 {
+        return 0;
+    }
+    pb.query("SELECT COUNT(*) FROM _privatebase_parked", ())
+        .expect("count parked")
+        .rows
+        .first()
+        .and_then(|r| r.as_i64(0))
+        .unwrap_or(0)
+}
+
+fn link_row_count(pb: &PrivateBase) -> i64 {
+    pb.query("SELECT COUNT(*) FROM privatebase_links", ())
+        .ok()
+        .and_then(|r| r.rows.first().and_then(|row| row.as_i64(0)))
+        .unwrap_or(-1)
+}
+
+/// Regression (owner's iPad: 1,534 `ParkedNewerFormat` changes = 59 links x 26 columns): a device
+/// joining an account that already has Sends/shares receives every `privatebase_links` row on
+/// its first sync, with nothing parked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joined_vault_applies_existing_link_rows_without_parking() {
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+
+    let vault_a = ArxiphVault::open(
+        dir_a.path().join("personal.db"),
+        production_options(p2p_pb_options("secure-sync-links-a")),
+    )
+    .await
+    .expect("open device A");
+    vault_a
+        .configure_master_password(
+            &SecretString::from(MASTER_PASSWORD),
+            KdfProfile::MobileLowMemory,
+        )
+        .expect("A sets the account password");
+    write_link_rows(&vault_a, 5);
+
+    let invite = vault_a.create_device_invite().expect("invite from A");
+    let vault_b = ArxiphVault::join_with_invite(
+        dir_b.path().join("personal.db"),
+        arxiph_crypto::secret::ExposeSecret::expose_secret(&invite),
+        production_options(p2p_pb_options("secure-sync-links-b")),
+    )
+    .await
+    .expect("device B joins");
+    let pb_b = Arc::clone(vault_b.privatebase());
+    wait_until("link rows applied on B", Duration::from_secs(30), || {
+        link_row_count(&pb_b) == 5
+    })
+    .await;
+    wait_until("account envelope on B", Duration::from_secs(30), || {
+        matches!(vault_b.account_password_envelope(), Ok(Some(_)))
+    })
+    .await;
+
+    assert_eq!(parked_link_changes(&pb_b), 0, "no change may park on B");
+    let status = pb_b.status().expect("status on B");
+    assert_eq!(status.parked_change_count, 0);
+    assert!(
+        !status.active_conditions.iter().any(|c| matches!(
+            c.kind,
+            privatebase::sync_engine::SyncConditionKind::ParkedNewerFormat { .. }
+        )),
+        "no ParkedNewerFormat condition on B"
+    );
+
+    vault_b.close().await;
+    vault_a.close().await;
+}
+
+/// A device that already parked link changes (joined with an earlier build) drains them on its
+/// next vault open, with no user action.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn link_changes_parked_before_the_table_existed_drain_on_open() {
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+
+    let vault_a = ArxiphVault::open(
+        dir_a.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Desktop)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_pb_options("secure-sync-linkpark-a")),
+    )
+    .await
+    .expect("open device A");
+    write_link_rows(&vault_a, 4);
+
+    // Raw Private Base join: nothing registers the link tables, as on the owner's iPad.
+    let invite = vault_a.privatebase().invite().expect("invite from A");
+    let pb_b = Arc::new(
+        PrivateBase::join_with(
+            dir_b.path().join("personal.db"),
+            invite,
+            p2p_pb_options("secure-sync-linkpark-b"),
+        )
+        .await
+        .expect("join device B"),
+    );
+    wait_until("link changes parked on B", Duration::from_secs(30), || {
+        parked_link_changes(&pb_b) >= 4 * 26
+    })
+    .await;
+    assert_eq!(link_row_count(&pb_b), -1, "B has no link table yet");
+
+    let vault_b = ArxiphVault::from_privatebase(Arc::clone(&pb_b), VaultProfile::Mobile)
+        .expect("wrap device B (schema init heals)");
+    assert_eq!(link_row_count(&pb_b), 4, "parked link rows replayed");
+    assert_eq!(parked_link_changes(&pb_b), 0, "nothing stays parked");
+
+    drop(vault_b);
+    drop(pb_b);
+    vault_a.close().await;
+}
+
+/// A joined device can hold an item row whose columns arrived only in part (first sync sends
+/// cells independently). It must not be listed as a blank/placeholder item, and opening it
+/// reports the transient `NotYetSynced` instead of a wrapped-key decoding error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partially_synced_item_rows_are_hidden_and_report_not_yet_synced() {
+    let dir = TempDir::new().expect("tempdir");
+    let vault = ArxiphVault::open(
+        dir.path().join("personal.db"),
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(offline_pb_options("secure-sync-partial")),
+    )
+    .await
+    .expect("open vault");
+    let id = arxiph_core::ids::ItemId::new_v7(1_767_052_800_000, [7; 10]);
+    let id_str = id.to_string();
+    // Only the primary key and type arrived: every other column still has its default.
+    vault
+        .privatebase()
+        .execute(
+            "INSERT INTO vault_items (id, item_type) VALUES (?1, 1)",
+            (&id_str,),
+        )
+        .expect("partial row");
+    let listed = vault
+        .list_items(&ItemFilter::default())
+        .await
+        .expect("list items");
+    assert!(
+        listed.iter().all(|m| m.id != id),
+        "a half-received row is never listed"
+    );
+    // Metadata columns arrive, the wrapped key has not yet.
+    vault
+        .privatebase()
+        .execute(
+            "UPDATE vault_items SET title = 'Bank', created_at_ms = 5, updated_at_ms = 5 WHERE id = ?1",
+            (&id_str,),
+        )
+        .expect("metadata arrives");
+    let err = vault.get_item(id).await.expect_err("key still syncing");
+    assert!(
+        matches!(err, StoreError::NotYetSynced(_)),
+        "transient first-sync state, not a decoding error: {err:?}"
+    );
+    vault.close().await;
+}

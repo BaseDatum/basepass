@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use arxiph_app::feature_views_state::FeatureViewsCommand;
 use arxiph_app::onboarding_state::{
-    OnboardingStage, OnboardingStep, load_onboarding_stage, onboarding_stage_path_for,
-    save_onboarding_stage, scene_onboarding_biometrics, scene_onboarding_choose,
-    scene_onboarding_import, scene_onboarding_import_csv, scene_onboarding_join,
-    scene_onboarding_master_password, scene_onboarding_recovery_kit, scene_onboarding_welcome,
-    scene_workspace_empty, vault_initial_onboarding_stage,
+    JoinPasswordMode, OnboardingStage, OnboardingStep, load_onboarding_stage,
+    onboarding_stage_path_for, save_onboarding_stage, scene_onboarding_biometrics,
+    scene_onboarding_choose, scene_onboarding_import, scene_onboarding_import_csv,
+    scene_onboarding_join, scene_onboarding_master_password, scene_onboarding_recovery_kit,
+    scene_onboarding_welcome, scene_workspace_empty, vault_initial_onboarding_stage,
 };
 use arxiph_app::responsive_state::{PHONE_VIEWPORT_SIZE, TABLET_VIEWPORT_SIZE};
 use arxiph_app::state::{SecurityPromptKind, SettingsSection};
@@ -1058,6 +1058,17 @@ async fn join_from_device_path_requires_master_password_without_creating_second_
         "mandatory master-password creation offers no way back"
     );
 
+    // Device A never set a master password, so once B's first sync finishes without an account
+    // password B offers to create one (it waits for first sync instead of offering it at once).
+    assert!(
+        poll_until(&mut rt_b, Duration::from_secs(60), |s| s
+            .onboarding()
+            .is_some_and(
+                |o| o.join_password_mode == JoinPasswordMode::CreateNew
+            )),
+        "joined device must offer Create once first sync shows no account password: {:?}",
+        rt_b.state.first_sync
+    );
     let join_pw = "Joined-Device-Pass!2026";
     if let Some(ob) = rt_b.state.onboarding_mut() {
         ob.password_edit.replace_text(join_pw.to_owned());

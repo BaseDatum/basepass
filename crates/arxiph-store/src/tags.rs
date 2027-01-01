@@ -35,7 +35,7 @@ pub(crate) fn list_tags(vault: &ArxiphVault) -> Result<Vec<TagRecord>, StoreErro
     let res = vault
         .privatebase()
         .query(
-            "SELECT id, name, color, created_at_ms FROM tags ORDER BY name ASC, id ASC",
+            "SELECT id, name, color, created_at_ms FROM tags WHERE name != '' ORDER BY name ASC, id ASC",
             (),
         )
         .map_err(StoreError::from_privatebase)?;

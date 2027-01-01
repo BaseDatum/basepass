@@ -34,7 +34,7 @@ use crate::state::AppState;
 use crate::views::components::{self, PillTone};
 
 /// Display title style for onboarding step headings (`24/30`, Space Grotesk 600).
-pub(super) const STEP_TITLE_STYLE: TextStyle = TextStyle::new(24.0, 600.0)
+pub(crate) const STEP_TITLE_STYLE: TextStyle = TextStyle::new(24.0, 600.0)
     .family(DISPLAY)
     .lh(30.0)
     .tracking(-0.48);
@@ -133,23 +133,16 @@ pub fn view(
 
     if let Some(status) = &ob.status_message {
         card = card.child(
-            row()
-                .key("onboarding/status-row")
-                .w_full()
-                .justify_center()
-                .child(
-                    components::status_pill(
-                        "onboarding/status",
-                        status.clone(),
-                        Some(&icons::raw::CIRCLE_CHECK),
-                        PillTone::Success,
-                        k,
-                        ext,
-                    )
-                    .role("status")
-                    .live_region(LiveRegion::Polite)
-                    .max_w_full(),
-                ),
+            components::status_banner(
+                "onboarding/status",
+                status.clone(),
+                Some(&icons::raw::CIRCLE_CHECK),
+                PillTone::Success,
+                k,
+                ext,
+            )
+            .role("status")
+            .live_region(LiveRegion::Polite),
         );
     }
 

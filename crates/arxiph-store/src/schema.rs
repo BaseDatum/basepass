@@ -354,7 +354,14 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
+    }
 
+    // 0b. Private Base's own share/request link tables must exist and be registered before any
+    // remote change for them is applied; see [`ensure_private_base_link_tables`]. Runs before the
+    // mobile fast path so already-affected devices heal on their next open or unlock.
+    ensure_private_base_link_tables(&db)?;
+
+    if profile == VaultProfile::Mobile {
         if mobile_schema_already_initialized(&db, profile) {
             db.with_connection(|conn| {
                 conn.execute_batch("PRAGMA shrink_memory;")
@@ -440,6 +447,56 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[
 /// Extra tables registered by [`initialize_schema`] outside `full` builds.
 #[cfg(not(feature = "full"))]
 pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PASSWORD_TABLE];
+
+/// Create and register Private Base's lazily created link tables (`privatebase_links`,
+/// `privatebase_link_members`, `privatebase_request_links`, …) and replay remote changes that
+/// parked before they existed.
+///
+/// Private Base (pinned rev 9f0ea85) creates these synced tables only when this device first
+/// creates or publishes a link (`sync_engine::links::registry::ensure_link_tables`). A device
+/// that joined an account whose other devices already made Sends or Request links therefore
+/// receives changes for a table it does not have: every column change parks in
+/// `_privatebase_parked` and is reported as `ParkedNewerFormat`. `ensure_link_tables` registers
+/// through the raw capture `sync_table`, which does not replay parked changes, so they stayed
+/// parked forever. Registering up front (before the first sync applies anything) avoids
+/// parking; re-registering through `SyncedDatabase::sync_table` replays what already parked.
+pub fn ensure_private_base_link_tables(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<(), StoreError> {
+    use privatebase::sync_engine::links::registry::ensure_link_tables;
+    use privatebase::sync_engine::links::request::registry::ensure_request_link_tables;
+
+    let parked_for_links = db
+        .with_connection(|conn| {
+            ensure_link_tables(conn)?;
+            ensure_request_link_tables(conn)?;
+            let parked_table: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '_privatebase_parked'",
+                [],
+                |row| row.get(0),
+            )?;
+            if parked_table == 0 {
+                return Ok(0_i64);
+            }
+            let parked: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM _privatebase_parked WHERE table_name LIKE 'privatebase\\_%link%' ESCAPE '\\'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(parked)
+        })
+        .map_err(StoreError::from_privatebase)?;
+    if parked_for_links > 0 {
+        // Same options `ensure_link_tables` registered with; `SyncedDatabase::sync_table` is
+        // idempotent and replays every eligible parked change, then notifies subscribers.
+        let mut opts = SyncTableOptions::default();
+        opts.column_types
+            .insert("opens".to_owned(), crdt_merge::ColumnType::Counter);
+        db.sync_table("privatebase_links", &opts)
+            .map_err(StoreError::from_privatebase)?;
+    }
+    Ok(())
+}
 
 /// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
 /// [`initialize_schema`] (all 14 tables exist and every blob column already carries the exact

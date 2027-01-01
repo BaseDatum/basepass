@@ -6,9 +6,9 @@
 
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use rune::{El, Tx, col, row, text};
-use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Field, TextInput};
+use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Field, Progress, TextInput};
 
-use crate::onboarding_state::OnboardingState;
+use crate::onboarding_state::{JoinPasswordMode, OnboardingState};
 use crate::state::AppState;
 use crate::views::components::field_card::strength_bar;
 use crate::views::components::scroll_safe_disabled;
@@ -17,6 +17,14 @@ use super::{STEP_TITLE_STYLE, control_height};
 
 /// Step 3: Master password creation, confirmation, live strength bar, and no-reset warning.
 pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact: bool) -> El {
+    if ob.password_required_only
+        && matches!(
+            ob.join_password_mode,
+            JoinPasswordMode::WaitingForSync | JoinPasswordMode::WaitingTimedOut
+        )
+    {
+        return waiting_for_first_sync_view(ob, k, ext, compact);
+    }
     let input_h = control_height(k, compact);
     let has_error = ob.error_message.is_some();
     let input_border = if has_error {
@@ -27,9 +35,14 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         ext.border_control
     };
 
+    let entering_account_password = ob.password_required_only && ob.account_password_shared;
     let mut pw_builder = TextInput::new(&ob.password_edit)
         .height(input_h)
-        .placeholder("Choose a strong master password")
+        .placeholder(if entering_account_password {
+            "Your account's master password"
+        } else {
+            "Choose a strong master password"
+        })
         .label("Master password")
         .width(None)
         .invalid(has_error)
@@ -41,8 +54,16 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
                 o.refresh_password_strength();
             }
         })
-        .on_submit(|_s: &mut AppState, tx: &mut Tx| {
-            tx.focus("onboarding/confirm-password", true);
+        .on_submit(|s: &mut AppState, tx: &mut Tx| {
+            // Entering the account's existing password has no confirmation field.
+            let entering = s
+                .onboarding()
+                .is_some_and(|o| o.password_required_only && o.account_password_shared);
+            if entering {
+                s.submit_onboarding_master_password(tx);
+            } else {
+                tx.focus("onboarding/confirm-password", true);
+            }
         });
     if !ob.show_password {
         pw_builder = pw_builder.secure();
@@ -279,9 +300,14 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
             "Use the same master password as on your other devices. It is checked against your account and then protects the vault on this device.",
             "Arxiph has no server and never sees your master password. Changing it on any device updates all of them.",
         )
+    } else if ob.password_required_only && ob.create_password_anyway {
+        (
+            "Your other device has not answered yet. If your account already has a master password, this device asks for it as soon as it arrives; the one you create here never replaces it.",
+            "Arxiph has no server and never sees your master password. Your account's existing Recovery Kit stays valid.",
+        )
     } else if ob.password_required_only {
         (
-            "No master password has been shared by your other devices yet. Create one now: it becomes your account's master password on every device.",
+            "None of your other devices has a master password yet. Create one now: it becomes your account's master password on every device.",
             "Arxiph has no server and never sees your master password. Your account's existing Recovery Kit stays valid.",
         )
     } else {
@@ -329,4 +355,98 @@ pub(super) fn step_view(ob: &OnboardingState, k: &Kit, ext: &ArxiphExt, compact:
         )
         .child(form)
         .child(footer)
+}
+
+/// Joined device, before first sync said whether the account already has a master password:
+/// a live "Syncing from your other device…" state instead of offering to create one.
+fn waiting_for_first_sync_view(
+    ob: &OnboardingState,
+    k: &Kit,
+    ext: &ArxiphExt,
+    compact: bool,
+) -> El {
+    let timed_out = ob.join_password_mode == JoinPasswordMode::WaitingTimedOut;
+    let detail = if timed_out {
+        "This is taking longer than usual. Keep your other device unlocked and nearby with Arxiph open. As soon as its master password arrives you can enter it here."
+    } else if ob.first_sync_connected {
+        "Receiving your vault and your account's master password settings. You will enter the same master password you use on your other devices."
+    } else {
+        "Connecting to your other device. Keep it unlocked with Arxiph open."
+    };
+    let count = if ob.first_sync_items == 0 {
+        "Waiting for the first items…".to_owned()
+    } else if ob.first_sync_items == 1 {
+        "1 item received".to_owned()
+    } else {
+        format!("{} items received", ob.first_sync_items)
+    };
+    let mut body = col()
+        .key("onboarding/first-sync-wait")
+        .role("status")
+        .live_region(rune::LiveRegion::Polite)
+        .w_full()
+        .gap(14.0)
+        .child(
+            col()
+                .key("onboarding/first-sync-header")
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text("Syncing from your other device…")
+                        .key("onboarding/first-sync-title")
+                        .role("heading")
+                        .font(k.text(STEP_TITLE_STYLE))
+                        .color(k.c.text_strong)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(
+                    text(detail)
+                        .key("onboarding/first-sync-detail")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        )
+        .child(
+            Progress::new(None)
+                .height(6.0)
+                .color(k.c.bg_accent)
+                .track_color(k.c.layer_03)
+                .build(k)
+                .key("onboarding/first-sync-progress")
+                .label("Syncing from your other device")
+                .w_full(),
+        )
+        .child(
+            text(count)
+                .key("onboarding/first-sync-count")
+                .font(ext.ui_tabular)
+                .color(k.c.text_accent)
+                .wrap()
+                .w_full(),
+        );
+    if timed_out {
+        let create = Button::new("Create a New Master Password Instead")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(if compact {
+                ControlSize::Large
+            } else {
+                ControlSize::Regular
+            })
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                if let Some(o) = s.onboarding_mut() {
+                    o.create_password_anyway = true;
+                }
+                let now = s.clock;
+                s.refresh_join_password_mode(now);
+                tx.focus("onboarding/password", true);
+            })
+            .build(k)
+            .key("onboarding/first-sync-create-anyway");
+        body = body.child(if compact { create.w_full() } else { create });
+    }
+    body
 }

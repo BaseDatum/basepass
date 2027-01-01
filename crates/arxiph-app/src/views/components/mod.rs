@@ -17,5 +17,5 @@ pub use avatar::{AvatarSize, monogram_avatar};
 pub use field_card::{
     FieldCard, FieldRow, field_card, field_row, scroll_safe_disabled, tag_chips_row,
 };
-pub use status_pill::{PillTone, status_pill};
+pub use status_pill::{PillTone, status_banner, status_pill};
 pub use titlebar::{drag_strip, titlebar_row};
