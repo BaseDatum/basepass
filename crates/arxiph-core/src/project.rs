@@ -43,6 +43,14 @@ pub const DEFAULT_LINK_ORIGIN: &str = "https://link.arxiph.com";
 /// Canonical default Send and Request link viewer base URL for Arxiph (`https://link.arxiph.com/s/`).
 pub const DEFAULT_LINK_BASE_URL: &str = "https://link.arxiph.com/s/";
 
+/// Arxiph's registered Private Base branded-viewer signing key ID (64 lowercase hex).
+///
+/// Pinned in every Send and Request link as `https://<link host>/s/b/<app_id>/<key_id>/`, so the
+/// stock viewer renders only the branded release this key signed. Public metadata: the private
+/// half lives only on the release Mac (`share-kit/README.md`).
+pub const DEFAULT_VIEWER_KEY_ID: &str =
+    "1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259";
+
 /// Environment variable overriding [`DEFAULT_LINK_HOST`] (bare hostname, e.g. `staging.example.test`).
 pub const ENV_LINK_HOST: &str = "ARXIPH_LINK_HOST";
 

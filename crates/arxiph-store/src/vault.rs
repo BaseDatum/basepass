@@ -1003,10 +1003,20 @@ impl ArxiphVault {
         schema::initialize_schema(&self.pb, self.profile)?;
         #[cfg(feature = "full")]
         if let Ok(mut link_cfg) = self.pb.link_config()
-            && link_cfg.hosted_viewer_host.is_none()
+            && (link_cfg.hosted_viewer_host.is_none() || link_cfg.branded_viewer.is_none())
             && (link_cfg.link_base.is_empty() || link_cfg.link_base == link_core::DEFAULT_LINK_BASE)
         {
-            link_cfg.hosted_viewer_host = Some(DEFAULT_LINK_HOST.to_owned());
+            // Send and Request links: `https://link.arxiph.com/s/b/<app_id>/<key_id>/` so the
+            // stock viewer renders Arxiph's signed branded release.
+            if link_cfg.hosted_viewer_host.is_none() {
+                link_cfg.hosted_viewer_host = Some(DEFAULT_LINK_HOST.to_owned());
+            }
+            if link_cfg.branded_viewer.is_none() {
+                link_cfg.branded_viewer = crate::viewer_branding::BrandedViewerConfig::from_env()
+                    .branded_pin(&PrivateBaseProjectConfig::from_env())
+                    .ok()
+                    .flatten();
+            }
             let _ = self.pb.set_link_config(link_cfg);
         }
         self.apply_link_relay_ws_url();

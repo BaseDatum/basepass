@@ -1497,9 +1497,14 @@ async fn send_with_hosted_relay_configured_is_not_same_network_only() {
         LinkAvailability::WhileYourDevicesAreOnline
     );
     let url = created.url.expose_secret();
+    // Branded viewer pin: Arxiph's app ID and registered viewer signing key ID in the path.
     assert!(
-        url.starts_with("https://link.arxiph.com/s/#1"),
-        "not the Arxiph link host"
+        url.starts_with(&format!(
+            "https://link.arxiph.com/s/b/{}/{}/#1",
+            arxiph_core::DEFAULT_PRIVATEBASE_APP_ID,
+            arxiph_core::DEFAULT_VIEWER_KEY_ID
+        )),
+        "not the Arxiph branded link base"
     );
     let frag = link_core::decode_link_url(url).expect("decode fragment");
     assert!(

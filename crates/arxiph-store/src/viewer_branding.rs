@@ -13,8 +13,10 @@
 //!
 //! This module carries only public pinning metadata (`app_id`, 64-hex `key_id`, bare hostname)
 //! and zero secrets. By default `hosted_viewer_host` is `Some("link.arxiph.com")` and `key_id`
-//! is `None` until the owner provisions a developer viewer signing key (`pb viewer keys create`)
-//! and publishes release `seq = 1` (`pb viewer publish`).
+//! is Arxiph's registered signing key ([`DEFAULT_VIEWER_KEY_ID`]), so links resolve to
+//! `https://link.arxiph.com/s/b/<app_id>/<key_id>/`. A non-default `ARXIPH_PRIVATEBASE_APP_ID`
+//! drops the default pin (that key signs only Arxiph's production app's releases) unless
+//! `ARXIPH_PRIVATEBASE_VIEWER_KEY_ID` names a key for that app.
 
 #[cfg(feature = "full")]
 use privatebase::sync_engine::links::hosted_viewer::{
@@ -27,6 +29,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "full")]
 use crate::{ArxiphVault, PrivateBaseProjectConfig, StoreError};
 use crate::{DEFAULT_LINK_HOST, ENV_LINK_HOST};
+use arxiph_core::{DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_VIEWER_KEY_ID, ENV_PRIVATEBASE_APP_ID};
 
 /// Environment variable setting the 64-hex developer viewer signing key ID pin
 /// (`ARXIPH_PRIVATEBASE_*`).
@@ -40,8 +43,8 @@ pub const ENV_PRIVATEBASE_VIEWER_HOST: &str = "ARXIPH_PRIVATEBASE_VIEWER_HOST";
 /// zero secrets).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrandedViewerConfig {
-    /// 64-char lowercase hex hybrid verifying key ID from `pb viewer keys create` (`None` until
-    /// published).
+    /// 64-char hex hybrid verifying key ID from `pb viewer keys create` (defaults to
+    /// [`DEFAULT_VIEWER_KEY_ID`]; `None` leaves links on the unbranded `/s/` viewer).
     pub key_id: Option<String>,
     /// Bare hostname (`hosted_viewer_host`, defaults to `Some("link.arxiph.com")`; overridable
     /// in config for tests).
@@ -51,7 +54,7 @@ pub struct BrandedViewerConfig {
 impl Default for BrandedViewerConfig {
     fn default() -> Self {
         Self {
-            key_id: None,
+            key_id: Some(DEFAULT_VIEWER_KEY_ID.to_owned()),
             hosted_viewer_host: Some(DEFAULT_LINK_HOST.to_owned()),
         }
     }
@@ -62,7 +65,9 @@ impl BrandedViewerConfig {
     /// (`ARXIPH_PRIVATEBASE_VIEWER_KEY_ID`, `ARXIPH_PRIVATEBASE_VIEWER_HOST`, and
     /// `ARXIPH_LINK_HOST`), defaulting the link host to `link.arxiph.com`.
     ///
-    /// Empty or whitespace-only values are treated as unset.
+    /// The key ID defaults to [`DEFAULT_VIEWER_KEY_ID`] only while `ARXIPH_PRIVATEBASE_APP_ID`
+    /// is unset or Arxiph's production app ID. Empty or whitespace-only values are treated as
+    /// unset.
     #[must_use]
     pub fn from_env() -> Self {
         Self::from_env_with(|key| std::env::var(key).ok())
@@ -78,8 +83,11 @@ impl BrandedViewerConfig {
                 .filter(|v| !v.is_empty())
         };
 
+        let default_app = read(ENV_PRIVATEBASE_APP_ID)
+            .is_none_or(|id| id.eq_ignore_ascii_case(DEFAULT_PRIVATEBASE_APP_ID));
         Self {
-            key_id: read(ENV_PRIVATEBASE_VIEWER_KEY_ID),
+            key_id: read(ENV_PRIVATEBASE_VIEWER_KEY_ID)
+                .or_else(|| default_app.then(|| DEFAULT_VIEWER_KEY_ID.to_owned())),
             hosted_viewer_host: read(ENV_PRIVATEBASE_VIEWER_HOST)
                 .or_else(|| read(ENV_LINK_HOST))
                 .or_else(|| Some(DEFAULT_LINK_HOST.to_owned())),
@@ -203,26 +211,61 @@ mod tests {
         "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
     #[test]
-    fn default_config_is_unpinned_and_uses_default_arxiph_link_domain() {
+    fn default_config_pins_arxiph_signing_key_on_default_link_domain() {
         let project_cfg = PrivateBaseProjectConfig::default();
         let cfg = BrandedViewerConfig::default();
-        assert!(!cfg.is_branded());
-        assert_eq!(cfg.key_id, None);
+        assert!(cfg.is_branded());
+        assert_eq!(cfg.key_id.as_deref(), Some(DEFAULT_VIEWER_KEY_ID));
         assert_eq!(cfg.hosted_viewer_host.as_deref(), Some("link.arxiph.com"));
+        assert_eq!(BrandedViewerConfig::from_env_with(|_| None), cfg);
 
         let link_cfg = cfg
             .to_privatebase_link_config(&project_cfg)
             .expect("default viewer config must validate");
-        assert_eq!(link_cfg.branded_viewer, None);
-        assert_eq!(
-            link_cfg.hosted_viewer_host.as_deref(),
-            Some("link.arxiph.com")
-        );
+        let pin = link_cfg.branded_viewer.expect("default pin");
+        assert_eq!(pin.app_id, DEFAULT_PRIVATEBASE_APP_ID);
+        assert_eq!(pin.key_id, DEFAULT_VIEWER_KEY_ID);
         assert_eq!(
             cfg.resolved_viewer_base_url(&project_cfg)
                 .expect("default base URL"),
+            "https://link.arxiph.com/s/b/16b298ce987a15b1100107555f7a8ca2/\
+             1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259/"
+        );
+
+        let unpinned = BrandedViewerConfig {
+            key_id: None,
+            ..cfg
+        };
+        assert_eq!(
+            unpinned
+                .resolved_viewer_base_url(&project_cfg)
+                .expect("unpinned base URL"),
             "https://link.arxiph.com/s/"
         );
+    }
+
+    #[test]
+    fn other_app_id_drops_the_default_pin_unless_a_key_is_given() {
+        let other_app = "0123456789abcdef0123456789abcdef";
+        let cfg = BrandedViewerConfig::from_env_with(|key| {
+            (key == ENV_PRIVATEBASE_APP_ID).then(|| other_app.to_owned())
+        });
+        assert_eq!(cfg.key_id, None);
+
+        let same_app_upper = BrandedViewerConfig::from_env_with(|key| {
+            (key == ENV_PRIVATEBASE_APP_ID).then(|| DEFAULT_PRIVATEBASE_APP_ID.to_uppercase())
+        });
+        assert_eq!(
+            same_app_upper.key_id.as_deref(),
+            Some(DEFAULT_VIEWER_KEY_ID)
+        );
+
+        let explicit = BrandedViewerConfig::from_env_with(|key| match key {
+            ENV_PRIVATEBASE_APP_ID => Some(other_app.to_owned()),
+            ENV_PRIVATEBASE_VIEWER_KEY_ID => Some(SAMPLE_KEY_ID_LOWER.to_owned()),
+            _ => None,
+        });
+        assert_eq!(explicit.key_id.as_deref(), Some(SAMPLE_KEY_ID_LOWER));
     }
 
     #[test]

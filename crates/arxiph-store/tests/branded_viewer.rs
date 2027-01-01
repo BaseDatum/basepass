@@ -87,8 +87,11 @@ async fn open_test_vault() -> (TempDir, ArxiphVault) {
 fn branded_viewer_config_resolves_all_four_url_modes_with_normalization() {
     let project_cfg = PrivateBaseProjectConfig::default();
 
-    // 1. Default unpinned -> canonical Arxiph link domain (`https://link.arxiph.com/s/`).
-    let unpinned = BrandedViewerConfig::default();
+    // 1. Unpinned -> canonical Arxiph link domain (`https://link.arxiph.com/s/`).
+    let unpinned = BrandedViewerConfig {
+        key_id: None,
+        ..BrandedViewerConfig::default()
+    };
     assert_eq!(
         unpinned
             .resolved_viewer_base_url(&project_cfg)
