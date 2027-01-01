@@ -103,4 +103,4 @@ pub use virtual_device::{
     VIRTUAL_DEVICE_NEEDS_VERIFIED_EMAIL_DETAIL, VIRTUAL_DEVICE_NOT_SET_UP_DETAIL,
     VIRTUAL_DEVICE_PRICING_NOTICE, VirtualDeviceAccess, VirtualDeviceAccessStatus,
 };
-pub use watch::ItemChangeEvent;
+pub use watch::{ItemChangeEvent, LiveSurface};

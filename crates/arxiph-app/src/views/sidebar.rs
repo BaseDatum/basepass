@@ -22,11 +22,19 @@
 
 use arxiph_core::ItemType;
 use arxiph_store::SyncBadgeState;
+use arxiph_store::folders::FolderNameError;
 use arxiph_theme::{ArxiphExt, Kit, brand, icons};
-use rune::{Color, El, Icon, LiveRegion, ScrollSpec, TextCase, TextStyle, Tx, col, el, row, text};
-use rune_kit_core::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune::{
+    Color, El, Icon, LiveRegion, PointerEvent, PointerPress, ScrollSpec, TextCase, TextStyle, Tx,
+    col, el, row, text,
+};
+use rune_kit_core::{
+    Button, ButtonVariant, ControlSize, Dialog, Field, IconButton, IconButtonVariant, Menu,
+    MenuItem, TextInput,
+};
 
 use crate::desktop::tray;
+use crate::folders_state::{self, FOLDER_NAME_INPUT_KEY, FolderDialogMode};
 use crate::responsive_state::MOBILE_TOUCH_TARGET_PT;
 use crate::state::{AppState, NavSection, SettingsSection, ZeroizingVaultState};
 use crate::views::components;
@@ -472,9 +480,10 @@ fn build_sidebar(
         ));
     }
 
-    // 4. Optional quiet filter chips for Folders & Tags (Ruling #1: hidden completely when empty;
-    //    inline create/rename/delete actions when populated, G13).
-    if !unlocked.folders.is_empty() {
+    // 4. Quiet filter chips for Folders & Tags (Ruling #1: tags hidden completely when empty).
+    //    The Folders header always shows so the first folder can be created with "+" (and a
+    //    vault whose last folder was deleted can get one back); its chips only when populated.
+    {
         let selected_folder_id = match unlocked.nav {
             NavSection::Folder(fid) => Some(fid),
             _ => None,
@@ -504,24 +513,9 @@ fn build_sidebar(
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Small)
                     .label("New Folder")
-                    .help("Create a new folder (uses clipboard name if short, else 'New Folder')")
+                    .help("New folder…")
                     .press_on_return(true)
-                    .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                        tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
-                            let clip = content.text().trim();
-                            let name =
-                                if !clip.is_empty() && clip.len() <= 40 && !clip.contains('\n') {
-                                    clip.to_owned()
-                                } else {
-                                    let idx = s.unlocked().map_or(1, |u| u.folders.len() + 1);
-                                    format!("Folder {idx}")
-                                };
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::CreateFolder { name });
-                                tx.announce("Created folder", LiveRegion::Polite);
-                            }
-                        });
-                    })
+                    .on_press(folders_state::open_create_folder_dialog)
                     .build(k)
                     .key("sidebar/folder-add-btn"),
             );
@@ -531,27 +525,11 @@ fn build_sidebar(
                     IconButton::new(&icons::raw::PENCIL)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Small)
-                        .label("Rename Selected Folder")
-                        .help("Rename selected folder from clipboard text")
+                        .label("Rename Folder")
+                        .help("Rename this folder…")
                         .press_on_return(true)
-                        .on_press(move |_s: &mut AppState, tx: &mut Tx| {
-                            tx.read_clipboard(move |s: &mut AppState, content, tx: &mut Tx| {
-                                let name = content.text().trim().to_owned();
-                                if name.is_empty() || name.len() > 64 || name.contains('\n') {
-                                    tx.announce(
-                                        "Copy the new folder name to the clipboard first",
-                                        LiveRegion::Assertive,
-                                    );
-                                    return;
-                                }
-                                if let Some(worker) = &s.worker {
-                                    let _ = worker.send(WorkerCommand::RenameFolder {
-                                        folder_id: fid,
-                                        name,
-                                    });
-                                    tx.announce("Renamed folder", LiveRegion::Polite);
-                                }
-                            });
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            folders_state::open_rename_folder_dialog(s, fid, tx);
                         })
                         .build(k)
                         .key("sidebar/folder-rename-btn"),
@@ -560,24 +538,21 @@ fn build_sidebar(
                     IconButton::new(&icons::raw::TRASH)
                         .variant(IconButtonVariant::GhostDanger)
                         .control_size(ControlSize::Small)
-                        .label("Delete Selected Folder")
-                        .help("Delete selected folder")
+                        .label("Delete Folder")
+                        .help("Delete this folder…")
                         .press_on_return(true)
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if let Some(worker) = &s.worker {
-                                let _ = worker.send(WorkerCommand::DeleteFolder { folder_id: fid });
-                                s.select_nav(NavSection::All);
-                                tx.announce("Deleted folder", LiveRegion::Polite);
-                            }
+                        .on_press(move |s: &mut AppState| {
+                            folders_state::request_delete_folder(s, fid);
                         })
                         .build(k)
                         .key("sidebar/folder-delete-btn"),
                 );
         }
         folder_header = folder_header.child(folder_actions);
-        nav_list = nav_list
-            .child(folder_header)
-            .child(build_folder_chips(unlocked, compact, k, ext));
+        nav_list = nav_list.child(folder_header);
+        if !unlocked.folders.is_empty() {
+            nav_list = nav_list.child(build_folder_chips(unlocked, compact, k, ext));
+        }
     }
 
     if !unlocked.tags.is_empty() {
@@ -873,7 +848,9 @@ fn build_folder_chips(
             .count();
 
         let chip_key = format!("sidebar/folder/{fid}");
-        chips.push(build_filter_chip(
+        // Folder actions (Rename, Delete) on this folder's id: right-click, Shift+F10 / Menu
+        // key, or a long press (touch and pointer).
+        let chip = build_filter_chip(
             chip_key,
             name,
             count,
@@ -887,7 +864,15 @@ fn build_folder_chips(
                     tx.announce(format!("Opened folder {announce_name}"), LiveRegion::Polite);
                 }
             },
-        ));
+        )
+        .on_secondary_press(move |s: &mut AppState, p: PointerPress, _tx: &mut Tx| {
+            folders_state::open_folder_menu(s, fid, [p.x, p.y]);
+        })
+        .on_long_press(move |s: &mut AppState, p: PointerEvent, _tx: &mut Tx| {
+            let at = p.window();
+            folders_state::open_folder_menu(s, fid, [at.x, at.y]);
+        });
+        chips.push(chip);
     }
 
     row()
@@ -1003,12 +988,15 @@ fn build_filter_chip(
         .press_fill(k.c.pressed)
         .border(1.0, border)
         .on_press(on_press)
+        .max_w_full()
         .child(
             text(label)
                 .key(text_key)
                 .font(k.ty.small_medium)
                 .color(ink)
-                .nowrap(),
+                .truncate()
+                .min_w(0.0)
+                .shrink(),
         );
 
     if compact {
@@ -1220,4 +1208,228 @@ fn build_compact_footer(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt
                 .max_w_full()
                 .min_h(MOBILE_TOUCH_TARGET_PT),
         )
+}
+
+/// Phone sheet width shared with the contacts dialogs (clamped by the layer margin on narrower
+/// screens).
+const PHONE_SHEET_WIDTH: f32 = 374.0;
+
+fn folder_dialog(
+    key: &'static str,
+    title: impl Into<String>,
+    desktop_w: f32,
+    compact: bool,
+) -> Dialog {
+    Dialog::new(key, title)
+        .content_key(key)
+        .open(true)
+        .width(if compact {
+            PHONE_SHEET_WIDTH
+        } else {
+            desktop_w
+        })
+        .layer_margin(if compact { 8.0 } else { 16.0 })
+        .body_padded(true)
+        .fit()
+}
+
+/// Mount the folder overlays (naming dialog, action menu, delete confirmation) into `layer`.
+/// Used by both the desktop sidebar and the phone/tablet drawer.
+pub fn mount_folder_overlays(
+    unlocked: &ZeroizingVaultState,
+    compact: bool,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    let ui = &unlocked.folder_ui;
+    if let Some(menu) = ui.menu {
+        mount_folder_menu(unlocked, menu, k, layer);
+    }
+    if let Some(dialog) = &ui.dialog {
+        mount_folder_name_dialog(unlocked, dialog, compact, k, layer);
+    }
+    if let Some(folder_id) = ui.confirm_delete {
+        mount_delete_folder_dialog(unlocked, folder_id, compact, k, layer);
+    }
+}
+
+fn mount_folder_menu(
+    unlocked: &ZeroizingVaultState,
+    menu: folders_state::FolderMenu,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    let fid = menu.folder_id;
+    let Some(folder) = unlocked.folders.iter().find(|f| f.id == fid) else {
+        return;
+    };
+    Menu::new("folders/menu")
+        .label(folder.name.clone())
+        .open(true)
+        .at(menu.point[0], menu.point[1])
+        .min_width(180.0)
+        .focus_return(format!("sidebar/folder/{fid}"))
+        .on_close(folders_state::close_folder_menu)
+        .item(
+            MenuItem::new("Rename…")
+                .key("folders/menu/rename")
+                .icon(&icons::raw::PENCIL)
+                .on_select_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    folders_state::open_rename_folder_dialog(s, fid, tx);
+                }),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Delete…")
+                .key("folders/menu/delete")
+                .icon(&icons::raw::TRASH)
+                .danger(true)
+                .on_select(move |s: &mut AppState| folders_state::request_delete_folder(s, fid)),
+        )
+        .build_overlay(k, layer);
+}
+
+fn mount_folder_name_dialog(
+    unlocked: &ZeroizingVaultState,
+    dialog: &folders_state::FolderDialog,
+    compact: bool,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    let (title, action, description) = match dialog.mode {
+        FolderDialogMode::Create => (
+            "New Folder",
+            "Create",
+            "Folders sync to all your devices.".to_owned(),
+        ),
+        FolderDialogMode::Rename(id) => {
+            let current = unlocked
+                .folders
+                .iter()
+                .find(|f| f.id == id)
+                .map_or(String::new(), |f| f.name.clone());
+            (
+                "Rename Folder",
+                "Save",
+                format!("Rename \u{201c}{current}\u{201d} on all your devices."),
+            )
+        }
+    };
+    // Live check: an empty name only disables the button; a name already in use (or too long)
+    // is said inline as soon as it is typed, and again after a refused submit.
+    let check = folders_state::dialog_name_check(unlocked);
+    let live_error = match &check {
+        Some(Err(err)) if *err != FolderNameError::Empty => Some(err.to_string()),
+        _ => None,
+    };
+    let inline_error = live_error.or_else(|| dialog.error.clone());
+    let can_submit = matches!(check, Some(Ok(_)));
+
+    let input = TextInput::new(&dialog.name_edit)
+        .label("Folder name")
+        .placeholder("e.g. Work")
+        .width(None)
+        .on_edit_opt(|s: &mut AppState| {
+            s.unlocked_mut()
+                .and_then(|u| u.folder_ui.dialog.as_mut())
+                .map(|d| &mut d.name_edit)
+        })
+        .on_change(|s: &mut AppState, _| {
+            if let Some(d) = s.unlocked_mut().and_then(|u| u.folder_ui.dialog.as_mut()) {
+                d.error = None;
+            }
+        })
+        .on_submit(folders_state::submit_folder_dialog)
+        .build(k)
+        .key(FOLDER_NAME_INPUT_KEY);
+
+    let form = col()
+        .key("folders/name-dialog/form")
+        .w_full()
+        .gap(10.0)
+        .child(
+            Field::new()
+                .label("Folder name")
+                .control(input)
+                .error_opt(inline_error)
+                .build(k)
+                .key("folders/name-dialog/field"),
+        );
+
+    let submit = components::scroll_safe_disabled(
+        Button::new(action)
+            .variant(ButtonVariant::Contrast)
+            .press_on_return(true)
+            .on_press(folders_state::submit_folder_dialog),
+        !can_submit,
+        ButtonVariant::Contrast,
+        k,
+    )
+    .build(k)
+    .key("folders/name-dialog/submit-btn");
+
+    let footer = row()
+        .key("folders/name-dialog/footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(folders_state::close_folder_dialog)
+                .build(k)
+                .key("folders/name-dialog/cancel-btn"),
+        )
+        .child(submit);
+
+    folder_dialog("folders/name-dialog", title, 400.0, compact)
+        .description(description)
+        .child(form)
+        .footer(footer)
+        .on_close(folders_state::close_folder_dialog)
+        .build(k, layer);
+}
+
+fn mount_delete_folder_dialog(
+    unlocked: &ZeroizingVaultState,
+    folder_id: arxiph_core::ids::FolderId,
+    compact: bool,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) {
+    let Some(folder) = unlocked.folders.iter().find(|f| f.id == folder_id) else {
+        return;
+    };
+    let count = folders_state::folder_item_count(unlocked, folder_id);
+    let footer = row()
+        .key("folders/delete-dialog/footer")
+        .gap(8.0)
+        .items_center()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(folders_state::cancel_delete_folder)
+                .build(k)
+                .key("folders/delete-dialog/cancel-btn"),
+        )
+        .child(
+            Button::new("Delete Folder")
+                .variant(ButtonVariant::Danger)
+                .icon(&icons::raw::TRASH)
+                .press_on_return(true)
+                .on_press(folders_state::confirm_delete_folder)
+                .build(k)
+                .key("folders/delete-dialog/confirm-btn"),
+        );
+    folder_dialog(
+        "folders/delete-dialog",
+        format!("Delete \u{201c}{}\u{201d}?", folder.name),
+        420.0,
+        compact,
+    )
+    .description(folders_state::delete_folder_message(count))
+    .footer(footer)
+    .on_close(folders_state::cancel_delete_folder)
+    .build(k, layer);
 }

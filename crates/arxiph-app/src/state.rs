@@ -30,7 +30,8 @@ use arxiph_crypto::secret::{ExposeSecret, REDACTED, SecretString, secret_string}
 use arxiph_platform::recovery::RecoveryKitArtifact;
 use arxiph_platform::unlock::KeystoreBackendStatus;
 use arxiph_store::{
-    ActivityAction, ActivityEvent, PasswordHistorySnapshot, TagRecord, VaultSyncSummary,
+    ActivityAction, ActivityEvent, LiveSurface, PasswordHistorySnapshot, TagRecord,
+    VaultSyncSummary,
 };
 use arxiph_theme::{Kit, KitEnv, KitTheme, metrics, motion};
 use arxiph_watchtower::WatchtowerSummary;
@@ -1386,6 +1387,8 @@ pub struct ZeroizingVaultState {
     pub views: crate::views_state::ViewsState,
     pub feature_views: crate::feature_views_state::FeatureViewsState,
     pub contacts: crate::contacts_state::ContactsViewState,
+    /// Sidebar folder naming dialog, action menu and delete confirmation.
+    pub folder_ui: crate::folders_state::FolderUiState,
 }
 
 impl ZeroizingVaultState {
@@ -1454,6 +1457,7 @@ impl ZeroizingVaultState {
             views: crate::views_state::ViewsState::default(),
             feature_views: crate::feature_views_state::FeatureViewsState::default(),
             contacts: crate::contacts_state::ContactsViewState::default(),
+            folder_ui: crate::folders_state::FolderUiState::default(),
         }
     }
 
@@ -1470,6 +1474,37 @@ impl ZeroizingVaultState {
     #[must_use]
     pub fn drop_probe(&self) -> Weak<()> {
         Arc::downgrade(&self.drop_token)
+    }
+
+    /// Forget decrypted items whose stored version (`rev`, `updated_at_ms`) no longer matches the
+    /// loaded list, so a remote edit is never shown stale. Returns the selected item when it
+    /// changed and is not being edited (the caller reloads it); a selected item that no longer
+    /// exists is deselected.
+    pub fn drop_changed_cached_items(&mut self) -> Option<ItemId> {
+        let versions: HashMap<ItemId, (u64, u64)> = self
+            .items
+            .iter()
+            .map(|e| (e.metadata.id, (e.metadata.rev, e.metadata.updated_at_ms)))
+            .collect();
+        let version = |item: &VaultItem| (item.metadata.rev, item.metadata.updated_at_ms);
+        self.item_cache
+            .retain(|id, item| versions.get(id) == Some(&version(item)));
+        if self.detail_draft.editing {
+            return None;
+        }
+        let selected = self.selected_item.as_ref()?;
+        let id = selected.metadata.id;
+        match versions.get(&id) {
+            Some(current) if *current == version(selected) => None,
+            Some(_) => Some(id),
+            None => {
+                self.selected_item = None;
+                if self.selected_id == Some(id) {
+                    self.selected_id = None;
+                }
+                None
+            }
+        }
     }
 
     /// Apply a freshly loaded snapshot from the background worker and rebuild filtered indices.
@@ -3066,11 +3101,26 @@ impl AppState {
     /// Switch active sidebar navigation section in the unlocked workspace.
     pub fn select_nav(&mut self, nav: NavSection) {
         self.responsive.on_nav_selected(&nav);
-        let need_shared_refresh = matches!(&nav, NavSection::SharedVault(_))
+        let worker_cmd = self.nav_refresh_command(&nav);
+        if let Some(unlocked) = self.unlocked_mut() {
+            if matches!(&nav, NavSection::Generator) && unlocked.views.generator.preview.is_none() {
+                unlocked.views.generator.regenerate();
+            }
+            unlocked.nav = nav;
+            unlocked.recompute_filtered();
+        }
+        if let (Some(cmd), Some(worker)) = (worker_cmd, &self.worker) {
+            let _ = worker.send(cmd);
+        }
+    }
+
+    /// The worker command that loads what `nav` shows (`None` when the vault snapshot covers it).
+    fn nav_refresh_command(&self, nav: &NavSection) -> Option<WorkerCommand> {
+        let need_shared_refresh = matches!(nav, NavSection::SharedVault(_))
             && self
                 .unlocked()
                 .is_some_and(|u| u.feature_views.shared_vaults.vaults.is_empty());
-        let worker_cmd = match &nav {
+        match nav {
             NavSection::Sends => Some(WorkerCommand::Views(
                 crate::views_state::ViewsCommand::RefreshSends,
             )),
@@ -3108,16 +3158,6 @@ impl AppState {
                 WorkerCommand::Contacts(crate::contacts_state::ContactsCommand::Refresh),
             ),
             _ => None,
-        };
-        if let Some(unlocked) = self.unlocked_mut() {
-            if matches!(&nav, NavSection::Generator) && unlocked.views.generator.preview.is_none() {
-                unlocked.views.generator.regenerate();
-            }
-            unlocked.nav = nav;
-            unlocked.recompute_filtered();
-        }
-        if let (Some(cmd), Some(worker)) = (worker_cmd, &self.worker) {
-            let _ = worker.send(cmd);
         }
     }
 
@@ -4308,14 +4348,25 @@ impl AppState {
             }
             WorkerEvent::VaultRefreshed(snapshot) => {
                 let worker = self.worker.clone();
+                let passkeys_open =
+                    matches!(self.unlocked().map(|u| &u.nav), Some(NavSection::Passkeys));
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.apply_snapshot(*snapshot);
+                    // The open item changed on another device (or here): show the new version.
+                    let changed = unlocked.drop_changed_cached_items();
                     // An item whose key or payload was still syncing: try again now.
-                    if let Some(item_id) = unlocked.selected_pending_sync.take()
-                        && unlocked.selected_id == Some(item_id)
-                        && let Some(worker) = &worker
-                    {
+                    let pending = unlocked
+                        .selected_pending_sync
+                        .take()
+                        .filter(|id| unlocked.selected_id == Some(*id));
+                    if let (Some(item_id), Some(worker)) = (changed.or(pending), &worker) {
                         let _ = worker.send(WorkerCommand::LoadItem { item_id });
+                    }
+                    // The Passkeys view lists decrypted passkey items: reload it while shown.
+                    if passkeys_open && let Some(worker) = &worker {
+                        let _ = worker.send(WorkerCommand::FeatureViews(
+                            crate::feature_views_state::FeatureViewsCommand::RefreshPasskeys,
+                        ));
                     }
                 } else if let Some(ob) = self.onboarding_mut() {
                     if let Some(pending) = ob.pending_vault.as_mut() {
@@ -4855,6 +4906,19 @@ impl AppState {
             WorkerEvent::Desktop(ev) => {
                 crate::desktop::apply_desktop_event(self, ev, now, tx);
             }
+            WorkerEvent::LiveSurfaceChanged(surface) => {
+                // Reload only what is on screen; an off-screen surface loads when opened.
+                let on_screen = self.unlocked().is_some_and(|u| {
+                    nav_live_surface(&u.nav, self.settings_section) == Some(surface)
+                });
+                if on_screen
+                    && let Some(nav) = self.unlocked().map(|u| u.nav.clone())
+                    && let (Some(cmd), Some(worker)) =
+                        (self.nav_refresh_command(&nav), &self.worker)
+                {
+                    let _ = worker.send(cmd);
+                }
+            }
             WorkerEvent::Error { message } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.passkey_enrolling = false;
@@ -4875,6 +4939,19 @@ impl AppState {
                 }
             }
         }
+    }
+}
+
+/// The non-snapshot [`LiveSurface`] that `nav` displays (the vault snapshot reloads on its own).
+fn nav_live_surface(nav: &NavSection, settings: SettingsSection) -> Option<LiveSurface> {
+    match nav {
+        NavSection::Sends => Some(LiveSurface::Sends),
+        NavSection::Requests => Some(LiveSurface::Requests),
+        NavSection::Contacts | NavSection::ContactsInbox => Some(LiveSurface::Contacts),
+        NavSection::Settings if settings == SettingsSection::Account => Some(LiveSurface::Contacts),
+        NavSection::EmergencyAccess => Some(LiveSurface::EmergencyAccess),
+        NavSection::TravelMode => Some(LiveSurface::TravelMode),
+        _ => None,
     }
 }
 
@@ -4975,6 +5052,27 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "settings-sync-scan-wrong-type",
         crate::invite_scan_state::scene_settings_sync_scan_wrong_type,
+    ),
+    (
+        "folders-name-dialog",
+        crate::folders_state::scene_folders_name_dialog,
+    ),
+    (
+        "folders-name-dialog-duplicate",
+        crate::folders_state::scene_folders_name_dialog_duplicate,
+    ),
+    (
+        "folders-rename-dialog",
+        crate::folders_state::scene_folders_rename_dialog,
+    ),
+    ("folders-menu", crate::folders_state::scene_folders_menu),
+    (
+        "folders-delete-confirm",
+        crate::folders_state::scene_folders_delete_confirm,
+    ),
+    (
+        "folders-delete-confirm-empty",
+        crate::folders_state::scene_folders_delete_confirm_empty,
     ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),

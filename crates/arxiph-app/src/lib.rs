@@ -26,6 +26,7 @@ pub mod desktop;
 pub mod desktop_state;
 pub mod feature_views_state;
 pub mod feature_views_worker;
+pub mod folders_state;
 pub mod invite_scan_state;
 pub mod logging;
 pub mod mobile_bridge;

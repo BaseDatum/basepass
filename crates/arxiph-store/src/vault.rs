@@ -576,16 +576,15 @@ impl ArxiphVault {
             }
         }
 
-        // Desktop vaults maintain a reactive SQLite watch to keep the live UI search index fresh;
-        // mobile/AutoFill extension vaults stay lean and skip background watch overhead.
-        if profile == VaultProfile::Desktop {
-            vault._items_watch = install_internal_items_watch(
-                &vault.pb,
-                Arc::clone(&vault.search_index),
-                vault.changes_tx.clone(),
-                Arc::clone(&vault.revision),
-            );
-        }
+        // Every profile keeps the RAM search index (which `list_items` and `search` read) fresh
+        // through a Private Base watch on `vault_items`: without it, rows arriving by sync stay
+        // invisible until the next unlock rebuilds the index.
+        vault._items_watch = install_internal_items_watch(
+            &vault.pb,
+            Arc::clone(&vault.search_index),
+            vault.changes_tx.clone(),
+            Arc::clone(&vault.revision),
+        );
 
         Ok(vault)
     }
@@ -842,6 +841,29 @@ impl ArxiphVault {
     /// Open a reactive Private Base [`Watch`] stream over non-secret `vault_items` columns.
     pub fn watch_items_query(&self) -> Result<Watch, StoreError> {
         watch::watch_items_query(&self.pb)
+    }
+
+    /// Open a Private Base [`Watch`] over every synced table `surface` displays; it fires when a
+    /// row is inserted, changed or deleted there, locally or by sync.
+    pub fn watch_surface(&self, surface: watch::LiveSurface) -> Result<Watch, StoreError> {
+        watch::watch_surface(&self.pb, surface)
+    }
+
+    /// Create a folder named `name` (trimmed); refuses an empty, over-long, or already used name
+    /// (case-insensitive) with [`StoreError::Validation`].
+    pub fn create_folder(&self, name: &str, now_ms: u64) -> Result<Folder, StoreError> {
+        folders::create_folder(self, name, now_ms)
+    }
+
+    /// Rename folder `id` to `name` (trimmed); refuses a name another folder already has
+    /// (case-insensitive) with [`StoreError::Validation`].
+    pub fn rename_folder(
+        &self,
+        id: FolderId,
+        name: &str,
+        now_ms: u64,
+    ) -> Result<Folder, StoreError> {
+        folders::rename_folder(self, id, name, now_ms)
     }
 
     /// Return the static slice of all 14 synced Arxiph table names.

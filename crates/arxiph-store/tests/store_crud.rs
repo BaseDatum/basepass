@@ -559,7 +559,8 @@ async fn folders_tags_attachments_trash_passkeys_and_activity_lifecycle() {
         .await
         .expect("purge before expiry");
     assert_eq!(before_expiry.purged_items, 0);
-    assert_eq!(before_expiry.purged_folders, 1); // folder was trashed at t0+2, so >= 30d!
+    // The folder deleted at t0+2 was removed right away (a replicated delete), nothing to purge.
+    assert_eq!(before_expiry.purged_folders, 0);
 
     // At exactly 30 days after item trash: item is permanently purged.
     let at_expiry = vault

@@ -289,11 +289,15 @@ pub fn view(
     crate::desktop::mount_workspace_overlays(state, unlocked, base_bottom, k, ext, layer);
 
     if !is_expanded {
-        return responsive::workspace_shell(
+        let shell = responsive::workspace_shell(
             state, unlocked, cx, k, ext, sidebar_el, main_pane, detail_el, layer,
         )
         .unwrap_or_else(|| col().key("workspace/responsive-empty").w_full().h_full());
+        // Folder actions start in the navigation drawer: mount them above it.
+        sidebar::mount_folder_overlays(unlocked, is_compact, k, layer);
+        return shell;
     }
+    sidebar::mount_folder_overlays(unlocked, is_compact, k, layer);
 
     let main_panes = match desktop_main_mode(&unlocked.nav) {
         DesktopMainMode::ItemListAndDetail => row()

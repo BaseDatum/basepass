@@ -28,6 +28,101 @@ pub const WATCH_ITEMS_SQL: &str = "SELECT id, item_type, folder_id, title, subti
      FROM vault_items \
      ORDER BY updated_at_ms DESC, id ASC";
 
+/// A group of displayed data kept live by one Private Base `watch()` query.
+///
+/// Each surface's SQL is a `UNION ALL` of non-secret projections over every synced table the
+/// surface reads, so a row inserted, changed or deleted by sync (or locally) changes the watched
+/// result and fires the watch. Secret columns are never selected (`E1000`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LiveSurface {
+    /// The unlocked vault snapshot: item list and detail (URIs, custom fields, passkeys,
+    /// attachments), folders, folder membership and counts, tags, favourites, trash, search,
+    /// activity feed, vault name and security level.
+    Vault,
+    /// Sends list.
+    Sends,
+    /// Sensitive-data Requests and their submissions.
+    Requests,
+    /// Contact nicknames and the share-by-handle delivery log.
+    Contacts,
+    /// Emergency Access grants.
+    EmergencyAccess,
+    /// Travel Mode policies.
+    TravelMode,
+}
+
+impl LiveSurface {
+    /// Every surface, in install order.
+    pub const ALL: [Self; 6] = [
+        Self::Vault,
+        Self::Sends,
+        Self::Requests,
+        Self::Contacts,
+        Self::EmergencyAccess,
+        Self::TravelMode,
+    ];
+
+    /// The non-secret watch SQL for this surface.
+    #[must_use]
+    pub const fn watch_sql(self) -> &'static str {
+        match self {
+            Self::Vault => VAULT_SURFACE_WATCH_SQL,
+            Self::Sends => SENDS_SURFACE_WATCH_SQL,
+            Self::Requests => REQUESTS_SURFACE_WATCH_SQL,
+            Self::Contacts => CONTACTS_SURFACE_WATCH_SQL,
+            Self::EmergencyAccess => EMERGENCY_SURFACE_WATCH_SQL,
+            Self::TravelMode => TRAVEL_SURFACE_WATCH_SQL,
+        }
+    }
+}
+
+const VAULT_SURFACE_WATCH_SQL: &str = "\
+SELECT 'vault_items' AS t, id AS k, rev || '|' || updated_at_ms || '|' || trashed_at_ms || '|' \
+    || IFNULL(folder_id, '') || '|' || title || '|' || IFNULL(subtitle, '') || '|' || favorite \
+    || '|' || item_type || '|' || created_at_ms || '|' || key_version AS v FROM vault_items \
+UNION ALL SELECT 'folders', id, name || '|' || updated_at_ms || '|' || trashed_at_ms || '|' \
+    || created_at_ms || '|' || sort_order FROM folders \
+UNION ALL SELECT 'tags', id, name || '|' || IFNULL(color, '') || '|' || created_at_ms FROM tags \
+UNION ALL SELECT 'item_tags', item_id || '/' || tag_id, '' FROM item_tags \
+UNION ALL SELECT 'item_uris', id, item_id || '|' || uri || '|' || match_type || '|' || sort_order \
+    FROM item_uris \
+UNION ALL SELECT 'item_custom_fields', id, item_id || '|' || field_type || '|' || label || '|' \
+    || value_plain || '|' || sort_order || '|' || updated_at_ms FROM item_custom_fields \
+UNION ALL SELECT 'item_passkeys', id, item_id || '|' || rp_id || '|' || IFNULL(user_name, '') \
+    || '|' || sign_count || '|' || last_used_at_ms FROM item_passkeys \
+UNION ALL SELECT 'item_attachments', id, item_id || '|' || file_name || '|' || size_bytes || '|' \
+    || created_at_ms FROM item_attachments \
+UNION ALL SELECT 'vault_meta', vault_id, vault_name || '|' || security_level || '|' || key_version \
+    || '|' || updated_at_ms FROM vault_meta \
+UNION ALL SELECT * FROM (SELECT 'activity_events', id, action || '|' || occurred_at_ms \
+    FROM activity_events ORDER BY occurred_at_ms DESC, id DESC LIMIT 100)";
+
+const SENDS_SURFACE_WATCH_SQL: &str = "\
+SELECT 'sends' AS t, id AS k, name || '|' || status || '|' || opens || '|' || IFNULL(max_opens, '') \
+    || '|' || IFNULL(expires_at_ms, '') || '|' || revoked_at_ms || '|' || created_at_ms AS v \
+    FROM sends \
+UNION ALL SELECT 'send_payloads', id, title || '|' || created_at_ms FROM send_payloads";
+
+const REQUESTS_SURFACE_WATCH_SQL: &str = "\
+SELECT 'data_requests' AS t, id AS k, title || '|' || status || '|' || submission_count || '|' \
+    || expires_at_ms || '|' || revoked_at_ms || '|' || created_at_ms AS v FROM data_requests \
+UNION ALL SELECT 'data_request_submissions', id, request_id || '|' || IFNULL(imported_item_id, '') \
+    || '|' || received_at_ms FROM data_request_submissions";
+
+const CONTACTS_SURFACE_WATCH_SQL: &str = "\
+SELECT 'contact_labels' AS t, * FROM (SELECT rowid AS k, '' AS v FROM contact_labels) \
+UNION ALL SELECT 'contact_deliveries', rowid, '' FROM contact_deliveries";
+
+const EMERGENCY_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM emergency_access_grants";
+
+const TRAVEL_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM travel_mode_policies";
+
+/// Open a caller-owned Private Base [`Watch`] over `surface`'s synced tables.
+pub(crate) fn watch_surface(pb: &PrivateBase, surface: LiveSurface) -> Result<Watch, StoreError> {
+    pb.watch(surface.watch_sql(), ())
+        .map_err(StoreError::from_privatebase)
+}
+
 /// Minimal non-secret SQL projection used internally to detect remote/local mutations to
 /// `vault_items` and mark the unlocked RAM search index dirty.
 const INTERNAL_ITEMS_WATCH_SQL: &str =

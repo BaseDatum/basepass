@@ -35,8 +35,8 @@ use arxiph_platform::unlock::{
 };
 use arxiph_store::{
     ActivityEvent, ArxiphVault, ItemChangeEvent, ItemFilter, LOCAL_VAULT_DATABASE_NAME,
-    PasswordHistorySnapshot, PrivateBaseProjectConfig, StoreError, TagRecord, VaultOpenOptions,
-    VaultProfile, VaultStore, VaultSyncSummary,
+    LiveSurface, PasswordHistorySnapshot, PrivateBaseProjectConfig, StoreError, TagRecord,
+    VaultOpenOptions, VaultProfile, VaultStore, VaultSyncSummary,
 };
 use arxiph_watchtower::{WatchtowerConfig, WatchtowerEngine, WatchtowerSummary};
 use privatebase::account::{EraseOptions, EraseOutcome};
@@ -263,6 +263,10 @@ pub enum WorkerCommand {
     },
     /// Internal loopback: sample a joined device's first-sync progress.
     FirstSyncTick,
+    /// Internal loopback: install (`on`, after unlock) or drop (after lock) the display watches.
+    SetLiveWatches {
+        on: bool,
+    },
     CreateLanPairingOffer,
     ConfirmLanPairing {
         nonce: [u8; 16],
@@ -557,6 +561,9 @@ impl fmt::Debug for WorkerCommand {
                 f.write_str("CreateDeviceInviteWithPassword")
             }
             Self::FirstSyncTick => f.write_str("FirstSyncTick"),
+            Self::SetLiveWatches { on } => {
+                f.debug_struct("SetLiveWatches").field("on", on).finish()
+            }
             Self::CreateLanPairingOffer => f.write_str("CreateLanPairingOffer"),
             Self::ConfirmLanPairing { approve, .. } => f
                 .debug_struct("ConfirmLanPairing")
@@ -729,54 +736,84 @@ pub enum WorkerEvent {
         participants: Vec<String>,
     },
     /// Vault transitioned to locked (user action, power signal, or live watch `WatchEvent::Locked`).
-    VaultLocked { reason: String },
+    VaultLocked {
+        reason: String,
+    },
     /// Unlock attempt failed (wrong master password, biometric failure, or rate limit).
-    UnlockRejected { message: String, rate_limited: bool },
+    UnlockRejected {
+        message: String,
+        rate_limited: bool,
+    },
     /// Single item loaded and decrypted for the detail inspector.
     ItemLoaded(Box<VaultItem>),
     /// Item persisted successfully.
-    ItemSaved { metadata: ItemMetadata },
+    ItemSaved {
+        metadata: ItemMetadata,
+    },
     /// Recovery Kit prepared for onboarding display and 3-word confirmation.
     RecoveryKitReady(Box<RecoveryKitArtifact>),
     /// Recovery Kit 3-word confirmation succeeded.
     RecoveryKitConfirmed,
     /// Recovery Kit 3-word confirmation rejected (wrong confirmation words).
-    RecoveryKitConfirmRejected { message: String },
+    RecoveryKitConfirmRejected {
+        message: String,
+    },
     /// Biometric unlock enrolled during guided onboarding.
     OnboardingBiometricEnrolled,
     /// Hardware security key (Passkey PRF) enrolled during guided onboarding.
     OnboardingPasskeyEnrolled,
     /// Whether PIN unlock can be offered on the lock screen (enrolled and not exhausted).
-    PinUnlockAvailability { available: bool },
+    PinUnlockAvailability {
+        available: bool,
+    },
     /// Whether a biometric unlock gate is enrolled (published on vault open, readable while
     /// locked, and after enroll/remove). `message` is a non-empty user toast after a change.
-    BiometricEnrollmentChanged { enrolled: bool, message: String },
+    BiometricEnrollmentChanged {
+        enrolled: bool,
+        message: String,
+    },
     /// Biometric enrollment did not complete (scan failed/cancelled or wrong password); nothing
     /// was saved. `message` is short and readable.
-    BiometricEnrollmentFailed { message: String },
+    BiometricEnrollmentFailed {
+        message: String,
+    },
     /// Whether another device already shared the account master password (a joined device then
     /// enters it instead of creating one).
-    AccountPasswordStatus { shared: bool },
+    AccountPasswordStatus {
+        shared: bool,
+    },
     /// Live first-sync progress of a freshly joined device.
     FirstSyncProgress(arxiph_store::FirstSyncProgress),
     /// The selected item has not fully synced yet (transient; reloaded on the next refresh).
-    ItemPendingSync { item_id: ItemId },
+    ItemPendingSync {
+        item_id: ItemId,
+    },
     /// This device has a master password that was never shared with the account (set before
     /// account-wide passwords existed and unlocked without typing it since): confirm it once
     /// before inviting a device, so the new device uses the same password.
     AccountPasswordNeededForInvite,
     /// Device PIN enrolled (`true`) or removed (`false`).
-    PinEnrollmentChanged { enrolled: bool },
+    PinEnrollmentChanged {
+        enrolled: bool,
+    },
     /// Recovery Kit reset-lock succeeded; vault is ready to unlock or unlocked.
     RecoveryResetSucceeded,
     /// Agent seat granted successfully; carries invite URL and optional cloud warning.
     SeatGranted(Box<GrantedSeatInvite>),
     /// Agent seat revoked.
-    SeatRevoked { grant_id: String },
+    SeatRevoked {
+        grant_id: String,
+    },
     /// Proposal merged or rejected.
-    ProposalResolved { proposal_id: String, merged: bool },
+    ProposalResolved {
+        proposal_id: String,
+        merged: bool,
+    },
     /// Primary secret decrypted off-thread and ready to place on the concealed clipboard.
-    PrimarySecretCopied { label: String, value: SecretString },
+    PrimarySecretCopied {
+        label: String,
+        value: SecretString,
+    },
     /// Historical passwords loaded for `item_id`.
     PasswordHistoryLoaded {
         item_id: ItemId,
@@ -788,15 +825,22 @@ pub enum WorkerEvent {
         dest_path: PathBuf,
     },
     /// Generic sensitive file (e.g. Recovery Kit PDF or backup) saved atomically off-thread.
-    PrivateFileSaved { label: String, dest_path: PathBuf },
+    PrivateFileSaved {
+        label: String,
+        dest_path: PathBuf,
+    },
     /// Sync status snapshot refreshed.
     SyncStatusUpdated(Box<VaultSyncSummary>),
     /// Redacted sync inspector JSON loaded.
-    SyncInspectorLoaded { report_text: String },
+    SyncInspectorLoaded {
+        report_text: String,
+    },
     /// Known paired peers refreshed.
     KnownPeersUpdated(Vec<KnownPeerRecord>),
     /// Single-use device enrolment invite generated.
-    DeviceInviteCreated { invite_token: SecretString },
+    DeviceInviteCreated {
+        invite_token: SecretString,
+    },
     /// Animated invite QR stream ready (encoder holds only the encrypted invite).
     InviteBroadcastReady {
         encoder: Arc<arxiph_core::invite_qr::FountainEncoder>,
@@ -804,7 +848,9 @@ pub enum WorkerEvent {
     /// Live phone status for the desktop invite broadcast.
     InviteBroadcastUpdate(arxiph_store::invite_transfer::BroadcastEvent),
     /// The desktop owner confirmed (`approved`) or rejected the SAS.
-    InviteBroadcastConfirmed { approved: bool },
+    InviteBroadcastConfirmed {
+        approved: bool,
+    },
     /// Phone-side invite scan progress / SAS / failure.
     InviteScanUpdate(arxiph_store::invite_transfer::ScanStatus),
     /// The phone joined the account from a scanned or pasted invite.
@@ -814,7 +860,9 @@ pub enum WorkerEvent {
     MasterPasswordConfigured,
     /// The vault database was closed for background suspension (`closed == false` when another
     /// handle still held it and only sync could be stopped).
-    VaultSuspended { closed: bool },
+    VaultSuspended {
+        closed: bool,
+    },
     /// The invite scan was cancelled (camera closed or Cancel pressed).
     InviteScanCancelled,
     /// Offline LAN pairing offer generated.
@@ -822,7 +870,9 @@ pub enum WorkerEvent {
     /// Pending LAN pairing confirmation requests refreshed.
     LanPairingConfirmationsUpdated(Vec<PendingPairingConfirmation>),
     /// Park-while-locked envelope count refreshed.
-    ParkStatusUpdated { parked_updates: u64 },
+    ParkStatusUpdated {
+        parked_updates: u64,
+    },
     /// Recovery Center state refreshed.
     RecoveryCenterUpdated {
         status: Box<RecoveryStatus>,
@@ -836,7 +886,9 @@ pub enum WorkerEvent {
         sas_words: [String; 4],
     },
     /// QR recovery completed and enrolled the new device.
-    QrRecoveryCompleted { device_id_hex: String },
+    QrRecoveryCompleted {
+        device_id_hex: String,
+    },
     /// Live AI agent write proposal arrived from Private Base.
     AgentProposalArrived {
         proposal_id: String,
@@ -845,7 +897,9 @@ pub enum WorkerEvent {
     /// Active paired local IPC clients list updated.
     PairedIpcClientsUpdated(Vec<(Uuid, String)>),
     /// Blind Art. 15 server metadata report loaded.
-    ServerMetadataReportLoaded { summary: String },
+    ServerMetadataReportLoaded {
+        summary: String,
+    },
     /// Account erasure dry-run or execution outcome.
     AccountErasureOutcome {
         dry_run: bool,
@@ -860,11 +914,18 @@ pub enum WorkerEvent {
     Contacts(crate::contacts_state::ContactsEvent),
     /// Mobile host camera scan decoded a QR payload; the UI thread routes it to contacts (add
     /// contact, verify) when contacts expects a scan, else to the device-invite scanner.
-    ScannedPayload { payload: SecretBytes },
+    ScannedPayload {
+        payload: SecretBytes,
+    },
     /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
     Desktop(crate::desktop_state::DesktopEvent),
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
-    Error { message: String },
+    /// A displayed surface other than the vault snapshot changed (locally or by sync); the UI
+    /// reloads it when it is on screen.
+    LiveSurfaceChanged(LiveSurface),
+    Error {
+        message: String,
+    },
 }
 
 impl fmt::Debug for WorkerEvent {
@@ -1102,6 +1163,9 @@ impl fmt::Debug for WorkerEvent {
                 .field("payload", &REDACTED)
                 .finish(),
             Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
+            Self::LiveSurfaceChanged(surface) => {
+                f.debug_tuple("LiveSurfaceChanged").field(surface).finish()
+            }
             Self::Error { message } => f.debug_struct("Error").field("message", message).finish(),
         }
     }
@@ -1287,13 +1351,6 @@ impl VaultWorkerHandle {
         }
     }
 
-    /// Handle whose commands land in the returned receiver instead of a worker thread.
-    #[cfg(test)]
-    pub(crate) fn for_test(inbox: WorkerInbox) -> (Self, mpsc::UnboundedReceiver<WorkerCommand>) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        (Self::with_command_channel(tx, inbox), rx)
-    }
-
     /// Access the shared worker event inbox.
     #[must_use]
     pub fn inbox(&self) -> &WorkerInbox {
@@ -1372,7 +1429,8 @@ struct WorkerState {
     onboarding_stage: OnboardingStage,
     onboarding_session_password: Option<SecretString>,
     pending_import_bytes: Option<SecretBytes>,
-    watch_guard: Option<privatebase::WatchGuard>,
+    /// Private Base watches keeping every displayed surface live; held only while unlocked.
+    display_watches: Vec<(LiveSurface, privatebase::WatchGuard)>,
     blob_subscription: Option<BlobSubscription>,
     agent_event_sub_id: Option<u64>,
     contacts: crate::contacts_worker::ContactsWorkerState,
@@ -1428,6 +1486,14 @@ impl Drop for FirstSyncWatch {
     }
 }
 
+/// User-facing text for a refused folder create/rename (validation text is already plain).
+fn folder_error_message(action: &str, err: &StoreError) -> String {
+    match err {
+        StoreError::Validation(reason) => reason.clone(),
+        other => format!("Could not {action} the folder: {other}"),
+    }
+}
+
 fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pending: &AtomicBool) {
     if !refresh_pending.swap(true, Ordering::AcqRel) {
         let _ = cmd_tx.send(WorkerCommand::RefreshVault);
@@ -1470,7 +1536,7 @@ async fn run_worker_loop(
         onboarding_stage: OnboardingStage::NotStarted,
         onboarding_session_password: None,
         pending_import_bytes: None,
-        watch_guard: None,
+        display_watches: Vec::new(),
         blob_subscription: None,
         agent_event_sub_id: None,
         contacts: crate::contacts_worker::ContactsWorkerState::default(),
@@ -1932,48 +1998,23 @@ async fn run_worker_loop(
             }
             WorkerCommand::CreateFolder { name } => {
                 if let Some(vault) = state.vault.as_ref() {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() {
-                        let now = now_unix_ms();
-                        let folder = Folder {
-                            id: FolderId::from_uuid(Uuid::now_v7()),
-                            vault_id: vault.vault_id(),
-                            name: trimmed.to_owned(),
-                            created_at_ms: now,
-                            updated_at_ms: now,
-                        };
-                        match vault.upsert_folder(&folder).await {
-                            Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
-                            Err(err) => inbox.push(WorkerEvent::Error {
-                                message: format!("failed to create folder: {err}"),
-                            }),
-                        }
+                    // The store refuses an empty or already used name (case-insensitive), so a
+                    // racing second request can never write a duplicate.
+                    match vault.create_folder(&name, now_unix_ms()) {
+                        Ok(_) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: folder_error_message("create", &err),
+                        }),
                     }
                 }
             }
             WorkerCommand::RenameFolder { folder_id, name } => {
                 if let Some(vault) = state.vault.as_ref() {
-                    let trimmed = name.trim();
-                    if !trimmed.is_empty() {
-                        match vault.list_folders().await {
-                            Ok(folders) => {
-                                if let Some(mut folder) =
-                                    folders.into_iter().find(|f| f.id == folder_id)
-                                {
-                                    folder.name = trimmed.to_owned();
-                                    folder.updated_at_ms = now_unix_ms();
-                                    match vault.upsert_folder(&folder).await {
-                                        Ok(()) => schedule_refresh(&cmd_tx, &state.refresh_pending),
-                                        Err(err) => inbox.push(WorkerEvent::Error {
-                                            message: format!("failed to rename folder: {err}"),
-                                        }),
-                                    }
-                                }
-                            }
-                            Err(err) => inbox.push(WorkerEvent::Error {
-                                message: format!("failed to load folders: {err}"),
-                            }),
-                        }
+                    match vault.rename_folder(folder_id, &name, now_unix_ms()) {
+                        Ok(_) => schedule_refresh(&cmd_tx, &state.refresh_pending),
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: folder_error_message("rename", &err),
+                        }),
                     }
                 }
             }
@@ -2159,6 +2200,13 @@ async fn run_worker_loop(
             }
             WorkerCommand::FirstSyncTick => {
                 first_sync_tick(&mut state, &inbox);
+            }
+            WorkerCommand::SetLiveWatches { on } => {
+                if on {
+                    install_display_watches(&mut state, &inbox);
+                } else {
+                    state.display_watches.clear();
+                }
             }
             WorkerCommand::CreateDeviceInvite => {
                 // The new device must adopt this account's master password: never invite while
@@ -3411,6 +3459,7 @@ async fn run_worker_loop(
                 {
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
+                install_display_watches(&mut state, &inbox);
             }
             WorkerCommand::FeatureViews(w4_cmd) => {
                 if crate::feature_views_worker::handle_feature_views_command(
@@ -3423,6 +3472,7 @@ async fn run_worker_loop(
                 {
                     schedule_refresh(&cmd_tx, &state.refresh_pending);
                 }
+                install_display_watches(&mut state, &inbox);
             }
             WorkerCommand::RegisterApnsPushWake {
                 token_hex,
@@ -4181,10 +4231,7 @@ async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Pa
     if !placeholder_is_empty {
         return false;
     }
-    if let Some(task) = state.change_task.take() {
-        task.abort();
-    }
-    state.watch_guard = None;
+    release_vault_listeners(state);
     state.pending_recovery_kit = None;
     if let Ok(mut slot) = state.shared_vault.write() {
         *slot = None;
@@ -4251,7 +4298,7 @@ async fn join_vault_with_invite(
         biometric_label: biometric_platform_label(&state.adapters),
         keystore_status: state.adapters.keystore_status,
     });
-    install_item_watches(state, &vault, inbox);
+    bind_vault_listeners(state, &vault, inbox);
     if let Some(path) = state.vault_path.as_ref()
         && let Err(err) = write_private_file_atomic(&joined_marker_path(path), b"1")
     {
@@ -4534,10 +4581,7 @@ fn has_quarantined_sibling(path: &Path) -> bool {
 /// agent events, invite broadcast/scan, pending approvals, transient secrets).
 async fn release_vault_bindings(state: &mut WorkerState) {
     state.ipc_approvals.cancel_all();
-    if let Some(task) = state.change_task.take() {
-        task.abort();
-    }
-    state.watch_guard = None;
+    release_vault_listeners(state);
     state.blob_subscription = None;
     if let (Some(sub_id), Some(vault)) = (state.agent_event_sub_id.take(), state.vault.as_ref()) {
         let _ = vault.privatebase().agents().unsubscribe(sub_id);
@@ -4659,10 +4703,7 @@ async fn handle_open_vault(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
-    if let Some(task) = state.change_task.take() {
-        task.abort();
-    }
-    state.watch_guard = None;
+    release_vault_listeners(state);
 
     let mut existed_before_open = path.exists();
     // Setup never completed (fresh install or an abandoned pre-setup placeholder): a leftover
@@ -4726,7 +4767,7 @@ async fn handle_open_vault(
     };
     crate::mobile_bridge::notify_backup_exclude(&path);
 
-    install_item_watches(state, &vault, inbox);
+    bind_vault_listeners(state, &vault, inbox);
 
     let has_unlock_gate = vault.has_unlock_method();
     let onboarding_stage =
@@ -5158,38 +5199,12 @@ fn cache_current_account_password(vault: &ArxiphVault, db_path: &Path) {
     }
 }
 
-/// Keep the item list live: Private Base `watch()` on `vault_items` plus the store's change
-/// broadcast schedule a refresh whenever remote rows arrive. Installed once per vault handle,
-/// on open **and** on join (a joined device would otherwise show its first-sync list frozen
-/// until the next re-open).
-fn install_item_watches(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox: &WorkerInbox) {
-    if state.watch_guard.is_some() || state.change_task.is_some() {
-        return;
-    }
-    // Wire live Private Base `watch()` reactive stream off the UI thread.
-    if let Ok(watch) = vault.watch_items_query() {
-        let refresh_tx = state.loopback.clone();
-        let refresh_flag = Arc::clone(&state.refresh_pending);
-        let watch_inbox = inbox.clone();
-        let guard = watch.on_event(move |event| match event {
-            WatchEvent::Rows(_) => {
-                schedule_refresh(&refresh_tx, &refresh_flag);
-            }
-            WatchEvent::Locked => {
-                watch_inbox.push(WorkerEvent::VaultLocked {
-                    reason: "Vault locked".to_owned(),
-                });
-            }
-            WatchEvent::Failed(failure) => {
-                watch_inbox.push(WorkerEvent::Error {
-                    message: format!("live query paused (E{}): {}", failure.code, failure.message),
-                });
-            }
-        });
-        state.watch_guard = Some(guard);
-    }
-
-    // Wire `ArxiphVault::subscribe_changes()` broadcast updates.
+/// Bind the open vault's live listeners: the store's change broadcast (lock/unlock and local
+/// writes) plus, while unlocked, one Private Base `watch()` per displayed surface
+/// ([`install_display_watches`]). Always replaces what the previous vault handle had, so a vault
+/// joined after a placeholder was opened is live too (the stale guards once blocked it).
+fn bind_vault_listeners(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox: &WorkerInbox) {
+    release_vault_listeners(state);
     if let Ok(mut rx_changes) = vault.subscribe_changes() {
         let refresh_tx = state.loopback.clone();
         let refresh_flag = Arc::clone(&state.refresh_pending);
@@ -5198,13 +5213,18 @@ fn install_item_watches(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox
             loop {
                 match rx_changes.recv().await {
                     Ok(ItemChangeEvent::VaultLocked) => {
+                        // No watch outlives the unlocked session.
+                        let _ = refresh_tx.send(WorkerCommand::SetLiveWatches { on: false });
                         change_inbox.push(WorkerEvent::VaultLocked {
                             reason: "Vault locked".to_owned(),
                         });
                     }
+                    Ok(ItemChangeEvent::VaultUnlocked) => {
+                        let _ = refresh_tx.send(WorkerCommand::SetLiveWatches { on: true });
+                        schedule_refresh(&refresh_tx, &refresh_flag);
+                    }
                     Ok(
-                        ItemChangeEvent::VaultUnlocked
-                        | ItemChangeEvent::ItemsChanged { .. }
+                        ItemChangeEvent::ItemsChanged { .. }
                         | ItemChangeEvent::FoldersChanged
                         | ItemChangeEvent::TagsChanged
                         | ItemChangeEvent::ActivityRecorded,
@@ -5219,6 +5239,64 @@ fn install_item_watches(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox
                 }
             }
         }));
+    }
+    install_display_watches(state, inbox);
+}
+
+/// Drop every listener bound to the open vault handle.
+fn release_vault_listeners(state: &mut WorkerState) {
+    if let Some(task) = state.change_task.take() {
+        task.abort();
+    }
+    state.display_watches.clear();
+}
+
+/// While the vault is unlocked, keep one Private Base `watch()` per [`LiveSurface`] so a row
+/// inserted, changed or deleted by sync reaches the open UI: the vault surface reloads the
+/// snapshot (items, folders, tags, counts, detail, activity), the others tell the UI, which
+/// reloads the surface only while it is on screen. Installs only missing surfaces; a surface
+/// whose tables do not exist yet (created on first use) is retried on the next call.
+fn install_display_watches(state: &mut WorkerState, inbox: &WorkerInbox) {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
+        return;
+    };
+    if vault.privatebase().is_locked() {
+        return;
+    }
+    for surface in LiveSurface::ALL {
+        if state.display_watches.iter().any(|(s, _)| *s == surface) {
+            continue;
+        }
+        let watch = match vault.watch_surface(surface) {
+            Ok(watch) => watch,
+            Err(err) => {
+                tracing::debug!(?surface, error = %err, "display watch not installed");
+                continue;
+            }
+        };
+        let refresh_tx = state.loopback.clone();
+        let refresh_flag = Arc::clone(&state.refresh_pending);
+        let watch_inbox = inbox.clone();
+        let guard = watch.on_event(move |event| match event {
+            WatchEvent::Rows(_) => match surface {
+                LiveSurface::Vault => schedule_refresh(&refresh_tx, &refresh_flag),
+                other => watch_inbox.push(WorkerEvent::LiveSurfaceChanged(other)),
+            },
+            // Paused (rows wiped) by Private Base; the lock listener drops it.
+            WatchEvent::Locked => {}
+            WatchEvent::Failed(failure) => {
+                tracing::warn!(?surface, code = failure.code, "display watch failed");
+                if surface == LiveSurface::Vault {
+                    watch_inbox.push(WorkerEvent::Error {
+                        message: format!(
+                            "live query paused (E{}): {}",
+                            failure.code, failure.message
+                        ),
+                    });
+                }
+            }
+        });
+        state.display_watches.push((surface, guard));
     }
 }
 

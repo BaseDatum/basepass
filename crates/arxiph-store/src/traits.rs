@@ -124,7 +124,7 @@ pub trait VaultStore: Send + Sync {
     /// Create or update a folder.
     async fn upsert_folder(&self, folder: &Folder) -> Result<(), StoreError>;
 
-    /// Soft-delete a folder and detach any items referencing it.
+    /// Delete a folder (replicated delete) and unfile the items in it; the items are kept.
     async fn delete_folder(&self, id: FolderId, now_ms: u64) -> Result<(), StoreError>;
 
     /// List all defined tags.
