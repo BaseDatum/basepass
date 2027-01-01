@@ -2,7 +2,13 @@
 
 Declarative branded viewer kit for Arxiph Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
 
-> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). Do not publish to production until the `share-page-kit` engine and platform branches are deployed.
+> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine, website viewer and platform routes are live in production (checked 2027-01-01, see `lane-reports/share-kit-publish/REPORT.md`).
+
+## Signing key
+
+- Key ID: `1dc3822adb67a088c55c16b123f48852cc76157d169c4cd23c08bf65d1b41259` (app `16b298ce987a15b1100107555f7a8ca2`).
+- Private key: `~/.config/arxiph/pb-viewer/viewer-signing-key.json` on the release Mac (`0600`, dir `0700`). Never commit it or paste it. `pb` reads it through `--config-dir`; there is no `--key` flag.
+- Branded links need `LinkConfig.branded_viewer = { app_id, key_id }` with the IDs above. Links without it use the stock `/s/` page.
 
 ## Contents & Asset Budget
 
@@ -19,9 +25,9 @@ Declarative branded viewer kit for Arxiph Send and Request links, conforming to 
 
 Typography policy: the kit ships **zero kit fonts** and renders strictly with system fonts (`theme.json` `"font": "system"`), staying immune to strict `font-src 'none'` CSP policies and avoiding external/bundled font dependencies. All palette and image names satisfy `^[a-z][a-z0-9_-]{0,31}$` without containing `"url"`, and every child node is strictly nested inside a `stack` or `grid`.
 
-## Planned CLI Commands (Do Not Run Against Production Yet)
+## CLI Commands
 
-Once the `pb` CLI includes `--kit-dir` support (`share-page-kit` Lane 5):
+Global flags for every command below: `pb viewer --config-dir ~/.config/arxiph/pb-viewer --app 16b298ce987a15b1100107555f7a8ca2 <subcommand> …`. Publishing and `keys register` also need `PRIVATEBASE_API_KEY` (or `pb login` into the same config dir).
 
 ### 1. Local preview (ephemeral signing key, Send & Request flows)
 
@@ -43,7 +49,6 @@ pb viewer publish \
   --logo-dark share-kit/images/logo-dark.png \
   --favicon share-kit/images/favicon.png \
   --kit-dir share-kit \
-  --key "$ARXIPH_VIEWER_SIGNING_KEY" \
   --dry-run
 ```
 
@@ -55,9 +60,7 @@ pb viewer publish \
   --logo share-kit/images/logo.png \
   --logo-dark share-kit/images/logo-dark.png \
   --favicon share-kit/images/favicon.png \
-  --kit-dir share-kit \
-  --key "$ARXIPH_VIEWER_SIGNING_KEY" \
-  --app-id "$ARXIPH_PB_APP_ID"
+  --kit-dir share-kit
 ```
 
 ### 4. Verify live served release & CSP headers
