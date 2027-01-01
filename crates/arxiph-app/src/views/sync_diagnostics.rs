@@ -22,7 +22,9 @@ use arxiph_theme::{ArxiphExt, Kit, icons};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
 use rune::{El, LiveRegion, Tx, col, row, text};
-use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, Progress};
+use rune_kit_core::{
+    Button, ButtonVariant, Callout, ControlSize, Divider, Field, Progress, TextInput,
+};
 
 use crate::desktop::security;
 use crate::invite_scan_state::{BroadcastPhase, InviteBroadcastView};
@@ -56,6 +58,7 @@ pub fn panel_view(
     }
 
     let status_card = build_sync_status_card(state, unlocked, has_worker, compact, k, ext);
+    let this_device_card = build_this_device_card(unlocked, has_worker, compact, k, ext);
     let vd_signin_card = needs_virtual_device_sign_in(unlocked).then(|| {
         crate::views::account_settings::signin_card(
             unlocked,
@@ -77,10 +80,12 @@ pub fn panel_view(
         root = root
             .child(link_device_card)
             .child(status_card)
+            .child(this_device_card)
             .children(vd_signin_card);
     } else {
         root = root
             .child(status_card)
+            .child(this_device_card)
             .children(vd_signin_card)
             .child(link_device_card);
     }
@@ -231,7 +236,7 @@ fn build_sync_status_card(
             card = card.child(
                 field_row(
                     "sync-diag/peer-addr",
-                    "This device",
+                    "Peer address",
                     text(peer_addr.as_str())
                         .font(ext.secret_mono)
                         .color(k.c.text_muted)
@@ -1426,14 +1431,24 @@ fn build_devices_list(
             DeviceLinkState::Error => PillTone::Danger,
             DeviceLinkState::Disconnected | DeviceLinkState::Offline => PillTone::Muted,
         };
+        let label = device.device_label();
         let mut detail = String::new();
-        if let Some(path) = device.last_path {
+        if let Some(short_id) = label.secondary() {
+            detail.push_str(short_id);
+            detail.push_str(" · ");
+        }
+        // The open session's path when connected, else the last recorded one.
+        if let Some(path) = device.current_path {
+            detail.push_str("Now: ");
+            detail.push_str(path.label());
+            detail.push_str(" · ");
+        } else if let Some(path) = device.last_path {
             detail.push_str("Last link: ");
             detail.push_str(path.label());
             detail.push_str(" · ");
         }
         detail.push_str(&device.last_sync_label(now_unix_ms));
-        let name = capitalize_first(&device.label);
+        let name = capitalize_first(&label.primary());
         list = list.child(
             col()
                 .key(format!("sync-diag/device/{id}"))
@@ -1482,6 +1497,135 @@ fn build_devices_list(
         );
     }
     list
+}
+
+/// Trimmed text of the "This device" name field.
+fn device_name_draft(unlocked: &ZeroizingVaultState) -> &str {
+    unlocked.device_name_edit.text.trim()
+}
+
+fn submit_device_name(s: &mut AppState, tx: &mut Tx) {
+    let Some(unlocked) = s.unlocked() else {
+        return;
+    };
+    let draft = device_name_draft(unlocked);
+    if draft == unlocked.device_names.own_name().unwrap_or_default()
+        || draft.chars().count() > arxiph_store::MAX_DEVICE_NAME_CHARS
+    {
+        return;
+    }
+    let name = draft.to_owned();
+    if let Some(worker) = &s.worker {
+        let _ = worker.send(WorkerCommand::SetOwnDeviceName { name });
+        tx.announce("Renaming this device", LiveRegion::Polite);
+    }
+}
+
+/// "This device": rename the current device (name synced end-to-end encrypted by Private Base;
+/// the other devices show it in their device lists) and its short device id.
+fn build_this_device_card(
+    unlocked: &ZeroizingVaultState,
+    has_worker: bool,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let max = arxiph_store::MAX_DEVICE_NAME_CHARS;
+    let draft = device_name_draft(unlocked);
+    let saved = unlocked.device_names.own_name().unwrap_or_default();
+    let can_save = has_worker && draft != saved;
+    let own_hex = unlocked.device_names.own_device_hex.as_str();
+
+    let input = TextInput::new(&unlocked.device_name_edit)
+        .label("Device name")
+        .placeholder("e.g. Sky's MacBook")
+        .width(None)
+        .on_edit_opt(|s: &mut AppState| s.unlocked_mut().map(|u| &mut u.device_name_edit))
+        .on_change(move |s: &mut AppState, _tx: &mut Tx| {
+            if let Some(u) = s.unlocked_mut() {
+                // Hard cap at Private Base's limit (typed or pasted).
+                if u.device_name_edit.text.chars().count() > max {
+                    let cut: String = u.device_name_edit.text.chars().take(max).collect();
+                    u.device_name_edit.replace_text(cut);
+                }
+                u.device_name_dirty = true;
+            }
+        })
+        .on_submit(submit_device_name)
+        .build(k)
+        .key("sync-diag/device-name-input");
+
+    let save = crate::views::components::scroll_safe_disabled(
+        Button::new("Save Name")
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Small)
+            .press_on_return(true)
+            .on_press(submit_device_name),
+        !can_save,
+        ButtonVariant::Contrast,
+        k,
+    )
+    .build(k)
+    .key("sync-diag/device-name-save");
+
+    let field = Field::new()
+        .label("Device name")
+        .suffix(format!("{}/{max}", draft.chars().count()))
+        .control(input)
+        .build(k)
+        .key("sync-diag/device-name-field");
+
+    let form = if compact {
+        col()
+            .key("sync-diag/device-name-form")
+            .w_full()
+            .gap(8.0)
+            .child(field)
+            .child(save)
+    } else {
+        row()
+            .key("sync-diag/device-name-form")
+            .w_full()
+            .items_end()
+            .gap(8.0)
+            .child(
+                col()
+                    .key("sync-diag/device-name-grow")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(field),
+            )
+            .child(save)
+    };
+
+    let mut card = field_card("sync-diag/this-device-card")
+        .title("This Device")
+        .gap(10.0)
+        .child(form)
+        .child(
+            text("Your other devices show this name in their device lists. It syncs end-to-end encrypted, so relays and hosted servers cannot read it. Leave it blank to show only the device ID.")
+                .key("sync-diag/device-name-note")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    if !own_hex.is_empty() {
+        card = card.child(
+            field_row(
+                "sync-diag/device-id",
+                "Device ID",
+                text(arxiph_store::device_names::short_id(own_hex))
+                    .font(ext.secret_mono)
+                    .color(k.c.text_muted)
+                    .selectable(true)
+                    .truncate(),
+            )
+            .stacked(compact)
+            .build(k),
+        );
+    }
+    card.build(k, ext)
 }
 
 fn capitalize_first(s: &str) -> String {

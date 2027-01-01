@@ -1375,6 +1375,13 @@ pub struct ZeroizingVaultState {
     pub known_peers: Vec<KnownPeerRecord>,
     pub recovery_status: Option<RecoveryStatus>,
     pub recovery_devices: Vec<RecoveryDevice>,
+    /// Every device name of the account (Private Base), read through
+    /// [`arxiph_store::device_names`]; a device without a name shows its short id.
+    pub device_names: arxiph_store::DeviceNames,
+    /// "This device" name field on Sync & devices.
+    pub device_name_edit: TextEdit,
+    /// The field holds an edit the user has not saved; incoming names do not overwrite it.
+    pub device_name_dirty: bool,
     pub recovery_factors: Vec<RecoveryFactorInfo>,
     pub recovery_kit_modal: RecoveryOnboardingState,
     pub passkey_enrolling: bool,
@@ -1445,6 +1452,9 @@ impl ZeroizingVaultState {
             known_peers: Vec::new(),
             recovery_status: None,
             recovery_devices: Vec::new(),
+            device_names: arxiph_store::DeviceNames::default(),
+            device_name_edit: TextEdit::new(String::new()),
+            device_name_dirty: false,
             recovery_factors: Vec::new(),
             recovery_kit_modal: RecoveryOnboardingState::default(),
             passkey_enrolling: false,
@@ -1508,6 +1518,24 @@ impl ZeroizingVaultState {
         }
     }
 
+    /// Take the account's device names; the "This device" field follows this device's name
+    /// unless it holds an unsaved edit.
+    pub fn set_device_names(&mut self, names: arxiph_store::DeviceNames) {
+        if !self.device_name_dirty {
+            let own = names.own_name().unwrap_or_default();
+            if self.device_name_edit.text != own {
+                self.device_name_edit.replace_text(own.to_owned());
+            }
+        }
+        self.device_names = names;
+    }
+
+    /// Display label for `device_hex`: name first, short id second.
+    #[must_use]
+    pub fn device_label(&self, device_hex: &str) -> arxiph_store::DeviceLabel {
+        self.device_names.label_for(device_hex)
+    }
+
     /// Apply a freshly loaded snapshot from the background worker and rebuild filtered indices.
     pub fn apply_snapshot(&mut self, snapshot: UnlockedVaultSnapshot) {
         self.vault_name = snapshot.vault_name;
@@ -1528,6 +1556,7 @@ impl ZeroizingVaultState {
         if snapshot.sync_summary.is_some() {
             self.sync_summary = snapshot.sync_summary;
         }
+        self.set_device_names(snapshot.device_names);
         if snapshot.now_unix_secs > 0 {
             self.totp_now_unix_secs = snapshot.now_unix_secs;
         }
@@ -1762,6 +1791,9 @@ impl Drop for ZeroizingVaultState {
         self.known_peers.clear();
         self.recovery_status = None;
         self.recovery_devices.clear();
+        self.device_names = arxiph_store::DeviceNames::default();
+        self.device_name_edit.replace_text(String::new());
+        self.device_name_dirty = false;
         self.recovery_factors.clear();
         self.recovery_kit_modal.clear_and_close();
         self.passkey_enrolling = false;
@@ -4600,6 +4632,24 @@ impl AppState {
                     unlocked.sync_summary = Some(*summary);
                 }
             }
+            WorkerEvent::DeviceNamesUpdated(names) => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.set_device_names(names);
+                }
+            }
+            WorkerEvent::OwnDeviceNameSaved { name } => {
+                if let Some(unlocked) = self.unlocked_mut() {
+                    unlocked.device_name_dirty = false;
+                    unlocked
+                        .device_name_edit
+                        .replace_text(name.clone().unwrap_or_default());
+                    let msg = match name {
+                        Some(name) => format!("This device is now called {name}"),
+                        None => "This device's name was cleared".to_owned(),
+                    };
+                    unlocked.set_toast(msg, now, tx);
+                }
+            }
             WorkerEvent::SyncInspectorLoaded { report_text } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.sync_inspector_text = Some(report_text);
@@ -5127,6 +5177,7 @@ pub const SCENES: &[SceneEntry] = &[
         scene_settings_sync_relay_exempt,
     ),
     ("settings-sync-no-devices", scene_settings_sync_no_devices),
+    ("settings-security-devices", scene_settings_security_devices),
     (
         "folders-name-dialog",
         crate::folders_state::scene_folders_name_dialog,
@@ -5689,6 +5740,38 @@ pub fn scene_settings_sync_no_devices(state: &mut AppState) {
     });
 }
 
+/// Scene `settings-security-devices`: Settings › Security with the Recovery Center's enrolled
+/// devices: this device and one other are named (name first, short id second), a third has no
+/// name yet and keeps its short id.
+pub fn scene_settings_security_devices(state: &mut AppState) {
+    use privatebase::sync_engine::DeviceId;
+    scene_settings_sync_no_vd(state);
+    state.set_settings_section(SettingsSection::Security);
+    let ids = [[0xc4_u8; 32], [0x3f; 32], [0x9b; 32]];
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.recovery_devices = ids
+            .iter()
+            .enumerate()
+            .map(|(idx, id)| RecoveryDevice {
+                device_id: DeviceId::from_bytes(*id),
+                is_this_device: idx == 0,
+                active: true,
+                pending_removal: None,
+            })
+            .collect();
+        let hex = |id: &[u8; 32]| DeviceId::from_bytes(*id).to_string();
+        unlocked.set_device_names(arxiph_store::DeviceNames {
+            own_device_hex: hex(&ids[0]),
+            by_device: [
+                (hex(&ids[0]), "MacBook Pro".to_owned()),
+                (hex(&ids[1]), "Sky's iPhone".to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        });
+    }
+}
+
 /// Scene `workspace-dark`: 3-pane unlocked vault workspace in Dark Ink mode.
 pub fn scene_workspace_dark(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
@@ -6185,15 +6268,19 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         devices: vec![
             arxiph_store::SyncDeviceRow {
                 device_id_hex: "3f2a9c01d4e5f6a7b8c9d0e1f2a3b4c5".to_owned(),
-                label: "device 3f2a9c01".to_owned(),
+                name: Some("Sky's iPhone".to_owned()),
+                label: "Sky's iPhone".to_owned(),
                 state: arxiph_store::DeviceLinkState::Synced,
+                current_path: Some(arxiph_store::DevicePath::DirectLocalNetwork),
                 last_path: Some(arxiph_store::DevicePath::DirectLocalNetwork),
                 last_sync_unix_ms: Some(SCENE_UNIX_MS - 2 * 60_000),
             },
             arxiph_store::SyncDeviceRow {
                 device_id_hex: "9b07e4aa11c2d3e4f5a6b7c8d9e0f1a2".to_owned(),
+                name: None,
                 label: "device 9b07e4aa".to_owned(),
                 state: arxiph_store::DeviceLinkState::Offline,
+                current_path: None,
                 last_path: Some(arxiph_store::DevicePath::Relay),
                 last_sync_unix_ms: Some(SCENE_UNIX_MS - 3 * 3_600_000),
             },
@@ -6209,6 +6296,16 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
             peers_seen: 1,
             updated_unix_ms: SCENE_UNIX_MS,
         },
+    });
+    st.set_device_names(arxiph_store::DeviceNames {
+        own_device_hex: "c41d7e2a90b3f5d6e7a8b9c0d1e2f3a4".to_owned(),
+        by_device: [
+            ("c41d7e2a90b3f5d6e7a8b9c0d1e2f3a4", "MacBook Pro"),
+            ("3f2a9c01d4e5f6a7b8c9d0e1f2a3b4c5", "Sky's iPhone"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (id.to_owned(), name.to_owned()))
+        .collect(),
     });
 
     // Seed demo shared vaults under `VAULTS` (Owner Ruling #2: Personal, shared vaults, Trash).

@@ -76,6 +76,8 @@ pub struct UnlockedVaultSnapshot {
     pub quantum_exposure: arxiph_watchtower::QuantumExposureReport,
     pub security_level: arxiph_crypto::SecurityLevel,
     pub sync_summary: Option<VaultSyncSummary>,
+    /// Every device name of the account (Private Base), this device's included.
+    pub device_names: arxiph_store::DeviceNames,
     pub now_unix_secs: u64,
 }
 
@@ -93,6 +95,7 @@ impl fmt::Debug for UnlockedVaultSnapshot {
             .field("watchtower_summary", &self.watchtower_summary)
             .field("security_level", &self.security_level)
             .field("sync_summary", &self.sync_summary)
+            .field("device_names", &self.device_names.by_device.len())
             .finish()
     }
 }
@@ -222,6 +225,10 @@ pub enum WorkerCommand {
     },
     // Sync, Device Linking & LAN Pairing (G01 + P0):
     RefreshSyncStatus,
+    /// Rename this device (blank clears its name); syncs to the account's other devices.
+    SetOwnDeviceName {
+        name: String,
+    },
     InspectSync,
     SetSyncRunning {
         running: bool,
@@ -536,6 +543,10 @@ impl fmt::Debug for WorkerCommand {
                 .field("bytes", &REDACTED)
                 .finish(),
             Self::RefreshSyncStatus => f.write_str("RefreshSyncStatus"),
+            Self::SetOwnDeviceName { name } => f
+                .debug_struct("SetOwnDeviceName")
+                .field("name_chars", &name.chars().count())
+                .finish(),
             Self::InspectSync => f.write_str("InspectSync"),
             Self::SetSyncRunning { running } => f
                 .debug_struct("SetSyncRunning")
@@ -928,6 +939,13 @@ pub enum WorkerEvent {
     },
     /// Wave 3 desktop shell event (IPC server, IPC approval modal, CTAP prompts, tray).
     Desktop(crate::desktop_state::DesktopEvent),
+    /// Device names as Private Base stores them now (after a rename, a sync status or recovery
+    /// center refresh).
+    DeviceNamesUpdated(arxiph_store::DeviceNames),
+    /// This device's rename was stored (`None`: the name was cleared).
+    OwnDeviceNameSaved {
+        name: Option<String>,
+    },
     /// Non-fatal status or error message to surface in a toast/banner (never contains secrets).
     /// A displayed surface other than the vault snapshot changed (locally or by sync); the UI
     /// reloads it when it is on screen.
@@ -1173,6 +1191,14 @@ impl fmt::Debug for WorkerEvent {
                 .field("payload", &REDACTED)
                 .finish(),
             Self::Desktop(ev) => f.debug_tuple("Desktop").field(ev).finish(),
+            Self::DeviceNamesUpdated(names) => f
+                .debug_tuple("DeviceNamesUpdated")
+                .field(&names.by_device.len())
+                .finish(),
+            Self::OwnDeviceNameSaved { name } => f
+                .debug_struct("OwnDeviceNameSaved")
+                .field("named", &name.is_some())
+                .finish(),
             Self::LiveSurfaceChanged(surface) => {
                 f.debug_tuple("LiveSurfaceChanged").field(surface).finish()
             }
@@ -2139,6 +2165,9 @@ async fn run_worker_loop(
                         Err(err) => tracing::debug!(error = %err, "sync status refresh failed"),
                     }
                     if !vault.is_locked() {
+                        if let Ok(names) = vault.device_names() {
+                            inbox.push(WorkerEvent::DeviceNamesUpdated(names));
+                        }
                         if let Ok(peers) = vault.known_peers() {
                             inbox.push(WorkerEvent::KnownPeersUpdated(peers));
                         }
@@ -2146,6 +2175,26 @@ async fn run_worker_loop(
                             inbox.push(WorkerEvent::LanPairingConfirmationsUpdated(pending));
                         }
                     }
+                }
+                // Private Base creates its device-name table when sync first names this device
+                // (or a name arrives), after unlock; pick up that watch here.
+                install_display_watches(&mut state, &inbox);
+            }
+            WorkerCommand::SetOwnDeviceName { name } => {
+                if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                    match vault.set_own_device_name(&name) {
+                        Ok(stored) => {
+                            inbox.push(WorkerEvent::OwnDeviceNameSaved { name: stored });
+                            if let Ok(names) = vault.device_names() {
+                                inbox.push(WorkerEvent::DeviceNamesUpdated(names));
+                            }
+                        }
+                        Err(err) => inbox.push(WorkerEvent::Error {
+                            message: format!("Could not rename this device: {err}"),
+                        }),
+                    }
+                    // The first name write creates Private Base's device-name table.
+                    install_display_watches(&mut state, &inbox);
                 }
             }
             WorkerCommand::InspectSync => {
@@ -2853,6 +2902,9 @@ async fn run_worker_loop(
             WorkerCommand::RefreshRecoveryCenter => {
                 if let Some(vault) = state.vault.as_ref() {
                     refresh_recovery_center_state(vault, &inbox);
+                    if let Ok(names) = vault.device_names() {
+                        inbox.push(WorkerEvent::DeviceNamesUpdated(names));
+                    }
                 }
             }
             WorkerCommand::ReplaceRecoveryKit { current_kit_words } => {
@@ -5317,7 +5369,10 @@ fn install_display_watches(state: &mut WorkerState, inbox: &WorkerInbox) {
         let watch_inbox = inbox.clone();
         let guard = watch.on_event(move |event| match event {
             WatchEvent::Rows(_) => match surface {
-                LiveSurface::Vault => schedule_refresh(&refresh_tx, &refresh_flag),
+                // Names show in the snapshot's device lists (sync summary, recovery center).
+                LiveSurface::Vault | LiveSurface::DeviceNames => {
+                    schedule_refresh(&refresh_tx, &refresh_flag);
+                }
                 other => watch_inbox.push(WorkerEvent::LiveSurfaceChanged(other)),
             },
             // Paused (rows wiped) by Private Base; the lock listener drops it.
@@ -6211,6 +6266,7 @@ async fn load_snapshot(
     let security_level = vault.security_level().unwrap_or_default();
 
     let sync_summary = vault.sync_summary().ok();
+    let device_names = vault.device_names().unwrap_or_default();
 
     let autofill_entries: Vec<crate::mobile_bridge::AutoFillIdentitySummary> = items
         .iter()
@@ -6243,6 +6299,7 @@ async fn load_snapshot(
         quantum_exposure,
         security_level,
         sync_summary,
+        device_names,
         now_unix_secs: now_ms / 1_000,
     })
 }

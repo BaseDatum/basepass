@@ -15,6 +15,7 @@ pub mod activity;
 pub mod attachments;
 #[cfg(feature = "full")]
 pub mod contacts;
+pub mod device_names;
 #[cfg(feature = "full")]
 pub mod emergency;
 pub mod error;
@@ -51,6 +52,7 @@ pub use activity::{ActivityAction, ActivityEvent};
 pub use arxiph_core::ItemType;
 pub use arxiph_core::ids::{AttachmentId, FolderId, ItemId, VaultId};
 pub use arxiph_core::item::{Folder, ItemMetadata, VaultItem};
+pub use device_names::{DeviceLabel, DeviceNames, MAX_DEVICE_NAME_CHARS};
 #[cfg(feature = "full")]
 pub use emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,

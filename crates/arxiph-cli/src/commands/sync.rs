@@ -390,7 +390,7 @@ fn format_sync_summary(
         let _ = writeln!(
             out,
             "    {}: {}{path} · {}",
-            device.label,
+            device.device_label().inline(),
             device.state.label(),
             device.last_sync_label(now_ms)
         );

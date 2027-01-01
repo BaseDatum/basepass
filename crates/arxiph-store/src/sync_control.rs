@@ -17,7 +17,7 @@ use std::sync::Arc;
 #[cfg(feature = "sync")]
 use arxiph_crypto::secret::SecretString;
 #[cfg(feature = "sync")]
-use privatebase::sync_engine::{PeerSyncState, SyncConditionSeverity};
+use privatebase::sync_engine::{PeerConnectionPath, PeerSyncState, SyncConditionSeverity};
 use privatebase::{ActionableError, ParkStatusSnapshot, SyncEngineError};
 #[cfg(feature = "sync")]
 use privatebase::{
@@ -276,10 +276,16 @@ impl DevicePath {
 pub struct SyncDeviceRow {
     /// Private Base device id (hex).
     pub device_id_hex: String,
-    /// Display name. Neither Private Base nor Arxiph stores device names yet, so this is the
-    /// short id ("device 3f2a9c01").
+    /// Name the device was given (Private Base `PeerSyncStatus::device_name`), if any.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Main line: the name, or the short id ("device 3f2a9c01") for a device without one.
     pub label: String,
     pub state: DeviceLinkState,
+    /// Path of the session open with this device right now (Private Base
+    /// `PeerSyncStatus::current_path`); `None` while no session is open.
+    #[serde(default)]
+    pub current_path: Option<DevicePath>,
     /// Path of the most recent recorded connection, if one was recorded this session.
     pub last_path: Option<DevicePath>,
     /// Last completed sync with this device (Unix ms).
@@ -287,6 +293,12 @@ pub struct SyncDeviceRow {
 }
 
 impl SyncDeviceRow {
+    /// Name first, short id second ([`crate::device_names::DeviceLabel`]).
+    #[must_use]
+    pub fn device_label(&self) -> crate::device_names::DeviceLabel {
+        crate::device_names::DeviceLabel::new(&self.device_id_hex, self.name.as_deref())
+    }
+
     /// `"Last synced 5 min ago"`, or `"Not synced yet"` when Private Base has no completed sync.
     #[must_use]
     pub fn last_sync_label(&self, now_unix_ms: u64) -> String {
@@ -328,9 +340,17 @@ fn build_device_rows(
                     _ => None,
                 });
             let device_id_hex = peer.peer_device_id.to_string();
+            let name =
+                crate::device_names::DeviceLabel::new(&device_id_hex, peer.device_name.as_deref());
             SyncDeviceRow {
-                label: short_device_label(&device_id_hex),
+                label: name.primary(),
+                name: name.name,
                 device_id_hex,
+                current_path: peer.current_path.map(|path| match path {
+                    PeerConnectionPath::SameNetwork => DevicePath::DirectLocalNetwork,
+                    PeerConnectionPath::Direct => DevicePath::DirectInternet,
+                    PeerConnectionPath::Relay => DevicePath::Relay,
+                }),
                 state: match peer.state {
                     PeerSyncState::Disconnected => DeviceLinkState::Disconnected,
                     PeerSyncState::Connecting => DeviceLinkState::Connecting,
@@ -357,7 +377,8 @@ pub struct ParkedBreakdown {
     /// Changes for a table, column, or value format this build does not know: the authoring
     /// device runs a newer Arxiph/Private Base. They replay after this device is updated.
     pub needs_update: u64,
-    /// Short IDs of the devices that authored [`Self::needs_update`] changes.
+    /// Devices that authored [`Self::needs_update`] changes ("MacBook Pro (3f2a9c01)", or
+    /// "device 3f2a9c01" for a device without a name).
     pub needs_update_origins: Vec<String>,
 }
 
@@ -399,10 +420,21 @@ pub fn first_sync_caught_up(
             .any(|p| p.state == PeerSyncState::Synced && p.pending_inbound_records == 0)
 }
 
-/// Short, stable device label for messages ("device 3f2a9c01").
+/// Short, stable device label for messages ("device 3f2a9c01"), shown for a device without a
+/// name ([`crate::device_names::DeviceLabel`]).
 #[must_use]
 pub fn short_device_label(device_hex: &str) -> String {
-    format!("device {}", &device_hex[..device_hex.len().min(8)])
+    format!("device {}", crate::device_names::short_id(device_hex))
+}
+
+/// "MacBook Pro (3f2a9c01)" for a named peer, "device 3f2a9c01" otherwise.
+#[cfg(feature = "sync")]
+fn peer_label(peer: &privatebase::sync_engine::PeerSyncStatus) -> String {
+    crate::device_names::DeviceLabel::new(
+        &peer.peer_device_id.to_string(),
+        peer.device_name.as_deref(),
+    )
+    .inline()
 }
 
 impl ArxiphVault {
@@ -560,7 +592,7 @@ impl ArxiphVault {
             .map(|p| {
                 format!(
                     "{}: {}",
-                    short_device_label(&p.peer_device_id.to_string()),
+                    peer_label(p),
                     p.last_error.as_deref().unwrap_or("sync error")
                 )
             })
@@ -598,6 +630,7 @@ impl ArxiphVault {
                     .map_err(|err| SyncEngineError::InvalidArgument(err.to_string()))
             })
             .map_err(StoreError::from_privatebase)?;
+        let names = self.device_names().unwrap_or_default();
         let mut out = ParkedBreakdown::default();
         for entry in &entries {
             match classify_parked(&entry.reason) {
@@ -605,7 +638,7 @@ impl ArxiphVault {
                 ParkedCause::SelfHealing => out.self_healing += 1,
                 ParkedCause::NeedsUpdate => {
                     out.needs_update += 1;
-                    let label = short_device_label(&entry.origin_device.to_string());
+                    let label = names.label_for(&entry.origin_device.to_string()).inline();
                     if !out.needs_update_origins.contains(&label) {
                         out.needs_update_origins.push(label);
                     }
@@ -1138,7 +1171,7 @@ pub(crate) fn summarize_attention(
     }
     for peer in peers {
         if peer.state == PeerSyncState::Error {
-            let label = short_device_label(&peer.peer_device_id.to_string());
+            let label = peer_label(peer);
             out.details.push(format!(
                 "{label}: {}",
                 peer.last_error.as_deref().unwrap_or("sync error")

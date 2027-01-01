@@ -560,7 +560,14 @@ fn build_devices_card(
                 );
             }
             let full_hex = dev.device_id.to_string();
+            // Private Base's recovery list carries no name yet: join by id against the
+            // account's device names; an unnamed device keeps its short id.
+            let label = unlocked.device_label(&full_hex);
             let short_hex: String = full_hex.chars().take(16).collect();
+            let primary = label
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("Device {short_hex}…"));
             let mut badges = row()
                 .key(format!("recovery-center/dev-badges/{idx}"))
                 .gap(6.0)
@@ -670,13 +677,26 @@ fn build_devices_card(
                             .grow(1.0)
                             .min_w(0.0)
                             .gap(4.0)
-                            .child(
-                                text(format!("Device {short_hex}…"))
+                            .child(if label.name.is_some() {
+                                text(primary)
+                                    .key(format!("recovery-center/dev-name/{idx}"))
+                                    .font(k.ty.ui_compact)
+                                    .color(k.c.text_strong)
+                                    .truncate()
+                            } else {
+                                text(primary)
                                     .key(format!("recovery-center/dev-id/{idx}"))
                                     .font(ext.secret_mono)
                                     .color(k.c.text_strong)
-                                    .truncate(),
-                            )
+                                    .truncate()
+                            })
+                            .children(label.name.is_some().then(|| {
+                                text(format!("Device {short_hex}…"))
+                                    .key(format!("recovery-center/dev-id/{idx}"))
+                                    .font(ext.secret_mono)
+                                    .color(k.c.text_muted)
+                                    .truncate()
+                            }))
                             .child(badges),
                     )
                     .child(action_el),

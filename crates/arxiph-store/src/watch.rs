@@ -49,17 +49,22 @@ pub enum LiveSurface {
     EmergencyAccess,
     /// Travel Mode policies.
     TravelMode,
+    /// Device names (Private Base `_privatebase_device_names`, see [`crate::device_names`]):
+    /// device lists, Sync & devices, and the recovery center's enrolled devices. The engine
+    /// creates the table on the first name write, so this watch installs after that.
+    DeviceNames,
 }
 
 impl LiveSurface {
     /// Every surface, in install order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Vault,
         Self::Sends,
         Self::Requests,
         Self::Contacts,
         Self::EmergencyAccess,
         Self::TravelMode,
+        Self::DeviceNames,
     ];
 
     /// The non-secret watch SQL for this surface.
@@ -72,6 +77,7 @@ impl LiveSurface {
             Self::Contacts => CONTACTS_SURFACE_WATCH_SQL,
             Self::EmergencyAccess => EMERGENCY_SURFACE_WATCH_SQL,
             Self::TravelMode => TRAVEL_SURFACE_WATCH_SQL,
+            Self::DeviceNames => DEVICE_NAMES_WATCH_SQL,
         }
     }
 }
@@ -116,6 +122,8 @@ UNION ALL SELECT 'contact_deliveries', rowid, '' FROM contact_deliveries";
 const EMERGENCY_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM emergency_access_grants";
 
 const TRAVEL_SURFACE_WATCH_SQL: &str = "SELECT rowid FROM travel_mode_policies";
+
+const DEVICE_NAMES_WATCH_SQL: &str = "SELECT hex(device_id) AS k, name || '|' || updated_at_unix_ms AS v FROM _privatebase_device_names";
 
 /// Open a caller-owned Private Base [`Watch`] over `surface`'s synced tables.
 pub(crate) fn watch_surface(pb: &PrivateBase, surface: LiveSurface) -> Result<Watch, StoreError> {
