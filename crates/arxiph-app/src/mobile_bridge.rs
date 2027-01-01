@@ -239,17 +239,26 @@ pub fn request_bounded_sync(max_ms: u64) -> bool {
             max_ms,
             ack: Some(ack),
         },
-        Duration::from_millis(max_ms).saturating_add(SUSPEND_ACK_TIMEOUT),
+        Duration::from_millis(max_ms).saturating_add(RESUME_ACK_TIMEOUT),
     )
 }
 
-/// Upper bound for the worker to lock, stop sync, and close the vault database.
-pub const SUSPEND_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Upper bound for the worker to lock, stop sync, and close the vault database. Closing alone
+/// may take up to ~6 s (3 s for transient vault clones, 3 s close grace); iOS grants a
+/// background task about 30 s, and the host keeps its assertion until this returns, so the
+/// wait stays well inside that budget instead of giving up (and letting iOS suspend the app
+/// with the database still open) after the first few seconds.
+pub const SUSPEND_ACK_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Upper bound for the worker to reopen a suspended vault.
+pub const RESUME_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Lock the vault, stop all sync, and close its SQLite database before the app is suspended
-/// (prevents iOS `0xdead10cc` for files held open in the App Group container). Blocks until
-/// the worker acknowledges; call off the main thread inside a background task assertion.
-/// Returns `true` once the database handle is closed.
+/// (prevents iOS `0xdead10cc` for files held open in the App Group container). The worker
+/// handles the suspend ahead of any queued command, and the open vault is locked immediately
+/// so an in-flight item scan stops at its next read. Blocks until the worker acknowledges;
+/// call off the main thread inside a background task assertion. Returns `true` once the
+/// database handle is closed.
 pub fn request_suspend() -> bool {
     send_and_wait(
         |ack| WorkerCommand::Suspend { ack: Some(ack) },
@@ -262,7 +271,7 @@ pub fn request_suspend() -> bool {
 pub fn request_resume() -> bool {
     send_and_wait(
         |ack| WorkerCommand::Resume { ack: Some(ack) },
-        SUSPEND_ACK_TIMEOUT,
+        RESUME_ACK_TIMEOUT,
     )
 }
 

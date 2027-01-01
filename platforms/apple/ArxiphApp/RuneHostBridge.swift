@@ -290,7 +290,7 @@ public final class ArxiphRuneNativeBridge: @unchecked Sendable {
 
     /// Lock the vault, stop all sync, and close its SQLite database so iOS can suspend the app
     /// without terminating it for a file lock held in the App Group container (`0xdead10cc`).
-    /// Blocks until the Rust worker acknowledges (max 5 s): never call on the main thread.
+    /// Blocks until the Rust worker acknowledges (max 20 s): never call on the main thread.
     @discardableResult
     public func suspendVault() -> Bool {
         dispatchPrecondition(condition: .notOnQueue(.main))

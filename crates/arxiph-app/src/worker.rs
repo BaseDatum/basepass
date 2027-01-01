@@ -1149,6 +1149,12 @@ impl WorkerInbox {
 #[derive(Clone)]
 pub struct VaultWorkerHandle {
     tx: mpsc::UnboundedSender<WorkerCommand>,
+    /// Priority lane for [`WorkerCommand::Suspend`]: the worker drains it before the ordinary
+    /// queue, so a backgrounding app never waits behind queued refreshes and view loads.
+    urgent_tx: mpsc::UnboundedSender<WorkerCommand>,
+    /// The worker's currently open vault (mirrors `WorkerState::shared_vault`), used to lock it
+    /// from the caller's thread the moment a suspend is requested.
+    open_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: WorkerInbox,
 }
 
@@ -1175,6 +1181,9 @@ impl VaultWorkerHandle {
         keystore_selection: KeystoreSelection,
     ) -> Result<Self, std::io::Error> {
         let (tx, rx) = mpsc::unbounded_channel();
+        let (urgent_tx, urgent_rx) = mpsc::unbounded_channel();
+        let open_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>> = Arc::new(RwLock::new(None));
+        let worker_open_vault = Arc::clone(&open_vault);
         let worker_inbox = inbox.clone();
         let cmd_loopback = tx.clone();
 
@@ -1197,19 +1206,53 @@ impl VaultWorkerHandle {
                     }
                 };
                 rt.block_on(run_worker_loop(
-                    rx,
-                    cmd_loopback,
+                    WorkerChannels {
+                        rx,
+                        urgent_rx,
+                        cmd_tx: cmd_loopback,
+                        shared_vault: worker_open_vault,
+                    },
                     worker_inbox,
                     keystore_selection,
                 ));
             })?;
 
-        Ok(Self { tx, inbox })
+        Ok(Self {
+            tx,
+            urgent_tx,
+            open_vault,
+            inbox,
+        })
     }
 
     /// Enqueue a command for off-UI-thread execution.
+    ///
+    /// [`WorkerCommand::Suspend`] pre-empts everything else: the open vault is locked right
+    /// here on the caller's thread, so a long `load_snapshot` / item scan running on the worker
+    /// fails fast at its next store read (`StoreError::Locked`), and the command goes through
+    /// the priority lane the worker drains first. iOS kills an app that is suspended while
+    /// the vault database is still open in the App Group container (`0xdead10cc`).
     pub fn send(&self, cmd: WorkerCommand) -> bool {
+        if matches!(cmd, WorkerCommand::Suspend { .. }) {
+            self.lock_open_vault_for_suspend();
+            return self.urgent_tx.send(cmd).is_ok();
+        }
         self.tx.send(cmd).is_ok()
+    }
+
+    fn lock_open_vault_for_suspend(&self) {
+        let vault = self
+            .open_vault
+            .read()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(Arc::clone));
+        if let Some(vault) = vault
+            && !vault.is_locked()
+            && let Err(err) = vault.lock()
+            && !matches!(err, StoreError::UnlockMethodNotConfigured)
+        {
+            tracing::warn!(error = %err, "failed to pre-lock the vault for suspension");
+        }
     }
 
     /// Access the shared worker event inbox.
@@ -1225,7 +1268,12 @@ impl VaultWorkerHandle {
         tx: mpsc::UnboundedSender<WorkerCommand>,
         inbox: WorkerInbox,
     ) -> Self {
-        Self { tx, inbox }
+        Self {
+            urgent_tx: tx.clone(),
+            tx,
+            open_vault: Arc::new(RwLock::new(None)),
+            inbox,
+        }
     }
 
     /// Returns `true` once the background worker loop has exited and closed its command channel.
@@ -1315,12 +1363,25 @@ fn schedule_refresh(cmd_tx: &mpsc::UnboundedSender<WorkerCommand>, refresh_pendi
     }
 }
 
-async fn run_worker_loop(
-    mut rx: mpsc::UnboundedReceiver<WorkerCommand>,
+/// Command channels and the open-vault slot shared between [`VaultWorkerHandle`] and the loop.
+struct WorkerChannels {
+    rx: mpsc::UnboundedReceiver<WorkerCommand>,
+    urgent_rx: mpsc::UnboundedReceiver<WorkerCommand>,
     cmd_tx: mpsc::UnboundedSender<WorkerCommand>,
+    shared_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>>,
+}
+
+async fn run_worker_loop(
+    channels: WorkerChannels,
     inbox: WorkerInbox,
     keystore_selection: KeystoreSelection,
 ) {
+    let WorkerChannels {
+        mut rx,
+        mut urgent_rx,
+        cmd_tx,
+        shared_vault,
+    } = channels;
     let adapters = crate::mobile_bridge::mobile_adapter_bundle().unwrap_or_else(|| {
         desktop_adapters_for_selection(ARXIPH_SERVICE_NAME, None, keystore_selection.clone())
     });
@@ -1328,7 +1389,7 @@ async fn run_worker_loop(
         vault: None,
         vault_path: None,
         vault_profile: VaultProfile::Desktop,
-        shared_vault: Arc::new(RwLock::new(None)),
+        shared_vault,
         vault_name: "Personal Vault".to_owned(),
         keystore_selection,
         adapters,
@@ -1363,7 +1424,16 @@ async fn run_worker_loop(
         pending_previous_password: None,
     };
 
-    while let Some(cmd) = rx.recv().await {
+    loop {
+        // `biased`: a pending suspend always runs before the next ordinary command.
+        let cmd = tokio::select! {
+            biased;
+            Some(cmd) = urgent_rx.recv() => cmd,
+            cmd = rx.recv() => match cmd {
+                Some(cmd) => cmd,
+                None => break,
+            },
+        };
         match cmd {
             WorkerCommand::Shutdown => {
                 state.ctap_bridge.cancel_all();
@@ -4349,16 +4419,26 @@ async fn suspend_vault(state: &mut WorkerState, inbox: &WorkerInbox) -> bool {
     let Some(vault) = state.vault.clone() else {
         return true;
     };
-    if !vault.is_locked() {
+    // The handle usually locked it already on the caller's thread (pre-emption); the UI is told
+    // either way.
+    let locked = if vault.is_locked() {
+        true
+    } else {
         match vault.lock() {
-            Ok(_) => inbox.push(WorkerEvent::VaultLocked {
-                reason: "Vault locked while Arxiph is in the background".to_owned(),
-            }),
-            Err(StoreError::UnlockMethodNotConfigured) => {}
-            Err(err) => inbox.push(WorkerEvent::Error {
-                message: format!("failed to lock vault before suspending: {err}"),
-            }),
+            Ok(_) => true,
+            Err(StoreError::UnlockMethodNotConfigured) => false,
+            Err(err) => {
+                inbox.push(WorkerEvent::Error {
+                    message: format!("failed to lock vault before suspending: {err}"),
+                });
+                false
+            }
         }
+    };
+    if locked {
+        inbox.push(WorkerEvent::VaultLocked {
+            reason: "Vault locked while Arxiph is in the background".to_owned(),
+        });
     }
     drop(vault);
     #[cfg(not(target_os = "ios"))]
@@ -5642,8 +5722,14 @@ async fn load_snapshot(
     // for instant unlock responsiveness (full vault scan happens asynchronously on demand).
     let mut decrypted_sample = Vec::new();
     for meta in items.iter().filter(|m| !m.is_deleted()).take(200) {
-        if let Ok(item) = vault.get_item(meta.id).await {
-            decrypted_sample.push(item);
+        match vault.get_item(meta.id).await {
+            Ok(item) => decrypted_sample.push(item),
+            // Locked mid-scan (lock, or a background suspend pre-empting this load): stop now
+            // instead of failing the remaining reads one by one.
+            Err(err @ (StoreError::Locked | StoreError::SecretHandleInvalidated)) => {
+                return Err(err);
+            }
+            Err(_) => {}
         }
     }
     let now_ms = now_unix_ms();

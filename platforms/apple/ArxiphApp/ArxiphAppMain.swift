@@ -23,10 +23,15 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
     /// main thread never waits and lifecycle transitions run strictly in order.
     private let vaultLifecycleQueue = DispatchQueue(label: "com.arxiph.ios.vault-lifecycle", qos: .userInitiated)
     private var suspendTask: UIBackgroundTaskIdentifier = .invalid
+    /// Suspend round trips queued or running on `vaultLifecycleQueue` (main thread only).
+    /// Backgrounding fires both `didEnterBackground` and the `.background` scene phase, so two
+    /// suspends are usually in flight; the assertion ends only after the last one returns.
+    private var pendingSuspends = 0
 
     /// Lock, stop sync, and close the vault database before iOS suspends the app. iOS kills a
     /// suspended app that still holds a file lock in the shared App Group container
-    /// (`0xdead10cc`), so the close runs inside a background task assertion.
+    /// (`0xdead10cc`), so the close runs inside a background task assertion that is held until
+    /// every pending suspend has returned.
     func suspendVaultForBackground(_ application: UIApplication) {
         guard ArxiphRuneNativeBridge.shared.isMounted else { return }
         if suspendTask == .invalid {
@@ -34,10 +39,15 @@ final class ArxiphAppDelegate: NSObject, UIApplicationDelegate {
                 self?.endSuspendTask(application)
             }
         }
+        pendingSuspends += 1
         vaultLifecycleQueue.async { [weak self] in
             _ = ArxiphRuneNativeBridge.shared.suspendVault()
             DispatchQueue.main.async {
-                self?.endSuspendTask(application)
+                guard let self else { return }
+                self.pendingSuspends -= 1
+                if self.pendingSuspends == 0 {
+                    self.endSuspendTask(application)
+                }
             }
         }
     }

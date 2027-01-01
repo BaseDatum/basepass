@@ -606,7 +606,7 @@ pub unsafe extern "C" fn arxiph_ios_rune_handle_push_wake(
 /// Lock the vault, stop all sync, and close its SQLite database before iOS suspends the app
 /// (prevents `0xdead10cc` termination for a file lock held in the App Group container).
 ///
-/// Blocks until the worker acknowledges (at most 5 s): call off the main thread inside a
+/// Blocks until the worker acknowledges (at most 20 s): call off the main thread inside a
 /// `UIApplication.beginBackgroundTask` assertion. Returns `true` once the database is closed.
 #[unsafe(no_mangle)]
 pub extern "C" fn arxiph_ios_rune_suspend() -> bool {

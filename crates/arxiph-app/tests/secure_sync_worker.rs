@@ -16,6 +16,11 @@ use arxiph_app::onboarding_state::{
     OnboardingStage, load_onboarding_stage, vault_initial_onboarding_stage,
 };
 use arxiph_app::worker::{VaultWorkerHandle, WorkerCommand, WorkerEvent, WorkerInbox};
+use arxiph_core::ItemType;
+use arxiph_core::ids::{ItemId, VaultId};
+use arxiph_core::item::{
+    ItemContent, ItemMetadata, ItemPayload, NoteFormat, SecureNoteItem, VaultItem,
+};
 use arxiph_crypto::secret::{ExposeSecret as _, secret_string};
 use arxiph_platform::unlock::KeystoreSelection;
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile};
@@ -181,6 +186,128 @@ fn suspend_closes_vault_database_and_resume_reopens_locked() {
     wait_for(&inbox, Duration::from_secs(30), |e| {
         matches!(e, WorkerEvent::Unlocked(_))
     });
+    shutdown(&worker);
+}
+
+fn secure_note(index: u64) -> VaultItem {
+    let now_ms = 1_798_588_800_000 + index;
+    let item_id = ItemId::new_v7(now_ms, [0x51; 10]);
+    let meta = ItemMetadata::new(
+        item_id,
+        VaultId::new_v7(now_ms, [0x52; 10]),
+        ItemType::SecureNote,
+        format!("Note {index}"),
+        now_ms,
+    );
+    let note = SecureNoteItem {
+        body: secret_string(format!("body of note {index}")),
+        format: NoteFormat::PlainText,
+    };
+    let mut item = VaultItem::new(meta, ItemPayload::new(ItemContent::SecureNote(note)))
+        .expect("secure note item");
+    item.sync_metadata_from_payload();
+    item
+}
+
+/// TestFlight crash 454F773C (iPad, build 202701010450, `0xdead10cc`): the app was backgrounded
+/// while the single vault worker was busy with snapshot reloads; the suspend request queued
+/// behind them, timed out, and iOS suspended the app with the database still open. A suspend
+/// must run ahead of every queued command and still close the database.
+#[test]
+fn suspend_preempts_queued_snapshot_reloads_and_closes_database() {
+    const NOTES: u64 = 20;
+    const QUEUED_REFRESHES: usize = 12;
+
+    let dir = TempDir::new().expect("tempdir");
+    let db = dir.path().join("preempt.db");
+    let inbox = WorkerInbox::new();
+    let worker = spawn_worker(&inbox);
+
+    open_vault(&worker, &db);
+    wait_for(&inbox, Duration::from_secs(20), |e| {
+        opened_stage(e).is_some()
+    });
+    assert!(worker.send(WorkerCommand::UnlockPassword {
+        password: secret_string(MASTER_PASSWORD.to_owned()),
+        configure_if_unset: true,
+    }));
+    wait_for(&inbox, Duration::from_secs(30), |e| {
+        matches!(e, WorkerEvent::Unlocked(_))
+    });
+
+    for index in 0..NOTES {
+        assert!(worker.send(WorkerCommand::SaveItem {
+            item: Box::new(secure_note(index)),
+        }));
+    }
+    let mut saved = 0;
+    while saved < NOTES {
+        wait_for(&inbox, Duration::from_secs(60), |e| {
+            matches!(e, WorkerEvent::ItemSaved { .. })
+        });
+        saved += 1;
+    }
+    // Let the refresh the saves scheduled settle so only the reloads queued below remain.
+    assert!(worker.send(WorkerCommand::RefreshVault));
+    wait_for(&inbox, Duration::from_secs(60), |e| {
+        matches!(e, WorkerEvent::VaultRefreshed(_))
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let mut stale = Vec::new();
+    inbox.drain_into(&mut stale);
+
+    // The backgrounding moment: a backlog of full snapshot reloads, then the suspend.
+    for _ in 0..QUEUED_REFRESHES {
+        assert!(worker.send(WorkerCommand::RefreshVault));
+    }
+    let started = Instant::now();
+    assert!(
+        send_with_ack(&worker, |ack| WorkerCommand::Suspend { ack: Some(ack) }),
+        "suspend must close the vault database"
+    );
+    let acked_after = started.elapsed();
+    assert!(
+        acked_after < arxiph_app::mobile_bridge::SUSPEND_ACK_TIMEOUT,
+        "suspend acknowledged after {acked_after:?}"
+    );
+
+    let (suspended, before) = wait_for(&inbox, Duration::from_secs(10), |e| {
+        matches!(e, WorkerEvent::VaultSuspended { .. })
+    });
+    assert!(matches!(
+        suspended,
+        WorkerEvent::VaultSuspended { closed: true }
+    ));
+    let reloads_before_suspend = before
+        .iter()
+        .filter(|e| matches!(e, WorkerEvent::VaultRefreshed(_)))
+        .count();
+    assert!(
+        reloads_before_suspend <= 1,
+        "suspend waited behind {reloads_before_suspend} of {QUEUED_REFRESHES} queued snapshot reloads"
+    );
+    assert!(
+        before
+            .iter()
+            .any(|e| matches!(e, WorkerEvent::VaultLocked { .. })),
+        "suspend reports the vault locked"
+    );
+    let wal = wal_path(&db);
+    assert!(
+        !wal.exists() || std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0) == 0,
+        "the last connection closed and checkpointed the WAL"
+    );
+
+    // The reloads queued before the suspend find no open vault and do not reopen it.
+    std::thread::sleep(Duration::from_millis(300));
+    let mut after = Vec::new();
+    inbox.drain_into(&mut after);
+    assert!(
+        !after
+            .iter()
+            .any(|e| matches!(e, WorkerEvent::VaultRefreshed(_) | WorkerEvent::Unlocked(_))),
+        "nothing reloads the vault after suspension: {after:?}"
+    );
     shutdown(&worker);
 }
 
