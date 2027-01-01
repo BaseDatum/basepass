@@ -5054,6 +5054,15 @@ pub const SCENES: &[SceneEntry] = &[
         crate::invite_scan_state::scene_settings_sync_scan_wrong_type,
     ),
     (
+        "settings-sync-relay-account",
+        scene_settings_sync_relay_account,
+    ),
+    (
+        "settings-sync-relay-exempt",
+        scene_settings_sync_relay_exempt,
+    ),
+    ("settings-sync-no-devices", scene_settings_sync_no_devices),
+    (
         "folders-name-dialog",
         crate::folders_state::scene_folders_name_dialog,
     ),
@@ -5552,6 +5561,44 @@ pub fn scene_settings_sync_vd_connected(state: &mut AppState) {
     }
 }
 
+fn scene_settings_sync_with(state: &mut AppState, edit: impl FnOnce(&mut VaultSyncSummary)) {
+    scene_settings_sync_no_vd(state);
+    if let Some(summary) = state.unlocked_mut().and_then(|u| u.sync_summary.as_mut()) {
+        edit(summary);
+    }
+}
+
+/// Scene `settings-sync-relay-account`: the relay reported the account balance (limit reached).
+pub fn scene_settings_sync_relay_account(state: &mut AppState) {
+    scene_settings_sync_with(state, |summary| {
+        if let Some(bal) = summary.relay_balance.as_mut() {
+            bal.source = arxiph_store::RelayBalanceSource::RelayAuthoritative;
+            bal.used_bytes = bal.limit_bytes;
+            bal.exhausted = true;
+        }
+    });
+}
+
+/// Scene `settings-sync-relay-exempt`: developer-app exempt account (no bar).
+pub fn scene_settings_sync_relay_exempt(state: &mut AppState) {
+    scene_settings_sync_with(state, |summary| {
+        if let Some(bal) = summary.relay_balance.as_mut() {
+            bal.source = arxiph_store::RelayBalanceSource::DeveloperAppExempt;
+            bal.exempt = true;
+            bal.limit_bytes = 0;
+        }
+    });
+}
+
+/// Scene `settings-sync-no-devices`: no other device yet and no relay traffic recorded.
+pub fn scene_settings_sync_no_devices(state: &mut AppState) {
+    scene_settings_sync_with(state, |summary| {
+        summary.devices.clear();
+        summary.connected_peers = 0;
+        summary.relay_balance = None;
+    });
+}
+
 /// Scene `workspace-dark`: 3-pane unlocked vault workspace in Dark Ink mode.
 pub fn scene_workspace_dark(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
@@ -6032,13 +6079,35 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         label: "Synced · Private Base · E2EE".to_owned(),
         is_sync_running: true,
         fully_synced: true,
-        connected_peers: 2,
+        connected_peers: 1,
         pending_changes: 0,
         parked_updates: 0,
         local_peer_addr: Some("pb://demo-local-peer".to_owned()),
         virtual_device_endpoint: None,
-        relay_balance_used_bytes: None,
-        relay_balance_limit_bytes: None,
+        relay_balance: Some(arxiph_store::RelayBalanceSummary {
+            source: arxiph_store::RelayBalanceSource::LocalEstimate,
+            used_bytes: 38_400_000,
+            limit_bytes: 1_000_000_000,
+            exhausted: false,
+            exempt: false,
+            refill_at_unix_secs: Some(SCENE_UNIX_SECS + 12 * 86_400),
+        }),
+        devices: vec![
+            arxiph_store::SyncDeviceRow {
+                device_id_hex: "3f2a9c01d4e5f6a7b8c9d0e1f2a3b4c5".to_owned(),
+                label: "device 3f2a9c01".to_owned(),
+                state: arxiph_store::DeviceLinkState::Synced,
+                last_path: Some(arxiph_store::DevicePath::DirectLocalNetwork),
+                last_sync_unix_ms: Some(SCENE_UNIX_MS - 2 * 60_000),
+            },
+            arxiph_store::SyncDeviceRow {
+                device_id_hex: "9b07e4aa11c2d3e4f5a6b7c8d9e0f1a2".to_owned(),
+                label: "device 9b07e4aa".to_owned(),
+                state: arxiph_store::DeviceLinkState::Offline,
+                last_path: Some(arxiph_store::DevicePath::Relay),
+                last_sync_unix_ms: Some(SCENE_UNIX_MS - 3 * 3_600_000),
+            },
+        ],
         is_stuck: false,
         blocking_conditions: Vec::new(),
         blocking_details: Vec::new(),

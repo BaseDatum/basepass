@@ -15,7 +15,9 @@
 
 use arxiph_core::qr::{ErrorCorrection, QrMatrix};
 use arxiph_crypto::secret::{ExposeSecret, SecretString, secret_string};
-use arxiph_store::SyncBadgeState;
+use arxiph_store::{
+    DeviceLinkState, RelayBalanceScope, RelayBalanceSummary, SyncBadgeState, VaultSyncSummary,
+};
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
@@ -192,9 +194,9 @@ fn build_sync_status_card(
             .child(
                 field_row(
                     "sync-diag/metrics-row",
-                    "Peers & queue",
+                    "Devices & queue",
                     text(format!(
-                        "{} connected peer{} · {} pending change{} · {} parked",
+                        "{} connected device{} · {} pending change{} · {} parked",
                         summary.connected_peers,
                         if summary.connected_peers == 1 {
                             ""
@@ -217,11 +219,18 @@ fn build_sync_status_card(
                 .build(k),
             );
 
+        card = card.child(build_devices_list(
+            summary,
+            unlocked.totp_now_unix_secs.saturating_mul(1_000),
+            k,
+            ext,
+        ));
+
         if let Some(peer_addr) = &summary.local_peer_addr {
             card = card.child(
                 field_row(
                     "sync-diag/peer-addr",
-                    "Local peer",
+                    "This device",
                     text(peer_addr.as_str())
                         .font(ext.secret_mono)
                         .color(k.c.text_muted)
@@ -328,50 +337,10 @@ fn build_sync_status_card(
             .build(k),
         );
 
-        // Relay balance usage bar (when reported by Private Base)
-        if let (Some(used), Some(limit)) = (
-            summary.relay_balance_used_bytes,
-            summary.relay_balance_limit_bytes,
-        ) && limit > 0
-        {
-            let frac = (used as f32 / limit as f32).clamp(0.0, 1.0);
-            card = card.child(
-                col()
-                    .key("sync-diag/relay-balance")
-                    .w_full()
-                    .gap(4.0)
-                    .child(
-                        row()
-                            .key("sync-diag/relay-balance-head")
-                            .w_full()
-                            .justify_between()
-                            .items_center()
-                            .child(
-                                text("Relay Transfer Balance")
-                                    .key("sync-diag/relay-balance-label")
-                                    .font(k.ty.small_medium)
-                                    .color(k.c.text_muted),
-                            )
-                            .child(
-                                text(format!("{} / {}", format_bytes(used), format_bytes(limit)))
-                                    .key("sync-diag/relay-balance-val")
-                                    .font(ext.ui_tabular)
-                                    .color(k.c.text_faint),
-                            ),
-                    )
-                    .child(
-                        Progress::new(Some(frac))
-                            .height(6.0)
-                            .color(if frac > 0.85 {
-                                k.c.warning.fg
-                            } else {
-                                k.c.bg_accent
-                            })
-                            .track_color(k.c.layer_03)
-                            .build(k)
-                            .key("sync-diag/relay-balance-bar"),
-                    ),
-            );
+        // Relay balance as Private Base reports it: this device's own estimate, the account's
+        // balance (relay-reported), or no limit at all.
+        if let Some(balance) = &summary.relay_balance {
+            card = card.child(build_relay_balance(balance, k, ext));
         }
 
         if summary.finishing_first_sync && summary.blocking_conditions.is_empty() {
@@ -1315,6 +1284,173 @@ fn build_lan_pairing_card(
     }
 
     card.build(k, ext)
+}
+
+fn build_relay_balance(balance: &RelayBalanceSummary, k: &Kit, ext: &ArxiphExt) -> El {
+    let exempt = balance.scope() == RelayBalanceScope::Exempt;
+    let mut head = row()
+        .key("sync-diag/relay-balance-head")
+        .w_full()
+        .justify_between()
+        .items_center()
+        .gap(8.0)
+        .flex_wrap()
+        .child(
+            text(balance.title())
+                .key("sync-diag/relay-balance-label")
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted)
+                .wrap()
+                .min_w(0.0),
+        );
+    if !exempt {
+        head = head.child(
+            text(format!(
+                "{} of {}",
+                format_bytes(balance.used_bytes),
+                format_bytes(balance.limit_bytes)
+            ))
+            .key("sync-diag/relay-balance-val")
+            .font(ext.ui_tabular)
+            .color(k.c.text_faint),
+        );
+    }
+    let mut block = col()
+        .key("sync-diag/relay-balance")
+        .w_full()
+        .gap(4.0)
+        .child(head);
+    if !exempt && balance.limit_bytes > 0 {
+        let frac = (balance.used_bytes as f32 / balance.limit_bytes as f32).clamp(0.0, 1.0);
+        block = block.child(
+            Progress::new(Some(frac))
+                .height(6.0)
+                .color(if balance.exhausted || frac > 0.85 {
+                    k.c.warning.fg
+                } else {
+                    k.c.bg_accent
+                })
+                .track_color(k.c.layer_03)
+                .build(k)
+                .key("sync-diag/relay-balance-bar"),
+        );
+    }
+    let note = match balance.refill_label() {
+        Some(refill) => format!("{} {refill}.", balance.note()),
+        None => balance.note().to_owned(),
+    };
+    block.child(
+        text(note)
+            .key("sync-diag/relay-balance-note")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full(),
+    )
+}
+
+/// "Devices syncing": one row per other device Private Base knows, with its connection state,
+/// the path of the last recorded connection (when one was recorded) and the last sync time.
+fn build_devices_list(
+    summary: &VaultSyncSummary,
+    now_unix_ms: u64,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    let mut list = col()
+        .key("sync-diag/devices")
+        .role("list")
+        .label("Devices syncing")
+        .w_full()
+        .gap(6.0)
+        .child(
+            text("Devices syncing")
+                .key("sync-diag/devices-title")
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted),
+        );
+    if summary.devices.is_empty() {
+        return list.child(
+            text("No other device is connected yet.")
+                .key("sync-diag/devices-empty")
+                .font(k.ty.text_xsmall)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        );
+    }
+    for device in &summary.devices {
+        let id = &device.device_id_hex;
+        let tone = match device.state {
+            DeviceLinkState::Synced => PillTone::Success,
+            DeviceLinkState::CatchingUp | DeviceLinkState::Connecting => PillTone::Accent,
+            DeviceLinkState::Paused => PillTone::Warning,
+            DeviceLinkState::Error => PillTone::Danger,
+            DeviceLinkState::Disconnected | DeviceLinkState::Offline => PillTone::Muted,
+        };
+        let mut detail = String::new();
+        if let Some(path) = device.last_path {
+            detail.push_str("Last link: ");
+            detail.push_str(path.label());
+            detail.push_str(" · ");
+        }
+        detail.push_str(&device.last_sync_label(now_unix_ms));
+        let name = capitalize_first(&device.label);
+        list = list.child(
+            col()
+                .key(format!("sync-diag/device/{id}"))
+                .role("listitem")
+                .label(format!("{name}, {}", device.state.label()))
+                .w_full()
+                .gap(2.0)
+                .px(10.0)
+                .py(8.0)
+                .radius(k.radius.sm)
+                .fill(k.c.layer_02)
+                .child(
+                    row()
+                        .key(format!("sync-diag/device-head/{id}"))
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            text(name)
+                                .key(format!("sync-diag/device-name/{id}"))
+                                .font(k.ty.ui_compact)
+                                .color(k.c.text_base)
+                                .selectable(true)
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(status_pill(
+                            format!("sync-diag/device-state/{id}"),
+                            device.state.label(),
+                            None,
+                            tone,
+                            k,
+                            ext,
+                        )),
+                )
+                .child(
+                    text(detail)
+                        .key(format!("sync-diag/device-detail/{id}"))
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    }
+    list
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 fn build_inspector_card(

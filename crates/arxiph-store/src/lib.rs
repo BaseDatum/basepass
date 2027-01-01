@@ -77,7 +77,10 @@ pub use shared::{
     VaultGroupLockReport, VaultRole, create_shared_vault_with_id, leave_shared_vault,
     list_pending_share_offers, list_rejected_writes, rotate_shares_after_device_removal,
 };
-pub use sync_control::{FirstSyncProgress, SyncBadgeState, VaultSyncSummary};
+pub use sync_control::{
+    DeviceLinkState, DevicePath, FirstSyncProgress, RelayBalanceScope, RelayBalanceSource,
+    RelayBalanceSummary, SyncBadgeState, SyncDeviceRow, VaultSyncSummary,
+};
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};

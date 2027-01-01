@@ -353,21 +353,68 @@ fn format_sync_summary(
     let _ = writeln!(out, "  Pending Changes: {}", summary.pending_changes);
     let _ = writeln!(out, "  Parked Updates:  {}", summary.parked_updates);
     if let Some(ref addr) = summary.local_peer_addr {
-        let _ = writeln!(out, "  Local Peer Addr: {addr}");
+        let _ = writeln!(out, "  This Device:     {addr}");
     }
     if let Some(ref vd) = summary.virtual_device_endpoint {
         let _ = writeln!(out, "  Virtual Device:  {vd}");
     }
-    if let (Some(used), Some(limit)) = (
-        summary.relay_balance_used_bytes,
-        summary.relay_balance_limit_bytes,
-    ) {
-        let _ = writeln!(out, "  Relay Balance:   {used} / {limit} bytes");
+    if let Some(bal) = &summary.relay_balance {
+        let _ = writeln!(out, "  {}:", bal.title());
+        if bal.scope() != arxiph_store::RelayBalanceScope::Exempt {
+            let _ = writeln!(
+                out,
+                "    {} of {} used",
+                format_bytes(bal.used_bytes),
+                format_bytes(bal.limit_bytes)
+            );
+        }
+        let _ = writeln!(out, "    {}", bal.note());
+        if let Some(refill) = bal.refill_label() {
+            let _ = writeln!(out, "    {refill}");
+        }
+    }
+    let _ = writeln!(out, "  Devices Syncing:");
+    if summary.devices.is_empty() {
+        let _ = writeln!(out, "    No other device connected yet.");
+    }
+    let now_ms = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+    )
+    .unwrap_or(u64::MAX);
+    for device in &summary.devices {
+        let path = device
+            .last_path
+            .map_or(String::new(), |p| format!(" · last link: {}", p.label()));
+        let _ = writeln!(
+            out,
+            "    {}: {}{path} · {}",
+            device.label,
+            device.state.label(),
+            device.last_sync_label(now_ms)
+        );
     }
     for cond in &summary.blocking_conditions {
         let _ = writeln!(out, "  Attention:       {cond}");
     }
     Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
+}
+
+/// Human byte size (`1.5 MB`, decimal units).
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 fn vault_path_of(cmd: &SyncCommand) -> Option<&Path> {

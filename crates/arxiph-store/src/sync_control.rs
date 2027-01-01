@@ -59,8 +59,13 @@ pub struct VaultSyncSummary {
     pub parked_updates: u64,
     pub local_peer_addr: Option<String>,
     pub virtual_device_endpoint: Option<String>,
-    pub relay_balance_used_bytes: Option<u64>,
-    pub relay_balance_limit_bytes: Option<u64>,
+    /// Hosted-relay transfer balance as Private Base reports it (`None` until any relay traffic
+    /// or refusal was recorded on this device).
+    #[serde(default)]
+    pub relay_balance: Option<RelayBalanceSummary>,
+    /// One row per other device Private Base knows for this account.
+    #[serde(default)]
+    pub devices: Vec<SyncDeviceRow>,
     pub is_stuck: bool,
     /// One plain-language sentence per cause that needs the owner's attention (never raw
     /// engine `Debug` text).
@@ -76,6 +81,265 @@ pub struct VaultSyncSummary {
     /// Hosted Private Base Virtual Device status (`Unknown` while locked).
     #[serde(default)]
     pub virtual_device: crate::virtual_device::VirtualDeviceAccessStatus,
+}
+
+/// Where a [`RelayBalanceSummary`]'s numbers come from (Private Base `RelayBalanceSource`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayBalanceSource {
+    /// Only the bytes this device relayed itself, counted locally and never synced: other
+    /// devices' use of the shared account allowance is not included.
+    LocalEstimate,
+    /// The account's balance as reported by the relay (today: when it refused traffic).
+    RelayAuthoritative,
+    /// The account is linked to a developer app and exempt from the free allowance.
+    DeveloperAppExempt,
+}
+
+/// How the relay balance should be presented, derived from the source and exemption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayBalanceScope {
+    /// This device's own relay use, an estimate.
+    ThisDeviceEstimate,
+    /// The account's balance, shared by all its devices.
+    Account,
+    /// No allowance applies.
+    Exempt,
+}
+
+/// Hosted-relay transfer balance carried honestly from Private Base `relay_balance()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayBalanceSummary {
+    pub source: RelayBalanceSource,
+    pub used_bytes: u64,
+    /// `0` when exempt.
+    pub limit_bytes: u64,
+    /// The relay refused further bytes until the refill.
+    pub exhausted: bool,
+    pub exempt: bool,
+    /// When the allowance refills (Unix seconds), if known.
+    pub refill_at_unix_secs: Option<u64>,
+}
+
+impl RelayBalanceSummary {
+    /// Presentation scope: exempt wins, then the relay's own figure, else this device's estimate.
+    #[must_use]
+    pub const fn scope(&self) -> RelayBalanceScope {
+        if self.exempt || matches!(self.source, RelayBalanceSource::DeveloperAppExempt) {
+            RelayBalanceScope::Exempt
+        } else if matches!(self.source, RelayBalanceSource::RelayAuthoritative) {
+            RelayBalanceScope::Account
+        } else {
+            RelayBalanceScope::ThisDeviceEstimate
+        }
+    }
+
+    /// Heading for the balance row.
+    #[must_use]
+    pub const fn title(&self) -> &'static str {
+        match self.scope() {
+            RelayBalanceScope::ThisDeviceEstimate => "This device's relay use (estimate)",
+            RelayBalanceScope::Account => "Account relay balance",
+            RelayBalanceScope::Exempt => "Relay use",
+        }
+    }
+
+    /// One short plain-language line under the heading.
+    #[must_use]
+    pub const fn note(&self) -> &'static str {
+        match self.scope() {
+            RelayBalanceScope::ThisDeviceEstimate => {
+                "Your relay allowance is shared by all your devices. Other devices' use is not included here."
+            }
+            RelayBalanceScope::Account if self.exhausted => {
+                "Limit reached for now. Devices that can connect directly keep syncing."
+            }
+            RelayBalanceScope::Account => "Shared by all your devices.",
+            RelayBalanceScope::Exempt => "Your account has no relay limit.",
+        }
+    }
+
+    /// `"Refills 31 Jan 2027"` (UTC) when the refill time is known and a limit applies.
+    #[must_use]
+    pub fn refill_label(&self) -> Option<String> {
+        if self.scope() == RelayBalanceScope::Exempt {
+            return None;
+        }
+        let secs = self.refill_at_unix_secs?;
+        let (year, month, day) = utc_ymd(secs);
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let month = MONTHS[usize::try_from(month.saturating_sub(1))
+            .unwrap_or(0)
+            .min(11)];
+        Some(format!("Refills {day} {month} {year}"))
+    }
+}
+
+/// Civil UTC date `(year, month 1..=12, day 1..=31)` of a Unix time in seconds.
+fn utc_ymd(unix_secs: u64) -> (i64, u64, u64) {
+    let days = i64::try_from(unix_secs / 86_400).unwrap_or(i64::MAX / 2);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = i64::try_from(yoe).unwrap_or(0) + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(feature = "sync")]
+fn relay_balance_summary(bal: &RelayBalanceStatus) -> RelayBalanceSummary {
+    use privatebase::sync_engine::RelayBalanceSource as Pb;
+    RelayBalanceSummary {
+        source: match bal.source {
+            Pb::LocalEstimate => RelayBalanceSource::LocalEstimate,
+            Pb::RelayAuthoritative => RelayBalanceSource::RelayAuthoritative,
+            Pb::DeveloperAppExempt => RelayBalanceSource::DeveloperAppExempt,
+        },
+        used_bytes: bal.used_bytes,
+        limit_bytes: bal.limit_bytes,
+        exhausted: bal.exhausted,
+        exempt: bal.exempt,
+        refill_at_unix_secs: (bal.refill_at_unix_secs > 0).then_some(bal.refill_at_unix_secs),
+    }
+}
+
+/// Connection state of another device (Private Base `PeerSyncState`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceLinkState {
+    Disconnected,
+    Connecting,
+    CatchingUp,
+    Synced,
+    Paused,
+    Error,
+    Offline,
+}
+
+impl DeviceLinkState {
+    /// Plain-language state for the device list and CLI.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Synced => "Connected · up to date",
+            Self::CatchingUp => "Connected · syncing",
+            Self::Connecting => "Connecting",
+            Self::Disconnected => "Not connected",
+            Self::Offline => "Offline",
+            Self::Paused => "Paused",
+            Self::Error => "Needs attention",
+        }
+    }
+}
+
+/// How the last finished connection with a device travelled (Private Base records a path only
+/// when a session ends, so this is the most recent recorded path, not necessarily the live one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DevicePath {
+    /// Direct, on the same local network.
+    DirectLocalNetwork,
+    /// Direct over the internet (peer-to-peer).
+    DirectInternet,
+    /// Direct (Private Base did not say which kind).
+    Direct,
+    /// Through the hosted relay.
+    Relay,
+}
+
+impl DevicePath {
+    /// Plain-language path label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DirectLocalNetwork => "Direct · same network",
+            Self::DirectInternet => "Direct · internet",
+            Self::Direct => "Direct",
+            Self::Relay => "Through the relay",
+        }
+    }
+}
+
+/// One other device syncing with this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncDeviceRow {
+    /// Private Base device id (hex).
+    pub device_id_hex: String,
+    /// Display name. Neither Private Base nor Arxiph stores device names yet, so this is the
+    /// short id ("device 3f2a9c01").
+    pub label: String,
+    pub state: DeviceLinkState,
+    /// Path of the most recent recorded connection, if one was recorded this session.
+    pub last_path: Option<DevicePath>,
+    /// Last completed sync with this device (Unix ms).
+    pub last_sync_unix_ms: Option<u64>,
+}
+
+impl SyncDeviceRow {
+    /// `"Last synced 5 min ago"`, or `"Not synced yet"` when Private Base has no completed sync.
+    #[must_use]
+    pub fn last_sync_label(&self, now_unix_ms: u64) -> String {
+        let Some(at) = self.last_sync_unix_ms else {
+            return "Not synced yet".to_owned();
+        };
+        let secs = now_unix_ms.saturating_sub(at) / 1_000;
+        match secs {
+            0..=59 => "Last synced just now".to_owned(),
+            60..=3_599 => format!("Last synced {} min ago", secs / 60),
+            3_600..=86_399 => format!("Last synced {} h ago", secs / 3_600),
+            _ => format!("Last synced {} d ago", secs / 86_400),
+        }
+    }
+}
+
+/// Rows for the device list: every peer in `peers`, joined by device id to its most recent
+/// recorded connection path in `paths`.
+#[cfg(feature = "sync")]
+fn build_device_rows(
+    peers: &[privatebase::sync_engine::PeerSyncStatus],
+    paths: &[privatebase::sync_engine::ConnectionPathRecord],
+) -> Vec<SyncDeviceRow> {
+    use privatebase::sync_engine::{ChosenDialPath, ConnectionPathKind};
+    peers
+        .iter()
+        .map(|peer| {
+            let last_path = paths
+                .iter()
+                .filter(|rec| rec.remote_device_id == Some(peer.peer_device_id))
+                .max_by_key(|rec| (rec.recorded_at_unix_ms, rec.connection_id))
+                .and_then(|rec| match (rec.chosen_path, rec.final_path) {
+                    (ChosenDialPath::LanDirect, _) => Some(DevicePath::DirectLocalNetwork),
+                    (ChosenDialPath::DirectHolePunch, _) => Some(DevicePath::DirectInternet),
+                    (_, ConnectionPathKind::Direct) => Some(DevicePath::Direct),
+                    (ChosenDialPath::Relayed, _) | (_, ConnectionPathKind::Relayed) => {
+                        Some(DevicePath::Relay)
+                    }
+                    _ => None,
+                });
+            let device_id_hex = peer.peer_device_id.to_string();
+            SyncDeviceRow {
+                label: short_device_label(&device_id_hex),
+                device_id_hex,
+                state: match peer.state {
+                    PeerSyncState::Disconnected => DeviceLinkState::Disconnected,
+                    PeerSyncState::Connecting => DeviceLinkState::Connecting,
+                    PeerSyncState::CatchingUp => DeviceLinkState::CatchingUp,
+                    PeerSyncState::Synced => DeviceLinkState::Synced,
+                    PeerSyncState::Paused => DeviceLinkState::Paused,
+                    PeerSyncState::Error => DeviceLinkState::Error,
+                    PeerSyncState::Offline => DeviceLinkState::Offline,
+                },
+                last_path,
+                last_sync_unix_ms: peer.last_sync_unix_ms,
+            }
+        })
+        .collect()
 }
 
 /// Why remote changes are parked in Private Base's `_privatebase_parked`, grouped so each cause
@@ -196,8 +460,8 @@ impl ArxiphVault {
                 parked_updates,
                 local_peer_addr,
                 virtual_device_endpoint,
-                relay_balance_used_bytes: None,
-                relay_balance_limit_bytes: None,
+                relay_balance: None,
+                devices: Vec::new(),
                 is_stuck: false,
                 blocking_conditions: Vec::new(),
                 blocking_details: Vec::new(),
@@ -216,6 +480,10 @@ impl ArxiphVault {
         });
         let snapshot = pb.status().map_err(StoreError::from_privatebase)?;
         let relay_balance = pb.relay_balance().ok().flatten();
+        let paths = pb
+            .database()
+            .map(|db| db.connection_path_stats().connections)
+            .unwrap_or_default();
         let breakdown = if snapshot.parked_change_count > 0
             || snapshot.active_conditions.iter().any(|c| {
                 matches!(
@@ -238,6 +506,7 @@ impl ArxiphVault {
             &breakdown,
         );
         summary.virtual_device = virtual_device;
+        summary.devices = build_device_rows(&snapshot.peers, &paths);
         Ok(summary)
     }
 
@@ -611,11 +880,6 @@ fn build_sync_summary(
         (badge, label)
     };
 
-    let (relay_balance_used_bytes, relay_balance_limit_bytes) = match relay_balance {
-        Some(bal) => (Some(bal.used_bytes), Some(bal.limit_bytes)),
-        None => (None, None),
-    };
-
     VaultSyncSummary {
         badge,
         label,
@@ -626,8 +890,8 @@ fn build_sync_summary(
         parked_updates,
         local_peer_addr,
         virtual_device_endpoint,
-        relay_balance_used_bytes,
-        relay_balance_limit_bytes,
+        relay_balance: relay_balance.map(relay_balance_summary),
+        devices: Vec::new(),
         is_stuck: snapshot.is_stuck,
         blocking_conditions,
         blocking_details: attention.details,
@@ -963,6 +1227,167 @@ mod tests {
             pending_inbound_records: inbound,
             last_error: (state == PeerSyncState::Error).then(|| "protocol mismatch".to_owned()),
         }
+    }
+
+    #[cfg(feature = "sync")]
+    fn relay_status(
+        source: privatebase::sync_engine::RelayBalanceSource,
+        exempt: bool,
+        exhausted: bool,
+    ) -> RelayBalanceStatus {
+        RelayBalanceStatus {
+            account_id_hex: "ab".repeat(32),
+            window_id: 7,
+            window_secs: 2_592_000,
+            limit_bytes: if exempt { 0 } else { 1_000_000_000 },
+            used_bytes: 250_000_000,
+            remaining_bytes: if exempt { 0 } else { 750_000_000 },
+            // 2027-02-01T00:00:00Z
+            refill_at_unix_secs: 1_801_440_000,
+            exhausted,
+            exempt,
+            source,
+            updated_at_unix_secs: 1_798_761_600,
+        }
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn relay_balance_carries_source_and_renders_each_scope_honestly() {
+        use privatebase::sync_engine::RelayBalanceSource as Pb;
+
+        // Local estimate: this device's own use only, with the shared-allowance caveat.
+        let local = relay_balance_summary(&relay_status(Pb::LocalEstimate, false, false));
+        assert_eq!(local.source, RelayBalanceSource::LocalEstimate);
+        assert_eq!(local.scope(), RelayBalanceScope::ThisDeviceEstimate);
+        assert_eq!(
+            (local.used_bytes, local.limit_bytes),
+            (250_000_000, 1_000_000_000)
+        );
+        assert_eq!(local.refill_at_unix_secs, Some(1_801_440_000));
+        assert!(local.title().contains("This device"));
+        assert!(local.title().contains("estimate"));
+        assert!(local.note().contains("shared by all your devices"));
+        assert!(local.note().contains("not included"));
+        assert_eq!(local.refill_label().as_deref(), Some("Refills 1 Feb 2027"));
+
+        // Relay-reported: the account's balance; exhausted says so plainly.
+        let account = relay_balance_summary(&relay_status(Pb::RelayAuthoritative, false, true));
+        assert_eq!(account.scope(), RelayBalanceScope::Account);
+        assert!(account.exhausted);
+        assert_eq!(account.title(), "Account relay balance");
+        assert!(account.note().contains("Limit reached"));
+        assert!(account.refill_label().is_some());
+
+        // Exempt (either flag): no bar, no refill, one neutral line.
+        for status in [
+            relay_status(Pb::DeveloperAppExempt, true, false),
+            relay_status(Pb::LocalEstimate, true, false),
+        ] {
+            let exempt = relay_balance_summary(&status);
+            assert_eq!(exempt.scope(), RelayBalanceScope::Exempt);
+            assert_eq!(exempt.note(), "Your account has no relay limit.");
+            assert_eq!(exempt.refill_label(), None);
+        }
+
+        // No refill time recorded yet.
+        let mut unknown = relay_status(Pb::LocalEstimate, false, false);
+        unknown.refill_at_unix_secs = 0;
+        assert_eq!(relay_balance_summary(&unknown).refill_label(), None);
+    }
+
+    #[cfg(feature = "sync")]
+    fn path_record(
+        id: u64,
+        device: Option<u8>,
+        final_path: privatebase::sync_engine::ConnectionPathKind,
+        chosen: privatebase::sync_engine::ChosenDialPath,
+        at_ms: u64,
+    ) -> privatebase::sync_engine::ConnectionPathRecord {
+        privatebase::sync_engine::ConnectionPathRecord {
+            connection_id: id,
+            remote_device_id: device.map(|b| crdt_merge::DeviceId([b; 32])),
+            remote_short_id: None,
+            direction: privatebase::sync_engine::ConnectionDirection::Outbound,
+            initial_path: final_path,
+            final_path,
+            upgraded_to_direct: false,
+            time_to_direct_ms: None,
+            duration_ms: 1_000,
+            direct_bytes_sent: 0,
+            direct_bytes_received: 0,
+            relayed_bytes_sent: 0,
+            relayed_bytes_received: 0,
+            unknown_bytes_sent: 0,
+            unknown_bytes_received: 0,
+            recorded_at_unix_ms: at_ms,
+            same_network_check: privatebase::sync_engine::SameNetworkCheckOutcome::NotApplicable,
+            chosen_path: chosen,
+        }
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn device_rows_list_every_peer_with_state_latest_path_and_last_sync() {
+        use privatebase::sync_engine::{ChosenDialPath, ConnectionPathKind};
+
+        let mut lan = peer(0x3f, PeerSyncState::Synced, 0);
+        lan.last_sync_unix_ms = Some(1_000_000);
+        let relayed = peer(0x9b, PeerSyncState::Offline, 0);
+        let never = peer(0x11, PeerSyncState::Connecting, 0);
+        let paths = [
+            // Older relayed session, then a newer LAN one: the newest wins.
+            path_record(
+                1,
+                Some(0x3f),
+                ConnectionPathKind::Relayed,
+                ChosenDialPath::Relayed,
+                10,
+            ),
+            path_record(
+                2,
+                Some(0x3f),
+                ConnectionPathKind::Direct,
+                ChosenDialPath::LanDirect,
+                20,
+            ),
+            path_record(
+                3,
+                Some(0x9b),
+                ConnectionPathKind::Relayed,
+                ChosenDialPath::Unknown,
+                15,
+            ),
+            // Unauthenticated session: never attributed to a device.
+            path_record(
+                4,
+                None,
+                ConnectionPathKind::Direct,
+                ChosenDialPath::DirectHolePunch,
+                30,
+            ),
+        ];
+        let rows = build_device_rows(&[lan, relayed, never], &paths);
+        assert_eq!(rows.len(), 3);
+
+        assert_eq!(rows[0].label, format!("device {}", "3f".repeat(4)));
+        assert_eq!(rows[0].state, DeviceLinkState::Synced);
+        assert_eq!(rows[0].last_path, Some(DevicePath::DirectLocalNetwork));
+        assert_eq!(rows[0].last_sync_unix_ms, Some(1_000_000));
+        assert_eq!(
+            rows[0].last_sync_label(1_000_000 + 5 * 60_000),
+            "Last synced 5 min ago"
+        );
+
+        assert_eq!(rows[1].state, DeviceLinkState::Offline);
+        assert_eq!(rows[1].last_path, Some(DevicePath::Relay));
+
+        // No recorded session and no completed sync: nothing invented.
+        assert_eq!(rows[2].state, DeviceLinkState::Connecting);
+        assert_eq!(rows[2].last_path, None);
+        assert_eq!(rows[2].last_sync_label(5_000), "Not synced yet");
+
+        assert!(build_device_rows(&[], &paths).is_empty());
     }
 
     #[cfg(feature = "sync")]
