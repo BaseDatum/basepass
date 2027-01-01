@@ -318,6 +318,57 @@ fn scene_invite(state: &mut AppState, f: impl FnOnce(&mut InviteBroadcastView)) 
     }
 }
 
+fn scene_settings_scan(state: &mut AppState, scan: Option<PhoneScanView>) {
+    crate::state::scene_settings_sync_no_vd(state);
+    if let Some(unlocked) = state.unlocked_mut() {
+        unlocked.camera_scanner = true;
+        unlocked.settings_invite_scan = scan;
+    }
+}
+
+fn settings_scan_view(phase: PhoneScanPhase) -> PhoneScanView {
+    let mut view = PhoneScanView::default();
+    view.phase = phase;
+    view.camera_available = true;
+    view
+}
+
+/// Scene `settings-sync-scan`: Sync & Devices on a phone with a camera: **Scan Device Invite**
+/// beside **Create Device Invite**.
+pub fn scene_settings_sync_scan(state: &mut AppState) {
+    scene_settings_scan(state, None);
+}
+
+/// Scene `settings-sync-scan-progress`: Settings scan receiving 23 of 54 frames.
+pub fn scene_settings_sync_scan_progress(state: &mut AppState) {
+    let mut view = settings_scan_view(PhoneScanPhase::Scanning);
+    view.recovered = 23;
+    view.total = 54;
+    view.link = LinkState::Connected;
+    scene_settings_scan(state, Some(view));
+}
+
+/// Scene `settings-sync-scan-sas`: Settings scan verified; compare the 4 words.
+pub fn scene_settings_sync_scan_sas(state: &mut AppState) {
+    let words = ["amber", "falcon", "harbor", "velvet"].map(str::to_owned);
+    scene_settings_scan(
+        state,
+        Some(settings_scan_view(PhoneScanPhase::AwaitingConfirmation(
+            words,
+        ))),
+    );
+}
+
+/// Scene `settings-sync-scan-wrong-type`: a LAN pairing QR was scanned in the invite scanner.
+pub fn scene_settings_sync_scan_wrong_type(state: &mut AppState) {
+    scene_settings_scan(
+        state,
+        Some(settings_scan_view(PhoneScanPhase::Failed(
+            "This is a Wi-Fi pairing code, not a device invite.".to_owned(),
+        ))),
+    );
+}
+
 /// Scene `sync-invite-animated`: animated invite on frame 17, waiting for the phone.
 pub fn scene_sync_invite_animated(state: &mut AppState) {
     scene_invite(state, |v| v.set_seq(17));

@@ -30,6 +30,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import com.basedatum.arxiph.ffi.FfiInviteScanner
 import com.basedatum.arxiph.ffi.FfiScanLink
 import com.basedatum.arxiph.ffi.FfiScanPhase
@@ -50,8 +51,13 @@ object InviteScanSessionHolder {
     @Volatile
     var scanner: FfiInviteScanner? = null
 
+    /** One-line reason the last scan ended without an invite (e.g. a Wi-Fi pairing code). */
+    @Volatile
+    var lastFailure: String? = null
+
     fun start(): FfiInviteScanner {
         scanner?.cancel()
+        lastFailure = null
         return FfiInviteScanner(resolveClientConfig().relayEndpoint).also { scanner = it }
     }
 
@@ -203,6 +209,7 @@ class InviteScannerActivity : AppCompatActivity() {
             FfiScanPhase.FAILED -> {
                 title.text = "Scan failed"
                 linkText.text = status.message ?: "Try again"
+                InviteScanSessionHolder.lastFailure = status.message
                 previewView.postDelayed({ finishWith(RESULT_CANCELED) }, 1500)
             }
         }
@@ -274,7 +281,7 @@ class InviteScannerActivity : AppCompatActivity() {
             setTextColor(bone)
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
-            accessibilityHeading = true
+            ViewCompat.setAccessibilityHeading(this, true)
         }
         count = TextView(this).apply {
             setTextColor(faience)
@@ -328,6 +335,13 @@ class InviteScannerActivity : AppCompatActivity() {
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
                     )
                 }
+            })
+            // The panel covers the top-corner Cancel button: keep a way back on it.
+            addView(Button(context).apply {
+                text = "Go Back"
+                isAllCaps = false
+                minHeight = dp(48)
+                setOnClickListener { finishWith(RESULT_CANCELED) }
             })
         }
         root.addView(deniedPanel, FrameLayout.LayoutParams(-1, -1))

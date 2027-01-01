@@ -30,6 +30,7 @@ pub mod share_to_contact;
 pub mod shared_vaults;
 pub mod sidebar;
 pub mod sync_diagnostics;
+pub mod sync_scan;
 pub mod totp_well;
 pub mod travel_mode;
 pub mod watchtower;

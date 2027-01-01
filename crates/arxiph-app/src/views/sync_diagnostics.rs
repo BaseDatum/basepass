@@ -8,7 +8,8 @@
 //! Virtual Device shows as "Not set up", never an error), Pause/Resume sync (`SetSyncRunning`),
 //! Relay Balance usage bar,
 //! Relay / Virtual Device endpoint configuration (persisted via `settings_store`), **Link a
-//! Device** (`CreateDeviceInvite` QR + copy + `JoinVaultWithInvite`), **Pair on Same Wi-Fi
+//! Device** (`CreateDeviceInvite` QR + copy + `JoinVaultWithInvite`, plus **Scan Device Invite**
+//! on devices with a camera scanner, see [`crate::views::sync_scan`]), **Pair on Same Wi-Fi
 //! (Offline LAN QR)** (`CreateLanPairingOffer`, pending 6-digit confirmations, `known_peers`),
 //! and expandable `inspect_sync()` diagnostics.
 
@@ -18,7 +19,7 @@ use arxiph_store::SyncBadgeState;
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
-use rune::{El, FileDialogOptions, LiveRegion, Tx, col, row, text};
+use rune::{El, LiveRegion, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Divider, Progress};
 
 use crate::desktop::security;
@@ -599,6 +600,12 @@ fn build_device_linking_card(
     k: &Kit,
     ext: &ArxiphExt,
 ) -> El {
+    let scan_btn = crate::views::sync_scan::scan_invite_button(
+        unlocked.camera_scanner,
+        unlocked.settings_invite_scan.as_ref(),
+        has_worker,
+        k,
+    );
     let mut card = field_card("sync-diag/link-card")
         .title("Link a Device (Private Base Invite)")
         .gap(10.0)
@@ -640,6 +647,7 @@ fn build_device_linking_card(
                     .build(k)
                     .key("sync-diag/create-invite-btn"),
                 )
+                .children(scan_btn)
                 .child(
                     crate::views::components::scroll_safe_disabled(
                         Button::new("Join with Clipboard Invite")
@@ -657,11 +665,7 @@ fn build_device_linking_card(
                                         );
                                         return;
                                     }
-                                    let mut opts = FileDialogOptions::new()
-                                        .add_to_recent(false)
-                                        .filter("Arxiph Vault Database", &["db"]);
-                                    opts.title = "Choose Local Vault Path for Joined Account".into();
-                                    opts.file_name = Some("personal.db".into());
+                                    let opts = crate::views::sync_scan::join_vault_path_dialog();
                                     tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| {
                                         if let Ok(Some(path)) = res
                                             && let Some(worker) = &s.worker
@@ -686,6 +690,10 @@ fn build_device_linking_card(
                     .key("sync-diag/join-invite-btn"),
                 ),
         );
+
+    if let Some(scan) = &unlocked.settings_invite_scan {
+        card = card.child(crate::views::sync_scan::scan_status_well(scan, k, ext));
+    }
 
     if let Some(view) = &unlocked.invite_broadcast {
         let mut invite_well = field_card("sync-diag/invite-well").well().gap(10.0);
@@ -941,7 +949,7 @@ fn build_invite_broadcast(
     let (headline, detail) = match &view.phase {
         BroadcastPhase::WaitingForPhone => (
             "Waiting for phone".to_owned(),
-            "On your phone choose Join from another device -> Scan Invite and hold the camera on this moving code.".to_owned(),
+            "On your phone press Scan Device Invite (Settings -> Sync & Devices) or Join from another device -> Scan Invite, and hold the camera on this moving code.".to_owned(),
         ),
         BroadcastPhase::Receiving => (
             format!("Phone receiving · {} of {}", view.recovered, view.total),
@@ -1016,30 +1024,7 @@ fn build_invite_broadcast(
         );
 
     if let BroadcastPhase::ConfirmSas(words) = &view.phase {
-        let mut chips = row()
-            .key("sync-diag/invite-sas-words")
-            .w_full()
-            .justify_center()
-            .flex_wrap()
-            .gap(8.0);
-        for (idx, word) in words.iter().enumerate() {
-            chips = chips.child(
-                row()
-                    .key(format!("sync-diag/invite-sas-word/{idx}"))
-                    .px(12.0)
-                    .py(7.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.bg_base)
-                    .border(1.0, k.c.border_strong)
-                    .child(
-                        text(word.clone())
-                            .key(format!("sync-diag/invite-sas-word-text/{idx}"))
-                            .font(ext.generator_mono)
-                            .color(k.c.text_accent)
-                            .nowrap(),
-                    ),
-            );
-        }
+        let chips = crate::views::sync_scan::sas_chips("sync-diag/invite-sas", words, k, ext);
         col_el = col_el.child(chips).child(
             row()
                 .key("sync-diag/invite-sas-actions")

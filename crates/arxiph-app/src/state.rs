@@ -1364,6 +1364,10 @@ pub struct ZeroizingVaultState {
     pub pending_device_invite: Option<SecretString>,
     /// Animated fountain-coded invite QR + phone back-channel status.
     pub invite_broadcast: Option<crate::invite_scan_state::InviteBroadcastView>,
+    /// Settings > Sync & Devices **Scan Device Invite** progress (receiving side of the invite).
+    pub settings_invite_scan: Option<crate::invite_scan_state::PhoneScanView>,
+    /// The host registered a native camera QR scanner (iOS); gates every Settings Scan button.
+    pub camera_scanner: bool,
     pub lan_pairing_offer: Option<LanPairingOffer>,
     pub pending_lan_confirmations: Vec<PendingPairingConfirmation>,
     pub known_peers: Vec<KnownPeerRecord>,
@@ -1430,6 +1434,8 @@ impl ZeroizingVaultState {
             selected_pending_sync: None,
             pending_device_invite: None,
             invite_broadcast: None,
+            settings_invite_scan: None,
+            camera_scanner: crate::mobile_bridge::has_native_scanner(),
             lan_pairing_offer: None,
             pending_lan_confirmations: Vec::new(),
             known_peers: Vec::new(),
@@ -1714,6 +1720,7 @@ impl Drop for ZeroizingVaultState {
         self.sync_inspector_text = None;
         self.pending_device_invite = None;
         self.invite_broadcast = None;
+        self.settings_invite_scan = None;
         self.lan_pairing_offer = None;
         self.pending_lan_confirmations.clear();
         self.known_peers.clear();
@@ -2180,6 +2187,58 @@ impl AppState {
                     "This device has no camera scanner. Paste the invite code instead.".to_owned(),
                 );
             }
+        }
+    }
+
+    /// Settings > Sync & Devices **Scan Device Invite**, after the owner picked where the joined
+    /// vault goes (the dialog **Join with Clipboard Invite** uses): start a fresh worker scan
+    /// bound to `join_path`, then open the native camera scanner. Payloads go through the same
+    /// `InviteScanSubmit` validation, 4-word SAS, and `JoinVaultWithInvite` join as the other
+    /// entry points.
+    pub fn begin_settings_invite_scan(&mut self, join_path: std::path::PathBuf, tx: &mut Tx) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        let _ = worker.send(WorkerCommand::InviteScanBegin { join_path });
+        let opened = crate::mobile_bridge::open_native_scanner_for_invite();
+        if !opened {
+            let _ = worker.send(WorkerCommand::InviteScanCancel);
+        }
+        let now = self.clock;
+        if let Some(unlocked) = self.unlocked_mut() {
+            if opened {
+                let mut view = crate::invite_scan_state::PhoneScanView::default();
+                view.phase = crate::invite_scan_state::PhoneScanPhase::Scanning;
+                unlocked.settings_invite_scan = Some(view);
+                tx.announce(
+                    "Camera open. Point it at the device invite QR.",
+                    LiveRegion::Polite,
+                );
+            } else {
+                unlocked.settings_invite_scan = None;
+                unlocked.set_error_toast(
+                    "This device has no camera scanner. Use Join with Clipboard Invite instead.",
+                    now,
+                    tx,
+                );
+            }
+        }
+    }
+
+    /// Cancel (or dismiss the result of) a Settings device-invite scan.
+    pub fn cancel_settings_invite_scan(&mut self, tx: &mut Tx) {
+        let active = self
+            .unlocked_mut()
+            .and_then(|u| u.settings_invite_scan.take());
+        if let Some(view) = active
+            && !matches!(
+                view.phase,
+                crate::invite_scan_state::PhoneScanPhase::Failed(_)
+            )
+            && let Some(worker) = &self.worker
+        {
+            let _ = worker.send(WorkerCommand::InviteScanCancel);
+            tx.announce("Scan cancelled", LiveRegion::Polite);
         }
     }
 
@@ -4520,6 +4579,26 @@ impl AppState {
                 }
             }
             WorkerEvent::InviteScanUpdate(status) => {
+                if let Some(unlocked) = self.unlocked_mut()
+                    && let Some(scan) = unlocked.settings_invite_scan.as_mut()
+                {
+                    scan.apply_status(&status);
+                    match &scan.phase {
+                        crate::invite_scan_state::PhoneScanPhase::AwaitingConfirmation(words) => {
+                            tx.announce(
+                                format!(
+                                    "Invite received. Check that your other device shows {}",
+                                    words.join(" ")
+                                ),
+                                LiveRegion::Assertive,
+                            );
+                        }
+                        crate::invite_scan_state::PhoneScanPhase::Failed(message) => {
+                            tx.announce(message.clone(), LiveRegion::Assertive);
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(ob) = self.onboarding_mut() {
                     ob.scan.apply_status(&status);
                     if let crate::invite_scan_state::PhoneScanPhase::AwaitingConfirmation(words) =
@@ -4552,6 +4631,16 @@ impl AppState {
             WorkerEvent::InviteScanCancelled => {
                 if let Some(ob) = self.onboarding_mut() {
                     ob.scan.reset();
+                }
+                if let Some(unlocked) = self.unlocked_mut()
+                    && unlocked.settings_invite_scan.as_ref().is_some_and(|scan| {
+                        !matches!(
+                            scan.phase,
+                            crate::invite_scan_state::PhoneScanPhase::Failed(_)
+                        )
+                    })
+                {
+                    unlocked.settings_invite_scan = None;
                 }
             }
             WorkerEvent::LanPairingOfferCreated(offer) => {
@@ -4870,6 +4959,22 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "settings-sync-vd-connected",
         scene_settings_sync_vd_connected,
+    ),
+    (
+        "settings-sync-scan",
+        crate::invite_scan_state::scene_settings_sync_scan,
+    ),
+    (
+        "settings-sync-scan-progress",
+        crate::invite_scan_state::scene_settings_sync_scan_progress,
+    ),
+    (
+        "settings-sync-scan-sas",
+        crate::invite_scan_state::scene_settings_sync_scan_sas,
+    ),
+    (
+        "settings-sync-scan-wrong-type",
+        crate::invite_scan_state::scene_settings_sync_scan_wrong_type,
     ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),

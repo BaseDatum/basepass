@@ -264,6 +264,23 @@ mod tests {
     }
 
     #[test]
+    fn a_lan_pairing_qr_is_named_instead_of_ignored() {
+        let scanner = FfiInviteScanner::new(None).unwrap();
+        let status = scanner
+            .submit_camera(
+                None,
+                Some("privatebase-lan-pair://v1/AQIDBAUGBwgJCgsMDQ4PEBESExQ".to_owned()),
+            )
+            .unwrap();
+        assert_eq!(status.phase, FfiScanPhase::Failed);
+        assert_eq!(
+            status.message.as_deref(),
+            Some("This is a Wi-Fi pairing code, not a device invite.")
+        );
+        assert_eq!(scanner.take_invite().unwrap(), None);
+    }
+
+    #[test]
     fn unrelated_codes_are_ignored() {
         let scanner = FfiInviteScanner::new(None).unwrap();
         let status = scanner

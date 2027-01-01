@@ -522,7 +522,7 @@ class MainActivity : AppCompatActivity() {
         )
         syncCard.addView(
             styledButton(
-                label = "Scan Invite with Camera",
+                label = "Scan Device Invite",
                 bgColor = primaryColor,
                 fgColor = primaryFgColor,
                 strokeColor = primaryColor,
@@ -1223,7 +1223,8 @@ class MainActivity : AppCompatActivity() {
     private val scanInviteLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode != RESULT_OK) {
-                refreshVaultStatus("Invite scan cancelled")
+                refreshVaultStatus(InviteScanSessionHolder.lastFailure ?: "Invite scan cancelled")
+                InviteScanSessionHolder.lastFailure = null
                 return@registerForActivityResult
             }
             val invite = InviteScanSessionHolder.takeInvite()
@@ -1253,13 +1254,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // Accept every form the desktop emits (raw token, privatebase-pair:// URI, ...).
+        var reason: String? = null
         val invite = runCatching {
             val scanner = FfiInviteScanner(null)
-            scanner.submitPasted(pasted)
+            reason = scanner.submitPasted(pasted).message
             scanner.takeInvite()
         }.getOrNull()
         if (invite.isNullOrEmpty()) {
-            refreshVaultStatus("That is not a device invite")
+            // e.g. "This is a Wi-Fi pairing code, not a device invite."
+            refreshVaultStatus(reason ?: "That is not a device invite")
             return
         }
         joinWithInvite(invite)

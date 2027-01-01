@@ -238,6 +238,12 @@ pub enum WorkerCommand {
         /// invites are ignored silently.
         pasted: bool,
     },
+    /// Settings > Sync & Devices **Scan Device Invite**: start a fresh camera invite scan whose
+    /// verified invite joins at `join_path` exactly like [`Self::JoinVaultWithInvite`] (the
+    /// path the owner picked in the same dialog **Join with Clipboard Invite** uses).
+    InviteScanBegin {
+        join_path: PathBuf,
+    },
     /// Abandon the active invite scan (camera closed or Cancel pressed).
     InviteScanCancel,
     /// Internal loopback: phone-side back-channel event.
@@ -538,6 +544,7 @@ impl fmt::Debug for WorkerCommand {
                 .field("payload", &REDACTED)
                 .field("pasted", pasted)
                 .finish(),
+            Self::InviteScanBegin { .. } => f.write_str("InviteScanBegin"),
             Self::InviteScanCancel => f.write_str("InviteScanCancel"),
             Self::InviteScanLink(ev) => f.debug_tuple("InviteScanLink").field(ev).finish(),
             Self::InviteBroadcast(ev) => f.debug_tuple("InviteBroadcast").field(ev).finish(),
@@ -1385,6 +1392,8 @@ struct WorkerState {
     invite_scan: Option<arxiph_store::invite_transfer::InviteScanSession>,
     /// Last scan status pushed to the UI (suppresses duplicate camera-frame updates).
     last_scan_status: Option<arxiph_store::invite_transfer::ScanStatus>,
+    /// Settings scan ([`WorkerCommand::InviteScanBegin`]): the verified invite joins here.
+    invite_scan_join_path: Option<PathBuf>,
     /// The vault was closed by [`WorkerCommand::Suspend`] and reopens on `Resume`.
     suspended: bool,
     /// Owner opted in to the synchronizable platform recovery key store (default off).
@@ -1480,6 +1489,7 @@ async fn run_worker_loop(
         invite_broadcast: None,
         invite_scan: None,
         last_scan_status: None,
+        invite_scan_join_path: None,
         suspended: false,
         recovery_platform_key_opt_in: false,
         pending_account_password: None,
@@ -2224,9 +2234,15 @@ async fn run_worker_loop(
                     publish_scan_status(&mut state, status, &inbox).await;
                 }
             }
+            WorkerCommand::InviteScanBegin { join_path } => {
+                state.invite_scan = None;
+                state.last_scan_status = None;
+                state.invite_scan_join_path = Some(join_path);
+            }
             WorkerCommand::InviteScanCancel => {
                 state.invite_scan = None;
                 state.last_scan_status = None;
+                state.invite_scan_join_path = None;
                 inbox.push(WorkerEvent::InviteScanCancelled);
             }
             WorkerCommand::InviteBroadcast(ev) => {
@@ -4269,9 +4285,11 @@ async fn handle_invite_scan_submit(
     inbox: &WorkerInbox,
 ) {
     if pasted {
-        // A pasted code always starts a fresh attempt.
+        // A pasted code always starts a fresh attempt (the onboarding paste; never a Settings
+        // scan's join path).
         state.invite_scan = None;
         state.last_scan_status = None;
+        state.invite_scan_join_path = None;
     }
     let relay = state.client_config.relay_endpoint.clone();
     let session = state
@@ -4319,6 +4337,7 @@ async fn publish_scan_status(
     match status.phase {
         ScanPhase::Failed(_) => {
             state.invite_scan = None;
+            state.invite_scan_join_path = None;
         }
         ScanPhase::Ready => {
             let Some(token) = state
@@ -4334,6 +4353,16 @@ async fn publish_scan_status(
                 crate::mobile_bridge::notify_invite_scan(&failed);
                 inbox.push(WorkerEvent::InviteScanUpdate(failed));
             };
+            if let Some(path) = state.invite_scan_join_path.take() {
+                // Settings scan: the same join `JoinVaultWithInvite` runs, at the chosen path.
+                if let Err(err) =
+                    join_vault_with_invite(state, path, token.as_str(), false, inbox).await
+                {
+                    fail(format!("failed to join vault with invite: {err}"));
+                }
+                state.last_scan_status = None;
+                return;
+            }
             let Some(path) = state.vault_path.clone() else {
                 fail("No local vault path is configured.".to_owned());
                 return;

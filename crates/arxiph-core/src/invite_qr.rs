@@ -807,6 +807,49 @@ pub fn classify_scanned_payload(bytes: &[u8]) -> Result<ScannedInvitePayload, In
     )))
 }
 
+/// One plain sentence naming a non-invite Arxiph / Private Base code a device-invite scanner
+/// was pointed at (a LAN pairing QR, contact code, approval request, Recovery Kit, TOTP setup),
+/// or `None` for anything else (random or unrelated codes stay silently ignored by the camera).
+#[must_use]
+pub fn foreign_code_message(bytes: &[u8]) -> Option<&'static str> {
+    const KINDS: &[(&str, &str)] = &[
+        (
+            crate::contact_qr::LAN_PAIR_PREFIX,
+            "This is a Wi-Fi pairing code, not a device invite.",
+        ),
+        (
+            crate::contact_qr::VERIFY_QR_PREFIX,
+            "This is a contact security code, not a device invite.",
+        ),
+        (
+            crate::handles::CONTACT_LINK_HTTPS_PREFIX,
+            "This is a contact link, not a device invite.",
+        ),
+        (
+            crate::handles::CONTACT_LINK_APP_URI_PREFIX,
+            "This is a contact link, not a device invite.",
+        ),
+        (
+            "privatebase-recover://",
+            "This is a device approval code, not a device invite.",
+        ),
+        (
+            "privatebase-kit:",
+            "This is a Recovery Kit code, not a device invite.",
+        ),
+        (
+            "otpauth://",
+            "This is a two-factor (TOTP) setup code, not a device invite.",
+        ),
+    ];
+    let text = std::str::from_utf8(bytes).ok()?.trim_start();
+    KINDS.iter().find_map(|(prefix, message)| {
+        text.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            .then_some(*message)
+    })
+}
+
 // ---------------------------------------------------------------------------
 // ISO/IEC 18004 data-codeword bitstream parsing
 // ---------------------------------------------------------------------------
@@ -1114,6 +1157,31 @@ mod tests {
             classify_scanned_payload(&enc.frame(3)).unwrap(),
             ScannedInvitePayload::AnimatedFrame(f) if f.seq == 3
         ));
+    }
+
+    #[test]
+    fn names_other_arxiph_codes_but_not_invites_or_random_text() {
+        assert_eq!(
+            foreign_code_message(b"privatebase-lan-pair://v1/AQIDBAUGBwgJ"),
+            Some("This is a Wi-Fi pairing code, not a device invite.")
+        );
+        assert!(
+            foreign_code_message(b"  OTPAUTH://totp/x?secret=ABC")
+                .is_some_and(|m| m.contains("two-factor"))
+        );
+        assert!(
+            foreign_code_message(b"privatebase-recover://v1/AAEC")
+                .is_some_and(|m| m.contains("approval"))
+        );
+        for other in [
+            format!("{PAIRING_SINGLE_PREFIX}{}", sample_token()),
+            sample_token(),
+            "https://example.com".to_owned(),
+            "hello".to_owned(),
+        ] {
+            assert_eq!(foreign_code_message(other.as_bytes()), None, "{other}");
+        }
+        assert_eq!(foreign_code_message(&[0xff, 0xfe, 0x00]), None);
     }
 
     #[test]

@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use arxiph_core::invite_qr::{
     DEFAULT_MAX_FRAGMENT_LEN, DecodeProgress, FountainDecoder, FountainEncoder, InviteQrError,
     PairingFrameAssembler, SESSION_ID_LEN, ScannedInvitePayload, classify_scanned_payload,
-    payload_digest,
+    foreign_code_message, payload_digest,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -930,7 +930,10 @@ impl InviteScanSession {
             let Ok(decoded) = arxiph_core::invite_qr::decode_qr_data_codewords(bytes, v) else {
                 continue;
             };
-            if decoded.is_empty() || classify_scanned_payload(&decoded).is_err() {
+            if decoded.is_empty()
+                || (classify_scanned_payload(&decoded).is_err()
+                    && foreign_code_message(&decoded).is_none())
+            {
                 continue;
             }
             return self.submit(&decoded);
@@ -943,11 +946,27 @@ impl InviteScanSession {
     }
 
     /// Feed one decoded QR payload (raw bytes as read by the camera, or pasted text).
+    ///
+    /// Another kind of Arxiph / Private Base code (LAN pairing QR, contact code, approval
+    /// request, …) seen before any invite frame ends the scan with a one-line message naming
+    /// it; once an invite is being collected, stray codes are ignored like any other.
     pub fn submit(&mut self, payload: &[u8]) -> Result<ScanStatus, StoreError> {
         if matches!(self.status.phase, ScanPhase::Ready | ScanPhase::Failed(_)) {
             return Ok(self.status.clone());
         }
-        match classify_scanned_payload(payload).map_err(qr_err)? {
+        let classified = match classify_scanned_payload(payload) {
+            Ok(classified) => classified,
+            Err(e) => {
+                if self.status.total == 0
+                    && let Some(message) = foreign_code_message(payload)
+                {
+                    self.status.phase = ScanPhase::Failed(message.to_owned());
+                    return Ok(self.status.clone());
+                }
+                return Err(qr_err(e));
+            }
+        };
+        match classified {
             ScannedInvitePayload::Token(token) => {
                 if self.decoder.session_id().is_some() {
                     return Err(err("finish scanning the animated invite first"));
@@ -1229,6 +1248,24 @@ mod tests {
             ]
         );
         assert!(decode_rendezvous(&[0u8; 10]).is_err());
+    }
+
+    #[test]
+    fn other_arxiph_codes_end_the_scan_with_their_name_before_any_frame() {
+        let mut session = InviteScanSession::default();
+        let status = session
+            .submit(b"privatebase-lan-pair://v1/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA")
+            .unwrap();
+        assert_eq!(
+            status.phase,
+            ScanPhase::Failed("This is a Wi-Fi pairing code, not a device invite.".into())
+        );
+        assert!(session.take_token().is_none());
+
+        // Unrelated codes stay errors the camera path ignores.
+        let mut other = InviteScanSession::default();
+        assert!(other.submit(b"https://example.com").is_err());
+        assert_eq!(other.status().phase, ScanPhase::Scanning);
     }
 
     #[test]
