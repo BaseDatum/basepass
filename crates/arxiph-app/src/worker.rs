@@ -31,7 +31,8 @@ use arxiph_platform::recovery::{
 use arxiph_platform::unlock::{
     DesktopAdapterBundle, KdfTargetProfile, KeystoreBackendStatus, KeystoreSelection,
     MAX_PIN_ATTEMPTS, PIN_GATE_ID, PinAttemptTracker, PinKeyGate, UnlockController, UnlockError,
-    desktop_adapters_for_selection, keystore_selection_from_env, resolve_quickstart_keystore_for,
+    desktop_adapters_for_selection, keystore_selection_from_env, resolve_pin_keystore,
+    resolve_quickstart_keystore_for,
 };
 use arxiph_store::{
     ActivityEvent, ArxiphVault, ItemChangeEvent, ItemFilter, LOCAL_VAULT_DATABASE_NAME,
@@ -1544,6 +1545,7 @@ struct WorkerState {
     shared_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     vault_name: String,
     keystore_selection: KeystoreSelection,
+    pin_keystore: Arc<dyn privatebase::Keystore>,
     adapters: DesktopAdapterBundle,
     pending_recovery_kit: Option<privatebase::RecoveryKit>,
     pending_qr_approval: Option<PendingApproval>,
@@ -1648,6 +1650,7 @@ async fn run_worker_loop(
     let adapters = crate::mobile_bridge::mobile_adapter_bundle().unwrap_or_else(|| {
         desktop_adapters_for_selection(ARXIPH_SERVICE_NAME, None, keystore_selection.clone())
     });
+    let pin_keystore = resolve_pin_keystore(&keystore_selection);
     let mut state = WorkerState {
         vault: None,
         vault_path: None,
@@ -1655,6 +1658,7 @@ async fn run_worker_loop(
         shared_vault,
         vault_name: "Personal Vault".to_owned(),
         keystore_selection,
+        pin_keystore,
         adapters,
         pending_recovery_kit: None,
         pending_qr_approval: None,
@@ -2712,7 +2716,7 @@ async fn run_worker_loop(
                     {
                         Ok(()) => {
                             if let Some(path) = state.vault_path.as_ref() {
-                                let _ = PinAttemptTracker::for_vault(path).reset();
+                                let _ = pin_attempt_tracker(&state, path).clear();
                             }
                             inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: false });
                             refresh_recovery_center_state(vault, &inbox);
@@ -5665,6 +5669,10 @@ fn pin_gate_enrolled(vault: &ArxiphVault) -> bool {
         .is_ok_and(|gates| gates.iter().any(|g| g.gate_id == PIN_GATE_ID))
 }
 
+fn pin_attempt_tracker(state: &WorkerState, path: &Path) -> PinAttemptTracker {
+    PinAttemptTracker::with_keystore(path, Arc::clone(&state.pin_keystore))
+}
+
 /// Tell the UI which unlock gates are enrolled on the vault (readable while locked from stored
 /// key-gate metadata, with zero HID or authenticator probing).
 fn publish_pin_availability(state: &WorkerState, inbox: &WorkerInbox) {
@@ -5679,7 +5687,7 @@ fn publish_pin_availability(state: &WorkerState, inbox: &WorkerInbox) {
     let passkey_enrolled = gates
         .iter()
         .any(|g| matches!(g.kind, privatebase::KeyGateKind::PasskeyPrf));
-    let available = pin_enrolled && !PinAttemptTracker::for_vault(path).is_exhausted();
+    let available = pin_enrolled && !pin_attempt_tracker(state, path).is_exhausted();
     inbox.push(WorkerEvent::PinUnlockAvailability { available });
     inbox.push(WorkerEvent::BiometricEnrollmentChanged {
         enrolled: biometric_enrolled,
@@ -5780,19 +5788,23 @@ fn reset_pin_after_password_unlock(state: &WorkerState, inbox: &WorkerInbox) {
     let (Some(vault), Some(path)) = (state.vault.as_ref(), state.vault_path.as_ref()) else {
         return;
     };
-    let tracker = PinAttemptTracker::for_vault(path);
-    if tracker.is_exhausted() && pin_gate_enrolled(vault) {
-        if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
-        {
-            inbox.push(WorkerEvent::Error {
-                message: format!("Failed to remove disabled PIN: {err}"),
-            });
-            return;
+    let tracker = pin_attempt_tracker(state, path);
+    if pin_gate_enrolled(vault) {
+        if tracker.is_exhausted() {
+            if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
+            {
+                inbox.push(WorkerEvent::Error {
+                    message: format!("Failed to remove disabled PIN: {err}"),
+                });
+                return;
+            }
+            let _ = tracker.clear();
+            inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: false });
+        } else if let Err(err) = tracker.reset() {
+            tracing::warn!(error = %err, "failed to reset PIN attempt counter");
         }
-        inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: false });
-    }
-    if let Err(err) = tracker.reset() {
-        tracing::warn!(error = %err, "failed to reset PIN attempt counter");
+    } else {
+        let _ = tracker.clear();
     }
 }
 
@@ -5841,8 +5853,18 @@ fn handle_enroll_pin(
         .enroll_key_gate(&gate, Some(current_password.expose_secret()))
     {
         Ok(_) => {
-            if let Err(err) = PinAttemptTracker::for_vault(path).reset() {
-                tracing::warn!(error = %err, "failed to reset PIN attempt counter");
+            if let Err(err) = pin_attempt_tracker(state, path).reset() {
+                tracing::warn!(
+                    error = %err,
+                    "failed to initialize PIN attempt counter; rolling back PIN gate"
+                );
+                let _ = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None);
+                inbox.push(WorkerEvent::Error {
+                    message: format!(
+                        "PIN setup failed: could not initialize PIN attempt counter ({err})"
+                    ),
+                });
+                return;
             }
             inbox.push(WorkerEvent::PinEnrollmentChanged { enrolled: true });
             refresh_recovery_center_state(vault, inbox);
@@ -5872,7 +5894,7 @@ async fn handle_unlock_pin(
         });
         return;
     };
-    let tracker = PinAttemptTracker::for_vault(&path);
+    let tracker = pin_attempt_tracker(state, &path);
     if tracker.is_exhausted() {
         inbox.push(WorkerEvent::PinUnlockAvailability { available: false });
         inbox.push(WorkerEvent::UnlockRejected {

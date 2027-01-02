@@ -12,9 +12,6 @@
 //! PINs the PIN is refused until the master password unlocks the vault (which removes the PIN
 //! gate). The master password always remains a working unlock method.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use argon2::{Algorithm, Argon2, Params, Version};
 use arxiph_crypto::{ExposeSecret, SecretString};
 use device_keys::DeviceKeysError;
@@ -24,6 +21,8 @@ use device_keys::{
 };
 use privatebase::{KeyGate, KeyGateEnrollment, KeyGateKind};
 use zeroize::Zeroizing;
+
+pub use super::pin_tracker::{PinAttemptTracker, resolve_pin_keystore};
 
 /// Stable gate identifier of the PIN unlock slot in `.privatebase-lock`.
 pub const PIN_GATE_ID: &str = "arxiph-pin";
@@ -160,52 +159,6 @@ impl KeyGate for PinKeyGate {
     }
 }
 
-/// Persistent wrong-PIN counter stored next to the vault (`<db>.arxiph-pin-attempts`).
-#[derive(Debug, Clone)]
-pub struct PinAttemptTracker {
-    path: PathBuf,
-}
-
-impl PinAttemptTracker {
-    /// Tracker for the vault database at `db_path`.
-    #[must_use]
-    pub fn for_vault(db_path: &Path) -> Self {
-        let mut os = db_path.as_os_str().to_os_string();
-        os.push(".arxiph-pin-attempts");
-        Self { path: os.into() }
-    }
-
-    /// Consecutive wrong PIN entries recorded so far.
-    #[must_use]
-    pub fn failed_attempts(&self) -> u32 {
-        fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0)
-    }
-
-    /// `true` once [`MAX_PIN_ATTEMPTS`] wrong PINs were entered.
-    #[must_use]
-    pub fn is_exhausted(&self) -> bool {
-        self.failed_attempts() >= MAX_PIN_ATTEMPTS
-    }
-
-    /// Record one wrong PIN; returns the remaining attempts.
-    pub fn record_failure(&self) -> std::io::Result<u32> {
-        let next = self.failed_attempts().saturating_add(1);
-        fs::write(&self.path, next.to_string())?;
-        Ok(MAX_PIN_ATTEMPTS.saturating_sub(next))
-    }
-
-    /// Clear the counter after a successful unlock or PIN re-enrollment.
-    pub fn reset(&self) -> std::io::Result<()> {
-        match fs::remove_file(&self.path) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,21 +184,5 @@ mod tests {
             .unlock_secret("slot", &enrolled.metadata)
             .expect("derive");
         assert_ne!(*other, *enrolled.secret);
-    }
-
-    #[test]
-    fn attempt_tracker_exhausts_after_max_failures_and_resets() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let tracker = PinAttemptTracker::for_vault(&dir.path().join("v.db"));
-        for i in 1..=MAX_PIN_ATTEMPTS {
-            assert!(!tracker.is_exhausted());
-            assert_eq!(
-                tracker.record_failure().expect("record"),
-                MAX_PIN_ATTEMPTS - i
-            );
-        }
-        assert!(tracker.is_exhausted());
-        tracker.reset().expect("reset");
-        assert_eq!(tracker.failed_attempts(), 0);
     }
 }
