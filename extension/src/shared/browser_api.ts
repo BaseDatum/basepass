@@ -24,7 +24,12 @@ export interface MessageSenderLike {
   readonly tab?: { readonly id?: number; readonly url?: string };
   readonly frameId?: number;
   readonly url?: string;
+  readonly origin?: string;
   readonly id?: string;
+}
+
+export interface TabSendMessageOptions {
+  readonly frameId?: number;
 }
 
 export interface TabLike {
@@ -60,7 +65,11 @@ export interface TabsApiLike {
   query(queryInfo: { readonly active?: boolean; readonly currentWindow?: boolean }): Promise<
     readonly TabLike[]
   >;
-  sendMessage<TResponse = unknown>(tabId: number, message: unknown): Promise<TResponse>;
+  sendMessage<TResponse = unknown>(
+    tabId: number,
+    message: unknown,
+    options?: TabSendMessageOptions,
+  ): Promise<TResponse>;
 }
 
 export interface AlarmsApiLike {
@@ -110,11 +119,19 @@ interface RawChromeTabs {
     queryInfo: { readonly active?: boolean; readonly currentWindow?: boolean },
     callback?: (tabs: readonly TabLike[]) => void,
   ) => Promise<readonly TabLike[]> | void;
-  sendMessage: (
-    tabId: number,
-    message: unknown,
-    callback?: (response: unknown) => void,
-  ) => Promise<unknown> | void;
+  sendMessage: {
+    (
+      tabId: number,
+      message: unknown,
+      callback?: (response: unknown) => void,
+    ): Promise<unknown> | void;
+    (
+      tabId: number,
+      message: unknown,
+      options: TabSendMessageOptions,
+      callback?: (response: unknown) => void,
+    ): Promise<unknown> | void;
+  };
 }
 
 interface RawChromeStorageArea {
@@ -291,6 +308,7 @@ export function getWebExtensionApi(): WebExtensionApi | null {
 
   if (raw.tabs) {
     const rawTabs = raw.tabs;
+    const isPromiseBasedBrowser = g.browser !== undefined;
     result.tabs = {
       query(queryInfo) {
         return new Promise<readonly TabLike[]>((resolve, reject) => {
@@ -311,17 +329,35 @@ export function getWebExtensionApi(): WebExtensionApi | null {
           }
         });
       },
-      sendMessage<TResponse = unknown>(tabId: number, message: unknown): Promise<TResponse> {
+      sendMessage<TResponse = unknown>(
+        tabId: number,
+        message: unknown,
+        options?: TabSendMessageOptions,
+      ): Promise<TResponse> {
         return new Promise<TResponse>((resolve, reject) => {
           try {
-            const maybe = rawTabs.sendMessage(tabId, message, (response) => {
+            if (isPromiseBasedBrowser) {
+              const maybe =
+                options !== undefined
+                  ? rawTabs.sendMessage(tabId, message, options)
+                  : rawTabs.sendMessage(tabId, message);
+              if (isThenable<TResponse>(maybe)) {
+                maybe.then(resolve, reject);
+                return;
+              }
+            }
+            const onResponse = (response: unknown): void => {
               const errMsg = rawRuntime.lastError?.message;
               if (errMsg) {
                 reject(new Error(errMsg));
               } else {
                 resolve(response as TResponse);
               }
-            });
+            };
+            const maybe =
+              options !== undefined
+                ? rawTabs.sendMessage(tabId, message, options, onResponse)
+                : rawTabs.sendMessage(tabId, message, onResponse);
             if (isThenable<TResponse>(maybe)) {
               maybe.then(resolve, reject);
             }

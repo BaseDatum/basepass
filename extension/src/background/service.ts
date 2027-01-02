@@ -19,7 +19,7 @@
  *     and auto-clear countdown so plaintext secrets never sit unguarded in browser clipboard.
  */
 
-import type { StorageAreaLike, TabsApiLike } from "../shared/browser_api.ts";
+import type { MessageSenderLike, StorageAreaLike, TabsApiLike } from "../shared/browser_api.ts";
 import type {
   ContentApplyFillMessage,
   ExtensionMessage,
@@ -44,6 +44,10 @@ import type { ItemSummary } from "../shared/protocol.ts";
 import { classifyPageSecurity } from "../shared/uri_policy.ts";
 import type { WasmCryptoBridge } from "../wasm/loader.ts";
 import { NativeHostClient, NativeHostError } from "./native_host.ts";
+import {
+  isPopupSenderAuthorized,
+  resolveVerifiedFrameContext,
+} from "./sender_policy.ts";
 import { StandaloneVaultController } from "./standalone.ts";
 
 export interface BackgroundServiceOptions {
@@ -53,6 +57,7 @@ export interface BackgroundServiceOptions {
   readonly tabs?: TabsApiLike;
   readonly storage?: StorageAreaLike;
   readonly defaultClientLabel?: string;
+  readonly requireVerifiedSender?: boolean;
 }
 
 export interface FillActiveTabResult {
@@ -104,6 +109,7 @@ export class BackgroundService {
   private readonly tabs: TabsApiLike | null;
   private readonly storage: StorageAreaLike | null;
   private readonly defaultClientLabel: string;
+  private readonly requireVerifiedSender: boolean;
 
   /** Non-secret 6-digit SAS code while an interactive pairing ceremony is awaiting desktop approval. */
   private pendingPairingCode: string | null = null;
@@ -118,15 +124,46 @@ export class BackgroundService {
     this.tabs = options.tabs ?? null;
     this.storage = options.storage ?? null;
     this.defaultClientLabel = options.defaultClientLabel ?? DEFAULT_CLIENT_LABEL;
+    this.requireVerifiedSender = options.requireVerifiedSender ?? false;
   }
 
   /** Dispatch one message from a content script or extension popup. */
-  async handleMessage(message: ExtensionMessage): Promise<unknown> {
+  async handleMessage(message: ExtensionMessage, sender?: MessageSenderLike): Promise<unknown> {
+    if (message.type.startsWith("POPUP_") && !isPopupSenderAuthorized(sender)) {
+      if (message.type === "POPUP_GET_STATE") {
+        const deniedState: PopupStateReply = {
+          ok: false,
+          hostAvailable: false,
+          paired: false,
+          locked: true,
+          clientLabel: null,
+          appVersion: null,
+          kemAlgorithm: kemAlgorithmLabel(KEM_ALG_XWING_V1),
+          aeadAlgorithm: aeadAlgorithmLabel(AEAD_ALG_XCHACHA20_POLY1305_V1),
+          wasmBackend: this.wasm.backend,
+          pendingPairingCode: null,
+          matches: [],
+          error: "Popup actions are not permitted from web page frames.",
+        };
+        return deniedState;
+      }
+      const deniedAction: PopupActionReply = {
+        ok: false,
+        error: "Popup actions are not permitted from web page frames.",
+      };
+      return deniedAction;
+    }
+
     switch (message.type) {
       case "QUERY_MATCHES":
-        return await this.handleQueryMatches(message.pageUrl, message.frameUrl, message.isTopFrame);
+        return await this.handleQueryMatches(
+          message.pageUrl,
+          message.frameUrl,
+          message.isTopFrame,
+          sender,
+        );
       case "REQUEST_FILL":
-        return await this.handleRequestFill(message);
+        return await this.handleRequestFill(message, sender);
       case "PASSKEY_CREATE_REQUEST":
         return await this.handlePasskeyCreate(message);
       case "PASSKEY_GET_REQUEST":
@@ -168,9 +205,9 @@ export class BackgroundService {
       case "POPUP_GET_TOTP":
         return await this.handlePopupGetTotp(message.vaultId, message.itemId);
       case "AUTOSAVE_LOGIN_CANDIDATE":
-        return this.handleAutosaveCandidate(message);
+        return this.handleAutosaveCandidate(message, sender);
       case "AUTOSAVE_CONFIRM_SAVE":
-        return await this.handleAutosaveConfirm(message);
+        return await this.handleAutosaveConfirm(message, sender);
       case "POPUP_GET_ITEM_FOR_EDIT":
         return await this.handlePopupGetItemForEdit(message.vaultId, message.itemId);
       case "POPUP_SAVE_LOGIN":
@@ -382,12 +419,54 @@ export class BackgroundService {
 
   // --- Content Script Handlers ---
 
+  private itemMatchesTargetUrl(
+    summary: ItemSummary,
+    targetUrl: string,
+    isCrossOriginFrame: boolean,
+  ): boolean {
+    const uris = summary.uris ?? [];
+    if (uris.length === 0) {
+      return !isCrossOriginFrame;
+    }
+    return this.filterMatchingItems([summary], targetUrl).length > 0;
+  }
+
   private async handleQueryMatches(
     pageUrl: string,
     frameUrl: string,
     isTopFrame: boolean,
+    sender?: MessageSenderLike,
   ): Promise<QueryMatchesReply> {
-    const security = classifyPageSecurity(pageUrl, frameUrl, isTopFrame);
+    const resolved = resolveVerifiedFrameContext(
+      sender,
+      { pageUrl, frameUrl, isTopFrame },
+      this.requireVerifiedSender,
+    );
+    if (!resolved.ok) {
+      return {
+        ok: true,
+        paired: false,
+        locked: true,
+        hostAvailable: true,
+        security: {
+          eligible: false,
+          secure: false,
+          isLocalhost: false,
+          isInsecureHttp: false,
+          isCrossOriginFrame: true,
+          origin: null,
+          frameOrigin: null,
+          warning: resolved.error,
+        },
+        matches: [],
+      };
+    }
+
+    const security = classifyPageSecurity(
+      resolved.pageUrl,
+      resolved.frameUrl,
+      resolved.isTopFrame,
+    );
     if (!security.eligible) {
       return {
         ok: true,
@@ -399,9 +478,11 @@ export class BackgroundService {
       };
     }
 
-    // In cross-origin iframes, match against the active frame's own URL so parent credentials
-    // are never leaked to a third-party embedded iframe!
-    const matchTargetUrl = security.isCrossOriginFrame ? frameUrl : pageUrl;
+    // In cross-origin iframes, match against the active frame's own verified URL so parent
+    // credentials are never leaked to a third-party embedded iframe!
+    const matchTargetUrl = security.isCrossOriginFrame
+      ? resolved.frameUrl
+      : (resolved.pageUrl ?? resolved.frameUrl);
 
     if (this.standalone.isEnabled()) {
       const locked = this.standalone.isLocked();
@@ -462,6 +543,7 @@ export class BackgroundService {
 
   private async handleRequestFill(
     msg: Extract<ExtensionMessage, { readonly type: "REQUEST_FILL" }>,
+    sender?: MessageSenderLike,
   ): Promise<RequestFillReply> {
     if (!msg.userGesture) {
       return {
@@ -471,7 +553,24 @@ export class BackgroundService {
       };
     }
 
-    const security = classifyPageSecurity(msg.pageUrl, msg.frameUrl, msg.isTopFrame);
+    const resolved = resolveVerifiedFrameContext(
+      sender,
+      { pageUrl: msg.pageUrl, frameUrl: msg.frameUrl, isTopFrame: msg.isTopFrame },
+      this.requireVerifiedSender,
+    );
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        warningCode: "cross_origin_frame",
+        error: resolved.error,
+      };
+    }
+
+    const security = classifyPageSecurity(
+      resolved.pageUrl,
+      resolved.frameUrl,
+      resolved.isTopFrame,
+    );
     if (!security.eligible) {
       return {
         ok: false,
@@ -489,8 +588,22 @@ export class BackgroundService {
       };
     }
 
+    const matchTargetUrl = security.isCrossOriginFrame
+      ? resolved.frameUrl
+      : (resolved.pageUrl ?? resolved.frameUrl);
+
     if (this.standalone.isEnabled()) {
       try {
+        const allowedForOrigin = this.standalone
+          .queryCandidates(undefined, matchTargetUrl)
+          .some((candidate) => candidate.itemId === msg.itemId);
+        if (!allowedForOrigin) {
+          return {
+            ok: false,
+            warningCode: "cross_origin_frame",
+            error: "Selected credential does not match the active frame origin.",
+          };
+        }
         const draft = this.standalone.openLoginDraft(msg.itemId);
         return {
           ok: true,
@@ -510,6 +623,14 @@ export class BackgroundService {
 
     try {
       if (msg.targetKind === "totp") {
+        const meta = await this.nativeHost.itemGet(msg.vaultId, msg.itemId, false);
+        if (!this.itemMatchesTargetUrl(meta.item.summary, matchTargetUrl, security.isCrossOriginFrame)) {
+          return {
+            ok: false,
+            warningCode: "cross_origin_frame",
+            error: "Selected credential does not match the active frame origin.",
+          };
+        }
         const totp = await this.nativeHost.totpCode(msg.vaultId, msg.itemId);
         return {
           ok: true,
@@ -521,8 +642,26 @@ export class BackgroundService {
         };
       }
 
+      if (security.isCrossOriginFrame) {
+        const meta = await this.nativeHost.itemGet(msg.vaultId, msg.itemId, false);
+        if (!this.itemMatchesTargetUrl(meta.item.summary, matchTargetUrl, true)) {
+          return {
+            ok: false,
+            warningCode: "cross_origin_frame",
+            error: "Selected credential does not match the active frame origin.",
+          };
+        }
+      }
+
       const includeSecrets = msg.targetKind === "login";
       const detail = await this.nativeHost.itemGet(msg.vaultId, msg.itemId, includeSecrets);
+      if (!this.itemMatchesTargetUrl(detail.item.summary, matchTargetUrl, security.isCrossOriginFrame)) {
+        return {
+          ok: false,
+          warningCode: "cross_origin_frame",
+          error: "Selected credential does not match the active frame origin.",
+        };
+      }
       let totpCode: string | null = null;
       if (msg.targetKind === "login" && detail.item.summary.has_totp) {
         try {
@@ -994,7 +1133,12 @@ export class BackgroundService {
           },
           allowInsecureHttp,
         };
-        await this.tabs.sendMessage(tabId, payload);
+        const fillResp = await this.tabs.sendMessage<
+          { readonly ok?: boolean; readonly error?: string } | undefined
+        >(tabId, payload, { frameId: 0 });
+        if (fillResp !== undefined && fillResp.ok === false) {
+          return { ok: false, error: fillResp.error ?? "Active tab refused autofill." };
+        }
         return { ok: true, message: `Filled "${draft.title}".` };
       } catch (err) {
         return {
@@ -1023,7 +1167,12 @@ export class BackgroundService {
         },
         allowInsecureHttp,
       };
-      await this.tabs.sendMessage(tabId, payload);
+      const fillResp = await this.tabs.sendMessage<
+        { readonly ok?: boolean; readonly error?: string } | undefined
+      >(tabId, payload, { frameId: 0 });
+      if (fillResp !== undefined && fillResp.ok === false) {
+        return { ok: false, error: fillResp.error ?? "Active tab refused autofill." };
+      }
       return { ok: true, message: `Filled "${detail.item.summary.title}".` };
     } catch (err) {
       return {
@@ -1159,8 +1308,17 @@ export class BackgroundService {
 
   private handleAutosaveCandidate(
     msg: Extract<ExtensionMessage, { readonly type: "AUTOSAVE_LOGIN_CANDIDATE" }>,
+    sender?: MessageSenderLike,
   ): PopupActionReply {
-    const sec = classifyPageSecurity(msg.pageUrl, msg.frameUrl, msg.isTopFrame);
+    const resolved = resolveVerifiedFrameContext(
+      sender,
+      { pageUrl: msg.pageUrl, frameUrl: msg.frameUrl, isTopFrame: msg.isTopFrame },
+      this.requireVerifiedSender,
+    );
+    if (!resolved.ok || !resolved.isTopFrame || resolved.pageUrl === null) {
+      return { ok: false, error: "Ignored login candidate from non-top or unverified frame." };
+    }
+    const sec = classifyPageSecurity(resolved.pageUrl, resolved.frameUrl, resolved.isTopFrame);
     if (!sec.eligible || !sec.secure || sec.isCrossOriginFrame || msg.password.length === 0) {
       return { ok: false, error: "Ignored insecure or empty login candidate." };
     }
@@ -1168,22 +1326,35 @@ export class BackgroundService {
       title: msg.title.trim() || "Website Login",
       username: msg.username.trim(),
       password: msg.password,
-      uri: msg.pageUrl,
+      uri: resolved.pageUrl,
     };
     return { ok: true, message: "Captured login candidate awaiting confirmation." };
   }
 
   private async handleAutosaveConfirm(
     msg: Extract<ExtensionMessage, { readonly type: "AUTOSAVE_CONFIRM_SAVE" }>,
+    sender?: MessageSenderLike,
   ): Promise<PopupActionReply> {
     if (!msg.userGesture) {
       return { ok: false, error: "Saving a login requires an explicit user click." };
+    }
+    const resolved = resolveVerifiedFrameContext(
+      sender,
+      { pageUrl: msg.pageUrl, frameUrl: msg.pageUrl, isTopFrame: true },
+      this.requireVerifiedSender,
+    );
+    if (!resolved.ok || !resolved.isTopFrame || resolved.pageUrl === null) {
+      return { ok: false, error: "Saving a login is restricted to verified top-level frames." };
+    }
+    const sec = classifyPageSecurity(resolved.pageUrl, resolved.frameUrl, resolved.isTopFrame);
+    if (!sec.eligible || !sec.secure || sec.isCrossOriginFrame) {
+      return { ok: false, error: "Refusing to save login from an insecure or cross-origin page." };
     }
     const reply = await this.handlePopupSaveLogin({
       title: msg.title.trim() || "Website Login",
       username: msg.username.trim(),
       password: msg.password,
-      uri: msg.pageUrl,
+      uri: resolved.pageUrl,
     });
     if (reply.ok) {
       this.pendingAutosaveDraft = null;

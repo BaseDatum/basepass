@@ -18,6 +18,7 @@ import type {
   ComputedStyleLike,
   DetectedCredentialGroup,
   InputElementLike,
+  ViewportBoundsLike,
 } from "./detector.ts";
 
 export interface FillOutcome {
@@ -52,6 +53,7 @@ export function applySingleUseFill(
   group: DetectedCredentialGroup,
   instruction: SingleUseFillInstruction,
   getComputedStyleFn?: (target: InputElementLike) => ComputedStyleLike | null,
+  viewport?: ViewportBoundsLike | null,
 ): FillOutcome {
   let filledUsername = false;
   let filledSecret = false;
@@ -61,7 +63,7 @@ export function applySingleUseFill(
     instruction.username !== null &&
     instruction.username.length > 0 &&
     group.usernameInput !== null &&
-    isInputEligibleForAutofill(group.usernameInput, getComputedStyleFn)
+    isInputEligibleForAutofill(group.usernameInput, getComputedStyleFn, viewport)
   ) {
     writeInputValueNatively(group.usernameInput, instruction.username);
     filledUsername = true;
@@ -71,7 +73,7 @@ export function applySingleUseFill(
     instruction.secret !== null &&
     instruction.secret.length > 0 &&
     group.passwordInput !== null &&
-    isInputEligibleForAutofill(group.passwordInput, getComputedStyleFn)
+    isInputEligibleForAutofill(group.passwordInput, getComputedStyleFn, viewport)
   ) {
     writeInputValueNatively(group.passwordInput, instruction.secret);
     filledSecret = true;
@@ -81,7 +83,7 @@ export function applySingleUseFill(
     instruction.totpCode !== null &&
     instruction.totpCode.length > 0 &&
     group.otpInput !== null &&
-    isInputEligibleForAutofill(group.otpInput, getComputedStyleFn)
+    isInputEligibleForAutofill(group.otpInput, getComputedStyleFn, viewport)
   ) {
     writeInputValueNatively(group.otpInput, instruction.totpCode);
     filledTotp = true;
