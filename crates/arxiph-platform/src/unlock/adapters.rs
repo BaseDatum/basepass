@@ -94,7 +94,9 @@ pub fn is_throwaway_keychain_configured() -> bool {
 /// - `memory` -> [`QuickstartKeystore::InMemoryTest`] (zero OS keychain access)
 /// - `throwaway:<path>` on macOS -> [`QuickstartKeystore::Custom`] backed by
 ///   [`ThrowawayFileKeystore`] pointing solely at `<path>`
-/// - `throwaway:<path>` on non-macOS -> [`QuickstartKeystore::InMemoryTest`]
+/// - `throwaway:<path>` on non-macOS debug builds -> [`QuickstartKeystore::Custom`] backed by
+///   [`privatebase::sync_engine::FileTestKeystore`] pointing solely at `<path>`
+/// - `throwaway:<path>` on non-macOS release builds -> [`QuickstartKeystore::InMemoryTest`]
 /// - unset / `os` -> [`QuickstartKeystore::OsDefault`]
 #[must_use]
 pub fn resolve_quickstart_keystore(service: &str) -> QuickstartKeystore {
@@ -115,7 +117,21 @@ pub fn resolve_quickstart_keystore_for(
             {
                 QuickstartKeystore::Custom(Arc::new(ThrowawayFileKeystore::new(service, path)))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(
+                not(target_os = "macos"),
+                not(target_arch = "wasm32"),
+                debug_assertions
+            ))]
+            {
+                let _ = service;
+                QuickstartKeystore::Custom(Arc::new(
+                    privatebase::sync_engine::FileTestKeystore::new(path),
+                ))
+            }
+            #[cfg(all(
+                not(target_os = "macos"),
+                any(target_arch = "wasm32", not(debug_assertions))
+            ))]
             {
                 let _ = (service, path);
                 QuickstartKeystore::InMemoryTest
@@ -127,8 +143,9 @@ pub fn resolve_quickstart_keystore_for(
 /// Resolve an `Arc<dyn privatebase::Keystore>` honoring [`ENV_ARXIPH_KEYSTORE`].
 ///
 /// Returns `Ok(None)` when [`KeystoreSelection::OsDefault`] is active so callers can select
-/// their platform `OsKeystore`, `Ok(Some(InMemoryKeystore))` for `memory`, and
-/// `Ok(Some(ThrowawayFileKeystore))` for `throwaway:<path>` on macOS.
+/// their platform `OsKeystore`, `Ok(Some(InMemoryKeystore))` for `memory`,
+/// `Ok(Some(ThrowawayFileKeystore))` for `throwaway:<path>` on macOS, and
+/// `Ok(Some(FileTestKeystore))` for `throwaway:<path>` on non-macOS debug builds.
 pub fn resolve_override_keystore(service: &str) -> Result<Option<Arc<dyn Keystore>>, String> {
     match keystore_selection_from_env() {
         KeystoreSelection::OsDefault => Ok(None),
@@ -138,7 +155,21 @@ pub fn resolve_override_keystore(service: &str) -> Result<Option<Arc<dyn Keystor
             {
                 Ok(Some(Arc::new(ThrowawayFileKeystore::new(service, path))))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(all(
+                not(target_os = "macos"),
+                not(target_arch = "wasm32"),
+                debug_assertions
+            ))]
+            {
+                let _ = service;
+                Ok(Some(Arc::new(
+                    privatebase::sync_engine::FileTestKeystore::new(path),
+                )))
+            }
+            #[cfg(all(
+                not(target_os = "macos"),
+                any(target_arch = "wasm32", not(debug_assertions))
+            ))]
             {
                 let _ = (service, path);
                 Err(
