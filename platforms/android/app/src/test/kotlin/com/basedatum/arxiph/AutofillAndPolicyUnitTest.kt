@@ -583,9 +583,10 @@ class AutofillAndPolicyUnitTest {
         // Gateway pre-hashed clientDataHash path prefers PQ ML-DSA-65 (-49) even when ES256 (-7)
         // appears first, prefers ML-DSA-44 (-48) over -7, and rejects non-32-byte hashes.
         val gateway = FakeVaultGateway(
-            locked = false,
-            candidatesByDomain = emptyMap(),
-            revealed = emptyMap(),
+            initialLocked = false,
+            validPassword = "mobile-master-password-2026!",
+            candidates = emptyList(),
+            secrets = emptyMap(),
             totps = emptyMap(),
         )
         val validHash = ByteArray(32) { 0x5C }
