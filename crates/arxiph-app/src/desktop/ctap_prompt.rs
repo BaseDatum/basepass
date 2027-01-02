@@ -845,6 +845,12 @@ pub fn format_biometric_error(action: &str, err: &arxiph_platform::unlock::Unloc
 /// Map a vault unlock [`arxiph_store::StoreError`] from a Passkey PRF ceremony to a clear,
 /// user-facing passkey failure message (explicitly handling Private Base `E2006` for
 /// mismatched or all-zero PRF outputs).
+#[cfg(any(
+    test,
+    target_os = "macos",
+    target_os = "ios",
+    all(feature = "fido2", target_os = "linux")
+))]
 #[must_use]
 pub(crate) fn format_passkey_unlock_error(err: &arxiph_store::StoreError) -> String {
     use privatebase::error_codes;
