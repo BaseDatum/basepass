@@ -21,7 +21,6 @@ use arxiph_store::shared::{
 use clap::{Args, Subcommand, ValueEnum};
 use privatebase::evidence::Period;
 use privatebase::shares::{AcceptShareDestination, ShareMode, ShareOptions};
-use privatebase::sync_engine::EngineDatabaseAccess as _;
 
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
@@ -987,7 +986,7 @@ mod tests {
         use tempfile::TempDir;
 
         let dir = TempDir::new().expect("tempdir");
-        let hub = Arc::new(InMemoryRendezvousHub::new());
+        let hub = InMemoryRendezvousHub::new();
         let open_member = |slot: &str| {
             let opts = Options::new()
                 .database_name("cli-team")
@@ -1054,50 +1053,40 @@ mod tests {
             .await
             .expect("put attachment");
 
-        let invite_bob = alice
-            .privatebase()
-            .create_share(ShareOptions {
-                role: Some(Role::editor()),
-                display_hint: Some("CLI Team".to_owned()),
-                ..ShareOptions::default()
-            })
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let responder = tokio::spawn(run_live_claim_responder(
+            alice.privatebase().database().expect("alice db"),
+            cancel_rx,
+        ));
+        let alice_mgr = SharedVaultManager::new(&alice);
+        let invite_bob = alice_mgr
+            .create_shared_vault_invite(ShareOptions::role(Role::Editor))
             .await
-            .expect("create share");
-        let bob_accept = tokio::spawn({
-            let pb = Arc::clone(bob.privatebase());
-            let uri = invite_bob.clone();
-            async move { pb.accept_share(&uri, AcceptShareDestination::database("cli-team")).await }
-        });
-        let _ = run_live_claim_responder(
-            &alice.privatebase().database().expect("alice db"),
-            Duration::from_secs(5),
-        )
-        .await;
-        let bob_share = bob_accept.await.expect("join").expect("bob accept");
-        let share_id = bob_share.id.to_hex();
-
-        let invite_carol = alice
-            .privatebase()
-            .create_invite(&share_id, Role::editor(), Some("Carol"))
+            .expect("create invite for bob");
+        let bob_info = SharedVaultManager::new(&bob)
+            .accept_shared_vault_invite(&invite_bob, AcceptShareDestination::database("cli-team"))
+            .await
+            .expect("bob accepts");
+        let share_id = bob_info.id.to_hex();
+        let invite_carol = alice_mgr
+            .invite_member(&share_id, VaultRole::Editor, Some("Carol"))
             .await
             .expect("invite carol");
-        let carol_accept = tokio::spawn({
-            let pb = Arc::clone(carol.privatebase());
-            let uri = invite_carol.clone();
-            async move { pb.accept_share(&uri, AcceptShareDestination::database("cli-team")).await }
-        });
-        let _ = run_live_claim_responder(
-            &alice.privatebase().database().expect("alice db"),
-            Duration::from_secs(5),
-        )
-        .await;
-        let _ = carol_accept.await.expect("join").expect("carol accept");
+        let _ = SharedVaultManager::new(&carol)
+            .accept_shared_vault_invite(
+                &invite_carol,
+                AcceptShareDestination::database("cli-team"),
+            )
+            .await
+            .expect("carol accepts");
+        let _ = cancel_tx.send(true);
+        let _ = responder.await;
 
-        let members = alice.privatebase().members(&share_id).expect("members");
+        let members = alice_mgr.list_members(&share_id).expect("members");
         let non_local: Vec<String> = members
             .iter()
-            .filter(|m| !m.is_me)
-            .map(|m| m.member_id.to_hex())
+            .filter(|m| !m.is_local)
+            .map(|m| m.member_id_hex.clone())
             .collect();
         assert_eq!(non_local.len(), 2);
         let remaining_id = non_local[0].clone();

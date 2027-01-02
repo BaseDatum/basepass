@@ -22,7 +22,6 @@ use arxiph_crypto::SecretString;
 use arxiph_crypto::secret::{ExposeSecret, secret_string};
 use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
 use clap::Args;
-use privatebase::QueryRowExt as _;
 
 use crate::agent::enforce_cli_seat_secret_access;
 use crate::commands::resolve_item_id;

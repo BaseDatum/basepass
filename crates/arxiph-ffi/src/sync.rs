@@ -310,6 +310,7 @@ fn hex_nibble(byte: u8) -> Result<u8, FfiError> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "sync")]
     #[test]
     fn synced_mobile_open_turns_lan_discovery_on() {
         let opts = build_mobile_synced_open_options(
