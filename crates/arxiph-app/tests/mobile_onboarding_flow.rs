@@ -209,16 +209,20 @@ fn fresh_mobile_install_never_opens_unlocked_and_completes_onboarding_lock_unloc
     });
     assert!(
         poll_until(&mut rt, Duration::from_secs(10), |s| {
-            s.onboarding()
-                .is_some_and(|o| o.step == OnboardingStep::Biometrics)
+            s.onboarding().is_some_and(|o| {
+                o.recovery_kit_confirmed
+                    && matches!(o.step, OnboardingStep::Biometrics | OnboardingStep::Handle)
+            })
         }),
-        "confirming 3 Recovery Kit words must advance to Biometrics step"
+        "confirming 3 Recovery Kit words must confirm kit and advance to Biometrics or Handle"
     );
-    assert_no_horizontal_overflow(&rt, PHONE_VIEWPORT_SIZE.0, "onboarding-biometrics");
 
-    // 5. Skip optional Biometrics -> Handle -> Import -> Done (Unlocked).
-    rt.update(|s, tx| s.advance_from_onboarding_biometrics(tx));
-    settle(&mut rt);
+    // 5. Skip optional Biometrics (when platform offers biometric/passkey unlock) -> Handle -> Import -> Done (Unlocked).
+    if rt.state.onboarding().map(|o| o.step) == Some(OnboardingStep::Biometrics) {
+        assert_no_horizontal_overflow(&rt, PHONE_VIEWPORT_SIZE.0, "onboarding-biometrics");
+        rt.update(|s, tx| s.advance_from_onboarding_biometrics(tx));
+        settle(&mut rt);
+    }
     assert_eq!(
         rt.state.onboarding().map(|o| o.step),
         Some(OnboardingStep::Handle)
