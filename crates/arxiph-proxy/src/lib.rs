@@ -24,6 +24,12 @@
 
 #![forbid(unsafe_code)]
 
+mod atomic_file;
+mod endpoints_config;
+mod endpoints_mtls;
+mod endpoints_pg;
+mod endpoints_pg_wire;
+mod endpoints_redis;
 mod http_forward;
 mod http_inject;
 mod http_proxy_config;
