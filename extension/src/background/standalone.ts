@@ -26,6 +26,11 @@ import type {
   StandaloneWasmExports,
   WasmCryptoBridge,
 } from "../wasm/loader.ts";
+import {
+  unwrapVaultItemKeyWithPassphrase,
+  validateNewStandalonePassphrase,
+  wrapVaultItemKeyWithPassphrase,
+} from "./standalone_kdf.ts";
 
 function sqlText(value: string): BrowserSqlValue {
   return { kind: "Text", textValue: value };
@@ -153,13 +158,10 @@ export class StandaloneVaultController {
   private vaultItemKeyHex: string | null = null;
 
   /**
-   * Non-extractable WebCrypto AES-GCM wrapped fallback for environments without an OPFS
-   * `Database` handle (e.g. unit tests) so lock/unlock preserves the same `VaultItemKey`
-   * without leaving plaintext key hex in JS state while locked (`BL-30`).
+   * Passphrase-encrypted (`PBKDF2-HMAC-SHA-256` + `AES-256-GCM`) JSON envelope of the
+   * `VaultItemKey`. Never stores any KEK or plaintext key material while locked.
    */
-  private memoryWrappingKey: CryptoKey | null = null;
-  private wrappedVaultKeyCiphertext: { readonly iv: Uint8Array; readonly ct: Uint8Array } | null =
-    null;
+  private wrappedVaultKeyEnvelopeJson: string | null = null;
 
   /** Active `privatebase-wasm` OPFS `Database` handle when available in browser worker. */
   private browserDb: PrivateBaseBrowserDatabaseHandle | null = null;
@@ -195,17 +197,20 @@ export class StandaloneVaultController {
   }
 
   /**
-   * Enable Standalone Mode, initialize the OPFS SQLite pool and Arxiph 14-table CRDT schema
-   * via `privatebase-wasm`, and unlock the standalone vault session in worker RAM.
+   * Enable Standalone Mode with a user-supplied passphrase, initialize the OPFS SQLite pool
+   * and Arxiph 14-table CRDT schema via `privatebase-wasm`, and unlock the standalone vault
+   * session in worker RAM.
    */
-  async enable(
-    options: {
-      readonly vaultName?: string;
-      readonly relayUrl?: string;
-      readonly credentialsJson?: string;
-    } = {},
-  ): Promise<void> {
+  async enable(options: {
+    readonly passphrase: string;
+    readonly vaultName?: string;
+    readonly relayUrl?: string;
+    readonly credentialsJson?: string;
+  }): Promise<void> {
     const exports = this.requireExports();
+    if (typeof options.passphrase !== "string" || options.passphrase.length === 0) {
+      throw new Error("A Standalone Mode passphrase is required to enable Standalone Mode.");
+    }
     if (options.vaultName && options.vaultName.trim().length > 0) {
       this.vaultName = options.vaultName.trim();
     }
@@ -261,7 +266,7 @@ export class StandaloneVaultController {
       }
     }
 
-    await this.restoreOrCreateVaultItemKey();
+    await this.restoreOrCreateVaultItemKey(options.passphrase);
     this.enabled = true;
     this.locked = false;
   }
@@ -272,22 +277,25 @@ export class StandaloneVaultController {
     this.vaultItemKeyHex = null;
   }
 
-  /** Unlock Standalone Mode and restore the persisted `VaultItemKey` (never regenerating a new one). */
-  async unlock(): Promise<void> {
+  /**
+   * Unlock Standalone Mode by authenticating `passphrase` and unwrapping the persisted
+   * `VaultItemKey` envelope (never regenerating a new key and never unlocking without auth).
+   */
+  async unlock(passphrase: string): Promise<void> {
     this.requireExports();
     if (!this.enabled) {
-      await this.enable();
-      return;
+      throw new Error("Standalone Mode is not enabled.");
     }
-    if (this.vaultItemKeyHex === null) {
-      const restored = await this.unwrapPersistedVaultItemKey();
-      if (restored === null) {
-        throw new Error(
-          "Standalone Mode vault key is unavailable; re-enable Standalone Mode to re-open the OPFS database.",
-        );
-      }
-      this.vaultItemKeyHex = restored;
+    if (typeof passphrase !== "string" || passphrase.length === 0) {
+      throw new Error("Standalone Mode passphrase is required to unlock.");
     }
+    const restored = await this.unwrapPersistedVaultItemKey(passphrase);
+    if (restored === null) {
+      throw new Error(
+        "Standalone Mode vault key is unavailable; re-enable Standalone Mode to re-open the OPFS database.",
+      );
+    }
+    this.vaultItemKeyHex = restored;
     this.locked = false;
   }
 
@@ -296,27 +304,33 @@ export class StandaloneVaultController {
     this.enabled = false;
     this.locked = true;
     this.vaultItemKeyHex = null;
-    this.memoryWrappingKey = null;
-    this.wrappedVaultKeyCiphertext = null;
+    this.wrappedVaultKeyEnvelopeJson = null;
     this.browserDb = null;
     this.sealedRows.clear();
   }
 
-  private async restoreOrCreateVaultItemKey(): Promise<void> {
-    if (this.vaultItemKeyHex !== null) {
+  private async restoreOrCreateVaultItemKey(passphrase: string): Promise<void> {
+    const existingEnvelope = this.readPersistedWrappedKeyEnvelope();
+    if (existingEnvelope !== null) {
+      const restored = await unwrapVaultItemKeyWithPassphrase(
+        this.vaultId,
+        existingEnvelope,
+        passphrase,
+      );
+      this.wrappedVaultKeyEnvelopeJson = existingEnvelope;
+      this.vaultItemKeyHex = restored;
       return;
     }
-    const existing = await this.unwrapPersistedVaultItemKey();
-    if (existing !== null) {
-      this.vaultItemKeyHex = existing;
-      return;
-    }
+
+    validateNewStandalonePassphrase(passphrase);
     const freshKeyHex = randomHex(32);
-    await this.persistVaultItemKey(freshKeyHex);
+    const envelopeJson = await wrapVaultItemKeyWithPassphrase(this.vaultId, freshKeyHex, passphrase);
+    await this.persistWrappedVaultKeyEnvelope(envelopeJson);
     this.vaultItemKeyHex = freshKeyHex;
   }
 
-  private async persistVaultItemKey(keyHex: string): Promise<void> {
+  private async persistWrappedVaultKeyEnvelope(envelopeJson: string): Promise<void> {
+    this.wrappedVaultKeyEnvelopeJson = envelopeJson;
     const db = this.browserDb;
     if (
       db !== null &&
@@ -325,38 +339,15 @@ export class StandaloneVaultController {
     ) {
       const nowMs = Date.now();
       await db.execute(
-        `INSERT OR IGNORE INTO vault_meta (id, name, created_at_ms, updated_at_ms, schema_version)
-         VALUES (?1, ?2, ?3, ?4, 1)`,
+        `INSERT OR IGNORE INTO vault_meta (vault_id, vault_name, created_at_ms, updated_at_ms)
+         VALUES (?1, ?2, ?3, ?4)`,
         [sqlText(this.vaultId), sqlText(this.vaultName), sqlInt(nowMs), sqlInt(nowMs)],
       );
-      db.setSecretText("vault_meta", [sqlText(this.vaultId)], "vault_item_key", keyHex);
-      return;
-    }
-
-    // Fallback for test environments without an OPFS `Database`: wrap under a non-extractable
-    // WebCrypto AES-GCM key so lock() drops plaintext hex while unlock() restores the same key.
-    if (globalThis.crypto?.subtle) {
-      const wrappingKey =
-        this.memoryWrappingKey ??
-        (await globalThis.crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-          "encrypt",
-          "decrypt",
-        ]));
-      this.memoryWrappingKey = wrappingKey;
-      const iv = new Uint8Array(12);
-      globalThis.crypto.getRandomValues(iv);
-      const plaintext = new TextEncoder().encode(keyHex);
-      const encrypted = await globalThis.crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        wrappingKey,
-        plaintext,
-      );
-      plaintext.fill(0);
-      this.wrappedVaultKeyCiphertext = { iv, ct: new Uint8Array(encrypted) };
+      db.setSecretText("vault_meta", [sqlText(this.vaultId)], "vault_item_key", envelopeJson);
     }
   }
 
-  private async unwrapPersistedVaultItemKey(): Promise<string | null> {
+  private readPersistedWrappedKeyEnvelope(): string | null {
     const db = this.browserDb;
     if (
       db !== null &&
@@ -367,7 +358,7 @@ export class StandaloneVaultController {
       if (handle !== null && handle.token.length > 0) {
         try {
           const revealed = db.revealSecretText(handle.token);
-          if (revealed.length === 64) {
+          if (revealed.length > 0) {
             return revealed;
           }
         } finally {
@@ -376,22 +367,15 @@ export class StandaloneVaultController {
       }
     }
 
-    if (
-      this.memoryWrappingKey !== null &&
-      this.wrappedVaultKeyCiphertext !== null &&
-      globalThis.crypto?.subtle
-    ) {
-      const iv = new Uint8Array(this.wrappedVaultKeyCiphertext.iv);
-      const ct = new Uint8Array(this.wrappedVaultKeyCiphertext.ct);
-      const decrypted = await globalThis.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv },
-        this.memoryWrappingKey,
-        ct,
-      );
-      return new TextDecoder().decode(new Uint8Array(decrypted));
-    }
+    return this.wrappedVaultKeyEnvelopeJson;
+  }
 
-    return null;
+  private async unwrapPersistedVaultItemKey(passphrase: string): Promise<string | null> {
+    const envelopeJson = this.readPersistedWrappedKeyEnvelope();
+    if (envelopeJson === null) {
+      return null;
+    }
+    return await unwrapVaultItemKeyWithPassphrase(this.vaultId, envelopeJson, passphrase);
   }
 
   /** Query non-secret metadata candidates matching optional URI and/or text search. */

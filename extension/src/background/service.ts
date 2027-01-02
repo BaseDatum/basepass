@@ -178,7 +178,7 @@ export class BackgroundService {
       case "POPUP_UNPAIR":
         return await this.handleUnpair();
       case "POPUP_UNLOCK":
-        return await this.handleUnlock(message.method);
+        return await this.handleUnlock(message.method, message.passphrase);
       case "POPUP_LOCK":
         return await this.handleLock();
       case "POPUP_SEARCH_ITEMS":
@@ -219,7 +219,11 @@ export class BackgroundService {
         this.pendingAutosaveDraft = null;
         return { ok: true, message: "Dismissed pending login save." };
       case "POPUP_ENABLE_STANDALONE":
-        return await this.handleEnableStandalone(message.vaultName, message.relayUrl);
+        return await this.handleEnableStandalone(
+          message.passphrase,
+          message.vaultName,
+          message.relayUrl,
+        );
       case "POPUP_DISABLE_STANDALONE":
         return this.handleDisableStandalone();
       case "POPUP_SYNC_STANDALONE":
@@ -1075,10 +1079,19 @@ export class BackgroundService {
     }
   }
 
-  private async handleUnlock(method: "biometric" | "interactive"): Promise<PopupActionReply> {
+  private async handleUnlock(
+    method: "biometric" | "interactive" | "passphrase",
+    passphrase?: string,
+  ): Promise<PopupActionReply> {
     if (this.standalone.isEnabled()) {
+      if (method !== "passphrase" || typeof passphrase !== "string" || passphrase.length === 0) {
+        return {
+          ok: false,
+          error: "Enter your Standalone Mode passphrase to unlock.",
+        };
+      }
       try {
-        await this.standalone.unlock();
+        await this.standalone.unlock(passphrase);
         return { ok: true, message: "Standalone OPFS vault unlocked." };
       } catch (err) {
         return {
@@ -1088,10 +1101,15 @@ export class BackgroundService {
       }
     }
     try {
+      if (method === "passphrase" && (typeof passphrase !== "string" || passphrase.length === 0)) {
+        return { ok: false, error: "Passphrase is required to unlock." };
+      }
       const unlockMethod =
         method === "biometric"
           ? ({ kind: "biometric", prompt: "Unlock Arxiph for browser autofill" } as const)
-          : ({ kind: "interactive" } as const);
+          : method === "passphrase"
+            ? ({ kind: "passphrase", passphrase: passphrase as string } as const)
+            : ({ kind: "interactive" } as const);
       await this.nativeHost.unlock(unlockMethod);
       return { ok: true, message: "Vault unlocked." };
     } catch (err) {
@@ -1469,11 +1487,19 @@ export class BackgroundService {
   }
 
   private async handleEnableStandalone(
+    passphrase: string,
     vaultName?: string,
     relayUrl?: string,
   ): Promise<PopupActionReply> {
+    if (typeof passphrase !== "string" || passphrase.length === 0) {
+      return {
+        ok: false,
+        error: "A Standalone Mode passphrase (minimum 8 characters) is required.",
+      };
+    }
     try {
       await this.standalone.enable({
+        passphrase,
         ...(vaultName ? { vaultName } : {}),
         ...(relayUrl ? { relayUrl } : {}),
       });

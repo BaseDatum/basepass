@@ -213,7 +213,11 @@ export type PopupToBackgroundMessage =
   | { readonly type: "POPUP_PAIR_START"; readonly clientLabel?: string }
   | { readonly type: "POPUP_PAIR_FINISH" }
   | { readonly type: "POPUP_UNPAIR" }
-  | { readonly type: "POPUP_UNLOCK"; readonly method: "biometric" | "interactive" }
+  | {
+      readonly type: "POPUP_UNLOCK";
+      readonly method: "biometric" | "interactive" | "passphrase";
+      readonly passphrase?: string;
+    }
   | { readonly type: "POPUP_LOCK" }
   | { readonly type: "POPUP_SEARCH_ITEMS"; readonly query: string; readonly uri?: string }
   | {
@@ -266,6 +270,7 @@ export type PopupToBackgroundMessage =
     }
   | {
       readonly type: "POPUP_ENABLE_STANDALONE";
+      readonly passphrase: string;
       readonly vaultName?: string;
       readonly relayUrl?: string;
     }

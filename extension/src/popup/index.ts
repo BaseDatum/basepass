@@ -502,9 +502,13 @@ async function bootstrapPopup(): Promise<void> {
         }
       }
       const enableStandaloneBtn = byId<HTMLButtonElement>("cx-enable-standalone-btn");
+      const setupPassInput = byId<HTMLInputElement>("cx-standalone-setup-passphrase");
       const standaloneCopy = byId<HTMLElement>("cx-standalone-unpaired-copy");
       if (enableStandaloneBtn !== null) {
         enableStandaloneBtn.disabled = state.standaloneAvailable === false;
+      }
+      if (setupPassInput !== null) {
+        setupPassInput.disabled = state.standaloneAvailable === false;
       }
       if (standaloneCopy !== null && state.standaloneAvailable === false) {
         standaloneCopy.textContent =
@@ -515,6 +519,16 @@ async function bootstrapPopup(): Promise<void> {
 
     if (state.locked) {
       if (locked !== null) locked.hidden = false;
+      const lockedCopy = byId<HTMLElement>("cx-locked-copy");
+      const pairedControls = byId<HTMLElement>("cx-unlock-paired-controls");
+      const standaloneForm = byId<HTMLFormElement>("cx-unlock-standalone-form");
+      if (lockedCopy !== null) {
+        lockedCopy.textContent = isStandalone
+          ? "Enter your Standalone Mode passphrase to unlock your local OPFS vault."
+          : "Unlock Arxiph Desktop with biometrics or your master passphrase to autofill logins and passkeys.";
+      }
+      if (pairedControls !== null) pairedControls.hidden = isStandalone;
+      if (standaloneForm !== null) standaloneForm.hidden = !isStandalone;
       return;
     }
 
@@ -599,13 +613,46 @@ async function bootstrapPopup(): Promise<void> {
   });
 
   byId<HTMLButtonElement>("cx-enable-standalone-btn")?.addEventListener("click", () => {
+    const passInput = byId<HTMLInputElement>("cx-standalone-setup-passphrase");
+    const passphrase = passInput?.value ?? "";
+    if (passphrase.trim().length === 0 || passphrase.length < 8) {
+      setBanner("Enter a Standalone Mode passphrase (at least 8 characters).", "error");
+      passInput?.focus();
+      return;
+    }
+    if (passInput !== null) passInput.value = "";
     void ext.runtime
-      .sendMessage<PopupActionReply>({ type: "POPUP_ENABLE_STANDALONE" })
+      .sendMessage<PopupActionReply>({ type: "POPUP_ENABLE_STANDALONE", passphrase })
       .then(async (reply) => {
         setBanner(
           reply.ok
             ? (reply.message ?? "Standalone Mode enabled.")
             : (reply.error ?? "Standalone Mode unavailable."),
+          reply.ok ? "success" : "error",
+        );
+        await refreshState();
+      });
+  });
+
+  byId<HTMLFormElement>("cx-unlock-standalone-form")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const passInput = byId<HTMLInputElement>("cx-standalone-unlock-passphrase");
+    const passphrase = passInput?.value ?? "";
+    if (passInput !== null) passInput.value = "";
+    if (passphrase.length === 0) {
+      setBanner("Enter your Standalone Mode passphrase to unlock.", "error");
+      passInput?.focus();
+      return;
+    }
+    void ext.runtime
+      .sendMessage<PopupActionReply>({
+        type: "POPUP_UNLOCK",
+        method: "passphrase",
+        passphrase,
+      })
+      .then(async (reply) => {
+        setBanner(
+          reply.ok ? (reply.message ?? "Unlocked.") : (reply.error ?? "Unlock failed."),
           reply.ok ? "success" : "error",
         );
         await refreshState();
