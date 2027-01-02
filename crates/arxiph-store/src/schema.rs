@@ -357,6 +357,29 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
     }
 }
 
+/// Steady-state SQLite pragmas for `VaultProfile::Mobile`.
+///
+/// On iOS/Android, also sets `PRAGMA temp_store = FILE` to stay inside strict 30 MiB AutoFill
+/// extension Jetsam limits. On desktop OSes (including Windows NTFS, where temp files trigger
+/// antivirus scanning), keeping transient B-trees in memory avoids multi-second stalls while
+/// preserving the 64 KiB page-cache bound.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+const MOBILE_STEADY_PRAGMAS: &str = "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;";
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+const MOBILE_STEADY_PRAGMAS: &str =
+    "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA shrink_memory;";
+
+/// Enforce steady-state `VaultProfile::Mobile` SQLite memory limits and trim page buffers.
+pub(crate) fn apply_mobile_steady_pragmas(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<(), StoreError> {
+    db.with_connection(|conn| {
+        conn.execute_batch(MOBILE_STEADY_PRAGMAS)
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .map_err(|err| StoreError::Schema(err.to_string()))
+}
+
 /// Idempotently initialize all 14 Arxiph tables, register them with CRDT merge rules,
 /// declare secret columns, configure per-column history depths, and set sealed blob column
 /// policies.
@@ -396,13 +419,7 @@ pub(crate) fn initialize_schema_with_cache(
 
     if schema_already_initialized(&db, profile) {
         if low_memory_cache {
-            db.with_connection(|conn| {
-                conn.execute_batch(
-                    "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
-                )
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-            })
-            .map_err(|err| StoreError::Schema(err.to_string()))?;
+            apply_mobile_steady_pragmas(&db)?;
         }
         return Ok(());
     }
@@ -428,10 +445,19 @@ pub(crate) fn initialize_schema_with_cache(
     // 1a. Migrate legacy or `singleton`-PK `vault_meta` schemas before DDL/trigger/sync setup.
     let vault_meta_rebuilt = migrate_vault_meta_schema(&db)?;
 
-    // 1. Create tables and non-unique indexes.
-    for ddl in SCHEMA_DDL {
-        pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
-    }
+    // 1. Create tables and non-unique indexes in a single atomic transaction (avoids 31 separate
+    // WAL fsyncs on fresh vault creation).
+    db.with_connection(|conn| {
+        let mut batch = String::from("BEGIN IMMEDIATE;\n");
+        for ddl in SCHEMA_DDL {
+            batch.push_str(ddl);
+            batch.push_str(";\n");
+        }
+        batch.push_str("COMMIT;");
+        conn.execute_batch(&batch)
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .map_err(|err| StoreError::Schema(err.to_string()))?;
 
     // 1b. Enforce `vault_meta` singleton row count & non-empty `vault_id` at SQLite level,
     //     replacing any stale `NEW.singleton` trigger left behind by builds from `35bef6c`..`c175165`.
@@ -484,13 +510,7 @@ pub(crate) fn initialize_schema_with_cache(
     // 6. Enforce the tight AutoFill page-cache and temp-store limits and release transient
     // DDL/schema-init SQLite page buffers immediately on low-memory mobile extensions.
     if low_memory_cache {
-        db.with_connection(|conn| {
-            conn.execute_batch(
-                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
-            )
-            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-        })
-        .map_err(|err| StoreError::Schema(err.to_string()))?;
+        apply_mobile_steady_pragmas(&db)?;
     }
 
     Ok(())

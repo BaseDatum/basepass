@@ -205,13 +205,13 @@ pub(crate) async fn enable_travel_mode_with_options(
             }
         }
 
-        let pb_report = match target_keystore {
+        let run_purge = || match target_keystore.as_ref() {
             Some(ks) => privatebase::sync_engine::purge_local_replica(
                 &vault.db_path,
                 &purge_opts,
                 Some(ks.as_ref()),
             )
-            .map_err(StoreError::from_privatebase)?,
+            .map_err(StoreError::from_privatebase),
             None => {
                 let default_ks = default_quickstart_keystore();
                 PrivateBase::purge_local_replica_with_options(
@@ -219,7 +219,32 @@ pub(crate) async fn enable_travel_mode_with_options(
                     &purge_opts,
                     &default_ks,
                 )
-                .map_err(StoreError::from_privatebase)?
+                .map_err(StoreError::from_privatebase)
+            }
+        };
+        #[cfg(not(windows))]
+        let pb_report = run_purge()?;
+        #[cfg(windows)]
+        let pb_report = {
+            let mut attempt = 0u32;
+            loop {
+                match run_purge() {
+                    Ok(report) => break report,
+                    Err(StoreError::Io(ref err))
+                        if matches!(err.raw_os_error(), Some(32 | 33)) && attempt < 120 =>
+                    {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    Err(StoreError::PrivateBase { ref message, .. })
+                        if (message.contains("os error 32") || message.contains("os error 33"))
+                            && attempt < 120 =>
+                    {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    Err(err) => return Err(err),
+                }
             }
         };
 

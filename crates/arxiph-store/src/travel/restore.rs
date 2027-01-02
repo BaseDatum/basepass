@@ -166,6 +166,19 @@ where
 }
 
 pub(crate) fn remove_file_if_present(path: &Path) -> Result<bool, StoreError> {
+    #[cfg(windows)]
+    {
+        for attempt in 0..120u32 {
+            match fs::remove_file(path) {
+                Ok(()) => return Ok(true),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(err) if matches!(err.raw_os_error(), Some(32 | 33)) && attempt + 1 < 120 => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(err) => return Err(StoreError::Io(err)),
+            }
+        }
+    }
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),

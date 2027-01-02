@@ -148,7 +148,26 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
     }
 
     // 3. Build the engines, which starts Private Base's background inbox scheduler.
-    let _ = pb.contacts().list().map_err(StoreError::from_privatebase)?;
+    // On mobile profiles, temporarily raise the page cache from 64 KiB to 1 MiB across Private
+    // Base's one-time contacts/handles/inbox DDL so initial table creation does not spill pages
+    // on every trigger, then immediately restore the 64 KiB steady-state mobile limits.
+    let mobile_db = if vault.profile() == crate::VaultProfile::Mobile {
+        pb.database().ok()
+    } else {
+        None
+    };
+    if let Some(ref db) = mobile_db {
+        use privatebase::sync_engine::EngineDatabaseAccess as _;
+        let _ = db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        });
+    }
+    let list_res = pb.contacts().list().map_err(StoreError::from_privatebase);
+    if let Some(ref db) = mobile_db {
+        let _ = crate::schema::apply_mobile_steady_pragmas(db);
+    }
+    let _ = list_res?;
 
     let _ = vault.contacts_setup_cell().set(());
     Ok(())
