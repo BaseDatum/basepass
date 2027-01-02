@@ -711,8 +711,17 @@ fn build_security_level_card(
                     target_level: target,
                 });
             } else if let Some(u) = s.unlocked_mut() {
-                u.security_level = target;
-                u.security_level_blocked = None;
+                if u.security_level == arxiph_crypto::SecurityLevel::Cnsa2
+                    && target == arxiph_crypto::SecurityLevel::Standard
+                {
+                    u.security_level_blocked = Some((
+                        target,
+                        vec!["CNSA 2.0 vaults cannot be downgraded to Standard.".to_owned()],
+                    ));
+                } else {
+                    u.security_level = target;
+                    u.security_level_blocked = None;
+                }
             }
             tx.announce(
                 format!("Requested {} vault security level", target.display_label()),

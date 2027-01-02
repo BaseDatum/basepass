@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use arxiph_crypto::recipient::RecipientPublicKey;
 use arxiph_crypto::secret::ExposeSecret as _;
 use arxiph_store::ArxiphVault;
 use arxiph_store::shared::rbac::{
@@ -16,7 +17,6 @@ use arxiph_store::shared::rbac::{
 use arxiph_store::shared::{SharedVaultManager, VaultRole};
 use clap::{Args, Subcommand, ValueEnum};
 use privatebase::evidence::Period;
-use privatebase::roles::RemoveOptions;
 use privatebase::shares::{AcceptShareDestination, ShareMode, ShareOptions};
 
 use crate::exit::{CliError, CommandOutput};
@@ -143,7 +143,8 @@ pub enum SharedCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Evict a member from a Shared Vault and rotate share epoch keys (`remove_member`).
+    /// Evict a member from a Shared Vault, rotate VaultItemKey and per-item/attachment keys,
+    /// re-encrypt all item bodies and attachments, and seal level-matched PQ key handoffs.
     Evict {
         /// Shared Vault `share_id`.
         share_id: String,
@@ -152,6 +153,10 @@ pub enum SharedCommand {
         /// Request advisory wipe of the removed member's local copy.
         #[arg(long)]
         wipe: bool,
+        /// Explicit recipient public key for a remaining member (`<member_id_hex>=<pk_hex>`).
+        /// When omitted, registered keys are loaded from `vault_key_participants`.
+        #[arg(long = "recipient-key")]
+        recipient_keys: Vec<String>,
         /// Path to a local Arxiph vault database.
         #[arg(long)]
         vault: Option<PathBuf>,
@@ -396,18 +401,30 @@ pub async fn execute_shared(
             share_id,
             member_id,
             wipe,
+            recipient_keys,
             json,
             ..
         } => {
-            let report = vault
-                .privatebase()
-                .remove_member(
-                    share_id.trim(),
-                    member_id.trim(),
-                    RemoveOptions { ask_to_wipe: wipe },
+            let sid = share_id.trim();
+            let mid = member_id.trim();
+            let now_ms = now_secs.saturating_mul(1_000);
+            let security_level = vault.security_level()?;
+            let recipients = if recipient_keys.is_empty() {
+                vault.resolve_share_recipient_keys(sid, mid)?
+            } else {
+                parse_recipient_key_specs(&recipient_keys)?
+            };
+            let issuer_sk = vault.load_or_create_signing_key(security_level, now_ms)?;
+            let report = manager
+                .evict_member_and_rotate_keys_with_options(
+                    sid,
+                    mid,
+                    &recipients,
+                    &issuer_sk,
+                    now_ms,
+                    wipe,
                 )
-                .await
-                .map_err(arxiph_store::StoreError::from_privatebase)?;
+                .await?;
             if json {
                 let text = serde_json::to_string_pretty(&report).map_err(|err| {
                     CliError::general(format!("failed serializing evict JSON: {err}"))
@@ -415,11 +432,16 @@ pub async fn execute_shared(
                 return Ok(CommandOutput::stdout(text));
             }
             Ok(CommandOutput::stdout(format!(
-                "Evicted member {} from share {} (new_epoch={}).\n{}",
-                report.member_id.to_hex(),
-                share_id.trim(),
-                report.new_epoch,
-                report.explanation
+                "Evicted member {} from share {} (v{} -> v{}, {} item(s) rotated, {} attachment(s) re-encrypted, {} envelope(s), {}).\n{}",
+                report.removed_member_id_hex,
+                report.share_id,
+                report.previous_key_version,
+                report.new_key_version,
+                report.items_rewrapped,
+                report.attachments_reencrypted,
+                report.recipient_envelopes.len(),
+                report.security_level.display_label(),
+                report.pb_removal_summary
             )))
         }
         SharedCommand::Leave { share_id, json, .. } => {
@@ -475,6 +497,37 @@ pub async fn execute_shared(
             )))
         }
     }
+}
+
+fn parse_recipient_key_specs(
+    specs: &[String],
+) -> Result<Vec<(String, RecipientPublicKey)>, CliError> {
+    let mut out = Vec::with_capacity(specs.len());
+    for raw in specs {
+        let Some((member_raw, pk_hex)) = raw.split_once('=') else {
+            return Err(CliError::usage(format!(
+                "invalid --recipient-key '{raw}'; expected <member_id_hex>=<recipient_pk_hex>"
+            )));
+        };
+        let member = member_raw.trim();
+        if member.is_empty() {
+            return Err(CliError::usage(
+                "--recipient-key member_id_hex must not be empty",
+            ));
+        }
+        let pk_bytes = hex::decode(pk_hex.trim()).map_err(|err| {
+            CliError::usage(format!(
+                "invalid hex public key in --recipient-key for '{member}': {err}"
+            ))
+        })?;
+        let pk = RecipientPublicKey::from_bytes(&pk_bytes).map_err(|err| {
+            CliError::usage(format!(
+                "invalid PQ recipient public key for '{member}': {err}"
+            ))
+        })?;
+        out.push((member.to_owned(), pk));
+    }
+    Ok(out)
 }
 
 fn resolve_evidence_period(
@@ -555,6 +608,15 @@ mod tests {
             vec!["arx", "members", "share-1"],
             vec!["arx", "set-role", "share-1", "deadbeef", "--role", "editor"],
             vec!["arx", "evict", "share-1", "deadbeef", "--wipe"],
+            vec![
+                "arx",
+                "evict",
+                "share-1",
+                "deadbeef",
+                "--recipient-key",
+                "cafebabe=0200",
+                "--json",
+            ],
             vec!["arx", "leave", "share-1"],
             vec![
                 "arx",
@@ -580,5 +642,233 @@ mod tests {
 
         assert!(resolve_evidence_period(None, Some("2026-Q5"), 1_800_000_000).is_err());
         assert!(resolve_evidence_period(Some(0), None, 1_800_000_000).is_err());
+    }
+
+    #[test]
+    fn parse_recipient_key_specs_validates_hex_and_key_encoding() {
+        let sk = arxiph_crypto::recipient::RecipientSecretKey::from_seed_cnsa2(&[0x44; 32]);
+        let pk = sk.public_key();
+        let valid_spec = format!("deadbeef={}", hex::encode(pk.to_bytes()));
+        let parsed = parse_recipient_key_specs(&[valid_spec]).expect("parse valid spec");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "deadbeef");
+        assert_eq!(parsed[0].1, pk);
+
+        assert!(parse_recipient_key_specs(&["missing_equals".to_owned()]).is_err());
+        assert!(parse_recipient_key_specs(&["=0200".to_owned()]).is_err());
+        assert!(parse_recipient_key_specs(&["member=not-hex!".to_owned()]).is_err());
+        assert!(parse_recipient_key_specs(&["member=0200".to_owned()]).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cli_shared_evict_rotates_keys_reencrypts_items_and_attachments_and_fails_closed() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use arxiph_core::ItemType;
+        use arxiph_core::ids::ItemId;
+        use arxiph_core::item::{ItemContent, ItemMetadata, ItemPayload, LoginItem, VaultItem};
+        use arxiph_crypto::recipient::RecipientSecretKey;
+        use arxiph_crypto::secret::{SecretString, secret_bytes};
+        use arxiph_store::{
+            EnrolledParticipant, ParticipantKind, VaultOpenOptions, VaultProfile, VaultStore as _,
+        };
+        use privatebase::roles::Role;
+        use privatebase::sync_engine::share::setup::{
+            InMemoryRendezvousHub, ShareMailboxTransport, ShareSetupConfig, configure_share_setup,
+            detach_share_runtime, run_live_claim_responder,
+        };
+        use privatebase::{LockConfig, Options, QuickstartKeystore};
+        use tempfile::TempDir;
+
+        let dir = TempDir::new().expect("tempdir");
+        let hub = Arc::new(InMemoryRendezvousHub::new());
+        let open_member = |slot: &str| {
+            let opts = Options::new()
+                .database_name("cli-team")
+                .keystore(QuickstartKeystore::InMemoryTest)
+                .key_slot(slot)
+                .listen_addr("127.0.0.1:0".parse().expect("loopback"))
+                .lan_discovery(false)
+                .ephemeral(true);
+            VaultOpenOptions::new("CLI Team")
+                .with_profile(VaultProfile::Desktop)
+                .with_lock_config(LockConfig::off())
+                .with_privatebase_options(opts)
+                .allow_unprotected_for_tests()
+                .with_security_level(arxiph_crypto::SecurityLevel::Cnsa2)
+        };
+        let cfg_hub = |v: &ArxiphVault| {
+            configure_share_setup(
+                &v.privatebase().database().expect("db"),
+                ShareSetupConfig {
+                    app_id: [0xC3; 16],
+                    relay_hint: "relay://cli-shared-evict.local:4433".to_owned(),
+                    handshake_timeout: Duration::from_secs(5),
+                    poll_interval: Duration::from_millis(10),
+                    mailbox_transport: Some(Arc::clone(&hub) as Arc<dyn ShareMailboxTransport>),
+                    ..ShareSetupConfig::default()
+                },
+            );
+        };
+
+        let alice = ArxiphVault::open(dir.path().join("alice.db"), open_member("cli-a"))
+            .await
+            .expect("open alice");
+        let bob = ArxiphVault::open(dir.path().join("bob.db"), open_member("cli-b"))
+            .await
+            .expect("open bob");
+        let carol = ArxiphVault::open(dir.path().join("carol.db"), open_member("cli-c"))
+            .await
+            .expect("open carol");
+        cfg_hub(&alice);
+        cfg_hub(&bob);
+        cfg_hub(&carol);
+
+        let now_secs = 1_798_588_800_u64;
+        let now_ms = now_secs * 1_000;
+        let item_id = ItemId::new_v7(now_ms, [0x12; 10]);
+        let item = VaultItem::new(
+            ItemMetadata::new(item_id, alice.vault_id(), ItemType::Login, "CLI Secret", now_ms),
+            ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+                username: Some("ops@example.com".to_owned()),
+                password: Some(SecretString::from("cli-rotated-password")),
+                ..LoginItem::default()
+            }))),
+        )
+        .expect("valid item");
+        alice.put_item(&item, now_ms).await.expect("put item");
+        let att_meta = alice
+            .put_attachment(
+                item_id,
+                "token.bin",
+                Some("application/octet-stream"),
+                &secret_bytes(b"cli-attachment-bytes".to_vec()),
+                now_ms + 1,
+            )
+            .await
+            .expect("put attachment");
+
+        let invite_bob = alice
+            .privatebase()
+            .create_share(ShareOptions {
+                role: Some(Role::editor()),
+                display_hint: Some("CLI Team".to_owned()),
+                ..ShareOptions::default()
+            })
+            .await
+            .expect("create share");
+        let bob_accept = tokio::spawn({
+            let pb = Arc::clone(bob.privatebase());
+            let uri = invite_bob.clone();
+            async move { pb.accept_share(&uri, AcceptShareDestination::database("cli-team")).await }
+        });
+        let _ = run_live_claim_responder(
+            &alice.privatebase().database().expect("alice db"),
+            Duration::from_secs(5),
+        )
+        .await;
+        let bob_share = bob_accept.await.expect("join").expect("bob accept");
+        let share_id = bob_share.id.to_hex();
+
+        let invite_carol = alice
+            .privatebase()
+            .create_invite(&share_id, Role::editor(), Some("Carol"))
+            .await
+            .expect("invite carol");
+        let carol_accept = tokio::spawn({
+            let pb = Arc::clone(carol.privatebase());
+            let uri = invite_carol.clone();
+            async move { pb.accept_share(&uri, AcceptShareDestination::database("cli-team")).await }
+        });
+        let _ = run_live_claim_responder(
+            &alice.privatebase().database().expect("alice db"),
+            Duration::from_secs(5),
+        )
+        .await;
+        let _ = carol_accept.await.expect("join").expect("carol accept");
+
+        let members = alice.privatebase().members(&share_id).expect("members");
+        let non_local: Vec<String> = members
+            .iter()
+            .filter(|m| !m.is_me)
+            .map(|m| m.member_id.to_hex())
+            .collect();
+        assert_eq!(non_local.len(), 2);
+        let remaining_id = non_local[0].clone();
+        let evicted_id = non_local[1].clone();
+
+        // 1. Without registered recipient key or --recipient-key, CLI eviction MUST fail closed.
+        let fail_res = execute_shared(
+            &alice,
+            SharedCommand::Evict {
+                share_id: share_id.clone(),
+                member_id: evicted_id.clone(),
+                wipe: true,
+                recipient_keys: Vec::new(),
+                vault: None,
+                json: true,
+            },
+            now_secs + 10,
+        )
+        .await;
+        assert!(
+            fail_res.is_err(),
+            "CLI arx shared evict must fail closed when remaining member has no registered key"
+        );
+
+        // 2. Register remaining member's CNSA 2.0 key and evict via CLI command.
+        let remaining_sk = RecipientSecretKey::from_seed_cnsa2(&[0x91; 32]);
+        alice
+            .register_participant(
+                &EnrolledParticipant::new(
+                    remaining_id.clone(),
+                    "Remaining Member",
+                    ParticipantKind::Member,
+                    remaining_sk.public_key(),
+                ),
+                now_ms + 500,
+            )
+            .expect("register remaining member");
+
+        let out = execute_shared(
+            &alice,
+            SharedCommand::Evict {
+                share_id: share_id.clone(),
+                member_id: evicted_id.clone(),
+                wipe: true,
+                recipient_keys: Vec::new(),
+                vault: None,
+                json: true,
+            },
+            now_secs + 20,
+        )
+        .await
+        .expect("CLI eviction with rotation succeeds");
+
+        let report: arxiph_store::EvictionRotationReport =
+            serde_json::from_str(&out.stdout).expect("parse EvictionRotationReport JSON");
+        assert_eq!(report.previous_key_version, 1);
+        assert_eq!(report.new_key_version, 2);
+        assert_eq!(report.items_rewrapped, 1);
+        assert_eq!(report.attachments_reencrypted, 1);
+        assert_eq!(report.wrap_alg_id, 0x02);
+        assert_eq!(report.signature_alg_id, 0x12);
+        assert_eq!(report.recipient_envelopes.len(), 1);
+
+        let loaded = alice.get_item(item_id).await.expect("get rotated item");
+        assert_eq!(loaded.metadata.key_version, 2);
+        let att_after = alice
+            .read_attachment(item_id, att_meta.id)
+            .await
+            .expect("read re-encrypted attachment");
+        assert_eq!(att_after.expose_secret(), b"cli-attachment-bytes");
+
+        detach_share_runtime(&alice.privatebase().database().expect("alice db"));
+        detach_share_runtime(&bob.privatebase().database().expect("bob db"));
+        detach_share_runtime(&carol.privatebase().database().expect("carol db"));
+        carol.close().await;
+        bob.close().await;
+        alice.close().await;
     }
 }

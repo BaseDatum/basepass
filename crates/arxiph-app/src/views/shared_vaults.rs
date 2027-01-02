@@ -1233,7 +1233,13 @@ fn rotation_status_card(
                 )
                 .child(status_pill(
                     "ver-badge",
-                    format!("v{} · X-Wing + ML-DSA-65", vault.key_version),
+                    format!(
+                        "v{} · {}",
+                        vault.key_version,
+                        rotation.map_or("ML-KEM-1024 + ML-DSA-87", |r| r
+                            .security_level
+                            .algorithm_summary())
+                    ),
                     Some(&icons::raw::SHIELD_CHECK),
                     PillTone::Success,
                     k,
@@ -1241,7 +1247,7 @@ fn rotation_status_card(
                 )),
         )
         .child(
-            text("Evicting any member rotates VaultItemKey, re-wraps every item key, and seals recipient handoffs with HPKE X-Wing (X25519 + ML-KEM-768) attested by ML-DSA-65 + Ed25519.")
+            text("Evicting any member rotates VaultItemKey, generates fresh per-item and per-attachment keys, re-encrypts all item bodies and attachments atomically, and seals recipient handoffs under the vault's security level.")
                 .key("desc")
                 .font(k.ty.text_xsmall)
                 .color(k.c.text_muted)
@@ -1255,8 +1261,12 @@ fn rotation_status_card(
                 "last-rotation-row",
                 "Last rotation",
                 text(format!(
-                    "v{} -> v{} ({} item keys re-wrapped)",
-                    rep.previous_key_version, rep.new_key_version, rep.items_rewrapped
+                    "v{} -> v{} ({} item(s) rotated, {} attachment(s) re-encrypted · {})",
+                    rep.previous_key_version,
+                    rep.new_key_version,
+                    rep.items_rewrapped,
+                    rep.attachments_reencrypted,
+                    rep.security_level.display_label()
                 ))
                 .key("last-rotation")
                 .font(ext.secret_mono)
@@ -1872,7 +1882,7 @@ fn mount_confirm_evict_modal(
     .content_key("shared-vaults/evict-modal")
     .description(format!(
         "Removes {member_label} from \"{}\", advances the share epoch, rotates VaultItemKey (v{} -> v{}), \
-         and re-wraps every item key under post-quantum X-Wing + ML-DSA-65.",
+         re-encrypts every item and attachment under fresh keys, and seals level-matched PQ handoffs.",
         vault.name,
         vault.key_version,
         vault.key_version.saturating_add(1),

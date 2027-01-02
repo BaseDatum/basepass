@@ -2533,51 +2533,41 @@ async fn run_worker_loop(
             }
             WorkerCommand::SetVaultSecurityLevel { target_level } => {
                 if let Some(vault) = state.vault.as_ref() {
+                    let now_ms = now_unix_ms();
                     let agent_mgr = ArxiphAgentManager::new(vault)
                         .with_project_config(state.client_config.clone());
-                    let seats = agent_mgr.list_seats().unwrap_or_default();
-                    let participants: Vec<arxiph_store::EnrolledParticipant> = seats
-                        .iter()
+                    let active_seats: Vec<(String, String)> = agent_mgr
+                        .list_seats()
+                        .unwrap_or_default()
+                        .into_iter()
                         .filter(|s| s.status == "active")
-                        .map(|seat| {
-                            // Agent seats hold no Arxiph recipient key (they authenticate through
-                            // Private Base `agent-seat`), so the handoff envelope sealed for them
-                            // is never opened. Seal it to a fresh random key at the target level
-                            // whose secret half is dropped here: nobody can ever open it. The
-                            // previous fixed seed (`[0x01; 32]`) made the envelope's
-                            // `VaultItemKey` recoverable by anyone.
-                            let wrap_pk =
-                                arxiph_crypto::RecipientSecretKey::generate_for_level(target_level)
-                                    .map(|sk| sk.public_key());
-                            wrap_pk.map(|pk| {
-                                arxiph_store::EnrolledParticipant::new(
-                                    seat.grant_id.clone(),
-                                    seat.label.clone(),
-                                    arxiph_store::ParticipantKind::AgentSeat,
-                                    pk,
-                                )
-                            })
-                        })
-                        .collect::<Result<_, _>>()
-                        .unwrap_or_else(|err| {
-                            inbox.push(WorkerEvent::Error {
-                                message: format!("failed to generate seat handoff key: {err}"),
-                            });
-                            Vec::new()
-                        });
-                    if participants.len() != seats.iter().filter(|s| s.status == "active").count() {
-                        continue;
-                    }
+                        .map(|s| (s.grant_id, s.label))
+                        .collect();
 
-                    match arxiph_crypto::VaultSigningKey::generate(target_level) {
+                    // Collect every real enrolled device, active agent seat, and shared-vault
+                    // member from the participant registry; any participant missing a compatible
+                    // recipient key fails closed inside `set_security_level`.
+                    let participants = match vault.collect_enrolled_participants(&active_seats) {
+                        Ok(participants) => participants,
+                        Err(err) => {
+                            inbox.push(WorkerEvent::Error {
+                                message: format!("failed to inspect enrolled participants: {err}"),
+                            });
+                            continue;
+                        }
+                    };
+
+                    match vault.load_or_create_signing_key(target_level, now_ms) {
                         Ok(signer) => {
                             match vault.set_security_level(
                                 target_level,
                                 &participants,
                                 &signer,
-                                now_unix_ms(),
+                                now_ms,
                             ) {
                                 Ok(report) => {
+                                    // Handoff envelopes are persisted atomically inside
+                                    // `vault_key_handoffs` during `set_security_level`.
                                     inbox.push(WorkerEvent::VaultSecurityLevelUpdated {
                                         security_level: report.new_level,
                                         items_rewrapped: report.items_rewrapped,
@@ -2601,7 +2591,7 @@ async fn run_worker_loop(
                         }
                         Err(err) => {
                             inbox.push(WorkerEvent::Error {
-                                message: format!("failed to generate signing key: {err}"),
+                                message: format!("failed to load signing key: {err}"),
                             });
                         }
                     }
