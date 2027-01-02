@@ -36,7 +36,11 @@ async fn signed_out_hosted_virtual_device_is_a_status_not_an_error() {
         VaultOpenOptions::new("Personal")
             .with_profile(VaultProfile::Desktop)
             .with_lock_config(LockConfig::off())
-            .with_privatebase_options(p2p_options("hosted-vd-signed-out")),
+            // Ephemeral storage reports E5028 before any sign-in check unless it opts in to
+            // the virtual-device credit; Arxiph's real vaults are never ephemeral.
+            .with_privatebase_options(
+                p2p_options("hosted-vd-signed-out").ephemeral_virtual_device_credit(true),
+            ),
     )
     .await
     .expect("open vault");
