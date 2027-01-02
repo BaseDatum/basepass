@@ -518,12 +518,19 @@ impl FountainDecoder {
                 }
             }
         }
-        if self.message.is_some() || !self.seen.insert(frame.seq) {
+        if self.message.is_some() || self.seen.contains(&frame.seq) {
             return Ok(self.progress());
         }
         if frame.data.len() != self.fragment_len {
             return Err(InviteQrError::MalformedFrame("fragment length mismatch"));
         }
+        let max_seen = self.fragment_count.saturating_mul(8);
+        if self.seen.len() >= max_seen {
+            return Err(InviteQrError::InvalidParameters(
+                "too many distinct fountain frames received",
+            ));
+        }
+        self.seen.insert(frame.seq);
         let indexes: BTreeSet<usize> =
             fragment_indexes(frame.seq, self.fragment_count, &self.checksum)
                 .into_iter()
@@ -536,6 +543,7 @@ impl FountainDecoder {
     }
 
     fn absorb(&mut self, indexes: BTreeSet<usize>, data: Vec<u8>) {
+        let max_mixed = self.fragment_count.saturating_mul(2);
         let mut queue = vec![(indexes, data)];
         while let Some((mut idx, mut data)) = queue.pop() {
             // Reduce by every fragment already known.
@@ -551,9 +559,12 @@ impl FountainDecoder {
                 idx.remove(&i);
             }
             match idx.len() {
-                0 => {}
+                0 => {
+                    data.zeroize();
+                }
                 1 => {
                     let Some(&single) = idx.iter().next() else {
+                        data.zeroize();
                         continue;
                     };
                     self.simple.insert(single, data);
@@ -569,8 +580,10 @@ impl FountainDecoder {
                     }
                 }
                 _ => {
-                    if !self.mixed.iter().any(|(s, _)| *s == idx) {
+                    if self.mixed.len() < max_mixed && !self.mixed.iter().any(|(s, _)| *s == idx) {
                         self.mixed.push((idx, data));
+                    } else {
+                        data.zeroize();
                     }
                 }
             }
@@ -592,12 +605,18 @@ impl FountainDecoder {
             for frag in self.simple.values_mut() {
                 frag.zeroize();
             }
+            for (_, frag) in &mut self.mixed {
+                frag.zeroize();
+            }
             self.simple.clear();
             self.mixed.clear();
             self.seen.clear();
             return Err(InviteQrError::ChecksumMismatch);
         }
         self.message = Some(message);
+        for (_, frag) in &mut self.mixed {
+            frag.zeroize();
+        }
         self.mixed.clear();
         Ok(())
     }
@@ -1118,6 +1137,49 @@ mod tests {
         let mut v2 = enc.frame(1);
         v2[2] = 2;
         assert_eq!(parse_frame(&v2), Err(InviteQrError::UnsupportedVersion(2)));
+    }
+
+    #[test]
+    fn fountain_decoder_caps_mixed_and_seen_growth() {
+        let enc = encoder(6_000, 500);
+        let k = enc.fragment_count();
+        assert_eq!(k, 12);
+        let cycle = (k + k / 2) as u32;
+        let mut dec = FountainDecoder::new();
+
+        // Feed only repair frames (never systematic ones) across many cycles so peeling cannot
+        // complete; `mixed` must stay bounded at `<= 2 * k` and `seen` must fail closed at `8 * k`.
+        let mut rejected = false;
+        for cycle_idx in 0..40u32 {
+            for offset in (k as u32 + 1)..=cycle {
+                let seq = cycle_idx * cycle + offset;
+                let frame = parse_frame(&enc.frame(seq)).expect("parse repair frame");
+                match dec.receive(&frame) {
+                    Ok(_) => {
+                        assert!(
+                            dec.mixed.len() <= 2 * k,
+                            "mixed length {} exceeded 2*k ({})",
+                            dec.mixed.len(),
+                            2 * k
+                        );
+                        assert!(dec.seen.len() <= 8 * k);
+                    }
+                    Err(InviteQrError::InvalidParameters(_)) => {
+                        assert_eq!(dec.seen.len(), 8 * k);
+                        rejected = true;
+                        break;
+                    }
+                    Err(other) => panic!("unexpected error: {other:?}"),
+                }
+            }
+            if rejected {
+                break;
+            }
+        }
+        assert!(
+            rejected,
+            "FountainDecoder must fail closed once seen reaches 8 * k"
+        );
     }
 
     fn sample_token() -> String {

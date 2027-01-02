@@ -59,7 +59,7 @@ pub(crate) fn import_cxf_json_with_limits(
     now_ms: u64,
     limits: ImportLimits,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    limits.check_input_len(bytes.len(), ImportFormat::FidoCxf)?;
+    limits.check_json_len(bytes.len(), ImportFormat::FidoCxf)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {

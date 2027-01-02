@@ -412,7 +412,7 @@ fn parse_unencrypted_payload(
     now_ms: u64,
     limits: &ImportLimits,
 ) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
-    limits.check_input_len(bytes.len(), format)?;
+    limits.check_json_len(bytes.len(), format)?;
     let raw: RawBitwardenVault =
         serde_json::from_slice(bytes).map_err(|err| ImportError::MalformedInput {
             format,

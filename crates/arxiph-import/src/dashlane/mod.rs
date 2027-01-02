@@ -47,7 +47,7 @@ pub(crate) fn import_dashlane_json_with_limits(
     now_ms: u64,
     limits: ImportLimits,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    limits.check_input_len(bytes.len(), ImportFormat::DashlaneJson)?;
+    limits.check_json_len(bytes.len(), ImportFormat::DashlaneJson)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {

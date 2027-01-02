@@ -64,7 +64,7 @@ pub(crate) fn import_1pux_with_limits(
         })?;
 
     let raw_json = strip_utf8_bom(export_data.expose_secret());
-    limits.check_input_len(raw_json.len(), ImportFormat::OnePassword1Pux)?;
+    limits.check_json_len(raw_json.len(), ImportFormat::OnePassword1Pux)?;
     let export: OnePuxExport =
         serde_json::from_slice(raw_json).map_err(|err| ImportError::MalformedInput {
             format: ImportFormat::OnePassword1Pux,

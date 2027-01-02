@@ -16,8 +16,9 @@ use serde::Deserialize;
 
 use crate::csv_generic::{CsvColumnKind, parse_generic_csv, parse_generic_csv_with_mapping};
 use crate::error::ImportError;
+use crate::limits::{MAX_IMPORT_INPUT_BYTES, MAX_JSON_IMPORT_BYTES};
 use crate::model::{BrowserFlavor, ImportFormat, ImportedVaultBundle};
-use crate::zip_guard::SafeZipContents;
+use crate::zip_detect::inspect_zip_for_detection;
 
 /// Broad grouping for entries in [`IMPORTER_SOURCES`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,7 +249,7 @@ struct JsonFormatProbe {
 /// `bytes` is empty or binary garbage with no recognized format.
 #[must_use]
 pub fn detect_import_format(bytes: &[u8], file_name: Option<&str>) -> Option<ImportFormat> {
-    if bytes.is_empty() {
+    if bytes.is_empty() || bytes.len() > MAX_IMPORT_INPUT_BYTES {
         return None;
     }
 
@@ -272,22 +273,20 @@ pub fn detect_import_format(bytes: &[u8], file_name: Option<&str>) -> Option<Imp
         return Some(ImportFormat::ProtonPassZip);
     }
 
-    // 4. ZIP archives: inspect entry names to distinguish 1Password `.1pux`, Proton Pass, and
-    //    Bitwarden ZIP exports cleanly.
+    // 4. ZIP archives: inspect central-directory names (and at most one bounded `data.json`
+    //    entry) without decompressing the entire archive into RAM.
     if bytes.starts_with(&[0x50, 0x4B, 0x03, 0x04])
         || bytes.starts_with(&[0x50, 0x4B, 0x05, 0x06])
         || ext_is("zip")
     {
-        if let Ok(zip_contents) = SafeZipContents::read_all(bytes, ImportFormat::BitwardenZip) {
-            if zip_contents.get("export.data").is_some()
-                || zip_contents.find_by_suffix("/export.data").is_some()
-            {
+        if let Ok(info) = inspect_zip_for_detection(bytes) {
+            if info.has_export_data {
                 return Some(ImportFormat::OnePassword1Pux);
             }
-            if let Some(data_json) = zip_contents
-                .get("Proton Pass/data.json")
-                .or_else(|| zip_contents.get("data.json"))
-                .or_else(|| zip_contents.find_by_suffix("/data.json").map(|(_, v)| v))
+            if info.has_proton_hint {
+                return Some(ImportFormat::ProtonPassZip);
+            }
+            if let Some(data_json) = info.data_json_probe
                 && let Ok(probe) = serde_json::from_slice::<JsonFormatProbe>(strip_utf8_bom_and_ws(
                     data_json.expose_secret(),
                 ))
@@ -303,13 +302,6 @@ pub fn detect_import_format(bytes: &[u8], file_name: Option<&str>) -> Option<Imp
                     return Some(ImportFormat::BitwardenZip);
                 }
             }
-            if zip_contents
-                .entries
-                .keys()
-                .any(|k| k.to_ascii_lowercase().contains("proton"))
-            {
-                return Some(ImportFormat::ProtonPassZip);
-            }
         }
         return Some(ImportFormat::BitwardenZip);
     }
@@ -317,6 +309,9 @@ pub fn detect_import_format(bytes: &[u8], file_name: Option<&str>) -> Option<Imp
     // 5. JSON documents (`{...}` or `.json` / `.cxf` extension).
     let trimmed = strip_utf8_bom_and_ws(bytes);
     if trimmed.starts_with(b"{") || ext_is("json") || ext_is("cxf") {
+        if trimmed.len() > MAX_JSON_IMPORT_BYTES {
+            return None;
+        }
         if let Ok(probe) = serde_json::from_slice::<JsonFormatProbe>(trimmed) {
             if probe.encrypted == Some(true) {
                 if probe.password_protected == Some(true) {

@@ -113,7 +113,7 @@ pub(crate) fn import_proton_zip_with_limits(
             )
         };
 
-    limits.check_input_len(json_bytes.len(), ImportFormat::ProtonPassZip)?;
+    limits.check_json_len(json_bytes.len(), ImportFormat::ProtonPassZip)?;
 
     let export: ProtonExport =
         serde_json::from_slice(&json_bytes).map_err(|err| ImportError::MalformedInput {

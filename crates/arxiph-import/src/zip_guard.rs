@@ -35,7 +35,7 @@ pub(crate) const MAX_ZIP_COMPRESSION_RATIO: u64 = 100;
 
 /// Minimum uncompressed entry size (`64 KiB`) before applying [`MAX_ZIP_COMPRESSION_RATIO`]
 /// so small legitimate JSON/text exports never false-positive.
-const MIN_ZIP_RATIO_CHECK_BYTES: u64 = 64 * 1024;
+pub(crate) const MIN_ZIP_RATIO_CHECK_BYTES: u64 = 64 * 1024;
 
 /// Configurable upper bounds enforced while reading a ZIP archive into RAM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +99,7 @@ impl SafeZipContents {
         let mut entries = HashMap::with_capacity(archive.len());
         let mut ordered_keys = Vec::with_capacity(archive.len());
         let mut total_bytes: u64 = 0;
+        let mut total_compressed_bytes: u64 = 0;
 
         for idx in 0..archive.len() {
             let mut file = archive
@@ -165,8 +166,14 @@ impl SafeZipContents {
                 )));
             }
 
+            if actual_len > 0 && compressed_size == 0 {
+                buf.zeroize();
+                return Err(ImportError::ArchiveLimitExceeded(format!(
+                    "ZIP entry '{normalized_key}' has non-zero uncompressed length ({actual_len}) with zero compressed_size"
+                )));
+            }
+
             if actual_len > MIN_ZIP_RATIO_CHECK_BYTES
-                && compressed_size > 0
                 && actual_len > compressed_size.saturating_mul(MAX_ZIP_COMPRESSION_RATIO)
             {
                 buf.zeroize();
@@ -179,6 +186,22 @@ impl SafeZipContents {
                 buf.zeroize();
                 ImportError::ArchiveLimitExceeded("ZIP archive total size overflowed".to_owned())
             })?;
+            total_compressed_bytes = total_compressed_bytes
+                .checked_add(compressed_size)
+                .ok_or_else(|| {
+                    buf.zeroize();
+                    ImportError::ArchiveLimitExceeded(
+                        "ZIP archive compressed size overflowed".to_owned(),
+                    )
+                })?;
+            if total_bytes > MIN_ZIP_RATIO_CHECK_BYTES
+                && total_bytes > total_compressed_bytes.saturating_mul(MAX_ZIP_COMPRESSION_RATIO)
+            {
+                buf.zeroize();
+                return Err(ImportError::ArchiveLimitExceeded(format!(
+                    "ZIP archive cumulative compression ratio exceeded maximum ({MAX_ZIP_COMPRESSION_RATIO}:1)"
+                )));
+            }
             if total_bytes > limits.max_total_bytes {
                 buf.zeroize();
                 return Err(ImportError::ArchiveLimitExceeded(format!(
@@ -348,5 +371,20 @@ mod tests {
         let bomb_zip = build_zip(&[("zeros.bin", &vec![0u8; 128 * 1024], None)]);
         let err = SafeZipContents::read_all(&bomb_zip, ImportFormat::OnePassword1Pux);
         assert!(matches!(err, Err(ImportError::ArchiveLimitExceeded(_))));
+
+        // Multi-entry ratio bypass: 4 x 64 KiB zero-filled entries each stay at or below the
+        // 64 KiB per-entry threshold, but cumulative expansion (> 100:1) MUST still fail closed.
+        let chunk = vec![0u8; 64 * 1024];
+        let multi_bomb = build_zip(&[
+            ("z1.bin", &chunk, None),
+            ("z2.bin", &chunk, None),
+            ("z3.bin", &chunk, None),
+            ("z4.bin", &chunk, None),
+        ]);
+        let multi_err = SafeZipContents::read_all(&multi_bomb, ImportFormat::BitwardenZip);
+        assert!(matches!(
+            multi_err,
+            Err(ImportError::ArchiveLimitExceeded(_))
+        ));
     }
 }

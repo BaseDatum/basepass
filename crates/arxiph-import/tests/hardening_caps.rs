@@ -390,3 +390,30 @@ fn public_proton_pass_imports_ed25519_pkcs8_and_warns_on_malformed_passkey() {
         other => panic!("expected Login, got {other:?}"),
     }
 }
+
+#[test]
+fn detect_import_format_inspects_zip_central_directory_without_inflating_attachments() {
+    use std::io::{Cursor, Write as _};
+    use arxiph_import::detect_import_format;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    // Build a 1PUX ZIP containing `export.data` plus a 128 KiB all-zero bomb attachment.
+    // `SafeZipContents::read_all` rejects the bomb, whereas `detect_import_format` inspects only
+    // central-directory names and identifies OnePassword1Pux without inflating the attachment.
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        writer.start_file("export.data", opts).unwrap();
+        writer.write_all(br#"{"accounts":[]}"#).unwrap();
+        writer.start_file("files/bomb.bin", opts).unwrap();
+        writer.write_all(&vec![0u8; 128 * 1024]).unwrap();
+        writer.finish().unwrap();
+    }
+    let zip_bytes = cursor.into_inner();
+    assert_eq!(
+        detect_import_format(&zip_bytes, Some("export.zip")),
+        Some(ImportFormat::OnePassword1Pux)
+    );
+}
