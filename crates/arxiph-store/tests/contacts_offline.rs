@@ -500,6 +500,13 @@ fn user_message_maps_every_handles_code() {
         user_message(&StoreError::Locked),
         "Unlock your vault first."
     );
+    assert!(arxiph_store::contacts::is_owner_changed(
+        &StoreError::ContactOwnerChanged
+    ));
+    assert_eq!(
+        user_message(&StoreError::ContactOwnerChanged),
+        "That handle now belongs to someone else. Verify their security code in Contacts before connecting or sharing."
+    );
     let val_err = validation(HandleInputError::Empty);
     assert_eq!(user_message(&val_err), MSG_EMPTY);
 }
