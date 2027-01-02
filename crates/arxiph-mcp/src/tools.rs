@@ -6,7 +6,12 @@
 
 use std::fmt;
 
-use agent_seat::mcp::{ProposalOpCheck, ScopeSummary, SeatLimitsView, ToolCapabilityRequirement};
+use agent_seat::mcp::{
+    ProposalOpCheck, ScopeSummary, SeatLimitsView, TOOL_LIST_FILES, TOOL_LIST_TABLES,
+    TOOL_PROPOSAL_STATUS, TOOL_QUERY, TOOL_READ_FILE, TOOL_READ_ROWS, TOOL_SEAT_STATUS,
+    TOOL_WITHDRAW_PROPOSAL, ToolCapabilityRequirement,
+};
+pub use arxiph_agent::ALLOWED_PROPOSAL_COLUMNS;
 use arxiph_agent::SeatAccessMode;
 use arxiph_crypto::secret::{REDACTED, SecretString, serde_helpers as crypto_secret_serde};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
@@ -35,19 +40,28 @@ pub const ALL_ARXIPH_TOOL_NAMES: &[&str] = &[
     TOOL_ARXIPH_AUDIT_SUMMARY,
 ];
 
-/// Non-secret `vault_items` columns eligible for `arxiph_propose_item_update`.
+/// Private Base `agent_seat::mcp` tools permitted to pass through `ArxiphMcpHandler`.
 ///
-/// Strictly excludes every secret column (`wrapped_item_key`, `username_secret`,
-/// `password_secret`, `totp_secret`, `notes_secret`, `payload_secret`), primary keys,
-/// and internal versioning columns (`id`, `item_type`, `key_version`, `rev`).
-pub const ALLOWED_PROPOSAL_COLUMNS: &[&str] = &[
-    "title",
-    "subtitle",
-    "icon_hint",
-    "favorite",
-    "reprompt",
-    "folder_id",
+/// Strictly excludes raw `propose` (and any future write/mutation tool) so every MCP write
+/// proposal MUST flow through `arxiph_propose_item_update` and its [`ALLOWED_PROPOSAL_COLUMNS`]
+/// allowlist.
+pub const ALLOWED_PB_PASSTHROUGH_TOOLS: &[&str] = &[
+    TOOL_SEAT_STATUS,
+    TOOL_LIST_TABLES,
+    TOOL_LIST_FILES,
+    TOOL_READ_ROWS,
+    TOOL_QUERY,
+    TOOL_READ_FILE,
+    TOOL_PROPOSAL_STATUS,
+    TOOL_WITHDRAW_PROPOSAL,
 ];
+
+/// Return `true` if `tool_name` is an allowed read-only or proposal-lifecycle Private Base
+/// passthrough tool (never raw `propose`).
+#[must_use]
+pub fn is_allowed_pb_passthrough_tool(tool_name: &str) -> bool {
+    ALLOWED_PB_PASSTHROUGH_TOOLS.contains(&tool_name)
+}
 
 /// Default maximum audit events returned by `arxiph_audit_summary`.
 pub const DEFAULT_AUDIT_SUMMARY_LIMIT: usize = 50;
@@ -431,6 +445,22 @@ mod tests {
                 TOOL_ARXIPH_AUDIT_SUMMARY,
             ]
         );
+    }
+
+    #[test]
+    fn allowed_pb_passthrough_tools_excludes_raw_propose() {
+        assert!(!is_allowed_pb_passthrough_tool(
+            agent_seat::mcp::TOOL_PROPOSE
+        ));
+        assert!(
+            !ALLOWED_PB_PASSTHROUGH_TOOLS.contains(&agent_seat::mcp::TOOL_PROPOSE),
+            "raw Private Base propose tool must never be exposed by arxiph-mcp"
+        );
+        assert!(is_allowed_pb_passthrough_tool(TOOL_SEAT_STATUS));
+        assert!(is_allowed_pb_passthrough_tool(TOOL_READ_ROWS));
+        assert!(is_allowed_pb_passthrough_tool(TOOL_PROPOSAL_STATUS));
+        assert!(is_allowed_pb_passthrough_tool(TOOL_WITHDRAW_PROPOSAL));
+        assert!(!is_allowed_pb_passthrough_tool("unknown_write_tool"));
     }
 
     #[test]

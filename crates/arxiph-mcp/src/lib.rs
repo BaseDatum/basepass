@@ -43,11 +43,12 @@ pub use secrets::{
 };
 pub use server::{ArxiphMcpServer, build_http_router, serve_http, serve_io, serve_stdio};
 pub use tools::{
-    ALL_ARXIPH_TOOL_NAMES, ALLOWED_PROPOSAL_COLUMNS, ARXIPH_MCP_SERVER_NAME, ArxiphSeatStatusInput,
-    ArxiphSeatStatusOutput, AuditEventView, AuditSummaryInput, AuditSummaryOutput,
-    ListScopedItemsInput, ListScopedItemsOutput, ProposeItemUpdateInput, ProposeItemUpdateOutput,
-    RequestSecretInput, RequestSecretOutputSchema, RequestSecretResponse, ScopedItemSummary,
-    TOOL_ARXIPH_AUDIT_SUMMARY, TOOL_ARXIPH_LIST_SCOPED_ITEMS, TOOL_ARXIPH_PROPOSE_ITEM_UPDATE,
-    TOOL_ARXIPH_REQUEST_SECRET, TOOL_ARXIPH_SEAT_STATUS, arxiph_tool_definition,
-    arxiph_tool_required_capability, get_visible_arxiph_tool, visible_arxiph_tools,
+    ALL_ARXIPH_TOOL_NAMES, ALLOWED_PB_PASSTHROUGH_TOOLS, ALLOWED_PROPOSAL_COLUMNS,
+    ARXIPH_MCP_SERVER_NAME, ArxiphSeatStatusInput, ArxiphSeatStatusOutput, AuditEventView,
+    AuditSummaryInput, AuditSummaryOutput, ListScopedItemsInput, ListScopedItemsOutput,
+    ProposeItemUpdateInput, ProposeItemUpdateOutput, RequestSecretInput, RequestSecretOutputSchema,
+    RequestSecretResponse, ScopedItemSummary, TOOL_ARXIPH_AUDIT_SUMMARY,
+    TOOL_ARXIPH_LIST_SCOPED_ITEMS, TOOL_ARXIPH_PROPOSE_ITEM_UPDATE, TOOL_ARXIPH_REQUEST_SECRET,
+    TOOL_ARXIPH_SEAT_STATUS, arxiph_tool_definition, arxiph_tool_required_capability,
+    get_visible_arxiph_tool, is_allowed_pb_passthrough_tool, visible_arxiph_tools,
 };
