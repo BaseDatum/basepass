@@ -15,11 +15,13 @@ description = "Portable, I/O-free domain model for Arxiph vaults, items, passkey
 workspace = true
 
 [features]
-default = ["pq-passkeys", "generator", "strength", "qr"]
+default = ["pq-passkeys", "generator", "passphrase", "strength", "qr"]
 # Enables post-quantum ML-DSA-44 (-48) and ML-DSA-65 (-49) algorithms in `passkey` (W1-PASSKEY).
 pq-passkeys = []
-# Password/passphrase/PIN generator (pulls EFF diceware static wordlists).
-generator = ["dep:diceware_wordlists"]
+# Password and PIN generator (zero static wordlists; safe for memory-bound AutoFill extensions).
+generator = []
+# EFF Diceware passphrase and dictionary username generator (pulls static wordlists).
+passphrase = ["generator", "dep:diceware_wordlists"]
 # Offline zxcvbn password strength estimator (pulls large static frequency tables).
 strength = ["dep:zxcvbn"]
 # QR code matrix generator (pulls `fast_qr`).

@@ -46,7 +46,8 @@ use crate::trash::{self, TrashPurgeReport};
 use crate::util::system_now_ms;
 pub(crate) use crate::util::{i64_to_u64, new_uuid_v7, u64_to_i64};
 use crate::watch::{
-    self, CHANGE_CHANNEL_CAPACITY, ItemChangeEvent, VaultLockListener, install_internal_items_watch,
+    self, CHANGE_CHANNEL_CAPACITY, ItemChangeEvent, MOBILE_CHANGE_CHANNEL_CAPACITY,
+    VaultLockListener, install_internal_items_watch,
 };
 
 /// Binary format version byte for encoded [`WrappedItemKey`] and [`SealedPayload`] blobs.
@@ -396,6 +397,7 @@ pub struct ArxiphVault {
     setup_required: AtomicBool,
     /// `true` when the handle opened sealed and sync started before the first unlock (the blob
     /// fetch scheduler cannot start while sealed and needs a sync restart after unlock).
+    #[cfg_attr(not(feature = "sync"), allow(dead_code))]
     sync_started_sealed: AtomicBool,
     search_index: Arc<RwLock<InMemorySearchIndex>>,
     changes_tx: broadcast::Sender<ItemChangeEvent>,
@@ -451,6 +453,8 @@ impl ArxiphVault {
             &options.privatebase_options,
         )?;
         let is_join = options.privatebase_options.invite.is_some();
+        let install_items_watch =
+            options.profile != VaultProfile::Mobile || options.privatebase_options.network_enabled;
         let relay_ws_url = link_relay_ws_url_for(&options.privatebase_options);
         let pb = Arc::new(
             PrivateBase::open_with(path, options.privatebase_options)
@@ -465,6 +469,7 @@ impl ArxiphVault {
             options.lock_config,
             options.insecure_allow_unprotected,
             !is_join,
+            install_items_watch,
         )?;
         vault.set_link_relay_ws_url(relay_ws_url);
         Ok(vault)
@@ -519,9 +524,11 @@ impl ArxiphVault {
             desired_lock_config,
             insecure_allow_unprotected,
             eager_init_meta,
+            true,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_from_privatebase_with_level(
         pb: Arc<PrivateBase>,
         profile: VaultProfile,
@@ -530,10 +537,16 @@ impl ArxiphVault {
         desired_lock_config: LockConfig,
         insecure_allow_unprotected: bool,
         eager_init_meta: bool,
+        install_items_watch: bool,
     ) -> Result<Self, StoreError> {
         let fallback_id = vault_id_from_database_id(pb.database_id());
         let search_index = Arc::new(RwLock::new(InMemorySearchIndex::new()));
-        let (changes_tx, _) = broadcast::channel(CHANGE_CHANNEL_CAPACITY);
+        let channel_cap = if profile == VaultProfile::Mobile {
+            MOBILE_CHANGE_CHANNEL_CAPACITY
+        } else {
+            CHANGE_CHANNEL_CAPACITY
+        };
+        let (changes_tx, _) = broadcast::channel(channel_cap);
         let revision = Arc::new(AtomicU64::new(0));
 
         let listener = Arc::new(VaultLockListener::new(
@@ -589,15 +602,21 @@ impl ArxiphVault {
             }
         }
 
-        // Every profile keeps the RAM search index (which `list_items` and `search` read) fresh
+        // Synced vaults keep the RAM search index (which `list_items` and `search` read) fresh
         // through a Private Base watch on `vault_items`: without it, rows arriving by sync stay
-        // invisible until the next unlock rebuilds the index.
-        vault._items_watch = install_internal_items_watch(
-            &vault.pb,
-            Arc::clone(&vault.search_index),
-            vault.changes_tx.clone(),
-            Arc::clone(&vault.revision),
-        );
+        // invisible until the next unlock rebuilds the index. Local-only mobile extensions
+        // (`VaultProfile::Mobile` with `network_enabled = false`) receive no remote sync writes
+        // and already update `search_index` on local mutations, so skipping the watch avoids
+        // opening a second encrypted SQLite reader connection and `NativeHubDriver` thread inside
+        // the 30 MiB iOS AutoFill Jetsam budget.
+        if install_items_watch {
+            vault._items_watch = install_internal_items_watch(
+                &vault.pb,
+                Arc::clone(&vault.search_index),
+                vault.changes_tx.clone(),
+                Arc::clone(&vault.revision),
+            );
+        }
 
         Ok(vault)
     }

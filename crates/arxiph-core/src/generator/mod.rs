@@ -8,10 +8,12 @@
 //! Fisher-Yates shuffling. Generated values are returned in zeroizing
 //! [`SecretString`] wrappers with redacted `Debug`.
 
+#[cfg(feature = "passphrase")]
 pub mod passphrase;
 pub mod password;
 pub mod pin;
 mod rng;
+#[cfg(feature = "passphrase")]
 pub mod username;
 
 use core::fmt;
@@ -20,6 +22,7 @@ use arxiph_crypto::secret::SecretString;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(feature = "passphrase")]
 pub use passphrase::{
     MAX_SEPARATOR_LEN, MAX_WORD_COUNT, PassphraseConfig, WordCasing, Wordlist, generate_passphrase,
 };
@@ -28,6 +31,7 @@ pub use password::{
     UPPERCASE, generate_password,
 };
 pub use pin::{MAX_PIN_LENGTH, PinConfig, generate_pin};
+#[cfg(feature = "passphrase")]
 pub use username::{MAX_USERNAME_WORDS, UsernameConfig, UsernameStrategy, generate_username};
 
 /// Errors produced by password, passphrase, or PIN generation.
@@ -72,6 +76,7 @@ pub enum GeneratorConfig {
     /// Random character password.
     Password(PasswordConfig),
     /// EFF Diceware passphrase.
+    #[cfg(feature = "passphrase")]
     Passphrase(PassphraseConfig),
     /// Numeric PIN.
     Pin(PinConfig),
@@ -82,6 +87,7 @@ impl GeneratorConfig {
     pub fn validate(&self) -> Result<(), GeneratorError> {
         match self {
             Self::Password(cfg) => cfg.validate(),
+            #[cfg(feature = "passphrase")]
             Self::Passphrase(cfg) => cfg.validate(),
             Self::Pin(cfg) => cfg.validate(),
         }
@@ -91,6 +97,7 @@ impl GeneratorConfig {
     pub fn estimated_entropy_bits(&self) -> f64 {
         match self {
             Self::Password(cfg) => cfg.estimated_entropy_bits(),
+            #[cfg(feature = "passphrase")]
             Self::Passphrase(cfg) => cfg.estimated_entropy_bits(),
             Self::Pin(cfg) => cfg.estimated_entropy_bits(),
         }
@@ -120,6 +127,7 @@ pub fn generate(config: &GeneratorConfig) -> Result<GeneratedSecret, GeneratorEr
     let entropy_bits = config.estimated_entropy_bits();
     let value = match config {
         GeneratorConfig::Password(cfg) => generate_password(cfg)?,
+        #[cfg(feature = "passphrase")]
         GeneratorConfig::Passphrase(cfg) => generate_passphrase(cfg)?,
         GeneratorConfig::Pin(cfg) => generate_pin(cfg)?,
     };
@@ -366,6 +374,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "passphrase")]
     #[test]
     fn eff_wordlists_have_expected_sizes_and_entries() {
         assert_eq!(Wordlist::EffLarge.len(), 7776);
@@ -381,6 +390,7 @@ mod tests {
         assert_eq!(Wordlist::EffShortAutocomplete.words()[1295], "zucchini");
     }
 
+    #[cfg(feature = "passphrase")]
     #[test]
     fn passphrase_generation_casing_separator_and_number() {
         let large_set: HashSet<&str> = Wordlist::EffLarge.words().iter().copied().collect();
@@ -452,6 +462,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "passphrase")]
     #[test]
     fn passphrase_wordlist_distribution_is_unbiased() {
         // Bucket EFF Large words into 16 equal bins of 486 words each (16 * 486 = 7776).

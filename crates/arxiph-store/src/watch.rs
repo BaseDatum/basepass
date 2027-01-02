@@ -18,6 +18,9 @@ use crate::search::InMemorySearchIndex;
 /// Broadcast channel capacity for [`ItemChangeEvent`] notifications.
 pub(crate) const CHANGE_CHANNEL_CAPACITY: usize = 256;
 
+/// Reduced broadcast channel capacity for memory-bound mobile / AutoFill extension profiles.
+pub(crate) const MOBILE_CHANGE_CHANNEL_CAPACITY: usize = 16;
+
 /// Non-secret SQL projection watched by [`crate::ArxiphVault::watch_items_query`].
 ///
 /// Deliberately excludes all declared secret columns so Private Base's live-query engine
