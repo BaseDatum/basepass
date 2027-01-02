@@ -16,7 +16,9 @@
 use std::fmt;
 
 use arxiph_crypto::secret::{ExposeSecret as _, REDACTED, SecretString, secret_string};
-use privatebase::{AuthConfig, AuthState, OtpStarted, OtpTarget, QueryRowExt as _, params};
+use privatebase::{
+    AuthConfig, AuthState, OtpStarted, OtpTarget, PrivateBase, QueryRowExt as _, params,
+};
 
 use crate::error::StoreError;
 use crate::vault::ArxiphVault;
@@ -40,6 +42,39 @@ pub(crate) fn hosted_auth_config(
     Ok(config)
 }
 
+/// Run `pb.auth().configure(config)` (idempotent: `InvalidArgument` is Private Base's "already
+/// configured on this handle"), then drop the time-attestor credential provider it registers.
+///
+/// `auth().configure` registers a `HostedAuthCredentialProvider` for the database in Private
+/// Base's process-global time-attestor provider map. That provider owns the `HostedAuth`, whose
+/// key context owns the `RecoveryRuntime`, which owns the `SyncedDatabase`: a reference cycle
+/// through a global, so the database is never freed when the handle closes. The cycle is only
+/// broken when another `SyncedDatabase` with the same (storage, device, database) key (a reopen
+/// of the same vault file in this process) drops, and Private Base's `detach_time_attestor`
+/// then drops the provider — and with it the old database, whose own `Drop` re-locks the same
+/// map — while still holding the map's `Mutex`. That self-deadlock wedges the thread and, since
+/// the mutex is global, every later vault open/close in the process (for example the worker
+/// answering a device-approval request). Arxiph never configures a time attestor, so the
+/// provider is unused; removing it right away (while this handle still holds the `HostedAuth`,
+/// so nothing is freed under the lock) keeps database lifetimes acyclic.
+pub(crate) fn configure_privatebase_auth(
+    pb: &PrivateBase,
+    config: AuthConfig,
+) -> Result<(), StoreError> {
+    match pb.auth().configure(config) {
+        Ok(()) => {}
+        Err(privatebase::Error::InvalidArgument(_)) => return Ok(()),
+        Err(err) => return Err(StoreError::from_privatebase(err)),
+    }
+    if let Ok(db) = pb.database() {
+        privatebase::sync_engine::evidence::anchor::attach_time_attestor_credentials(
+            db.as_ref(),
+            None,
+        );
+    }
+    Ok(())
+}
+
 impl ArxiphVault {
     /// Configure hosted sign-in on this handle (idempotent: Private Base allows one
     /// `auth().configure` per handle and a repeat call is a no-op here).
@@ -50,11 +85,7 @@ impl ArxiphVault {
     ) -> Result<(), StoreError> {
         self.ensure_unlocked()?;
         let config = hosted_auth_config(app_id_hex, publishable_key)?;
-        match self.privatebase().auth().configure(config) {
-            // `InvalidArgument` is Private Base's "already configured on this handle".
-            Ok(()) | Err(privatebase::Error::InvalidArgument(_)) => Ok(()),
-            Err(err) => Err(StoreError::from_privatebase(err)),
-        }
+        configure_privatebase_auth(self.privatebase(), config)
     }
 
     /// `true` when this device holds a Private Base session (unconfigured hosted auth: `false`).
