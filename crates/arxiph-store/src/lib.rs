@@ -82,9 +82,13 @@ pub use security_level::{
 #[cfg(feature = "full")]
 pub use shared::{
     EvictionRotationReport, EvidenceExportReport, MAX_SHARED_VAULT_MEMBERS, PERSONAL_VAULT_DB_NAME,
-    SharedMemberInfo, SharedVaultManager, SharedVaultSummary, TenantAnchorOptions, VaultGroup,
-    VaultGroupLockReport, VaultRole, create_shared_vault_with_id, leave_shared_vault,
-    list_pending_share_offers, list_rejected_writes, rotate_shares_after_device_removal,
+    PERSONAL_VAULT_SHARE_REFUSAL, SHARED_VAULT_ALLOWED_TABLES, SHARED_VAULT_ITEM_TABLES,
+    SHARED_VAULTS_SUBDIR, SharedMemberInfo, SharedVaultManager, SharedVaultSummary,
+    TenantAnchorOptions, VaultGroup, VaultGroupLockReport, VaultRole,
+    allocate_shared_vault_db_path, create_shared_vault_with_id,
+    ensure_not_personal_vault_for_sharing, is_allowed_shared_vault_table, is_personal_vault_name,
+    is_personal_vault_path, leave_shared_vault, list_pending_share_offers, list_rejected_writes,
+    rotate_shares_after_device_removal,
 };
 pub use sync_control::{
     DeviceLinkState, DevicePath, FirstSyncProgress, RelayBalanceScope, RelayBalanceSource,

@@ -33,14 +33,14 @@ pub struct TenantAnchorOptions {
 /// Return `true` if `name` identifies the reserved personal vault (`"personal.db"` or `"personal"`,
 /// case-insensitive).
 #[must_use]
-pub(crate) fn is_personal_vault_name(name: &str) -> bool {
+pub fn is_personal_vault_name(name: &str) -> bool {
     let trimmed = name.trim();
     trimmed.eq_ignore_ascii_case(PERSONAL_VAULT_DB_NAME) || trimmed.eq_ignore_ascii_case("personal")
 }
 
 /// Return `true` if `path`'s filename or stem identifies the reserved personal vault.
 #[must_use]
-pub(crate) fn is_personal_vault_path(path: &Path) -> bool {
+pub fn is_personal_vault_path(path: &Path) -> bool {
     let file_name_matches = path
         .file_name()
         .and_then(|s| s.to_str())

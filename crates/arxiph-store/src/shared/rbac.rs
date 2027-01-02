@@ -6,15 +6,16 @@
 use arxiph_core::ids::VaultId;
 use arxiph_crypto::secret::SecretString;
 use privatebase::roles::{
-    Action, InviteOptions, Member, Permissions, PermissionsChange, RejectedWrite, Role, Writers,
+    Action, InviteOptions, Member, Permissions, PermissionsChange, RejectedWrite, Role,
 };
-use privatebase::shares::{
-    AcceptShareDestination, PendingShareOffer, ShareInfo, ShareOptions, ShareTarget,
-    ShareTargetExt as _,
-};
+use privatebase::shares::{AcceptShareDestination, PendingShareOffer, ShareInfo, ShareOptions};
 use serde::{Deserialize, Serialize};
 
 use crate::shared::MAX_SHARED_VAULT_MEMBERS;
+use crate::shared::policy::{
+    ensure_not_personal_vault_for_sharing, is_allowed_shared_vault_table,
+    prepare_shared_vault_creation, validate_accept_destination, validate_permissions_change,
+};
 use crate::{ArxiphVault, StoreError};
 
 /// Arxiph RBAC roles mapped 1:1 onto Private Base `roles-v1` (`privatebase::roles::Role`).
@@ -115,44 +116,35 @@ pub(crate) fn ensure_member_cap(current_member_count: usize) -> Result<(), Store
     Ok(())
 }
 
-/// Share all synced tables of `vault` in Private Base `roles-v1` mode.
+/// Share the allowlisted item tables of a dedicated non-personal `vault` in Private Base
+/// `roles-v1` mode.
 ///
-/// Always ensures `vault_meta` requires at least `Writers::Admin` unless the caller supplied an
-/// explicit rule for `vault_meta`, which both protects vault key metadata from `Editor` writes
-/// and guarantees Private Base enables `roles-v1` mode immediately on share creation.
+/// Refuses `personal.db`, exports only [`crate::shared::SHARED_VAULT_ALLOWED_TABLES`] via
+/// `ShareTarget::Tables` (never `ShareTarget::AllTables`), and pins `vault_meta` to
+/// `Writers::Owner`.
 pub(crate) async fn create_shared_vault_invite(
     vault: &ArxiphVault,
-    mut options: ShareOptions,
+    options: ShareOptions,
 ) -> Result<String, StoreError> {
-    vault.ensure_unlocked()?;
-    options
-        .writers
-        .entry("vault_meta".to_owned())
-        .or_insert(Writers::Admin);
-
-    let pb = vault.privatebase();
-    let target = ShareTarget::all_tables(pb.database_name());
-    pb.share(target, options)
+    let (target, hardened) = prepare_shared_vault_creation(vault, options)?;
+    vault
+        .privatebase()
+        .share(target, hardened)
         .await
         .map_err(StoreError::from_privatebase)
 }
 
-/// Share all synced tables of `vault` in Private Base `roles-v1` mode and return both the
-/// 64-character hex `share_id` and the sealed invite URI (`Seam W10-S2` / `G05`).
+/// Share the allowlisted item tables of a dedicated non-personal `vault` in Private Base
+/// `roles-v1` mode and return both the 64-character hex `share_id` and the sealed invite URI
+/// (`Seam W10-S2` / `G05`).
 pub async fn create_shared_vault_with_id(
     vault: &ArxiphVault,
-    mut options: ShareOptions,
+    options: ShareOptions,
 ) -> Result<(String, SecretString), StoreError> {
-    vault.ensure_unlocked()?;
-    options
-        .writers
-        .entry("vault_meta".to_owned())
-        .or_insert(Writers::Admin);
-
-    let pb = vault.privatebase();
-    let target = ShareTarget::all_tables(pb.database_name());
-    let (share_id, invite_uri) = pb
-        .share_with_id(target, options)
+    let (target, hardened) = prepare_shared_vault_creation(vault, options)?;
+    let (share_id, invite_uri) = vault
+        .privatebase()
+        .share_with_id(target, hardened)
         .await
         .map_err(StoreError::from_privatebase)?;
     Ok((share_id, SecretString::from(invite_uri)))
@@ -209,13 +201,14 @@ pub async fn rotate_shares_after_device_removal(
     Ok(rotated.into_iter().map(|id| id.to_hex()).collect())
 }
 
-/// Accept a shared-vault invite URI into `destination`.
+/// Accept a shared-vault invite URI into a dedicated non-personal `vault` and `destination`.
 pub(crate) async fn accept_shared_vault_invite(
     vault: &ArxiphVault,
     invite_uri: &str,
     destination: AcceptShareDestination,
 ) -> Result<ShareInfo, StoreError> {
-    vault.ensure_unlocked()?;
+    ensure_not_personal_vault_for_sharing(vault)?;
+    validate_accept_destination(&destination)?;
     let trimmed = invite_uri.trim();
     if trimmed.is_empty() {
         return Err(StoreError::Validation(
@@ -284,6 +277,9 @@ pub(crate) fn my_role(vault: &ArxiphVault, share_id: &str) -> Result<VaultRole, 
 }
 
 /// Check whether the local member may perform `action` on `table`.
+///
+/// Fails closed (`Ok(false)`) for table actions targeting any table outside
+/// [`crate::shared::SHARED_VAULT_ALLOWED_TABLES`] or outside the share's active table list.
 pub(crate) fn can_perform(
     vault: &ArxiphVault,
     share_id: &str,
@@ -292,6 +288,25 @@ pub(crate) fn can_perform(
 ) -> Result<bool, StoreError> {
     vault.ensure_unlocked()?;
     let share_id = validate_non_empty(share_id, "share_id")?;
+    if matches!(
+        action,
+        Action::Read | Action::Insert | Action::Update | Action::Delete
+    ) {
+        if !is_allowed_shared_vault_table(table) {
+            return Ok(false);
+        }
+        let perms = vault
+            .privatebase()
+            .permissions(share_id)
+            .map_err(StoreError::from_privatebase)?;
+        if !perms
+            .tables
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(table))
+        {
+            return Ok(false);
+        }
+    }
     vault
         .privatebase()
         .can(share_id, action, table, None)
@@ -343,6 +358,10 @@ pub(crate) async fn set_member_role(
 }
 
 /// Configure table-level permissions and custom roles for `share_id`.
+///
+/// Fails closed if `change` references any table outside
+/// [`crate::shared::SHARED_VAULT_ALLOWED_TABLES`], loosens `vault_meta` below `Writers::Owner`,
+/// or grants a custom role write access to `vault_meta`.
 pub(crate) async fn set_permissions(
     vault: &ArxiphVault,
     share_id: &str,
@@ -350,6 +369,7 @@ pub(crate) async fn set_permissions(
 ) -> Result<Permissions, StoreError> {
     vault.ensure_unlocked()?;
     let share_id = validate_non_empty(share_id, "share_id")?;
+    validate_permissions_change(&change)?;
     vault
         .privatebase()
         .set_permissions(share_id, change)

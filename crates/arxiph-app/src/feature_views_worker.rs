@@ -29,7 +29,7 @@ use arxiph_store::{
 };
 use arxiph_watchtower::{HibpClient, HibpConfig, WatchtowerConfig, WatchtowerEngine};
 use privatebase::evidence::Period;
-use privatebase::shares::{AcceptShareDestination, ShareKind, ShareOptions};
+use privatebase::shares::{AcceptShareDestination, ShareKind, ShareMode, ShareOptions};
 
 use crate::feature_views_state::{
     FeatureViewsCommand, FeatureViewsEvent, collect_passkey_inventory, encode_hex_lower,
@@ -365,11 +365,24 @@ pub async fn handle_feature_views_command(
             false
         }
         FeatureViewsCommand::CreateSharedVault { name, role } => {
-            let mut opts = ShareOptions::role(role.to_privatebase());
             let clean_name = name.trim();
-            if !clean_name.is_empty() {
-                opts.display_hint = Some(clean_name.to_owned());
+            if clean_name.is_empty() {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                    message: "Failed to create shared vault: name must not be empty.".to_owned(),
+                }));
+                return false;
             }
+            if let Err(err) = arxiph_store::shared::ensure_not_personal_vault_for_sharing(vault) {
+                push_store_error(inbox, "Failed to create shared vault", err);
+                return false;
+            }
+            let mut opts = ShareOptions::role(role.to_privatebase());
+            opts.mode = if role.can_write_items() {
+                ShareMode::Edit
+            } else {
+                ShareMode::Read
+            };
+            opts.display_hint = Some(clean_name.to_owned());
             match rbac::create_shared_vault_with_id(vault, opts).await {
                 Ok((share_id, invite_uri)) => {
                     inbox.push(WorkerEvent::FeatureViews(
@@ -413,6 +426,15 @@ pub async fn handle_feature_views_command(
                     trimmed.to_owned()
                 }
             };
+            if arxiph_store::shared::is_personal_vault_name(&db_name) {
+                inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                    message: format!(
+                        "Failed to accept shared vault invite: {}",
+                        arxiph_store::shared::PERSONAL_VAULT_SHARE_REFUSAL
+                    ),
+                }));
+                return false;
+            }
             match mgr
                 .accept_shared_vault_invite(
                     invite_uri.expose_secret(),
@@ -1534,6 +1556,156 @@ pub async fn handle_feature_views_command(
                 Err(err) => push_store_error(inbox, "Failed to delete Request submission", err),
             }
             false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use arxiph_store::VaultProfile;
+    use arxiph_store::shared::{
+        PERSONAL_VAULT_DB_NAME, SHARED_VAULT_ALLOWED_TABLES, SHARED_VAULT_ITEM_TABLES, VaultRole,
+    };
+    use privatebase::roles::Writers;
+    use privatebase::sync_engine::share::setup::{
+        InMemoryRendezvousHub, ShareMailboxTransport, ShareSetupConfig, configure_share_setup,
+        detach_share_runtime,
+    };
+    use privatebase::{LockConfig, Options, QuickstartKeystore};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn desktop_create_shared_vault_refuses_personal_db_and_allowlists_dedicated_db() {
+        let tmp = TempDir::new().expect("tempdir");
+        let hub = InMemoryRendezvousHub::new();
+
+        let personal = Arc::new(
+            ArxiphVault::open(
+                tmp.path().join(PERSONAL_VAULT_DB_NAME),
+                VaultOpenOptions::new("Personal")
+                    .with_profile(VaultProfile::Desktop)
+                    .with_lock_config(LockConfig::off())
+                    .with_privatebase_options(
+                        Options::new()
+                            .database_name("main")
+                            .keystore(QuickstartKeystore::InMemoryTest)
+                            .key_slot("app-a1-personal")
+                            .listen_addr("127.0.0.1:0".parse().expect("loopback"))
+                            .lan_discovery(false)
+                            .ephemeral(true),
+                    ),
+            )
+            .await
+            .expect("open personal.db"),
+        );
+
+        let inbox = WorkerInbox::new();
+        let mut pending = None;
+        let changed = handle_feature_views_command(
+            Some(&personal),
+            FeatureViewsCommand::CreateSharedVault {
+                name: "Should Refuse".to_owned(),
+                role: VaultRole::Editor,
+            },
+            &mut pending,
+            &inbox,
+        )
+        .await;
+        assert!(!changed);
+        let mut events = Vec::new();
+        assert!(inbox.drain_into(&mut events));
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            WorkerEvent::FeatureViews(FeatureViewsEvent::Error { message })
+                if message.contains("personal.db")
+        )));
+        assert!(!events.iter().any(|ev| matches!(
+            ev,
+            WorkerEvent::FeatureViews(FeatureViewsEvent::SharedVaultCreated { .. })
+        )));
+        assert!(personal.privatebase().shares().expect("shares").is_empty());
+
+        let dedicated = Arc::new(
+            ArxiphVault::open(
+                tmp.path().join("team-desktop.db"),
+                VaultOpenOptions::new("Team Desktop")
+                    .with_profile(VaultProfile::Desktop)
+                    .with_lock_config(LockConfig::off())
+                    .with_privatebase_options(
+                        Options::new()
+                            .database_name("team_desktop")
+                            .keystore(QuickstartKeystore::InMemoryTest)
+                            .key_slot("app-a1-team")
+                            .listen_addr("127.0.0.1:0".parse().expect("loopback"))
+                            .lan_discovery(false)
+                            .ephemeral(true),
+                    ),
+            )
+            .await
+            .expect("open dedicated shared vault"),
+        );
+        configure_share_setup(
+            &dedicated.privatebase().database().expect("db"),
+            ShareSetupConfig {
+                app_id: [0xC2; 16],
+                relay_hint: "relay://app-a1.local:4433".to_owned(),
+                handshake_timeout: Duration::from_secs(5),
+                poll_interval: Duration::from_millis(10),
+                mailbox_transport: Some(Arc::clone(&hub) as Arc<dyn ShareMailboxTransport>),
+                ..ShareSetupConfig::default()
+            },
+        );
+
+        let inbox2 = WorkerInbox::new();
+        let mut pending2 = None;
+        let _ = handle_feature_views_command(
+            Some(&dedicated),
+            FeatureViewsCommand::CreateSharedVault {
+                name: "Team Desktop".to_owned(),
+                role: VaultRole::Viewer,
+            },
+            &mut pending2,
+            &inbox2,
+        )
+        .await;
+        let mut events2 = Vec::new();
+        assert!(inbox2.drain_into(&mut events2));
+        let share_id = events2
+            .iter()
+            .find_map(|ev| match ev {
+                WorkerEvent::FeatureViews(FeatureViewsEvent::SharedVaultCreated {
+                    share_id,
+                    ..
+                }) => Some(share_id.clone()),
+                _ => None,
+            })
+            .expect("expected SharedVaultCreated event on dedicated db");
+
+        let perms = dedicated
+            .privatebase()
+            .permissions(&share_id)
+            .expect("permissions");
+        let mut expected_tables: Vec<String> = SHARED_VAULT_ALLOWED_TABLES
+            .iter()
+            .map(|t| (*t).to_owned())
+            .collect();
+        expected_tables.sort();
+        assert_eq!(perms.tables, expected_tables);
+        assert_eq!(perms.writers.get("vault_meta"), Some(&Writers::Owner));
+        for &table in SHARED_VAULT_ITEM_TABLES {
+            assert_eq!(perms.writers.get(table), Some(&Writers::Editor));
+        }
+
+        detach_share_runtime(&dedicated.privatebase().database().expect("db"));
+        if let Ok(v) = Arc::try_unwrap(dedicated) {
+            v.close().await;
+        }
+        if let Ok(v) = Arc::try_unwrap(personal) {
+            v.close().await;
         }
     }
 }
