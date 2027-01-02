@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agent-seat",
  "arxiph-core",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agent-seat",
  "arxiph-agent",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-camera"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "block2",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "arxiph-agent",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-crypto",
  "async-trait",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "arxiph-crypto",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-import"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes 0.9.4",
  "argon2",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-ios-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-app",
  "arxiph-core",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-crypto",
  "base64 0.23.1",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agent-seat",
  "arxiph-agent",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-native-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-crypto",
  "arxiph-ipc",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "arxiph-crypto",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-proxy"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-crypto",
  "aws-credential-types",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-release"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-update",
  "base64 0.23.1",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-ssh"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "arxiph-crypto",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "arxiph-core",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-theme"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rune",
  "rune-headless",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "arxiph-crypto",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-watchtower"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "arxiph-crypto",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "arxiph-win-plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arxiph-core",
  "arxiph-crypto",
@@ -11748,7 +11748,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "icns",
  "ico",
