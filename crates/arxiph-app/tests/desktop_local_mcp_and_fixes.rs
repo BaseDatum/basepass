@@ -1729,13 +1729,15 @@ fn desktop_tool_connect_uses_distinct_per_seat_proxy_tokens_and_rejects_static_c
             .proposed_contents
             .contains(claude_tok.expose_secret())
     );
-    assert!(!claude_plan.proposed_contents.contains("arxiph-local"));
+    // The CA file is legitimately named `arxiph-local-ca.pem`; the static credential must never
+    // appear as the proxy URL password.
+    assert!(!claude_plan.proposed_contents.contains(":arxiph-local@"));
     assert!(
         codex_plan
             .proposed_contents
             .contains(codex_tok.expose_secret())
     );
-    assert!(!codex_plan.proposed_contents.contains("arxiph-local"));
+    assert!(!codex_plan.proposed_contents.contains(":arxiph-local@"));
     assert!(
         !codex_plan
             .proposed_contents

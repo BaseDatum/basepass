@@ -1154,13 +1154,16 @@ mod tests {
         let cycle = (k + k / 2) as u32;
         let mut dec = FountainDecoder::new();
 
-        // Feed only repair frames (never systematic ones) across many cycles so peeling cannot
-        // complete; `mixed` must stay bounded at `<= 2 * k` and `seen` must fail closed at `8 * k`.
+        // Feed only repair frames that never cover fragment 0, so peeling can never complete;
+        // `mixed` must stay bounded at `<= 2 * k` and `seen` must fail closed at `8 * k`.
         let mut rejected = false;
-        for cycle_idx in 0..40u32 {
+        for cycle_idx in 0..400u32 {
             for offset in (k as u32 + 1)..=cycle {
                 let seq = cycle_idx * cycle + offset;
                 let frame = parse_frame(&enc.frame(seq)).expect("parse repair frame");
+                if fragment_indexes(seq, k, &frame.checksum).contains(&0) {
+                    continue;
+                }
                 match dec.receive(&frame) {
                     Ok(_) => {
                         assert!(

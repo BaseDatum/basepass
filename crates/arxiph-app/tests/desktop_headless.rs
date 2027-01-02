@@ -1498,6 +1498,103 @@ fn ipc_approval_modal_cannot_be_hijacked_by_competing_request() {
 }
 
 #[test]
+fn passkey_uv_approval_requires_typed_master_password_and_only_for_uv_prompts() {
+    use arxiph_app::desktop::ipc_approval_uv::respond_approval_verified_for;
+    use arxiph_app::desktop_state::{DesktopCommand, IpcApprovalPrompt};
+    use arxiph_app::worker::{VaultWorkerHandle, WorkerCommand};
+
+    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::default();
+    state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+    state.attach_worker(VaultWorkerHandle::with_command_channel(
+        cmd_tx,
+        WorkerInbox::new(),
+    ));
+    let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+
+    let totp_id = Uuid::from_bytes([0x51; 16]);
+    let passkey_id = Uuid::from_bytes([0x52; 16]);
+    let totp_prompt = IpcApprovalPrompt::for_secret_access(
+        totp_id,
+        format!("client:{totp_id}"),
+        "Browser extension",
+        "Generate live TOTP code for \"GitHub\"",
+    );
+    let passkey_prompt = IpcApprovalPrompt::for_secret_access(
+        passkey_id,
+        format!("client:{passkey_id}"),
+        "Browser extension",
+        "Sign in with passkey for \"example.com\"",
+    )
+    .with_user_verification();
+    for prompt in [totp_prompt, passkey_prompt] {
+        rt.update(move |s, tx| {
+            arxiph_app::desktop::apply_desktop_event(
+                s,
+                DesktopEvent::IpcApprovalRequested(prompt),
+                0.0,
+                tx,
+            );
+        });
+    }
+
+    // A prompt that does not offer user verification can never be "verified-approved".
+    rt.update(|s, tx| {
+        s.desktop
+            .ipc_uv_password
+            .replace_text("hunter2-master".to_owned());
+        assert!(!respond_approval_verified_for(s, totp_id, tx));
+    });
+    assert_eq!(rt.state.desktop.ipc_approvals.len(), 2);
+    rt.update(|s, tx| {
+        assert!(ipc_server::respond_approval_for(s, totp_id, true, tx));
+    });
+    // Answering any prompt wipes the master-password buffer.
+    assert!(rt.state.desktop.ipc_uv_password.text.is_empty());
+    let click_only: Vec<WorkerCommand> = std::iter::from_fn(|| cmd_rx.try_recv().ok()).collect();
+    assert!(matches!(
+        click_only.as_slice(),
+        [WorkerCommand::Desktop(DesktopCommand::RespondIpcApproval { request_id, approved: true })]
+            if *request_id == totp_id
+    ));
+
+    // Verify & Approve with an empty password is a no-op that keeps the prompt on screen.
+    rt.update(|s, tx| {
+        assert!(!respond_approval_verified_for(s, passkey_id, tx));
+    });
+    assert_eq!(
+        rt.state
+            .desktop
+            .ipc_approvals
+            .current()
+            .map(|p| p.request_id),
+        Some(passkey_id)
+    );
+    assert!(cmd_rx.try_recv().is_err());
+
+    // With a typed password the worker receives the password for verification (it decides UV),
+    // the prompt is dismissed, and the buffer is wiped.
+    rt.update(|s, tx| {
+        s.desktop
+            .ipc_uv_password
+            .replace_text("hunter2-master".to_owned());
+        assert!(respond_approval_verified_for(s, passkey_id, tx));
+    });
+    assert!(rt.state.desktop.ipc_approvals.is_empty());
+    assert!(rt.state.desktop.ipc_uv_password.text.is_empty());
+    match cmd_rx.try_recv() {
+        Ok(WorkerCommand::Desktop(DesktopCommand::RespondIpcApprovalVerified {
+            request_id,
+            password,
+        })) => {
+            assert_eq!(request_id, passkey_id);
+            assert_eq!(password.expose_secret(), "hunter2-master");
+        }
+        other => panic!("expected RespondIpcApprovalVerified, got {other:?}"),
+    }
+}
+
+#[test]
 fn ctap_prompt_bridge_and_lock_screen_modal_flow() {
     let inbox = WorkerInbox::new();
     let bridge = Arc::new(CtapPromptBridge::with_timeout(
