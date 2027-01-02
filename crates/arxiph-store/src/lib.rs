@@ -28,6 +28,8 @@ pub mod invite_transfer;
 pub mod items;
 pub mod lan_status;
 #[cfg(feature = "full")]
+pub mod link_fetch;
+#[cfg(feature = "full")]
 pub mod requests;
 pub mod schema;
 pub mod search;

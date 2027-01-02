@@ -391,6 +391,9 @@ pub struct ArxiphVault {
     desired_lock_config: RwLock<LockConfig>,
     /// Test-only explicit opt-out of the unlock-method invariant (see [`allows_unprotected`]).
     allow_unprotected: bool,
+    /// Test-only opt-in allowing loopback LAN-only link opens in local integration tests.
+    #[cfg(feature = "insecure-unprotected-vaults")]
+    allow_loopback_links: AtomicBool,
     /// `true` while the database is open with no unlock method: the handle reports locked and
     /// refuses every data operation until a master password is configured.
     setup_required: AtomicBool,
@@ -503,6 +506,24 @@ impl ArxiphVault {
         Self::build_from_privatebase(pb, profile, vault_name, default_lock_config(), false, false)
     }
 
+    /// TEST BUILDS ONLY: permit loopback LAN-only link opens on this vault handle.
+    #[cfg(feature = "insecure-unprotected-vaults")]
+    pub fn set_allow_loopback_links_for_tests(&self, allow: bool) {
+        self.allow_loopback_links.store(allow, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "full")]
+    pub(crate) fn loopback_links_allowed(&self) -> bool {
+        #[cfg(feature = "insecure-unprotected-vaults")]
+        {
+            self.allow_loopback_links.load(Ordering::Relaxed)
+        }
+        #[cfg(not(feature = "insecure-unprotected-vaults"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn build_from_privatebase(
         pb: Arc<PrivateBase>,
         profile: VaultProfile,
@@ -565,6 +586,8 @@ impl ArxiphVault {
             vault_id: RwLock::new(fallback_id),
             desired_lock_config: RwLock::new(desired_lock_config),
             allow_unprotected,
+            #[cfg(feature = "insecure-unprotected-vaults")]
+            allow_loopback_links: AtomicBool::new(false),
             setup_required: AtomicBool::new(false),
             sync_started_sealed: AtomicBool::new(sync_started_sealed),
             search_index,

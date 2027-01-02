@@ -278,10 +278,20 @@ impl<'a> ContactsService<'a> {
         cache: &mut LookupCache,
     ) -> Result<LookupView, StoreError> {
         self.vault.ensure_unlocked()?;
+        let trimmed = url.trim();
+        let canonical = arxiph_core::handles::contact_link_https(trimmed).ok_or_else(|| {
+            StoreError::Validation(
+                "Only valid https:// or privatebase:// contact links are allowed.".to_owned(),
+            )
+        })?;
+        if !trimmed.starts_with(arxiph_core::handles::CONTACT_LINK_APP_URI_PREFIX) {
+            arxiph_core::link_url::validate_https_url(trimmed)
+                .map_err(|err| StoreError::Validation(err.message().to_owned()))?;
+        }
         let resolved = self
             .vault
             .pb_handles()?
-            .open_link(url.trim())
+            .open_link(&canonical)
             .await
             .map_err(StoreError::from_privatebase)?;
 

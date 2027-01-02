@@ -142,6 +142,55 @@ fn parse_fragment(input: &str) -> Result<ZeroizingFragment, LinkError> {
     Ok(ZeroizingFragment(frag))
 }
 
+/// Fail-closed validation of an untrusted link URL and all embedded transport hints before the
+/// browser viewer dials any relay WebSocket or store endpoint.
+fn validate_viewer_link_input(normalized_url: &str, same_origin_lan: bool) -> Result<(), String> {
+    if !normalized_url.starts_with('#') {
+        arxiph_core::link_url::validate_https_url(normalized_url).map_err(|err| {
+            format_link_error(&LinkError::Malformed(err.message().to_owned()))
+        })?;
+    }
+    let frag = decode_link_url(normalized_url).map_err(|err| format_link_error(&err))?;
+
+    let mut safe_hints = 0usize;
+    for raw in &frag.hints {
+        let hint = LinkHint::from_raw(raw).map_err(|err| format_link_error(&err))?;
+        match hint {
+            LinkHint::Lan(addr) => {
+                if same_origin_lan {
+                    safe_hints += 1;
+                } else if arxiph_core::link_url::is_forbidden_lan_hint_ip(addr.ip()) {
+                    return Err(format_link_error(&LinkError::Malformed(
+                        "Link contains a forbidden loopback, link-local, or metadata LAN hint."
+                            .to_owned(),
+                    )));
+                }
+            }
+            LinkHint::Relay(relay) => {
+                arxiph_core::link_url::validate_wss_url(&relay.ws_url).map_err(|err| {
+                    format_link_error(&LinkError::Malformed(err.message().to_owned()))
+                })?;
+                safe_hints += 1;
+            }
+            LinkHint::Store(store) | LinkHint::CountedStore(store) => {
+                arxiph_core::link_url::validate_https_url(&store.base_url).map_err(|err| {
+                    format_link_error(&LinkError::Malformed(err.message().to_owned()))
+                })?;
+                safe_hints += 1;
+            }
+            LinkHint::Unknown { .. } => {}
+        }
+    }
+
+    if safe_hints == 0 {
+        return Err(format_link_error(&LinkError::Malformed(
+            "Link does not contain any valid public HTTPS or WSS transport hints.".to_owned(),
+        )));
+    }
+
+    Ok(())
+}
+
 /// Derive [`LinkKeys`] from a parsed fragment and optional user-supplied password.
 fn derive_keys_for_fragment(
     frag: &LinkFragmentV1,
@@ -396,6 +445,7 @@ pub async fn open_send_link_json(
     same_origin_lan: bool,
 ) -> Result<String, String> {
     let normalized_url = normalize_link_input(&url);
+    validate_viewer_link_input(normalized_url.as_str(), same_origin_lan)?;
     let pw = normalize_password(password);
     let fetch = WebLinkFetch::new(same_origin_lan);
 
@@ -505,6 +555,7 @@ pub async fn download_send_entry_bytes(
     }
 
     let normalized_url = normalize_link_input(&url);
+    validate_viewer_link_input(normalized_url.as_str(), same_origin_lan)?;
     let pw = normalize_password(password);
     let fetch = WebLinkFetch::new(same_origin_lan);
 
@@ -742,6 +793,7 @@ pub async fn open_request_link_json(
     same_origin_lan: bool,
 ) -> Result<String, String> {
     let normalized_url = normalize_link_input(&url);
+    validate_viewer_link_input(normalized_url.as_str(), same_origin_lan)?;
     let pw = normalize_password(password);
     let fetch = WebLinkFetch::new(same_origin_lan);
 
@@ -776,6 +828,7 @@ pub async fn submit_request_link_json(
 ) -> Result<String, String> {
     let answers = parse_answers_json(&answers_json)?;
     let normalized_url = normalize_link_input(&url);
+    validate_viewer_link_input(normalized_url.as_str(), same_origin_lan)?;
     let pw = normalize_password(password);
     let fetch = WebLinkFetch::new(same_origin_lan);
 

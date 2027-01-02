@@ -8,13 +8,16 @@
 //! external sensitive-data request links natively without leaving Arxiph.
 
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
+use link_core::{CollectAnswerV1, CollectValueV1};
 use privatebase::{
-    OpenLinkOptions, QueryRowExt as _, RequestAnswer, RequestField, RequestFieldKind,
-    RequestSubmitReceipt, RequestValue,
+    OpenLinkOptions, QueryRowExt as _, RequestField, RequestFieldKind, RequestSubmitReceipt,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
+use crate::link_fetch::{
+    open_untrusted_request_link, submit_untrusted_request_link, validate_untrusted_link_url,
+};
 use crate::requests::{RequestFieldKindDto, RequestFieldSpec};
 use crate::vault::ArxiphVault;
 use crate::watch::ItemChangeEvent;
@@ -36,17 +39,19 @@ pub async fn inspect_external_request_link(
 ) -> Result<OpenedRequestPrompt, StoreError> {
     vault.ensure_unlocked()?;
     let trimmed = validate_request_url(url)?;
-    let opened = vault
-        .privatebase()
-        .open_request_link(trimmed, build_open_options(password))
-        .await
-        .map_err(StoreError::from_privatebase)?;
+    let options = build_open_options(password);
+    let (_client, manifest) = open_untrusted_request_link(trimmed, &options).await?;
 
     Ok(OpenedRequestPrompt {
-        title: opened.title().to_owned(),
-        message: opened.message().map(str::to_owned),
-        requester_label: opened.requester_label().map(str::to_owned),
-        fields: opened.fields().into_iter().map(pb_field_to_spec).collect(),
+        title: manifest.title,
+        message: manifest.message,
+        requester_label: manifest.requester_label,
+        fields: manifest
+            .fields
+            .into_iter()
+            .map(RequestField::from)
+            .map(pb_field_to_spec)
+            .collect(),
     })
 }
 
@@ -59,24 +64,19 @@ pub async fn submit_external_request_link(
 ) -> Result<RequestSubmitReceipt, StoreError> {
     vault.ensure_unlocked()?;
     let trimmed = validate_request_url(url)?;
-    let mut opened = vault
-        .privatebase()
-        .open_request_link(trimmed, build_open_options(password))
-        .await
-        .map_err(StoreError::from_privatebase)?;
+    let options = build_open_options(password);
+    let timeout = options.timeout;
+    let (mut client, _manifest) = open_untrusted_request_link(trimmed, &options).await?;
 
-    let pb_answers: Vec<RequestAnswer> = answers
+    let collect_answers: Vec<CollectAnswerV1> = answers
         .into_iter()
-        .map(|(name, value)| RequestAnswer {
+        .map(|(name, value)| CollectAnswerV1 {
             name,
-            value: RequestValue::Text(value),
+            value: CollectValueV1::Text(value),
         })
         .collect();
 
-    opened
-        .submit(pb_answers)
-        .await
-        .map_err(StoreError::from_privatebase)
+    submit_untrusted_request_link(&mut client, collect_answers, timeout).await
 }
 
 /// Delete a stored request submission from Private Base and Arxiph's `data_request_submissions`.
@@ -141,6 +141,7 @@ fn validate_request_url(url: &str) -> Result<&str, StoreError> {
             "request link URL must not be empty".to_owned(),
         ));
     }
+    validate_untrusted_link_url(trimmed)?;
     Ok(trimmed)
 }
 
@@ -193,12 +194,67 @@ mod tests {
     }
 
     #[test]
-    fn validate_request_url_rejects_empty_or_whitespace() {
+    fn validate_request_url_rejects_empty_ssrf_and_accepts_public_https_link() {
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+        use link_core::{
+            LINK_FLAG_COLLECT, LinkFragmentV1, LinkHint, RelayHint, StoreHint, encode_link_url,
+        };
+
         assert!(validate_request_url("").is_err());
         assert!(validate_request_url("   ").is_err());
-        assert_eq!(
-            validate_request_url("  https://link.arxiph.com/s/abc#1xyz  ").unwrap(),
-            "https://link.arxiph.com/s/abc#1xyz"
-        );
+        assert!(validate_request_url("http://link.arxiph.com/s/#1xyz").is_err());
+
+        let valid_frag = LinkFragmentV1 {
+            secret: [0x11; 32],
+            link_fpr: [0x22; 16],
+            flags: LINK_FLAG_COLLECT,
+            expires_min: 0,
+            hints: vec![
+                LinkHint::Relay(RelayHint {
+                    ws_url: "wss://relay.privatebase.io/v1".to_owned(),
+                    inbox: [0x33; 16],
+                })
+                .to_raw()
+                .expect("encode relay hint"),
+            ],
+        };
+        let valid_url =
+            encode_link_url("https://link.arxiph.com/s/", &valid_frag).expect("encode valid url");
+        let padded = format!("  {valid_url}  ");
+        assert_eq!(validate_request_url(&padded).unwrap(), valid_url);
+
+        // Plaintext HTTP store, loopback LAN, metadata IP, and ws:// relay must all fail closed.
+        for bad_hint in [
+            LinkHint::Lan(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 47474)),
+            LinkHint::Lan(SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+                80,
+            )),
+            LinkHint::Store(StoreHint {
+                base_url: "http://127.0.0.1:8080/l/v1".to_owned(),
+            }),
+            LinkHint::Store(StoreHint {
+                base_url: "https://169.254.169.254/latest/meta-data".to_owned(),
+            }),
+            LinkHint::Relay(RelayHint {
+                ws_url: "ws://relay.privatebase.io/v1".to_owned(),
+                inbox: [0x44; 16],
+            }),
+        ] {
+            let bad_frag = LinkFragmentV1 {
+                secret: [0x11; 32],
+                link_fpr: [0x22; 16],
+                flags: LINK_FLAG_COLLECT,
+                expires_min: 0,
+                hints: vec![bad_hint.to_raw().expect("encode bad hint")],
+            };
+            let bad_url =
+                encode_link_url("https://link.arxiph.com/s/", &bad_frag).expect("encode bad url");
+            assert!(
+                validate_request_url(&bad_url).is_err(),
+                "expected SSRF request link to be rejected"
+            );
+        }
     }
 }

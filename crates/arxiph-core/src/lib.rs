@@ -18,6 +18,7 @@ pub mod handles;
 pub mod ids;
 pub mod invite_qr;
 pub mod item;
+pub mod link_url;
 pub mod uri;
 
 #[cfg(feature = "generator")]
