@@ -41,6 +41,7 @@ pub fn run_isolated_child(test_name: &str, extra_env: &[(&str, &str)]) -> String
         .env(CHILD_MARKER, "1")
         .env("ARXIPH_KEYSTORE", "memory")
         .env("PRIVATEBASE_QUICKSTART_KEYSTORE", "in-memory-test")
+        .env("ARXIPH_PRIVATEBASE_RELAY_URL", "off")
         .env("ARXIPH_TEST_CONTAINER", &container)
         .env("TMPDIR", sandbox.path())
         .current_dir(&readonly_cwd);
