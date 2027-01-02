@@ -42,6 +42,7 @@ use arxiph_store::{
 use arxiph_watchtower::{WatchtowerConfig, WatchtowerEngine, WatchtowerSummary};
 use privatebase::account::{EraseOptions, EraseOutcome};
 use privatebase::agents::AgentEvent;
+use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
     BiometricPromptOptions, BlobSubscription, KeyGateSummary, KnownPeerRecord, LanPairingOffer,
     LanPairingPurpose, PendingApproval, PendingPairingConfirmation, PlatformLockSignal,
@@ -51,7 +52,7 @@ use privatebase::{
 use rune::Waker;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 mod lan_join;
 pub use lan_join::LanJoinProgress;
@@ -63,6 +64,15 @@ use crate::onboarding_state::{
 
 /// Default Private Base service identifier used for OS keychain and biometric adapters.
 pub const ARXIPH_SERVICE_NAME: &str = "com.arxiph.vault";
+
+/// Plain-language message shown when this device's local vault already belongs to the invite's
+/// Private Base account.
+pub const ALREADY_PART_OF_ACCOUNT_MSG: &str = "This device is already part of this account.";
+
+/// Plain-language message shown when this device already holds a local vault for another account
+/// at the default vault path and therefore refuses to overwrite it or create a second vault.
+pub const EXISTING_OTHER_ACCOUNT_VAULT_MSG: &str =
+    "This device already holds a vault, so joining another account here would replace it.";
 
 /// Snapshot of unlocked vault collections delivered from the background worker to the UI thread.
 pub struct UnlockedVaultSnapshot {
@@ -268,9 +278,10 @@ pub enum WorkerCommand {
         /// invites are ignored silently.
         pasted: bool,
     },
-    /// Settings > Sync & Devices **Scan Device Invite**: start a fresh camera invite scan whose
-    /// verified invite joins at `join_path` exactly like [`Self::JoinVaultWithInvite`] (the
-    /// path the owner picked in the same dialog **Join with Clipboard Invite** uses).
+    /// Settings > Sync & Devices **Scan Device Invite** / **Scan LAN Pairing QR** / clipboard
+    /// join: start a fresh invite/LAN join session targeting this device's single default vault
+    /// path (`join_path` is used as the fallback path if no vault has been opened yet), running
+    /// the same join path as onboarding.
     InviteScanBegin {
         join_path: PathBuf,
     },
@@ -2419,7 +2430,7 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::JoinVaultWithInvite { path, invite_token } => {
-                if let Err(err) = join_vault_with_invite(
+                if let Err(message) = join_vault_with_invite(
                     &mut state,
                     path,
                     invite_token.expose_secret(),
@@ -2428,9 +2439,7 @@ async fn run_worker_loop(
                 )
                 .await
                 {
-                    inbox.push(WorkerEvent::Error {
-                        message: format!("failed to join vault with invite: {err}"),
-                    });
+                    inbox.push(WorkerEvent::Error { message });
                 }
             }
             WorkerCommand::InviteScanSubmit { payload, pasted } => {
@@ -4473,33 +4482,65 @@ fn remove_empty_first_run_placeholder(db_path: &Path) {
     }
 }
 
+fn vault_exists_at_path(target_path: &Path) -> bool {
+    target_path.exists()
+        || privatebase::sync_engine::app_lock::envelope_path_for(target_path).exists()
+        || append_path_suffix(target_path, ".privatebase-account.json").exists()
+}
+
+fn read_existing_account_id(
+    state: &WorkerState,
+    target_path: &Path,
+) -> Option<privatebase::sync_engine::StorageId> {
+    if state.vault_path.as_deref() == Some(target_path)
+        && let Some(vault) = state.vault.as_ref()
+        && let Ok(db) = vault.privatebase().database()
+    {
+        return Some(db.storage_id());
+    }
+    let account_file = append_path_suffix(target_path, ".privatebase-account.json");
+    let mut bytes = fs::read(&account_file).ok()?;
+    let parsed =
+        privatebase::sync_engine::AccountCredentials::from_json_bytes_with_recovery_vault(&bytes)
+            .ok()
+            .map(|(creds, _)| creds.storage_id);
+    bytes.zeroize();
+    parsed
+}
+
 /// Release and delete the empty, unconfigured first-run placeholder vault at `target_path` so a
 /// device-approval recovery or invite join can create the account there.
 ///
-/// Returns `false` (leaving everything untouched) when the path holds a configured vault or any
-/// items, so a join can never overwrite real data.
+/// Returns `false` (leaving everything untouched) when the path holds a configured vault, any
+/// items, or a pre-existing file not opened by this worker as a first-run placeholder, so a join
+/// can never overwrite real data.
 async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Path) -> bool {
+    if !vault_exists_at_path(target_path) {
+        return true;
+    }
     let has_lock_envelope =
         privatebase::sync_engine::app_lock::envelope_path_for(target_path).exists();
     if state.onboarding_stage != OnboardingStage::NotStarted || has_lock_envelope {
-        return !target_path.exists();
+        return false;
+    }
+    let Some(vault) = state.vault.as_ref() else {
+        return false;
+    };
+    if state.vault_path.as_deref() != Some(target_path) {
+        return false;
     }
     // The placeholder has no unlock method, so the item API refuses it; count rows directly
     // (no secret is read).
-    let placeholder_is_empty = match state.vault.as_ref() {
-        None => true,
-        Some(v) => {
-            v.privatebase()
-                .query("SELECT COUNT(*) FROM vault_items", ())
-                .ok()
-                .and_then(|res| {
-                    res.rows
-                        .first()
-                        .and_then(|row| privatebase::QueryRowExt::as_i64(row, 0))
-                })
-                == Some(0)
-        }
-    };
+    let placeholder_is_empty = vault
+        .privatebase()
+        .query("SELECT COUNT(*) FROM vault_items", ())
+        .ok()
+        .and_then(|res| {
+            res.rows
+                .first()
+                .and_then(|row| privatebase::QueryRowExt::as_i64(row, 0))
+        })
+        == Some(0);
     if !placeholder_is_empty {
         return false;
     }
@@ -4517,22 +4558,69 @@ async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Pa
     true
 }
 
+/// Guard a join targeting `target_path` against overwriting an existing personal vault or
+/// creating a second vault file:
+/// - if `target_path` already belongs to `incoming_account_id`, returns
+///   [`ALREADY_PART_OF_ACCOUNT_MSG`] and does nothing;
+/// - if nothing exists at `target_path`, allows the join in place;
+/// - if `target_path` holds an empty, unconfigured first-run placeholder opened by this worker,
+///   releases it in place (the same path onboarding uses);
+/// - otherwise refuses with [`EXISTING_OTHER_ACCOUNT_VAULT_MSG`] without touching disk.
+async fn prepare_join_target_path(
+    state: &mut WorkerState,
+    target_path: &Path,
+    incoming_account_id: Option<privatebase::sync_engine::StorageId>,
+) -> Result<(), String> {
+    if let Some(incoming) = incoming_account_id
+        && let Some(existing) = read_existing_account_id(state, target_path)
+        && existing == incoming
+    {
+        return Err(ALREADY_PART_OF_ACCOUNT_MSG.to_owned());
+    }
+    if !release_first_run_placeholder(state, target_path).await {
+        return Err(EXISTING_OTHER_ACCOUNT_VAULT_MSG.to_owned());
+    }
+    Ok(())
+}
+
 /// Join an existing Private Base account at `path` with a single-use enrolment invite (the same
 /// API desktop **Create Device Invite** issues for). When `completes_onboarding` is set, the
-/// first-run flow is marked complete and [`WorkerEvent::InviteScanJoined`] precedes `Unlocked`.
+/// first-run flow is marked complete and [`WorkerEvent::InviteScanJoined`] precedes `VaultOpened`.
 async fn join_vault_with_invite(
     state: &mut WorkerState,
     path: PathBuf,
     invite_token: &str,
     completes_onboarding: bool,
     inbox: &WorkerInbox,
-) -> Result<(), StoreError> {
+) -> Result<(), String> {
+    let trimmed = invite_token.trim();
+    if trimmed.is_empty() {
+        return Err(
+            "Could not join with this invite: device invite token must not be empty".to_owned(),
+        );
+    }
+    // Decode the invite before touching disk or any local placeholder so we know its target
+    // account id (for same-account detection) and never disturb local state on a bad token.
+    let (decoded_invite, _) =
+        privatebase::sync_engine::account_recovery::invite_v2::decode_invite_token_v2(trimmed)
+            .map_err(|err| {
+                let store_err = StoreError::from_privatebase(err);
+                format!("Could not join with this invite: {store_err}")
+            })?;
+    let incoming_account_id = decoded_invite.storage_id;
+    drop(decoded_invite);
+
+    prepare_join_target_path(state, &path, Some(incoming_account_id)).await?;
+
     let pb_opts = local_vault_privatebase_options(state);
     let open_opts = VaultOpenOptions::new(state.vault_name.clone())
         .with_profile(state.vault_profile)
         .with_privatebase_options(pb_opts);
-    let joined = ArxiphVault::join_with_invite(&path, invite_token, open_opts).await?;
+    let joined = ArxiphVault::join_with_invite(&path, trimmed, open_opts)
+        .await
+        .map_err(|err| format!("Could not join with this invite: {err}"))?;
     adopt_joined_vault(state, path, joined, completes_onboarding, inbox)
+        .map_err(|err| format!("Could not join with this invite: {err}"))
 }
 
 /// Make a freshly joined vault at `path` (device invite or LAN pairing) the active vault: it
@@ -4616,12 +4704,10 @@ async fn handle_invite_scan_submit(
     inbox: &WorkerInbox,
 ) {
     if pasted {
-        // A pasted code always starts a fresh attempt (the onboarding paste; never a Settings
-        // scan's join path).
+        // A pasted code always starts a fresh scan/LAN attempt.
         lan_join::cancel(state);
         state.invite_scan = None;
         state.last_scan_status = None;
-        state.invite_scan_join_path = None;
     }
     if lan_join::is_lan_pairing_payload(payload.expose_secret()) {
         let text = String::from_utf8_lossy(payload.expose_secret())
@@ -4687,35 +4773,20 @@ async fn publish_scan_status(
                 return;
             };
             state.invite_scan = None;
+            let join_path = state.invite_scan_join_path.take();
             let fail = |msg: String| {
                 let failed = failed_scan_status(msg);
                 crate::mobile_bridge::notify_invite_scan(&failed);
                 inbox.push(WorkerEvent::InviteScanUpdate(failed));
             };
-            if let Some(path) = state.invite_scan_join_path.take() {
-                // Settings scan: the same join `JoinVaultWithInvite` runs, at the chosen path.
-                if let Err(err) =
-                    join_vault_with_invite(state, path, token.as_str(), false, inbox).await
-                {
-                    fail(format!("failed to join vault with invite: {err}"));
-                }
-                state.last_scan_status = None;
-                return;
-            }
-            let Some(path) = state.vault_path.clone() else {
+            let Some(path) = state.vault_path.clone().or(join_path) else {
                 fail("No local vault path is configured.".to_owned());
                 return;
             };
-            if !release_first_run_placeholder(state, &path).await {
-                fail(
-                    "This device already holds a vault, so joining another account here would replace it."
-                        .to_owned(),
-                );
-                return;
-            }
-            if let Err(err) = join_vault_with_invite(state, path, token.as_str(), true, inbox).await
+            if let Err(message) =
+                join_vault_with_invite(state, path, token.as_str(), true, inbox).await
             {
-                fail(format!("Could not join with this invite: {err}"));
+                fail(message);
             }
             state.last_scan_status = None;
         }

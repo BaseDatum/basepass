@@ -108,7 +108,10 @@ jobs:
       - name: Run cargo audit (respecting .cargo/audit.toml documented upstream ignores)
         run: |
           set -euo pipefail
-          cargo audit
+          # cargo-deny (deny.toml db-path) owns ~/.cargo/advisory-db and clones into a hashed
+          # subdirectory there; cargo-audit's default path is that same non-empty, non-git dir,
+          # so gix refuses to clone. Give cargo-audit its own fresh database path.
+          cargo audit --db "$RUNNER_TEMP/cargo-audit-advisory-db"
           # Verify remediated advisories (crypto-bigint 0.5.5 / rsa 0.9.10) never regress into Cargo.lock.
           if grep -Eq '^name = "crypto-bigint"$' Cargo.lock && awk '/^name = "crypto-bigint"$/{getline; if ($0 ~ /"0\.5\./) exit 1}' Cargo.lock; then
             echo "Verified crypto-bigint 0.5.x absent from Cargo.lock."

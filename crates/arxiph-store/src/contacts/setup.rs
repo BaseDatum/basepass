@@ -10,7 +10,7 @@ use std::sync::Arc;
 use privatebase::{ContactEvent, HandlesConfig};
 
 use crate::contacts::types::ContactsNotice;
-use crate::hosted_sign_in::hosted_auth_config;
+use crate::hosted_sign_in::{configure_privatebase_auth, hosted_auth_config};
 use crate::{ArxiphVault, StoreError};
 
 /// Authentication mode bound into Private Base before building the handles/contacts engines.
@@ -124,11 +124,7 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
         } => {
             let auth_cfg = hosted_auth_config(&setup.app_id_hex, &setup.publishable_key)?
                 .with_base_url(&auth_base_url);
-            match pb.auth().configure(auth_cfg) {
-                // `InvalidArgument` is Private Base's "already configured on this handle".
-                Ok(()) | Err(privatebase::Error::InvalidArgument(_)) => {}
-                Err(err) => return Err(StoreError::from_privatebase(err)),
-            }
+            configure_privatebase_auth(pb, auth_cfg)?;
             pb.auth()
                 .use_external_identity(Some(provider))
                 .map_err(StoreError::from_privatebase)?;

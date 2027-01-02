@@ -1,34 +1,26 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Receiving side of the Settings > Sync & Devices device-invite QR: **Scan Device Invite**
-//! beside **Create Device Invite**, and the scan progress / 4-word SAS / failure well.
+//! Receiving side of the Settings > Sync & Devices device-invite and LAN-pairing QR:
+//! **Scan Device Invite** beside **Create Device Invite**, **Scan LAN Pairing QR** beside
+//! **Show LAN Pairing QR**, and the scan progress / 4-word SAS / 6-digit code / failure well.
 //!
-//! The button exists only where a native camera scanner is registered (iOS host today); other
-//! platforms keep **Join with Clipboard Invite**. A scan first asks where the joined vault goes
-//! with the same dialog the clipboard join uses, then hands every camera payload to the same
-//! worker scan session (`InviteScanSubmit`) and the same join (`JoinVaultWithInvite` semantics).
+//! The scan buttons appear wherever an invite camera scanner is registered and available
+//! (iOS native camera host, or the desktop camera panel on macOS / Windows / Linux when a camera
+//! is present); devices without a camera keep **Join with Clipboard Invite** / **Join with
+//! Clipboard Code**. Pressing a scan or clipboard-join button starts straight away with no file
+//! dialog, targeting this device's single default vault path ([`crate::resolve_mobile_vault_path`])
+//! and running the same onboarding join pipeline (`InviteScanSubmit`, 4-word SAS / 6-digit code,
+//! and device-invite / LAN join).
 
 use arxiph_store::invite_transfer::LinkState;
 use arxiph_theme::{ArxiphExt, Kit, icons};
-use rune::{El, FileDialogOptions, Tx, row, text};
+use rune::{El, Tx, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Progress};
 
 use crate::invite_scan_state::{PhoneScanPhase, PhoneScanView};
 use crate::state::AppState;
 use crate::views::components::{field_card, scroll_safe_disabled};
-
-/// Save dialog choosing the local vault path for an account joined from an invite (shared by
-/// **Join with Clipboard Invite** and **Scan Device Invite**).
-#[must_use]
-pub fn join_vault_path_dialog() -> FileDialogOptions {
-    let mut opts = FileDialogOptions::new()
-        .add_to_recent(false)
-        .filter("Arxiph Vault Database", &["db"]);
-    opts.title = "Choose Local Vault Path for Joined Account".into();
-    opts.file_name = Some("personal.db".into());
-    opts
-}
 
 /// **Scan Device Invite**, or `None` when this device has no camera scanner.
 #[must_use]
@@ -82,7 +74,7 @@ pub fn clipboard_join_button(
             .icon(&icons::raw::LINK)
             .press_on_return(true)
             .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                tx.read_clipboard(|_s: &mut AppState, content, tx: &mut Tx| {
+                tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
                     let code = content.text().trim().to_owned();
                     if code.is_empty() {
                         tx.announce(
@@ -91,14 +83,7 @@ pub fn clipboard_join_button(
                         );
                         return;
                     }
-                    tx.save_file(
-                        join_vault_path_dialog(),
-                        move |s: &mut AppState, res, tx: &mut Tx| {
-                            if let Ok(Some(path)) = res {
-                                s.join_settings_with_code(path, code, tx);
-                            }
-                        },
-                    );
+                    s.join_settings_with_code(crate::resolve_mobile_vault_path(), code, tx);
                 });
             }),
         !has_worker,
@@ -128,15 +113,8 @@ fn scan_button(
                 .control_size(ControlSize::Small)
                 .icon(&icons::raw::CAMERA)
                 .press_on_return(true)
-                .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                    tx.save_file(
-                        join_vault_path_dialog(),
-                        |s: &mut AppState, res, tx: &mut Tx| {
-                            if let Ok(Some(path)) = res {
-                                s.begin_settings_invite_scan(path, tx);
-                            }
-                        },
-                    );
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.begin_settings_invite_scan(crate::resolve_mobile_vault_path(), tx);
                 }),
             !has_worker || busy,
             ButtonVariant::Outline,

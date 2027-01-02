@@ -712,7 +712,7 @@ fn build_device_linking_card(
                             .icon(&icons::raw::LINK)
                             .press_on_return(true)
                             .on_press(|_s: &mut AppState, tx: &mut Tx| {
-                                tx.read_clipboard(|_s: &mut AppState, content, tx: &mut Tx| {
+                                tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
                                     let token = content.text().trim().to_owned();
                                     if token.is_empty() {
                                         tx.announce(
@@ -721,14 +721,13 @@ fn build_device_linking_card(
                                         );
                                         return;
                                     }
-                                    let opts = crate::views::sync_scan::join_vault_path_dialog();
-                                    tx.save_file(opts, move |s: &mut AppState, res, tx: &mut Tx| {
-                                        if let Ok(Some(path)) = res {
-                                            s.join_settings_with_code(path, token, tx);
-                                        }
-                                    });
-                            });
-                        }),
+                                    s.join_settings_with_code(
+                                        crate::resolve_mobile_vault_path(),
+                                        token,
+                                        tx,
+                                    );
+                                });
+                            }),
                         !has_worker,
                         ButtonVariant::Outline,
                         k,

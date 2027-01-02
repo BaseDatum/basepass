@@ -17,7 +17,6 @@
 #![cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 
 use std::any::Any;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -257,8 +256,28 @@ fn wait_submissions(
 }
 
 fn start_settings_scan(rt: &mut Runtime<AppState>) {
-    let path = PathBuf::from("/tmp/arxiph-desktop-camera-scan/personal.db");
-    rt.update(move |s, tx| s.begin_settings_invite_scan(path, tx));
+    rt.update(|_s, tx| tx.scroll_into_view("sync-diag/scan-invite-btn"));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.click("sync-diag/scan-invite-btn");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.file_dialog().is_none(),
+        "desktop Scan Device Invite must open the camera panel directly without a file dialog"
+    );
+}
+
+fn register_desktop_camera_with_temp_vault(
+    backend: Arc<dyn CameraBackend>,
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault_path = dir.path().join("personal.db");
+    mobile_bridge::register_hooks(mobile_bridge::MobileHostHooks {
+        vault_path: Some(vault_path.clone()),
+        ..mobile_bridge::MobileHostHooks::default()
+    });
+    desktop_scanner::register(backend);
+    (dir, vault_path)
 }
 
 fn sheet_phase(rt: &Runtime<AppState>) -> Option<CameraScanPhase> {
@@ -303,7 +322,11 @@ fn settings_scan_button_follows_desktop_camera_presence() {
 fn camera_frames_reach_the_invite_scan_handler_and_cancel_releases_the_camera() {
     let _serial = serial();
     let fake = Arc::new(FakeCamera::with_cameras(2));
-    desktop_scanner::register(Arc::clone(&fake) as Arc<dyn CameraBackend>);
+    let (vault_dir, default_vault_path) =
+        register_desktop_camera_with_temp_vault(Arc::clone(&fake) as Arc<dyn CameraBackend>);
+    // Even if a local vault already exists at the default path, starting the scanner must target
+    // that single default vault path and never create `personal-2.db`.
+    std::fs::write(&default_vault_path, b"existing vault").expect("seed existing vault");
     let (worker, mut rx) = stub_worker();
     let mut rt = settings_runtime(Some(worker));
     let mut cmds = Vec::new();
@@ -343,10 +366,19 @@ fn camera_frames_reach_the_invite_scan_handler_and_cancel_releases_the_camera() 
     let mut expected = vec![lan];
     expected.extend(frames);
     assert_eq!(submitted(&cmds), expected);
-    assert!(matches!(
-        cmds.first(),
-        Some(WorkerCommand::InviteScanBegin { .. })
-    ));
+    match cmds.first() {
+        Some(WorkerCommand::InviteScanBegin { join_path }) => {
+            assert_eq!(
+                join_path, &default_vault_path,
+                "desktop Scan Device Invite must target the single default vault path"
+            );
+        }
+        other => panic!("expected InviteScanBegin first, got {other:?}"),
+    }
+    assert!(
+        !vault_dir.path().join("personal-2.db").exists(),
+        "must never create a numbered sibling vault file"
+    );
 
     // Cancel ends the scan the panel feeds and releases the camera.
     assert_eq!(fake.releases(), 0);
@@ -374,7 +406,8 @@ fn camera_frames_reach_the_invite_scan_handler_and_cancel_releases_the_camera() 
 fn verified_invite_and_lock_release_the_camera() {
     let _serial = serial();
     let fake = Arc::new(FakeCamera::with_cameras(1));
-    desktop_scanner::register(Arc::clone(&fake) as Arc<dyn CameraBackend>);
+    let (_vault_dir, _) =
+        register_desktop_camera_with_temp_vault(Arc::clone(&fake) as Arc<dyn CameraBackend>);
     let (worker, _rx) = stub_worker();
     let mut rt = settings_runtime(Some(worker));
 
@@ -425,9 +458,15 @@ fn camera_problems_show_one_line_and_a_way_back() {
         // The camera vanished after the presence probe said there was one.
         (FakeCamera::with_cameras(0), CameraProblem::NoCamera),
     ] {
-        desktop_scanner::register(Arc::new(fake));
+        let (_vault_dir, _) = register_desktop_camera_with_temp_vault(Arc::new(fake));
         let (worker, mut rx) = stub_worker();
         let mut rt = settings_runtime(Some(worker));
+        // For the vanished-camera case the probe may already have seen 0 cameras; simulate the
+        // button still being visible when the camera disappeared between probe and click.
+        if let Some(u) = rt.state.unlocked_mut() {
+            u.camera_scanner = true;
+        }
+        rt.frame(1.0 / 60.0);
         start_settings_scan(&mut rt);
         pump_until(&mut rt, "the camera problem", |rt| {
             sheet_phase(rt) == Some(CameraScanPhase::Problem(problem))
