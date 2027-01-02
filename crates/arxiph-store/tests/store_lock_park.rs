@@ -916,3 +916,177 @@ async fn sqlite_parked_changes_drain_continuously_in_background_while_unlocked()
     vault.close().await;
     vault_a.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sqlite_link_table_parked_rows_heal_and_notify_in_background_while_unlocked() {
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+
+    let tmp_a = TempDir::new().expect("tempdir A");
+    let tmp_b = TempDir::new().expect("tempdir B");
+    let path_a = tmp_a.path().join("link-park-src.db");
+    let path_b = tmp_b.path().join("link-park-dst.db");
+
+    // Source vault generates canonical `ColumnChange` rows for 10 `privatebase_links` rows
+    // (~260 column changes, matching a joiner parking link columns before table registration).
+    let vault_a = ArxiphVault::open(
+        &path_a,
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_test_pb_options("bp-link-park-src")),
+    )
+    .await
+    .expect("open source vault");
+
+    let db_a = vault_a.privatebase().database().expect("db A");
+    let origin = db_a.local_device_id();
+    db_a.with_connection(|conn| {
+        privatebase::sync_engine::links::registry::ensure_link_tables(conn)?;
+        for idx in 0_u8..10 {
+            let link_id = [idx.wrapping_add(1); 16];
+            let app_id = [0x11_u8; 16];
+            let secret = [0x22_u8; 32];
+            let locator = [idx.wrapping_add(0x40); 16];
+            let signing_seed = [0x33_u8; 32];
+            let link_fpr = [0x44_u8; 32];
+            let target = b"link-target";
+            let url = format!("https://link.arxiph.com/s/test-{idx}");
+            conn.execute(
+                "INSERT INTO privatebase_links (
+                     link_id, app_id, secret, locator, signing_seed, link_fpr, target, mode, live,
+                     allow_join, password, expires_at_ms, max_opens, reach, share_id, title,
+                     relay_inbox, store_kind, store_base_url, url, lan_url, created_at_ms,
+                     created_by_device, opens, revoked_at_ms, revoke_members, store_deleted_at_ms
+                 ) VALUES (
+                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'read_only', 0,
+                     0, NULL, 1900000000000, 1, 'internet', NULL, ?8,
+                     NULL, 'hosted', NULL, ?9, NULL, 1767052900000,
+                     ?10, 0, 0, 0, 0
+                 )",
+                (
+                    link_id.as_slice(),
+                    app_id.as_slice(),
+                    secret.as_slice(),
+                    locator.as_slice(),
+                    signing_seed.as_slice(),
+                    link_fpr.as_slice(),
+                    target.as_slice(),
+                    format!("Link #{idx}"),
+                    url,
+                    origin.as_bytes().as_slice(),
+                ),
+            )?;
+        }
+        Ok(())
+    })
+    .expect("seed privatebase_links on A");
+
+    let all_a_changes = db_a
+        .export_changes_since(0, 100_000)
+        .expect("export link changes from A");
+    let rule_decl_changes: Vec<_> = all_a_changes
+        .iter()
+        .filter(|cc| cc.change.table == "privatebase_rule_decls")
+        .cloned()
+        .collect();
+    let captured_link_changes: Vec<_> = all_a_changes
+        .into_iter()
+        .filter(|cc| cc.change.table == "privatebase_links")
+        .collect();
+    assert!(
+        captured_link_changes.len() >= 250,
+        "expected >= 250 captured privatebase_links column changes, got {}",
+        captured_link_changes.len()
+    );
+
+    let vault_b = ArxiphVault::open(
+        &path_b,
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_test_pb_options("bp-link-park-dst")),
+    )
+    .await
+    .expect("open target vault");
+
+    // Simulate a joiner built before `privatebase_links` was registered: B received A's
+    // `privatebase_rule_decls` (declaring `revoked_at_ms = Max`, `store_deleted_at_ms = Max`),
+    // while A's ~260 `privatebase_links` column changes parked as `UnknownTable`.
+    let reason_blob =
+        postcard::to_allocvec(&crdt_merge::ParkedReason::UnknownTable).expect("encode reason");
+    let db_b = vault_b.privatebase().database().expect("db B");
+    let rule_txs = group_captured_for_peer(rule_decl_changes, origin);
+    for tx in &rule_txs {
+        db_b.apply_remote(tx)
+            .expect("apply A's rule declarations on B");
+    }
+    let mut changes_rx = vault_b.subscribe_changes().expect("subscribe changes");
+
+    db_b.with_connection(|conn| {
+        conn.execute(
+            "DELETE FROM _privatebase_tables WHERE table_name = 'privatebase_links'",
+            [],
+        )?;
+        conn.execute("DROP TABLE IF EXISTS privatebase_links", [])?;
+        for (op_idx, cc) in captured_link_changes.iter().enumerate() {
+            let change_blob = postcard::to_allocvec(&cc.change)
+                .map_err(|e| privatebase::SyncEngineError::Codec(e.to_string()))?;
+            conn.execute(
+                "INSERT INTO _privatebase_parked (
+                     tx_id, origin_device, op_index, table_name, column_name,
+                     reason_blob, change_blob, delete_blob
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+                (
+                    10_i64,
+                    origin.as_bytes().as_slice(),
+                    i64::try_from(op_idx).unwrap_or(0),
+                    cc.change.table.as_str(),
+                    cc.change.column.as_str(),
+                    reason_blob.as_slice(),
+                    change_blob.as_slice(),
+                ),
+            )?;
+        }
+        Ok(())
+    })
+    .expect("seed 260 parked privatebase_links rows on B");
+
+    vault_b.trigger_park_drain();
+
+    wait_until(
+        "260 parked privatebase_links rows healed and drained in background",
+        Duration::from_secs(15),
+        || {
+            vault_b
+                .privatebase()
+                .status()
+                .is_ok_and(|s| s.parked_change_count == 0)
+        },
+    )
+    .await;
+
+    let replayed_links: i64 = db_b
+        .with_connection(|conn| {
+            let count: i64 =
+                conn.query_row("SELECT COUNT(*) FROM privatebase_links", [], |row| {
+                    row.get(0)
+                })?;
+            Ok(count)
+        })
+        .expect("count replayed privatebase_links rows");
+    assert_eq!(replayed_links, 10, "expected all 10 link rows replayed");
+
+    // Verify the drainer emitted a change notification even when `heal_parked` drained the rows
+    // before `replay_parked_changes` ran.
+    let notified = tokio::time::timeout(Duration::from_secs(2), changes_rx.recv())
+        .await
+        .expect("expected change notification after link-table park heal")
+        .expect("change channel open");
+    assert!(
+        matches!(notified, arxiph_store::ItemChangeEvent::ItemsChanged { .. }),
+        "expected ItemsChanged after background link-table heal, got {notified:?}"
+    );
+
+    vault_b.close().await;
+    vault_a.close().await;
+}

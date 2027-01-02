@@ -999,15 +999,33 @@ fn drain_sqlite_parked_rows(
         return (0, last_noop, false);
     }
 
+    let before_count = fingerprint.row_count;
+    #[cfg_attr(not(feature = "sync"), allow(unused_mut))]
+    let mut had_heal_err = false;
+
     // Ensure Private Base's lazily created link tables exist before replaying so parked link
     // rows self-heal in the background without ever touching the unlock path.
     #[cfg(feature = "sync")]
     {
-        let _ = db.with_connection(|conn| {
+        match db.with_connection(|conn| {
             privatebase::sync_engine::links::apply_hooks::heal_parked(conn)?;
             Ok(())
-        });
-        let _ = crate::schema::ensure_private_base_link_tables(db);
+        }) {
+            Ok(()) => {}
+            Err(SyncEngineError::DatabaseLocked(_)) => return (0, None, false),
+            Err(err) => {
+                tracing::warn!(error = %err, "transient error healing parked link tables");
+                had_heal_err = true;
+            }
+        }
+        match crate::schema::ensure_private_base_link_tables(db) {
+            Ok(()) => {}
+            Err(crate::StoreError::Locked) => return (0, None, false),
+            Err(err) => {
+                tracing::warn!(error = %err, "transient error ensuring Private Base link tables");
+                had_heal_err = true;
+            }
+        }
     }
 
     let replay_res = db.with_connection(|conn| {
@@ -1020,15 +1038,34 @@ fn drain_sqlite_parked_rows(
     });
 
     match replay_res {
-        Ok(report) if report.replayed_entries > 0 => {
-            let _ = db
-                .write_notifier()
-                .notify_change(TableSet::All, ChangeOrigin::Remote);
-            (report.replayed_entries, None, false)
-        }
-        Ok(_) => {
+        Ok(report) => {
             let after_fp = read_sqlite_parked_fingerprint(db).ok().flatten();
-            (0, after_fp, false)
+            let after_count = after_fp.map_or(0, |fp| fp.row_count);
+            // `heal_parked` / `ensure_private_base_link_tables` can replay parked link rows before
+            // `replay_parked_changes` runs, leaving `report.replayed_entries == 0` even though
+            // `_privatebase_parked` shrank. Measure total drained rows so we always rebuild the
+            // reconcile feed and notify watchers/UI.
+            let healed_count =
+                usize::try_from(before_count.saturating_sub(after_count)).unwrap_or(0);
+            let total_replayed = report.replayed_entries.max(healed_count);
+            if total_replayed > 0 {
+                if report.replayed_entries == 0 {
+                    let _ = db.with_connection(|conn| {
+                        let _ = ReconcileFeed::rebuild_from_clock(conn)?;
+                        Ok(())
+                    });
+                }
+                let _ = db
+                    .write_notifier()
+                    .notify_change(TableSet::All, ChangeOrigin::Remote);
+                (total_replayed, None, had_heal_err)
+            } else if had_heal_err {
+                // Do not cache a no-op fingerprint when link-table healing failed transiently;
+                // back off and retry instead of stalling permanently.
+                (0, last_noop, true)
+            } else {
+                (0, after_fp, false)
+            }
         }
         Err(SyncEngineError::DatabaseLocked(_)) => (0, None, false),
         Err(err) => {

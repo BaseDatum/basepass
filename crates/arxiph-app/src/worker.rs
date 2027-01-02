@@ -5727,22 +5727,30 @@ fn install_display_watches(state: &mut WorkerState, inbox: &WorkerInbox) {
         let refresh_tx = state.loopback.clone();
         let refresh_flag = Arc::clone(&state.refresh_pending);
         let watch_inbox = inbox.clone();
+        let watch_vault = Arc::downgrade(&vault);
         let guard = watch.on_event(move |event| match event {
-            WatchEvent::Rows(_) => match surface {
-                // Names show in the snapshot's device lists (sync summary, recovery center).
-                LiveSurface::Vault | LiveSurface::DeviceNames => {
-                    schedule_refresh(&refresh_tx, &refresh_flag);
+            WatchEvent::Rows(_) => {
+                // Wake the background parked-update drainer whenever remote sync writes land so
+                // newly parked SQLite rows (such as lazy link-table columns) heal immediately.
+                if let Some(v) = watch_vault.upgrade() {
+                    v.trigger_park_drain();
                 }
-                // The handle, its publication and the directory status are shown on several
-                // screens (Settings › Account, Contacts, Agents): always reload the contacts
-                // snapshot, which is local and cheap.
-                LiveSurface::Handles => {
-                    let _ = refresh_tx.send(WorkerCommand::Contacts(
-                        crate::contacts_state::ContactsCommand::Refresh,
-                    ));
+                match surface {
+                    // Names show in the snapshot's device lists (sync summary, recovery center).
+                    LiveSurface::Vault | LiveSurface::DeviceNames => {
+                        schedule_refresh(&refresh_tx, &refresh_flag);
+                    }
+                    // The handle, its publication and the directory status are shown on several
+                    // screens (Settings › Account, Contacts, Agents): always reload the contacts
+                    // snapshot, which is local and cheap.
+                    LiveSurface::Handles => {
+                        let _ = refresh_tx.send(WorkerCommand::Contacts(
+                            crate::contacts_state::ContactsCommand::Refresh,
+                        ));
+                    }
+                    other => watch_inbox.push(WorkerEvent::LiveSurfaceChanged(other)),
                 }
-                other => watch_inbox.push(WorkerEvent::LiveSurfaceChanged(other)),
-            },
+            }
             // Paused (rows wiped) by Private Base; the lock listener drops it.
             WatchEvent::Locked => {}
             WatchEvent::Failed(failure) => {
