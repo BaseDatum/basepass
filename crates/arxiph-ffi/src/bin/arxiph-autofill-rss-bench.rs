@@ -17,6 +17,9 @@
 //! - `save`: opens the seeded vault, unlocks via the same 19 MiB Argon2id master password, then
 //!   runs the AutoFill save-password path (`save_login`: create a new login, then update its
 //!   password), then locks and closes cleanly.
+//! - `save-queued`: runs the light AutoFill extension save path (`queue_sealed_login_save`)
+//!   without opening SQLite, touching Keychain, or running Argon2id — sealing two logins to
+//!   `<db_path>.arxiph-pending-saves/` under `<db_path>.arxiph-save-pk`.
 //!
 //! Prints one machine-readable sentinel line (never printing passwords, TOTP codes, or key
 //! material) and holds until `--hold-file` is removed (or a 15-second safety timeout) so the host
@@ -43,7 +46,7 @@ use arxiph_core::uri::MatchMode;
 use arxiph_crypto::secret::{SecretString, secret_bytes};
 use arxiph_ffi::{
     FfiError, FfiPasskeyAssertionWithHashRequest, FfiPasskeyCreateWithHashRequest,
-    FfiSaveLoginAction, FfiVaultHandle,
+    FfiSaveLoginAction, FfiVaultHandle, has_pending_save_sealing_key, queue_sealed_login_save,
 };
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile, VaultStore};
 use encrypted_sqlite::{
@@ -87,6 +90,7 @@ enum Scenario {
     Seed,
     Autofill,
     Save,
+    SaveQueued,
 }
 
 impl Scenario {
@@ -95,6 +99,7 @@ impl Scenario {
             Self::Seed => "seed",
             Self::Autofill => "autofill",
             Self::Save => "save",
+            Self::SaveQueued => "save-queued",
         }
     }
 }
@@ -114,7 +119,7 @@ struct ScenarioOutcome {
 
 fn usage() -> String {
     format!(
-        "usage: arxiph-autofill-rss-bench --db <path> --scenario <seed|autofill|save> [--hold-file <path>] [--items <N>] (budget: {AUTOFILL_MEMORY_BUDGET_BYTES} bytes)"
+        "usage: arxiph-autofill-rss-bench --db <path> --scenario <seed|autofill|save|save-queued> [--hold-file <path>] [--items <N>] (budget: {AUTOFILL_MEMORY_BUDGET_BYTES} bytes)"
     )
 }
 
@@ -147,9 +152,10 @@ fn parse_args() -> Result<CliArgs, String> {
                     "seed" => Some(Scenario::Seed),
                     "autofill" => Some(Scenario::Autofill),
                     "save" => Some(Scenario::Save),
+                    "save-queued" => Some(Scenario::SaveQueued),
                     other => {
                         return Err(format!(
-                            "invalid --scenario '{other}' (expected 'seed', 'autofill', or 'save')\n{}",
+                            "invalid --scenario '{other}' (expected 'seed', 'autofill', 'save', or 'save-queued')\n{}",
                             usage()
                         ));
                     }
@@ -180,7 +186,7 @@ fn parse_args() -> Result<CliArgs, String> {
     let db = db.ok_or_else(|| format!("missing required --db <path>\n{}", usage()))?;
     let scenario = scenario.ok_or_else(|| {
         format!(
-            "missing required --scenario <seed|autofill|save>\n{}",
+            "missing required --scenario <seed|autofill|save|save-queued>\n{}",
             usage()
         )
     })?;
@@ -650,6 +656,13 @@ async fn run_seed(
     let classical_alg = classical_create.algorithm;
     drop(classical_create);
 
+    // Publish `<db_path>.arxiph-save-pk` so the `save-queued` scenario can seal pending saves
+    // without opening SQLite or running Argon2id.
+    handle
+        .drain_pending_saves()
+        .await
+        .map_err(|err| format!("drain_pending_saves during seed failed: {err}"))?;
+
     handle
         .lock()
         .map_err(|err| format!("lock after seed failed: {err}"))?;
@@ -935,6 +948,53 @@ async fn run_save(db_path: &Path, password: &Zeroizing<String>) -> Result<Scenar
     })
 }
 
+/// Light AutoFill save-password path: seals two logins directly to `<db_path>.arxiph-pending-saves/`
+/// using `<db_path>.arxiph-save-pk` without opening SQLite, touching Keychain, or running Argon2id.
+async fn run_save_queued(db_path: &Path) -> Result<ScenarioOutcome, String> {
+    let db_path_str = db_path.to_string_lossy().into_owned();
+    if !has_pending_save_sealing_key(db_path_str.clone()) {
+        return Err(format!(
+            "missing pending-save sealing key for '{}' (run --scenario seed first)",
+            db_path.display()
+        ));
+    }
+
+    let now_ms = current_unix_secs().saturating_mul(1_000);
+    let first = queue_sealed_login_save(
+        db_path_str.clone(),
+        SAVE_LOGIN_URI.to_owned(),
+        "dave@save-bench.example".to_owned(),
+        "queued-save-Secret-1".to_owned(),
+        Some("Queued Bench Login".to_owned()),
+        now_ms,
+    )
+    .await
+    .map_err(|err| format!("queue_sealed_login_save (1) failed: {err}"))?;
+    if first.action != FfiSaveLoginAction::Queued {
+        return Err(format!("expected Queued, got {:?}", first.action));
+    }
+
+    let second = queue_sealed_login_save(
+        db_path_str,
+        SAVE_LOGIN_URI.to_owned(),
+        "dave@save-bench.example".to_owned(),
+        "queued-save-Secret-2".to_owned(),
+        Some("Queued Bench Login".to_owned()),
+        now_ms.saturating_add(1),
+    )
+    .await
+    .map_err(|err| format!("queue_sealed_login_save (2) failed: {err}"))?;
+    if second.action != FfiSaveLoginAction::Queued {
+        return Err(format!("expected Queued, got {:?}", second.action));
+    }
+
+    Ok(ScenarioOutcome {
+        matched: 2,
+        pq_alg: 0,
+        classical_alg: 0,
+    })
+}
+
 fn load_bench_password() -> Zeroizing<String> {
     match std::env::var(ENV_BENCH_PASSWORD) {
         Ok(val) if !val.is_empty() => Zeroizing::new(val),
@@ -968,6 +1028,7 @@ fn main() -> ExitCode {
         Scenario::Seed => runtime.block_on(run_seed(&args.db, &password, args.items)),
         Scenario::Autofill => runtime.block_on(run_autofill(&args.db, &password)),
         Scenario::Save => runtime.block_on(run_save(&args.db, &password)),
+        Scenario::SaveQueued => runtime.block_on(run_save_queued(&args.db)),
     };
 
     drop(password);

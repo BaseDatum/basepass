@@ -95,9 +95,10 @@ usage() {
 Usage: platforms/apple/Scripts/measure-autofill-rss.sh [OPTIONS]
 
 Builds `arxiph-autofill-rss-bench` (`--features rss-bench`) for `aarch64-apple-ios-sim`,
-runs the `seed`, `autofill`, and `save` scenarios inside an iOS Simulator via `xcrun simctl spawn`,
-samples Mach `proc_pid_rusage(RUSAGE_INFO_V4)` via `phys_footprint.py`, writes a JSON report,
-prints a summary table, and exits non-zero if `autofill` exceeds the memory budget.
+runs the `seed`, `autofill`, `save`, and `save-queued` scenarios inside an iOS Simulator via
+`xcrun simctl spawn`, samples Mach `proc_pid_rusage(RUSAGE_INFO_V4)` via `phys_footprint.py`,
+writes a JSON report, prints a summary table, and exits non-zero if `autofill`, `save`, or
+`save-queued` exceeds the memory budget.
 
 Options:
   --profile <release-small|release|debug>   Cargo build profile (default: release-small)
@@ -489,6 +490,9 @@ main() {
     run_scenario "save" "$bin_path" "$db_path" "$password"
     local save_json="$SCENARIO_JSON"
 
+    run_scenario "save-queued" "$bin_path" "$db_path" "$password"
+    local save_queued_json="$SCENARIO_JSON"
+
     mkdir -p "$(dirname "$OUT_PATH")"
 
     python3 - \
@@ -505,7 +509,8 @@ main() {
         "$autofill_matched" \
         "$autofill_pq_alg" \
         "$autofill_classical_alg" \
-        "$save_json" <<'PY'
+        "$save_json" \
+        "$save_queued_json" <<'PY'
 import json
 import sys
 
@@ -524,6 +529,7 @@ import sys
     pq_alg_s,
     classical_alg_s,
     save_json_s,
+    save_queued_json_s,
 ) = sys.argv[1:]
 
 budget_bytes = int(budget_bytes_s)
@@ -540,6 +546,10 @@ save_fp = json.loads(save_json_s)
 save_peak = int(save_fp["lifetime_max_phys_footprint_bytes"])
 save_rss = int(save_fp["resident_size_bytes"])
 save_cur = int(save_fp["phys_footprint_bytes"])
+save_queued_fp = json.loads(save_queued_json_s)
+save_queued_peak = int(save_queued_fp["lifetime_max_phys_footprint_bytes"])
+save_queued_rss = int(save_queued_fp["resident_size_bytes"])
+save_queued_cur = int(save_queued_fp["phys_footprint_bytes"])
 
 # Jetsam-accurate pass/fail gate (Wave 7 Contract §2.1 #2 & §6 Seam W7-S2):
 # Apple's iOS `memorystatus` / Jetsam daemon enforces `phys_footprint`
@@ -551,7 +561,8 @@ peak_ok = autofill_peak <= budget_bytes
 post_close_ok = autofill_cur <= budget_bytes
 rss_ok = autofill_rss <= budget_bytes
 save_ok = save_peak <= budget_bytes and save_cur <= budget_bytes
-passed = peak_ok and post_close_ok and save_ok
+save_queued_ok = save_queued_peak <= budget_bytes and save_queued_cur <= budget_bytes
+passed = peak_ok and post_close_ok and save_ok and save_queued_ok
 
 mib = lambda b: b / (1024.0 * 1024.0)
 
@@ -610,6 +621,18 @@ report = {
         "resident_size_mib": round(mib(save_rss), 2),
         "within_budget": save_ok,
     },
+    "save_queued": {
+        "pid": save_queued_fp["pid"],
+        "lifetime_max_phys_footprint_bytes": save_queued_peak,
+        "peak_phys_footprint_bytes": save_queued_peak,
+        "phys_footprint_bytes": save_queued_cur,
+        "post_close_phys_footprint_bytes": save_queued_cur,
+        "resident_size_bytes": save_queued_rss,
+        "lifetime_max_phys_footprint_mib": round(mib(save_queued_peak), 2),
+        "post_close_phys_footprint_mib": round(mib(save_queued_cur), 2),
+        "resident_size_mib": round(mib(save_queued_rss), 2),
+        "within_budget": save_queued_ok,
+    },
     "budget_passed": passed,
 }
 
@@ -638,8 +661,19 @@ print(
     f"{'save':<12} {save_peak:>12,} B ({mib(save_peak):5.2f} MiB) "
     f"{save_cur:>10,} B ({mib(save_cur):5.2f} MiB) {save_rss:>12,} B ({mib(save_rss):5.2f} MiB)"
 )
+print(
+    f"{'save-queued':<12} {save_queued_peak:>12,} B ({mib(save_queued_peak):5.2f} MiB) "
+    f"{save_queued_cur:>10,} B ({mib(save_queued_cur):5.2f} MiB) {save_queued_rss:>12,} B ({mib(save_queued_rss):5.2f} MiB)"
+)
 print("")
 print(f"Report written: {out_path}")
+
+if not save_queued_ok:
+    sys.stderr.write(
+        f"FAIL: save-queued phys_footprint exceeded {budget_bytes:,} B ({mib(budget_bytes):.2f} MiB): "
+        f"peak={save_queued_peak:,} B ({mib(save_queued_peak):.2f} MiB), post_close={save_queued_cur:,} B ({mib(save_queued_cur):.2f} MiB)\n"
+    )
+    sys.exit(1)
 
 if not save_ok:
     sys.stderr.write(

@@ -351,9 +351,20 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
         pendingServiceIdentifiers = []
         pendingOneTimeCodeOnly = false
 
+        let canQueueLockedSave = VaultCoordinator.canQueueSealedLoginSaveToSharedVault()
         viewModel.mode = .savePassword(service: save.serviceIdentifier, userName: save.username)
         viewModel.serviceSummary = save.title ?? save.serviceIdentifier
-        viewModel.canQueueLockedSave = VaultCoordinator.canQueueSealedLoginSaveToSharedVault()
+        viewModel.canQueueLockedSave = canQueueLockedSave
+
+        // Stay well under iOS's 30 MiB AutoFill Jetsam ceiling: if the vault is not already
+        // unlocked in this extension process and the post-quantum sealing key exists on disk,
+        // show the Save Password confirmation directly without opening SQLite, touching
+        // Keychain, or running Argon2id. Confirming seals the login into the App Group queue for
+        // non-blocking background ingestion on the next main-app unlock.
+        if !Self.unlockState.isUnlockedInThisProcess && canQueueLockedSave {
+            viewModel.isLocked = false
+            return
+        }
         beginInteractiveUnlockAndLoad()
     }
 
@@ -381,6 +392,10 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 self.completeSavePasswordRequest()
             } catch {
                 self.viewModel.errorMessage = ArxiphError.map(error).localizedDescription
+                if !Self.unlockState.isUnlockedInThisProcess {
+                    self.viewModel.canQueueLockedSave = false
+                    self.viewModel.isLocked = true
+                }
             }
         }
     }
@@ -388,6 +403,14 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     private func handleConfirmSavePassword() {
         guard let save = pendingSave else {
             cancelAndClose(.failed)
+            return
+        }
+
+        // Light path: when the extension has not opened/unlocked the full vault in this process
+        // and the post-quantum sealing key is present, seal directly into the App Group queue
+        // without opening SQLite or running Argon2id (staying far below the 30 MiB Jetsam limit).
+        if !Self.unlockState.isUnlockedInThisProcess && viewModel.canQueueLockedSave {
+            handleQueueLockedSavePassword()
             return
         }
 

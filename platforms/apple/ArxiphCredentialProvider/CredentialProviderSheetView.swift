@@ -321,7 +321,7 @@ struct CredentialProviderSheetView: View {
                 Text(userName.isEmpty ? "No username" : "Account: \(userName)")
                     .font(.subheadline)
                     .foregroundStyle(palette.textMuted.color)
-                Text("A saved login for this account gets the new password; the old one stays in its password history.")
+                Text("Encrypted with your vault's post-quantum key. A saved login for this account gets the new password; the old one stays in its password history.")
                     .font(.caption)
                     .foregroundStyle(palette.textMuted.color)
             }
