@@ -297,6 +297,28 @@ function createEndToEndExtensionHarness(
   const vaultId = "11111111-1111-4111-8111-111111111111";
   const acmeItemId = "22222222-2222-4222-8222-222222222222";
   const shopItemId = "33333333-3333-4333-8333-333333333333";
+  const acmeSummary = {
+    vault_id: vaultId,
+    item_id: acmeItemId,
+    item_type: "login" as const,
+    title: "Acme Banking",
+    subtitle: "alice@acme.example",
+    uris: ["https://login.acme.example/signin", "http://127.0.0.1:4173/login"],
+    has_totp: true,
+    has_passkey: true,
+    updated_at_unix_secs: 1_798_588_800,
+  };
+  const shopSummary = {
+    vault_id: vaultId,
+    item_id: shopItemId,
+    item_type: "login" as const,
+    title: "Shop Checkout",
+    subtitle: "buyer@shop.example",
+    uris: ["https://shop.example/checkout"],
+    has_totp: false,
+    has_passkey: false,
+    updated_at_unix_secs: 1_798_588_800,
+  };
   const seenRequests: NativeRequestEnvelope[] = [];
   const storage = new InMemoryStorage();
 
@@ -364,30 +386,7 @@ function createEndToEndExtensionHarness(
         }
         return withId(env.id, {
           op: "item_query_result",
-          items: [
-            {
-              vault_id: vaultId,
-              item_id: acmeItemId,
-              item_type: "login",
-              title: "Acme Banking",
-              subtitle: "alice@acme.example",
-              uris: ["https://login.acme.example/signin", "http://127.0.0.1:4173/login"],
-              has_totp: true,
-              has_passkey: true,
-              updated_at_unix_secs: 1_798_588_800,
-            },
-            {
-              vault_id: vaultId,
-              item_id: shopItemId,
-              item_type: "login",
-              title: "Shop Checkout",
-              subtitle: "buyer@shop.example",
-              uris: ["https://shop.example/checkout"],
-              has_totp: false,
-              has_passkey: false,
-              updated_at_unix_secs: 1_798_588_800,
-            },
-          ],
+          items: [acmeSummary, shopSummary],
         });
       case "item_get":
         if (state.locked) {
@@ -401,17 +400,7 @@ function createEndToEndExtensionHarness(
           return withId(env.id, {
             op: "item_detail",
             item: {
-              summary: {
-                vault_id: vaultId,
-                item_id: acmeItemId,
-                item_type: "login",
-                title: "Acme Banking",
-                subtitle: "alice@acme.example",
-                uris: ["https://login.acme.example/signin"],
-                has_totp: true,
-                has_passkey: true,
-                updated_at_unix_secs: 1_798_588_800,
-              },
+              summary: acmeSummary,
               username: "alice@acme.example",
               ...(env.include_secrets ? { password: "PQ-Vault-Password#2026!" } : {}),
             },
