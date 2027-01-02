@@ -11,6 +11,7 @@
 
 #[cfg(not(target_os = "ios"))]
 pub mod agent_proxy;
+pub mod auto_unlock;
 pub mod ctap_prompt;
 pub mod hid_executor;
 #[cfg(target_os = "ios")]
@@ -321,6 +322,12 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
             }
         }
         DesktopEvent::CtapPromptUpdated(prompt) => {
+            let is_enter_pin = prompt.as_ref().is_some_and(|p| {
+                matches!(
+                    p.kind,
+                    crate::desktop_state::CtapPromptKind::EnterPin { .. }
+                )
+            });
             let announcement = prompt.as_ref().map(|p| match &p.kind {
                 crate::desktop_state::CtapPromptKind::TouchKey { rp_id } => {
                     format!("Touch your security key to unlock {rp_id}")
@@ -333,6 +340,12 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
                 }
             });
             state.desktop.ctap_prompt = prompt;
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            if is_enter_pin {
+                auto_unlock::focus_ctap_pin_if_window_focused(state, tx);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+            let _ = is_enter_pin;
             if let Some(msg) = announcement {
                 tx.announce(msg, LiveRegion::Assertive);
             }

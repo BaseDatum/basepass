@@ -687,6 +687,11 @@ pub struct DesktopState {
     pub tray_host_shown: Option<bool>,
     pub window_visible: bool,
     pub window_minimized: bool,
+    /// Whether the main desktop window currently holds OS focus (`App::on_focus`).
+    pub window_focused: bool,
+    /// Armed when the desktop window loses focus while locked and idle (or locks while unfocused),
+    /// so the next focus gain triggers one Auto Unlock attempt without looping after cancel.
+    pub auto_unlock_rearm_on_focus: bool,
     pub keep_running_in_tray: bool,
     pub ipc_listening: bool,
     pub ssh_agent_listening: bool,
@@ -714,6 +719,8 @@ impl Default for DesktopState {
             tray_host_shown: None,
             window_visible: true,
             window_minimized: false,
+            window_focused: false,
+            auto_unlock_rearm_on_focus: false,
             keep_running_in_tray: true,
             ipc_listening: false,
             ssh_agent_listening: false,
@@ -775,6 +782,7 @@ impl fmt::Debug for DesktopState {
             .field("tray_host_shown", &self.tray_host_shown)
             .field("window_visible", &self.window_visible)
             .field("window_minimized", &self.window_minimized)
+            .field("window_focused", &self.window_focused)
             .field("keep_running_in_tray", &self.keep_running_in_tray)
             .field("ipc_listening", &self.ipc_listening)
             .field("ssh_agent_listening", &self.ssh_agent_listening)
@@ -1153,6 +1161,7 @@ pub fn scene_desktop_ctap_prompt(state: &mut AppState) {
     locked.start_nonpassword_unlock(crate::state::UnlockMethod::SecurityKey, 0.0);
     state.session = VaultSession::Locked(locked);
     state.desktop = DesktopState::default();
+    state.desktop.window_focused = true;
     state.desktop.ctap_prompt = Some(CtapPromptState::new_pin(
         Uuid::from_bytes([0xd1; 16]),
         "arxiph.com",

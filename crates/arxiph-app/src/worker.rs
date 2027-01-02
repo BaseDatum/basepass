@@ -799,6 +799,11 @@ pub enum WorkerEvent {
         enrolled: bool,
         message: String,
     },
+    /// Whether a Passkey PRF (hardware security key) unlock gate is enrolled in stored vault
+    /// metadata (published on vault open, readable while locked without touching any HID device).
+    PasskeyEnrollmentChanged {
+        enrolled: bool,
+    },
     /// Biometric enrollment did not complete (scan failed/cancelled or wrong password); nothing
     /// was saved. `message` is short and readable.
     BiometricEnrollmentFailed {
@@ -1061,6 +1066,10 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("BiometricEnrollmentChanged")
                 .field("enrolled", enrolled)
                 .finish_non_exhaustive(),
+            Self::PasskeyEnrollmentChanged { enrolled } => f
+                .debug_struct("PasskeyEnrollmentChanged")
+                .field("enrolled", enrolled)
+                .finish(),
             Self::BiometricEnrollmentFailed { message } => f
                 .debug_struct("BiometricEnrollmentFailed")
                 .field("message", message)
@@ -5600,16 +5609,28 @@ fn pin_gate_enrolled(vault: &ArxiphVault) -> bool {
         .is_ok_and(|gates| gates.iter().any(|g| g.gate_id == PIN_GATE_ID))
 }
 
-/// Tell the UI whether the lock screen may offer PIN unlock.
+/// Tell the UI which unlock gates are enrolled on the vault (readable while locked from stored
+/// key-gate metadata, with zero HID or authenticator probing).
 fn publish_pin_availability(state: &WorkerState, inbox: &WorkerInbox) {
     let (Some(vault), Some(path)) = (state.vault.as_ref(), state.vault_path.as_ref()) else {
         return;
     };
-    let available = pin_gate_enrolled(vault) && !PinAttemptTracker::for_vault(path).is_exhausted();
+    let gates = vault.privatebase().list_key_gates().unwrap_or_default();
+    let pin_enrolled = gates.iter().any(|g| g.gate_id == PIN_GATE_ID);
+    let biometric_enrolled = gates
+        .iter()
+        .any(|g| matches!(g.kind, privatebase::KeyGateKind::Biometric(_)));
+    let passkey_enrolled = gates
+        .iter()
+        .any(|g| matches!(g.kind, privatebase::KeyGateKind::PasskeyPrf));
+    let available = pin_enrolled && !PinAttemptTracker::for_vault(path).is_exhausted();
     inbox.push(WorkerEvent::PinUnlockAvailability { available });
     inbox.push(WorkerEvent::BiometricEnrollmentChanged {
-        enrolled: biometric_gate_enrolled(vault.privatebase()),
+        enrolled: biometric_enrolled,
         message: String::new(),
+    });
+    inbox.push(WorkerEvent::PasskeyEnrollmentChanged {
+        enrolled: passkey_enrolled,
     });
 }
 
@@ -5621,6 +5642,17 @@ pub fn biometric_gate_enrolled(pb: &privatebase::PrivateBase) -> bool {
         gates
             .iter()
             .any(|g| matches!(g.kind, privatebase::KeyGateKind::Biometric(_)))
+    })
+}
+
+/// `true` when a Passkey PRF (hardware security key) gate is enrolled on the vault (readable
+/// while locked from stored metadata without probing any authenticator or HID device).
+#[must_use]
+pub fn passkey_gate_enrolled(pb: &privatebase::PrivateBase) -> bool {
+    pb.list_key_gates().is_ok_and(|gates| {
+        gates
+            .iter()
+            .any(|g| matches!(g.kind, privatebase::KeyGateKind::PasskeyPrf))
     })
 }
 

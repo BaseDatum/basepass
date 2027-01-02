@@ -816,6 +816,9 @@ pub async fn run_passkey_prf_unlock(
 // Lock-Screen CTAP Prompt UI Handlers & Dialog (`"lock/ctap-dialog"`)
 // ---------------------------------------------------------------------------
 
+/// Stable Rune element key for the FIDO2 security-key client PIN entry input.
+pub const CTAP_PIN_INPUT_KEY: &str = "ctap/pin-input";
+
 /// Submit the entered FIDO2 client PIN from the lock-screen CTAP prompt modal.
 pub fn submit_pin(state: &mut AppState, tx: &mut Tx) {
     let Some(prompt) = state.desktop.ctap_prompt.as_mut() else {
@@ -1088,7 +1091,7 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<E
             } else {
                 metrics::LOCK_INPUT_H
             };
-            let pin_input = TextInput::new(&prompt.pin_edit)
+            let mut pin_input = TextInput::new(&prompt.pin_edit)
                 .secure()
                 .height(pin_input_h)
                 .placeholder("Security key PIN")
@@ -1097,9 +1100,13 @@ pub fn dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<E
                 .on_edit_opt(|s: &mut AppState| {
                     s.desktop.ctap_prompt.as_mut().map(|p| &mut p.pin_edit)
                 })
-                .on_submit(|s: &mut AppState, tx: &mut Tx| submit_pin(s, tx))
+                .on_submit(|s: &mut AppState, tx: &mut Tx| submit_pin(s, tx));
+            if state.desktop.window_focused {
+                pin_input = pin_input.autofocus();
+            }
+            let pin_input = pin_input
                 .build(k)
-                .key("ctap/pin-input")
+                .key(CTAP_PIN_INPUT_KEY)
                 .fill(ext.surface_muted)
                 .border(1.0, pin_border)
                 .radius(k.radius.md)

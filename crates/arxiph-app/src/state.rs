@@ -1897,6 +1897,9 @@ pub struct AppState {
     /// A biometric (Face ID / Touch ID) unlock gate is enrolled on the open vault. Reset while the
     /// vault is suspended; the worker republishes it after every vault open.
     pub biometric_unlock_enrolled: bool,
+    /// A Passkey PRF (hardware security key) unlock gate is enrolled on the open vault (derived
+    /// from stored vault metadata via `list_key_gates`, never by probing hardware).
+    pub passkey_unlock_enrolled: bool,
     /// One-shot arm for the automatic biometric prompt: set at launch and whenever the mobile
     /// host suspends the vault (app backgrounded), consumed by the first prompt it triggers, so a
     /// cancelled prompt never loops and launch + foreground never prompt twice.
@@ -1997,6 +2000,7 @@ impl AppState {
             pin_unlock_available: false,
             first_sync: None,
             biometric_unlock_enrolled: false,
+            passkey_unlock_enrolled: false,
             auto_biometric_armed: true,
             sync_status_polled_at: None,
         }
@@ -2031,6 +2035,7 @@ impl AppState {
             pin_unlock_available: false,
             first_sync: None,
             biometric_unlock_enrolled: false,
+            passkey_unlock_enrolled: false,
             auto_biometric_armed: true,
             sync_status_polled_at: None,
         }
@@ -2897,9 +2902,14 @@ impl AppState {
     /// pixels fade out on screen.
     pub fn lock(&mut self, tx: &mut Tx) {
         self.search_latest.cancel();
-        // A deliberate lock never auto-prompts biometrics; only launch and returning from the
-        // background (`VaultSuspended`) arm the automatic prompt.
+        // A deliberate lock never auto-prompts biometrics; only launch, returning from the
+        // background (`VaultSuspended`), or regaining desktop focus after locking/blurring arms
+        // the automatic prompt.
         self.auto_biometric_armed = false;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.desktop.auto_unlock_rearm_on_focus = !self.desktop.window_focused;
+        }
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::Lock);
         }
@@ -2970,6 +2980,8 @@ impl AppState {
         locked.password_edit.replace_text(String::new());
         locked.confirm_password_edit.replace_text(String::new());
         locked.begin_unlock(UnlockMethod::Password, now, tx);
+        self.auto_biometric_armed = false;
+        self.desktop.auto_unlock_rearm_on_focus = false;
 
         if pin_mode && let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPin { pin: password });
@@ -3009,6 +3021,8 @@ impl AppState {
             return;
         }
         locked.begin_unlock(UnlockMethod::Biometric, now, tx);
+        self.auto_biometric_armed = false;
+        self.desktop.auto_unlock_rearm_on_focus = false;
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockBiometric);
         } else {
@@ -3031,10 +3045,14 @@ impl AppState {
         // Enter the non-password unlock stage first so the master password prompt is gone
         // from the very first frame of the security-key ceremony.
         locked.begin_unlock(UnlockMethod::SecurityKey, now, tx);
+        self.auto_biometric_armed = false;
+        self.desktop.auto_unlock_rearm_on_focus = false;
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::UnlockPasskeyPrf {
                 rp_id: crate::desktop::ctap_prompt::ARXIPH_UNLOCK_RP_ID.to_owned(),
             });
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            crate::desktop::auto_unlock::focus_ctap_pin_if_window_focused(self, tx);
         } else {
             let demo = demo_vault_state(self.vault_name.clone());
             self.session = VaultSession::Unlocked(Box::new(demo));
@@ -3939,7 +3957,12 @@ impl AppState {
             }
         }
 
-        // 1b. Launch / return-to-foreground automatic biometric prompt (one-shot per arm).
+        // 1b. Launch / return-to-foreground automatic unlock (one-shot per arm).
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if crate::desktop::auto_unlock::maybe_auto_unlock(self, tx) {
+            changed = true;
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         if self.maybe_auto_biometric_unlock(tx) {
             changed = true;
         }
@@ -4304,6 +4327,9 @@ impl AppState {
                     unlocked.set_toast(message, now, tx);
                 }
             }
+            WorkerEvent::PasskeyEnrollmentChanged { enrolled } => {
+                self.passkey_unlock_enrolled = enrolled;
+            }
             WorkerEvent::BiometricEnrollmentFailed { message } => {
                 if let Some(unlocked) = self.unlocked_mut() {
                     unlocked.set_error_toast(message, now, tx);
@@ -4342,6 +4368,7 @@ impl AppState {
                 // Backgrounded: arm one automatic biometric prompt for the next foreground, and
                 // wait for the worker to republish enrollment once the vault reopens.
                 self.biometric_unlock_enrolled = false;
+                self.passkey_unlock_enrolled = false;
                 self.auto_biometric_armed = true;
             }
             WorkerEvent::Unlocked(snapshot) => {
@@ -4401,6 +4428,7 @@ impl AppState {
                 self.session = VaultSession::Unlocked(Box::new(st));
                 // Unlocked by any method: a later manual lock must not auto-prompt biometrics.
                 self.auto_biometric_armed = false;
+                self.desktop.auto_unlock_rearm_on_focus = false;
                 crate::desktop::tray::sync_active_tray_menu_for_state(self);
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::RefreshSyncStatus);
@@ -4550,6 +4578,7 @@ impl AppState {
                 self.handle_recovery_kit_confirm_rejected(message, tx);
             }
             WorkerEvent::OnboardingBiometricEnrolled => {
+                self.biometric_unlock_enrolled = true;
                 if let Some(ob) = self.onboarding_mut() {
                     ob.biometric_enrolling = false;
                     ob.biometric_enabled = true;
@@ -4559,6 +4588,7 @@ impl AppState {
                 }
             }
             WorkerEvent::OnboardingPasskeyEnrolled => {
+                self.passkey_unlock_enrolled = true;
                 if let Some(ob) = self.onboarding_mut() {
                     ob.passkey_enrolling = false;
                     ob.passkey_enabled = true;
@@ -4853,6 +4883,12 @@ impl AppState {
                 factors,
                 key_gates,
             } => {
+                self.biometric_unlock_enrolled = key_gates
+                    .iter()
+                    .any(|g| matches!(g.kind, privatebase::KeyGateKind::Biometric(_)));
+                self.passkey_unlock_enrolled = key_gates
+                    .iter()
+                    .any(|g| matches!(g.kind, privatebase::KeyGateKind::PasskeyPrf));
                 if let Some(unlocked) = self.unlocked_mut() {
                     let was_enrolling = unlocked.passkey_enrolling;
                     unlocked.passkey_enrolling = false;

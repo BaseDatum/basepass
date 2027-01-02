@@ -210,8 +210,9 @@ pub fn handle_window_closed(state: &mut AppState, _tx: &mut Tx) {
 }
 
 /// Window focus transition hook (`App::on_focus`) keeping tray Show/Hide label aligned with
-/// OS-initiated hide (`Cmd+H`), minimize, and activation transitions.
-pub fn handle_window_focus(state: &mut AppState, focused: bool, _tx: &mut Tx) {
+/// OS-initiated hide (`Cmd+H`), minimize, and activation transitions, and driving desktop
+/// Auto Unlock and security-key PIN focus.
+pub fn handle_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     if focused {
         state.desktop.window_visible = true;
         state.desktop.window_minimized = false;
@@ -219,6 +220,10 @@ pub fn handle_window_focus(state: &mut AppState, focused: bool, _tx: &mut Tx) {
     } else {
         refresh_window_visibility_from_os(state);
     }
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    crate::desktop::auto_unlock::handle_window_focus(state, focused, tx);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let _ = tx;
     sync_active_tray_menu_for_state(state);
 }
 
