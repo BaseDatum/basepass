@@ -29,6 +29,7 @@ use zeroize::Zeroize as _;
 use super::adapters::{KeystoreSelection, keystore_selection_from_env};
 use super::pin::MAX_PIN_ATTEMPTS;
 
+#[cfg(any(target_os = "macos", all(not(test), not(target_arch = "wasm32"))))]
 const PIN_ATTEMPTS_KEYSTORE_SERVICE: &str = "com.arxiph.pin-attempts";
 const SLOT_PREFIX: &str = "arxiph.pin.v1.";
 const RECORD_MAGIC: &[u8; 4] = b"APIN";
