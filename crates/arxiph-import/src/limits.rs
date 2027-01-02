@@ -9,6 +9,10 @@ use crate::model::ImportFormat;
 /// Maximum raw input payload size accepted by any in-memory importer (`256 MiB`).
 pub const MAX_IMPORT_INPUT_BYTES: usize = 256 * 1024 * 1024;
 
+/// Maximum JSON text size accepted before DOM deserialization (`32 MiB`) to prevent
+/// 10–30x heap amplification from parsing 256 MiB JSON blobs into `serde_json::Value` trees.
+pub const MAX_JSON_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+
 /// Maximum number of vault items/entries accepted in a single import bundle (`50_000`).
 pub const MAX_IMPORT_ENTRIES: usize = 50_000;
 
@@ -95,6 +99,23 @@ impl ImportLimits {
                     "input payload size {len} bytes exceeds maximum of {} bytes",
                     self.max_input_bytes
                 ),
+            });
+        }
+        Ok(())
+    }
+
+    /// Reject raw or decrypted JSON text exceeding [`MAX_JSON_IMPORT_BYTES`] (or a tighter
+    /// [`Self::max_input_bytes`]) before `serde_json` allocates a DOM tree.
+    pub(crate) fn check_json_len(
+        &self,
+        len: usize,
+        format: ImportFormat,
+    ) -> Result<(), ImportError> {
+        let cap = self.max_input_bytes.min(MAX_JSON_IMPORT_BYTES);
+        if len > cap {
+            return Err(ImportError::ResourceLimitExceeded {
+                format,
+                detail: format!("JSON payload size {len} bytes exceeds maximum of {cap} bytes"),
             });
         }
         Ok(())

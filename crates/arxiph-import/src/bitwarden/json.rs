@@ -14,7 +14,7 @@ use arxiph_core::item::{
 };
 use arxiph_core::passkey::{BackupFlags, PasskeyAlgorithm, StoredPasskey};
 use arxiph_core::uri::MatchMode;
-use arxiph_crypto::secret::{ExposeSecret, SecretString, secret_bytes};
+use arxiph_crypto::secret::{ExposeSecret, SecretString, secret_bytes, secret_string};
 use passkey_crypto::coset::{
     CborSerializable as _, CoseKey, RegisteredLabelWithPrivate, cbor::Value as CborValue,
 };
@@ -34,6 +34,7 @@ use crate::util::{
     decode_base64_flexible, parse_iso8601_ms, parse_openssh_public_key_meta, parse_totp,
     strip_utf8_bom,
 };
+use crate::zeroize_util::zeroize_opt_string;
 
 use super::crypto::{BitwardenKdfConfig, decrypt_enc_string, derive_and_stretch_key};
 
@@ -307,6 +308,12 @@ struct RawItem {
     ssh_key: Option<RawSshKey>,
 }
 
+impl Drop for RawItem {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.notes);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawCustomField {
@@ -317,11 +324,23 @@ struct RawCustomField {
     linked_id: Option<u32>,
 }
 
+impl Drop for RawCustomField {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.value);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawPasswordHistory {
     password: Option<String>,
     last_used_date: Option<String>,
+}
+
+impl Drop for RawPasswordHistory {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.password);
+    }
 }
 
 #[derive(Deserialize)]
@@ -334,6 +353,13 @@ struct RawLogin {
     uris: Option<Vec<RawLoginUri>>,
     #[serde(default)]
     fido2_credentials: Option<Vec<RawFido2Credential>>,
+}
+
+impl Drop for RawLogin {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.password);
+        zeroize_opt_string(&mut self.totp);
+    }
 }
 
 #[derive(Deserialize)]
@@ -361,6 +387,12 @@ struct RawFido2Credential {
     creation_date: Option<String>,
 }
 
+impl Drop for RawFido2Credential {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.key_value);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawCard {
@@ -372,6 +404,13 @@ struct RawCard {
     #[serde(default, deserialize_with = "de_opt_string_or_u64")]
     exp_year: Option<String>,
     code: Option<String>,
+}
+
+impl Drop for RawCard {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.number);
+        zeroize_opt_string(&mut self.code);
+    }
 }
 
 #[derive(Deserialize)]
@@ -397,12 +436,26 @@ struct RawIdentity {
     license_number: Option<String>,
 }
 
+impl Drop for RawIdentity {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.ssn);
+        zeroize_opt_string(&mut self.passport_number);
+        zeroize_opt_string(&mut self.license_number);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawSshKey {
     private_key: Option<String>,
     public_key: Option<String>,
     key_fingerprint: Option<String>,
+}
+
+impl Drop for RawSshKey {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.private_key);
+    }
 }
 
 fn parse_unencrypted_payload(
@@ -412,7 +465,7 @@ fn parse_unencrypted_payload(
     now_ms: u64,
     limits: &ImportLimits,
 ) -> Result<(ImportedVaultBundle, HashMap<String, usize>), ImportError> {
-    limits.check_input_len(bytes.len(), format)?;
+    limits.check_json_len(bytes.len(), format)?;
     let raw: RawBitwardenVault =
         serde_json::from_slice(bytes).map_err(|err| ImportError::MalformedInput {
             format,
@@ -462,9 +515,9 @@ fn parse_unencrypted_payload(
     let mut source_id_to_index: HashMap<String, usize> = HashMap::new();
     let mut missing_collections_warned = BTreeSet::new();
 
-    for (idx, raw_item) in raw.items.into_iter().enumerate() {
-        let source_id = raw_item.id.clone();
-        let raw_title = clean_opt_string(raw_item.name);
+    for (idx, mut raw_item) in raw.items.into_iter().enumerate() {
+        let source_id = raw_item.id.take();
+        let raw_title = clean_opt_string(raw_item.name.take());
 
         let item_type = match raw_item.item_type {
             1 => ItemType::Login,
@@ -502,7 +555,7 @@ fn parse_unencrypted_payload(
             .and_then(|fid| folder_id_to_name.get(fid).cloned());
 
         let mut collection_names = Vec::new();
-        if let Some(cids) = raw_item.collection_ids {
+        if let Some(cids) = raw_item.collection_ids.take() {
             for cid in cids {
                 if let Some(cname) = collection_id_to_name.get(&cid) {
                     if !collection_names.contains(cname) {
@@ -532,14 +585,14 @@ fn parse_unencrypted_payload(
         let deleted_at_ms = raw_item.deleted_date.as_deref().and_then(parse_iso8601_ms);
 
         let custom_fields =
-            map_custom_fields(raw_item.fields.unwrap_or_default(), idx, &mut warnings);
+            map_custom_fields(raw_item.fields.take().unwrap_or_default(), idx, &mut warnings);
 
         let password_history =
-            map_password_history(raw_item.password_history.unwrap_or_default(), now_ms);
+            map_password_history(raw_item.password_history.take().unwrap_or_default(), now_ms);
 
         let (content, item_notes) = match item_type {
             ItemType::Login => {
-                let raw_login = raw_item.login.unwrap_or(RawLogin {
+                let raw_login = raw_item.login.take().unwrap_or(RawLogin {
                     username: None,
                     password: None,
                     totp: None,
@@ -556,11 +609,11 @@ fn parse_unencrypted_payload(
                 );
                 (
                     ItemContent::Login(Box::new(login)),
-                    opt_secret_string(raw_item.notes),
+                    opt_secret_string(raw_item.notes.take()),
                 )
             }
             ItemType::SecureNote => {
-                let body = SecretString::from(raw_item.notes.unwrap_or_default());
+                let body = secret_string(raw_item.notes.take().unwrap_or_default());
                 (
                     ItemContent::SecureNote(SecureNoteItem {
                         body,
@@ -570,7 +623,7 @@ fn parse_unencrypted_payload(
                 )
             }
             ItemType::Card => {
-                let raw_card = raw_item.card.unwrap_or(RawCard {
+                let raw_card = raw_item.card.take().unwrap_or(RawCard {
                     cardholder_name: None,
                     brand: None,
                     number: None,
@@ -581,11 +634,11 @@ fn parse_unencrypted_payload(
                 let card = map_card(raw_card, idx, &mut warnings);
                 (
                     ItemContent::Card(Box::new(card)),
-                    opt_secret_string(raw_item.notes),
+                    opt_secret_string(raw_item.notes.take()),
                 )
             }
             ItemType::Identity => {
-                let raw_id = raw_item.identity.unwrap_or(RawIdentity {
+                let raw_id = raw_item.identity.take().unwrap_or(RawIdentity {
                     title: None,
                     first_name: None,
                     middle_name: None,
@@ -608,17 +661,20 @@ fn parse_unencrypted_payload(
                 let identity = map_identity(raw_id);
                 (
                     ItemContent::Identity(Box::new(identity)),
-                    opt_secret_string(raw_item.notes),
+                    opt_secret_string(raw_item.notes.take()),
                 )
             }
             ItemType::SshKey => {
-                let raw_ssh = raw_item.ssh_key.unwrap_or(RawSshKey {
+                let raw_ssh = raw_item.ssh_key.take().unwrap_or(RawSshKey {
                     private_key: None,
                     public_key: None,
                     key_fingerprint: None,
                 });
                 let ssh = map_ssh_key(raw_ssh);
-                (ItemContent::SshKey(ssh), opt_secret_string(raw_item.notes))
+                (
+                    ItemContent::SshKey(ssh),
+                    opt_secret_string(raw_item.notes.take()),
+                )
             }
             ItemType::ApiCredential | ItemType::Passkey => {
                 // Unreachable from Bitwarden type 1..=5 dispatch above.
@@ -677,18 +733,18 @@ fn parse_unencrypted_payload(
 }
 
 fn map_login(
-    raw: RawLogin,
+    mut raw: RawLogin,
     password_history: Vec<PasswordHistoryEntry>,
     title: &str,
     item_idx: usize,
     now_ms: u64,
     warnings: &mut Vec<ImportWarning>,
 ) -> LoginItem {
-    let username = clean_opt_string(raw.username);
-    let password = opt_secret_string(raw.password);
+    let username = clean_opt_string(raw.username.take());
+    let password = opt_secret_string(raw.password.take());
 
     let mut uris = Vec::new();
-    for raw_uri in raw.uris.unwrap_or_default() {
+    for raw_uri in raw.uris.take().unwrap_or_default() {
         let Some(uri_str) = clean_opt_string(raw_uri.uri) else {
             continue;
         };
@@ -731,7 +787,7 @@ fn map_login(
         );
 
     let mut passkeys = Vec::new();
-    for raw_pk in raw.fido2_credentials.unwrap_or_default() {
+    for raw_pk in raw.fido2_credentials.take().unwrap_or_default() {
         match map_fido2_credential(raw_pk, now_ms) {
             Ok(stored) => passkeys.push(stored),
             Err(reason) => {
@@ -755,19 +811,23 @@ fn map_login(
     }
 }
 
-fn map_fido2_credential(raw: RawFido2Credential, now_ms: u64) -> Result<StoredPasskey, String> {
-    let raw_cred_id =
-        clean_opt_string(raw.credential_id).ok_or_else(|| "missing credentialId".to_owned())?;
+fn map_fido2_credential(mut raw: RawFido2Credential, now_ms: u64) -> Result<StoredPasskey, String> {
+    let raw_cred_id = clean_opt_string(raw.credential_id.take())
+        .ok_or_else(|| "missing credentialId".to_owned())?;
     let credential_id = decode_credential_id(&raw_cred_id)?;
 
-    let rp_id = clean_opt_string(raw.rp_id)
+    let rp_id = clean_opt_string(raw.rp_id.take())
         .ok_or_else(|| "missing rpId".to_owned())?
         .to_ascii_lowercase();
 
-    let key_value_b64 =
-        clean_opt_string(raw.key_value).ok_or_else(|| "missing keyValue".to_owned())?;
+    let key_value_b64 = raw
+        .key_value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "missing keyValue".to_owned())?;
     let raw_key_bytes = Zeroizing::new(
-        decode_base64_flexible(&key_value_b64)
+        decode_base64_flexible(key_value_b64)
             .ok_or_else(|| "invalid base64/base64url keyValue".to_owned())?,
     );
 
@@ -796,28 +856,35 @@ fn map_fido2_credential(raw: RawFido2Credential, now_ms: u64) -> Result<StoredPa
         .map_err(|_| "failed to serialize COSE_Key to CBOR".to_owned())?;
     zeroize_cose_key(&mut cose_key);
 
-    let user_handle = clean_opt_string(raw.user_handle)
+    let user_handle = clean_opt_string(raw.user_handle.take())
         .map(|uh| decode_base64_flexible(&uh).unwrap_or_else(|| uh.into_bytes()));
 
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let created_at_ms = raw
         .creation_date
         .as_deref()
         .and_then(parse_iso8601_ms)
         .and_then(|ms| i64::try_from(ms).ok())
-        .unwrap_or_else(|| i64::try_from(now_ms).unwrap_or(0));
+        .unwrap_or(now_i64)
+        .clamp(0, now_i64);
+
+    let sign_count = raw.counter.unwrap_or(0);
+    if sign_count == u32::MAX {
+        return Err("passkey counter is exhausted (u32::MAX)".to_owned());
+    }
 
     let _discoverable = raw.discoverable;
 
     let stored = StoredPasskey {
         credential_id,
         rp_id,
-        rp_name: clean_opt_string(raw.rp_name),
+        rp_name: clean_opt_string(raw.rp_name.take()),
         user_handle,
-        user_name: clean_opt_string(raw.user_name),
-        display_name: clean_opt_string(raw.user_display_name),
+        user_name: clean_opt_string(raw.user_name.take()),
+        display_name: clean_opt_string(raw.user_display_name.take()),
         algorithm,
         private_key: secret_bytes(cose_bytes),
-        sign_count: raw.counter.unwrap_or(0),
+        sign_count,
         backup_flags: BackupFlags::SYNCED_DEFAULT,
         created_at_ms,
         prf_seeds: None,
@@ -854,7 +921,7 @@ fn zeroize_cose_key(key: &mut CoseKey) {
     }
 }
 
-fn map_card(raw: RawCard, item_idx: usize, warnings: &mut Vec<ImportWarning>) -> CardItem {
+fn map_card(mut raw: RawCard, item_idx: usize, warnings: &mut Vec<ImportWarning>) -> CardItem {
     let exp_month = raw.exp_month.as_deref().and_then(|raw_m| {
         let trimmed = raw_m.trim();
         if trimmed.is_empty() {
@@ -884,13 +951,13 @@ fn map_card(raw: RawCard, item_idx: usize, warnings: &mut Vec<ImportWarning>) ->
     });
 
     let mut card = CardItem {
-        cardholder_name: clean_opt_string(raw.cardholder_name),
-        brand: clean_opt_string(raw.brand),
-        number: opt_secret_string(raw.number),
+        cardholder_name: clean_opt_string(raw.cardholder_name.take()),
+        brand: clean_opt_string(raw.brand.take()),
+        number: opt_secret_string(raw.number.take()),
         last_four: None,
         exp_month,
         exp_year,
-        security_code: opt_secret_string(raw.code),
+        security_code: opt_secret_string(raw.code.take()),
         pin: None,
         billing_address: None,
     };
@@ -919,37 +986,42 @@ fn parse_card_month(s: &str) -> Option<u8> {
     }
 }
 
-fn map_identity(raw: RawIdentity) -> IdentityItem {
+fn map_identity(mut raw: RawIdentity) -> IdentityItem {
     IdentityItem {
-        title: clean_opt_string(raw.title),
-        first_name: clean_opt_string(raw.first_name),
-        middle_name: clean_opt_string(raw.middle_name),
-        last_name: clean_opt_string(raw.last_name),
-        company: clean_opt_string(raw.company),
-        username: clean_opt_string(raw.username),
-        email: clean_opt_string(raw.email),
-        phone: clean_opt_string(raw.phone),
-        address1: clean_opt_string(raw.address1),
-        address2: clean_opt_string(raw.address2),
-        address3: clean_opt_string(raw.address3),
-        city: clean_opt_string(raw.city),
-        state: clean_opt_string(raw.state),
-        postal_code: clean_opt_string(raw.postal_code),
-        country: clean_opt_string(raw.country),
-        ssn: opt_secret_string(raw.ssn),
-        passport_number: opt_secret_string(raw.passport_number),
-        license_number: opt_secret_string(raw.license_number),
+        title: clean_opt_string(raw.title.take()),
+        first_name: clean_opt_string(raw.first_name.take()),
+        middle_name: clean_opt_string(raw.middle_name.take()),
+        last_name: clean_opt_string(raw.last_name.take()),
+        company: clean_opt_string(raw.company.take()),
+        username: clean_opt_string(raw.username.take()),
+        email: clean_opt_string(raw.email.take()),
+        phone: clean_opt_string(raw.phone.take()),
+        address1: clean_opt_string(raw.address1.take()),
+        address2: clean_opt_string(raw.address2.take()),
+        address3: clean_opt_string(raw.address3.take()),
+        city: clean_opt_string(raw.city.take()),
+        state: clean_opt_string(raw.state.take()),
+        postal_code: clean_opt_string(raw.postal_code.take()),
+        country: clean_opt_string(raw.country.take()),
+        ssn: opt_secret_string(raw.ssn.take()),
+        passport_number: opt_secret_string(raw.passport_number.take()),
+        license_number: opt_secret_string(raw.license_number.take()),
         birth_date: None,
     }
 }
 
-fn map_ssh_key(raw: RawSshKey) -> SshKeyItem {
-    let public_key = raw.public_key.unwrap_or_default().trim().to_owned();
-    let fingerprint = raw.key_fingerprint.unwrap_or_default().trim().to_owned();
+fn map_ssh_key(mut raw: RawSshKey) -> SshKeyItem {
+    let public_key = raw.public_key.take().unwrap_or_default().trim().to_owned();
+    let fingerprint = raw
+        .key_fingerprint
+        .take()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     let (key_type, comment) = parse_openssh_public_key_meta(&public_key);
 
     SshKeyItem {
-        private_key: SecretString::from(raw.private_key.unwrap_or_default()),
+        private_key: secret_string(raw.private_key.take().unwrap_or_default()),
         public_key,
         fingerprint,
         key_type,
@@ -964,13 +1036,13 @@ fn map_custom_fields(
     warnings: &mut Vec<ImportWarning>,
 ) -> Vec<CustomField> {
     let mut out = Vec::with_capacity(raw_fields.len());
-    for rf in raw_fields {
-        let name = clean_opt_string(rf.name).unwrap_or_else(|| "Custom Field".to_owned());
+    for mut rf in raw_fields {
+        let name = clean_opt_string(rf.name.take()).unwrap_or_else(|| "Custom Field".to_owned());
         match rf.field_type {
-            0 => out.push(CustomField::text(name, rf.value.unwrap_or_default())),
+            0 => out.push(CustomField::text(name, rf.value.take().unwrap_or_default())),
             1 => out.push(CustomField::hidden(
                 name,
-                SecretString::from(rf.value.unwrap_or_default()),
+                secret_string(rf.value.take().unwrap_or_default()),
             )),
             2 => {
                 let flag = rf
@@ -997,7 +1069,7 @@ fn map_custom_fields(
                 });
                 out.push(CustomField::hidden(
                     name,
-                    SecretString::from(rf.value.unwrap_or_default()),
+                    secret_string(rf.value.take().unwrap_or_default()),
                 ));
             }
         }
@@ -1011,14 +1083,14 @@ fn map_password_history(
 ) -> Vec<PasswordHistoryEntry> {
     raw_history
         .into_iter()
-        .filter_map(|entry| {
-            let pw = entry.password.filter(|p| !p.is_empty())?;
+        .filter_map(|mut entry| {
+            let pw = entry.password.take().filter(|p| !p.is_empty())?;
             let ts = entry
                 .last_used_date
                 .as_deref()
                 .and_then(parse_iso8601_ms)
                 .unwrap_or(fallback_ms);
-            Some(PasswordHistoryEntry::new(SecretString::from(pw), ts))
+            Some(PasswordHistoryEntry::new(secret_string(pw), ts))
         })
         .collect()
 }
@@ -1039,7 +1111,7 @@ fn opt_secret_string(opt: Option<String>) -> Option<SecretString> {
         if s.is_empty() {
             None
         } else {
-            Some(SecretString::from(s))
+            Some(secret_string(s))
         }
     })
 }

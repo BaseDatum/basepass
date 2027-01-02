@@ -9,6 +9,8 @@
 
 use core::fmt;
 
+use zeroize::Zeroize as _;
+
 pub use secrecy::{
     CloneableSecret, ExposeSecret, ExposeSecretMut, SecretBox, SecretSlice, SecretString,
     SerializableSecret,
@@ -23,16 +25,34 @@ pub type SecretBytes = SecretBox<[u8]>;
 /// Move `v` directly into a [`SecretBytes`] container without leaving a plaintext copy behind.
 ///
 /// If `v.len() == v.capacity()`, conversion into the boxed slice reuses the existing heap
-/// allocation in place.
+/// allocation in place. When `v` has spare capacity, copies into an exact-sized boxed slice and
+/// zeroizes the oversized source allocation before dropping it so `Vec::into_boxed_slice` cannot
+/// free an unzeroized plaintext copy.
 #[must_use]
-pub fn secret_bytes(v: Vec<u8>) -> SecretBytes {
-    SecretBytes::from(v)
+pub fn secret_bytes(mut v: Vec<u8>) -> SecretBytes {
+    if v.len() == v.capacity() {
+        SecretBytes::from(v)
+    } else {
+        let mut exact = vec![0u8; v.len()].into_boxed_slice();
+        exact.copy_from_slice(&v);
+        v.zeroize();
+        SecretBox::new(exact)
+    }
 }
 
 /// Move `s` directly into a [`SecretString`] container without leaving a plaintext copy behind.
+///
+/// When `s` has spare capacity, copies into an exact-sized `Box<str>` and zeroizes the oversized
+/// source `String` before dropping it so `String::into_boxed_str` cannot free an unzeroized copy.
 #[must_use]
-pub fn secret_string(s: String) -> SecretString {
-    SecretString::from(s)
+pub fn secret_string(mut s: String) -> SecretString {
+    if s.len() == s.capacity() {
+        SecretString::from(s)
+    } else {
+        let exact: Box<str> = Box::from(s.as_str());
+        s.zeroize();
+        SecretBox::new(exact)
+    }
 }
 
 /// Redacted debug helper for optional secret values, emitting `Some("[REDACTED]")` or `None`.
@@ -50,7 +70,10 @@ pub mod serde_helpers {
     use serde::ser::Serializer;
     use zeroize::Zeroize;
 
-    use super::{ExposeSecret, SecretBytes, SecretString, secret_bytes as into_secret_bytes};
+    use super::{
+        ExposeSecret, SecretBytes, SecretString, secret_bytes as into_secret_bytes,
+        secret_string as into_secret_string,
+    };
 
     /// `serde` adapter for [`SecretString`].
     pub mod secret_string {
@@ -69,7 +92,7 @@ pub mod serde_helpers {
         where
             D: Deserializer<'de>,
         {
-            String::deserialize(deserializer).map(SecretString::from)
+            String::deserialize(deserializer).map(into_secret_string)
         }
     }
 
@@ -93,7 +116,7 @@ pub mod serde_helpers {
         where
             D: Deserializer<'de>,
         {
-            Option::<String>::deserialize(deserializer).map(|opt| opt.map(SecretString::from))
+            Option::<String>::deserialize(deserializer).map(|opt| opt.map(into_secret_string))
         }
     }
 
@@ -379,5 +402,25 @@ mod tests {
         assert!(minimal.opt_str.is_none());
         assert_eq!(minimal.req_bytes.expose_secret(), &[42]);
         assert!(minimal.opt_bytes.is_none());
+    }
+
+    #[test]
+    fn secret_constructors_handle_spare_capacity_cleanly() {
+        let mut oversized_vec = Vec::with_capacity(512);
+        oversized_vec.extend_from_slice(b"spare-cap-secret-bytes");
+        assert!(oversized_vec.capacity() > oversized_vec.len());
+        let sb = secret_bytes(oversized_vec);
+        assert_eq!(sb.expose_secret(), b"spare-cap-secret-bytes");
+
+        let mut oversized_str = String::with_capacity(512);
+        oversized_str.push_str("spare-cap-secret-string");
+        assert!(oversized_str.capacity() > oversized_str.len());
+        let ss = secret_string(oversized_str);
+        assert_eq!(ss.expose_secret(), "spare-cap-secret-string");
+
+        let empty_oversized = Vec::with_capacity(128);
+        assert!(secret_bytes(empty_oversized).expose_secret().is_empty());
+        let empty_str_oversized = String::with_capacity(128);
+        assert!(secret_string(empty_str_oversized).expose_secret().is_empty());
     }
 }

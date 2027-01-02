@@ -81,7 +81,8 @@ async fn new_vault_defaults_to_cnsa2_and_validates_crdt_schema() {
     assert_eq!(export.security_level, SecurityLevel::Cnsa2);
     assert_eq!(export.verifying_key.alg_id, 0x12);
     assert_eq!(export.signature.alg_id, 0x12);
-    verify_signed_export(&export).expect("verify CNSA 2.0 signed export");
+    verify_signed_export(&export, &signer.verifying_key(), SecurityLevel::Cnsa2)
+        .expect("verify CNSA 2.0 signed export");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -225,17 +226,44 @@ async fn security_level_upgrade_refuses_legacy_participants_then_succeeds_after_
     assert_eq!(device_env.alg_id, 0x02);
     assert_eq!(device_env.signature_alg_id, 0x12);
 
-    let seat_vik =
-        open_level_handoff_envelope(seat_env, &cnsa_seat_sk).expect("seat unwraps CNSA 2.0 key");
-    let device_vik = open_level_handoff_envelope(device_env, &cnsa_device_sk)
-        .expect("device unwraps CNSA 2.0 key");
+    let cnsa_issuer_vk = cnsa_signer.verifying_key();
+    let seat_vik = open_level_handoff_envelope(
+        seat_env,
+        &cnsa_seat_sk,
+        &cnsa_issuer_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("seat unwraps CNSA 2.0 key");
+    let device_vik = open_level_handoff_envelope(
+        device_env,
+        &cnsa_device_sk,
+        &cnsa_issuer_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("device unwraps CNSA 2.0 key");
     assert_eq!(seat_vik, device_vik);
 
     // Legacy X-Wing key cannot open CNSA 2.0 handoff; tampered handoff fails closed.
-    assert!(open_level_handoff_envelope(seat_env, &legacy_seat_sk).is_err());
+    assert!(
+        open_level_handoff_envelope(
+            seat_env,
+            &legacy_seat_sk,
+            &cnsa_issuer_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
+    );
     let mut tampered_env = seat_env.clone();
     tampered_env.key_version = 99;
-    assert!(open_level_handoff_envelope(&tampered_env, &cnsa_seat_sk).is_err());
+    assert!(
+        open_level_handoff_envelope(
+            &tampered_env,
+            &cnsa_seat_sk,
+            &cnsa_issuer_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
+    );
 
     // 7. Re-wrapped items remain readable with exact decrypted secret values.
     let loaded = vault
@@ -267,11 +295,12 @@ async fn security_level_upgrade_refuses_legacy_participants_then_succeeds_after_
     assert_eq!(export.item_count, 2);
     assert_eq!(export.verifying_key.alg_id, 0x12);
     assert_eq!(export.signature.alg_id, 0x12);
-    verify_signed_export(&export).expect("verify CNSA 2.0 export signature");
+    verify_signed_export(&export, &cnsa_issuer_vk, SecurityLevel::Cnsa2)
+        .expect("verify CNSA 2.0 export signature");
 
     let mut tampered_export = export.clone();
     tampered_export.item_count = 999;
-    assert!(verify_signed_export(&tampered_export).is_err());
+    assert!(verify_signed_export(&tampered_export, &cnsa_issuer_vk, SecurityLevel::Cnsa2).is_err());
 
     // Standard signer cannot sign a CNSA 2.0 vault export.
     let std_signer = VaultSigningKey::generate(SecurityLevel::Standard).unwrap();
@@ -509,7 +538,13 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
         .read_level_handoff_envelope(&handoffs[0].handoff_id)
         .expect("read persisted handoff");
     assert_eq!(stored_env, report.handoff_envelopes[0]);
-    let _vik = open_level_handoff_envelope(&stored_env, &seat_sk).expect("open persisted handoff");
+    let _vik = open_level_handoff_envelope(
+        &stored_env,
+        &seat_sk,
+        &cnsa_signer.verifying_key(),
+        SecurityLevel::Cnsa2,
+    )
+    .expect("open persisted handoff");
 
     // 4. Attachments remain readable after VaultItemKey rotation (wrapped_file_key re-wrapped).
     let reopened_att = vault
@@ -664,4 +699,100 @@ async fn set_security_level_is_atomic_and_rolls_back_all_items_on_mid_tx_failure
     assert_eq!(report.items_rewrapped, 2);
 
     vault.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn self_signed_handoff_and_export_and_level_downgrade_fail_closed() {
+    use arxiph_crypto::{VaultKey, derive_vault_item_key};
+    use arxiph_store::seal_level_handoff_envelope;
+
+    let vault_id = VaultId::new_v7(1_798_588_800_000, [0x42; 10]);
+    let legit_cnsa_signer = VaultSigningKey::generate(SecurityLevel::Cnsa2).unwrap();
+    let legit_cnsa_vk = legit_cnsa_signer.verifying_key();
+    let attacker_cnsa_signer = VaultSigningKey::generate(SecurityLevel::Cnsa2).unwrap();
+    let victim_cnsa_sk = RecipientSecretKey::generate_cnsa2().unwrap();
+    let attacker_vik =
+        derive_vault_item_key(&VaultKey::from_bytes([0xde; 32]), vault_id.as_uuid());
+
+    // 1. Forged self-signed CNSA 2.0 handoff envelope MUST fail closed against pinned issuer key.
+    let forged_handoff = seal_level_handoff_envelope(
+        SecurityLevel::Cnsa2,
+        vault_id,
+        2,
+        "seat-victim-01",
+        &victim_cnsa_sk.public_key(),
+        &attacker_vik,
+        &attacker_cnsa_signer,
+    )
+    .expect("attacker seals self-signed handoff");
+    assert!(
+        open_level_handoff_envelope(
+            &forged_handoff,
+            &victim_cnsa_sk,
+            &legit_cnsa_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err(),
+        "self-signed handoff from unpinned attacker key must fail closed"
+    );
+
+    // 2. Security-level downgrade (Standard handoff presented to a CNSA 2.0 verifier) MUST fail closed.
+    let std_signer = VaultSigningKey::generate(SecurityLevel::Standard).unwrap();
+    let std_vk = std_signer.verifying_key();
+    let victim_std_sk = RecipientSecretKey::generate().unwrap();
+    let std_handoff = seal_level_handoff_envelope(
+        SecurityLevel::Standard,
+        vault_id,
+        2,
+        "seat-victim-01",
+        &victim_std_sk.public_key(),
+        &attacker_vik,
+        &std_signer,
+    )
+    .expect("seal Standard handoff");
+    assert!(
+        open_level_handoff_envelope(
+            &std_handoff,
+            &victim_std_sk,
+            &std_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err(),
+        "Standard handoff must be rejected when expected_min_level is CNSA 2.0"
+    );
+
+    // 3. Forged self-signed SignedVaultExport and Standard-downgraded export MUST fail closed.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cnsa_vault = ArxiphVault::open(
+        dir.path().join("cnsa.db"),
+        test_options("CNSA Vault", "a5-cnsa", Some(SecurityLevel::Cnsa2)),
+    )
+    .await
+    .expect("open CNSA vault");
+    let forged_export = cnsa_vault
+        .export_signed_manifest(&attacker_cnsa_signer, 1_798_588_800_500)
+        .expect("attacker signs export");
+    assert!(
+        verify_signed_export(&forged_export, &legit_cnsa_vk, SecurityLevel::Cnsa2).is_err(),
+        "self-signed export from unpinned attacker key must fail closed"
+    );
+
+    let std_vault = ArxiphVault::open(
+        dir.path().join("std.db"),
+        test_options("Standard Vault", "a5-std", Some(SecurityLevel::Standard)),
+    )
+    .await
+    .expect("open Standard vault");
+    let std_export = std_vault
+        .export_signed_manifest(&std_signer, 1_798_588_800_600)
+        .expect("sign Standard export");
+    assert!(
+        verify_signed_export(&std_export, &std_vk, SecurityLevel::Cnsa2).is_err(),
+        "Standard export must be rejected when expected_min_level is CNSA 2.0"
+    );
+    verify_signed_export(&std_export, &std_vk, SecurityLevel::Standard)
+        .expect("Standard export verifies when pinned key and Standard minimum match");
+
+    std_vault.close().await;
+    cnsa_vault.close().await;
 }

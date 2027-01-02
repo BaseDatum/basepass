@@ -308,6 +308,7 @@ class FfiVaultGateway(
             challenge = req.challenge,
             pubKeyCredParams = req.pubKeyCredParams,
             userVerificationRequired = req.userVerificationRequired,
+            userVerified = req.userVerified,
         )
         val response = handle.passkeyMakeCredential(ffiRequest, nowMs)
         PasskeyCreateOutput(
@@ -327,6 +328,7 @@ class FfiVaultGateway(
             challenge = req.challenge,
             allowCredentialIds = req.allowCredentialIds,
             userVerificationRequired = req.userVerificationRequired,
+            userVerified = req.userVerified,
         )
         val response = handle.passkeyGetAssertion(ffiRequest)
         PasskeyAssertionOutput(
@@ -352,6 +354,7 @@ class FfiVaultGateway(
             clientDataHash = req.clientDataHash,
             pubKeyCredParams = req.pubKeyCredParams,
             userVerificationRequired = req.userVerificationRequired,
+            userVerified = req.userVerified,
         )
         val response = handle.passkeyMakeCredentialWithClientDataHash(ffiRequest, nowMs)
         PasskeyCreateOutput(
@@ -371,6 +374,7 @@ class FfiVaultGateway(
             clientDataHash = req.clientDataHash,
             allowCredentialIds = req.allowCredentialIds,
             userVerificationRequired = req.userVerificationRequired,
+            userVerified = req.userVerified,
         )
         val response = handle.passkeyGetAssertionWithClientDataHash(ffiRequest)
         PasskeyAssertionOutput(

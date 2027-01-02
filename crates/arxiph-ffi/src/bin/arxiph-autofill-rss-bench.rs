@@ -603,6 +603,7 @@ async fn run_seed(
                 client_data_hash: deterministic_hash(0xA5, 0x01),
                 pub_key_cred_params: vec![COSE_ALG_ML_DSA_65, COSE_ALG_ES256],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms_i64,
         )
@@ -632,6 +633,7 @@ async fn run_seed(
                 client_data_hash: deterministic_hash(0x5A, 0x02),
                 pub_key_cred_params: vec![COSE_ALG_ES256],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms_i64.saturating_add(1),
         )
@@ -742,6 +744,7 @@ async fn run_autofill(
                 client_data_hash: deterministic_hash(0xB1, 0x11),
                 pub_key_cred_params: vec![COSE_ALG_ML_DSA_65, COSE_ALG_ES256],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms_i64,
         )
@@ -768,6 +771,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xB2, 0x12),
             allow_credential_ids: vec![pq_cred_id],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .map_err(|err| {
@@ -788,6 +792,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xB3, 0x13),
             allow_credential_ids: Vec::new(),
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .map_err(|err| {
@@ -813,6 +818,7 @@ async fn run_autofill(
                 client_data_hash: deterministic_hash(0xC1, 0x21),
                 pub_key_cred_params: vec![COSE_ALG_ES256],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms_i64.saturating_add(1),
         )
@@ -839,6 +845,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xC2, 0x22),
             allow_credential_ids: vec![classical_cred_id],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .map_err(|err| {

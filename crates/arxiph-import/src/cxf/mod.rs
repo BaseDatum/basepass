@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use arxiph_core::ItemType;
-use arxiph_core::ids::{ItemId, VaultId};
+use arxiph_core::ids::VaultId;
 use arxiph_core::item::{
     ApiCredentialItem, CardItem, CustomField, CustomFieldValue, IdentityItem, ItemContent,
     ItemMetadata, ItemPayload, LinkedFieldTarget, LoginItem, LoginUri, NoteFormat, PasskeyItem,
@@ -23,13 +23,18 @@ use arxiph_core::item::{
 };
 use arxiph_core::passkey::{BackupFlags, PasskeyAlgorithm, PrfSeeds, StoredPasskey};
 use arxiph_core::totp::{TotpAlgorithm, TotpSecret};
-use arxiph_core::uri::MatchMode;
+use arxiph_core::uri::{MatchMode, is_valid_rp_id_syntax};
 use arxiph_crypto::{ExposeSecret, SecretBytes, secret_bytes, secret_string};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use passkey_crypto::coset::{
+    CborSerializable as _, CoseKey, RegisteredLabelWithPrivate, cbor::Value as CborValue,
+};
+use passkey_crypto::rust_crypto::RustCryptoSecretKey;
+use passkey_crypto::{Pkcs8 as _, SecretKeyT as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::ImportError;
 use crate::limits::ImportLimits;
@@ -38,6 +43,7 @@ use crate::model::{
     ImportedVaultBundle, SkippedItem,
 };
 use crate::util::{decode_base64_flexible, derive_item_id, parse_card_expiry, strip_utf8_bom};
+use crate::zeroize_util::{zeroize_json_value, zeroize_opt_string};
 
 /// Import a FIDO Credential Exchange Format (CXF) JSON document from in-memory bytes.
 pub fn import_cxf_json(
@@ -54,7 +60,7 @@ pub(crate) fn import_cxf_json_with_limits(
     now_ms: u64,
     limits: ImportLimits,
 ) -> Result<ImportedVaultBundle, ImportError> {
-    limits.check_input_len(bytes.len(), ImportFormat::FidoCxf)?;
+    limits.check_json_len(bytes.len(), ImportFormat::FidoCxf)?;
     let raw = strip_utf8_bom(bytes);
     if raw.iter().all(u8::is_ascii_whitespace) {
         return Err(ImportError::MalformedInput {
@@ -987,11 +993,9 @@ fn convert_cxf_item(
         .map(|s| s.saturating_mul(1000))
         .unwrap_or(created_at_ms);
 
-    let item_id = raw
-        .id
-        .as_deref()
-        .and_then(|s| ItemId::parse_str(s).ok())
-        .unwrap_or_else(|| derive_item_id(vault_id, "cxf", index, source_id, now_ms));
+    // Always derive a fresh deterministic ItemId rather than trusting untrusted `raw.id`,
+    // preventing silent overwrite of existing vault items or duplicate-ID collisions.
+    let item_id = derive_item_id(vault_id, "cxf", index, source_id, now_ms);
 
     let mut meta = ItemMetadata::new(item_id, vault_id, item_type, title, created_at_ms);
     meta.updated_at_ms = updated_at_ms;
@@ -1083,22 +1087,39 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "missing rpId".to_owned())?
         .to_ascii_lowercase();
+    if !is_valid_rp_id_syntax(&rp_id) {
+        return Err(format!("invalid rpId syntax '{rp_id}'"));
+    }
 
     let key_b64 = cred
         .get("key")
         .and_then(JsonValue::as_str)
         .ok_or_else(|| "missing private key".to_owned())?;
-    let key_bytes =
-        decode_base64_flexible(key_b64).ok_or_else(|| "invalid base64 key".to_owned())?;
-    if key_bytes.is_empty() {
+    let raw_key_bytes = Zeroizing::new(
+        decode_base64_flexible(key_b64).ok_or_else(|| "invalid base64 key".to_owned())?,
+    );
+    if raw_key_bytes.is_empty() {
         return Err("empty private key".to_owned());
     }
 
-    let alg_id = cred
-        .get("algorithm")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(-7);
-    let algorithm = PasskeyAlgorithm::from_cose_alg_id(alg_id);
+    // Accept either PKCS#8 DER (converted to canonical CBOR COSE_Key) or CBOR COSE_Key directly,
+    // and unconditionally validate the resulting StoredPasskey.
+    let mut cose_key = match RustCryptoSecretKey::from_pkcs8(&raw_key_bytes) {
+        Ok(secret_key) => secret_key.to_cose_key(),
+        Err(_) => CoseKey::from_slice(&raw_key_bytes)
+            .map_err(|_| "key is neither supported PKCS#8 DER nor valid COSE_Key CBOR".to_owned())?,
+    };
+    let algorithm = match cose_key.alg {
+        Some(RegisteredLabelWithPrivate::Assigned(alg)) => PasskeyAlgorithm::from_iana(alg),
+        Some(RegisteredLabelWithPrivate::PrivateUse(id)) => PasskeyAlgorithm::Other(id),
+        _ => {
+            zeroize_cxf_cose_key(&mut cose_key);
+            return Err("COSE key missing algorithm identifier".to_owned());
+        }
+    };
+    let cose_res = cose_key.clone().to_vec();
+    zeroize_cxf_cose_key(&mut cose_key);
+    let key_bytes = cose_res.map_err(|_| "failed to serialize COSE_Key to CBOR".to_owned())?;
 
     let user_handle = cred
         .get("userHandle")
@@ -1119,11 +1140,17 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         .and_then(JsonValue::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let sign_count = cred
-        .get("signCount")
-        .and_then(JsonValue::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(0);
+    let sign_count = match cred.get("signCount").and_then(JsonValue::as_u64) {
+        Some(n) => {
+            let count = u32::try_from(n)
+                .map_err(|_| "passkey signCount exceeds u32 range".to_owned())?;
+            if count == u32::MAX {
+                return Err("passkey signCount is exhausted (u32::MAX)".to_owned());
+            }
+            count
+        }
+        None => 0,
+    };
 
     let eligible = cred
         .get("backupEligible")
@@ -1138,10 +1165,12 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         backed_up: eligible && backed_up,
     };
 
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let created_at_ms = cred
         .get("createdAtMs")
         .and_then(JsonValue::as_i64)
-        .unwrap_or(now_ms as i64);
+        .unwrap_or(now_i64)
+        .clamp(0, now_i64);
 
     let prf_seeds = if let Some(prf_obj) = cred.get("prfSeeds").and_then(JsonValue::as_object) {
         let with_uv = prf_obj
@@ -1176,15 +1205,21 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         prf_seeds,
     };
 
-    // If explicitly COSE format, validate COSE structure when possible; accept opaque keys from
-    // third-party CXF exporters if `keyFormat` is omitted/pkcs8.
-    if cred.get("keyFormat").and_then(JsonValue::as_str) == Some("cose") {
-        stored
-            .validate()
-            .map_err(|err| format!("COSE passkey validation failed: {err}"))?;
-    }
+    stored
+        .validate()
+        .map_err(|err| format!("passkey validation failed: {err}"))?;
 
     Ok(stored)
+}
+
+fn zeroize_cxf_cose_key(key: &mut CoseKey) {
+    key.key_id.zeroize();
+    key.base_iv.zeroize();
+    for (_, value) in &mut key.params {
+        if let CborValue::Bytes(bytes) = value {
+            bytes.zeroize();
+        }
+    }
 }
 
 fn parse_cxf_urls(cred: &JsonValue) -> Vec<LoginUri> {
@@ -1315,6 +1350,16 @@ struct CxfItemIn {
     credentials: Vec<JsonValue>,
 }
 
+impl Drop for CxfItemIn {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.title);
+        zeroize_opt_string(&mut self.subtitle);
+        for cred in &mut self.credentials {
+            zeroize_json_value(cred);
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct CxfScopeIn {
     #[serde(default)]
@@ -1357,6 +1402,16 @@ struct CxfItemOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<CxfScopeOut>,
     credentials: Vec<JsonValue>,
+}
+
+impl Drop for CxfItemOut {
+    fn drop(&mut self) {
+        self.title.zeroize();
+        zeroize_opt_string(&mut self.subtitle);
+        for cred in &mut self.credentials {
+            zeroize_json_value(cred);
+        }
+    }
 }
 
 #[derive(Serialize)]

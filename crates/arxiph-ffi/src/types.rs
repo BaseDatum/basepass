@@ -107,6 +107,10 @@ pub struct FfiPasskeyCreateRequest {
     pub pub_key_cred_params: Vec<i32>,
     /// Whether the Relying Party requires user verification (`UV = 1`).
     pub user_verification_required: bool,
+    /// Whether the host performed fresh biometric or master-password user verification for this
+    /// ceremony (`true` sets `UV = 1`; `false` restricts to `UP = 1, UV = 0` and fails closed if
+    /// `user_verification_required` is `true`).
+    pub user_verified: bool,
 }
 
 /// WebAuthn credential creation response returned by [`crate::FfiVaultHandle::passkey_make_credential`].
@@ -135,6 +139,10 @@ pub struct FfiPasskeyAssertionRequest {
     pub allow_credential_ids: Vec<Vec<u8>>,
     /// Whether the Relying Party requires user verification (`UV = 1`).
     pub user_verification_required: bool,
+    /// Whether the host performed fresh biometric or master-password user verification for this
+    /// ceremony (`true` sets `UV = 1`; `false` restricts to `UP = 1, UV = 0` and fails closed if
+    /// `user_verification_required` is `true`).
+    pub user_verified: bool,
 }
 
 /// WebAuthn credential creation request when the OS/browser already hashed `clientDataJSON`
@@ -159,6 +167,10 @@ pub struct FfiPasskeyCreateWithHashRequest {
     pub pub_key_cred_params: Vec<i32>,
     /// Whether the Relying Party requires user verification (`UV = 1`).
     pub user_verification_required: bool,
+    /// Whether the host performed fresh biometric or master-password user verification for this
+    /// ceremony (`true` sets `UV = 1`; `false` restricts to `UP = 1, UV = 0` and fails closed if
+    /// `user_verification_required` is `true`).
+    pub user_verified: bool,
 }
 
 /// WebAuthn assertion request when the OS/browser already hashed `clientDataJSON`
@@ -175,6 +187,10 @@ pub struct FfiPasskeyAssertionWithHashRequest {
     pub allow_credential_ids: Vec<Vec<u8>>,
     /// Whether the Relying Party requires user verification (`UV = 1`).
     pub user_verification_required: bool,
+    /// Whether the host performed fresh biometric or master-password user verification for this
+    /// ceremony (`true` sets `UV = 1`; `false` restricts to `UP = 1, UV = 0` and fails closed if
+    /// `user_verification_required` is `true`).
+    pub user_verified: bool,
 }
 
 /// WebAuthn assertion response returned by [`crate::FfiVaultHandle::passkey_get_assertion`].

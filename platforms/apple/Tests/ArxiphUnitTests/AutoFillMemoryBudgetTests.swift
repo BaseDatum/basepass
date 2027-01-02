@@ -292,7 +292,8 @@ final class AutoFillMemoryBudgetTests: XCTestCase {
                 userDisplayName: "Alice PQ",
                 clientDataHash: Data(repeating: 0xA5, count: 32),
                 pubKeyCredParams: [-49, -7],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                userVerified: true
             ),
             nowMs: nowMs
         )

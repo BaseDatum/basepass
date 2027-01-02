@@ -207,9 +207,9 @@ Verified directly against `crates/basepass-ffi/{uniffi.toml, src/{lib,vault,type
   - `FfiCredentialMatch { item_id, vault_id, title, username, primary_domain, has_totp, has_passkey }`
   - `FfiCredentialSecret { item_id, username, password, totp_code, totp_remaining_secs }`
   - `FfiTotpCode { code, remaining_secs, period_secs }`
-  - `FfiPasskeyCreateRequest { origin, rp_id, rp_name, user_id, user_name, user_display_name, challenge, pub_key_cred_params, user_verification_required }`
+  - `FfiPasskeyCreateRequest { origin, rp_id, rp_name, user_id, user_name, user_display_name, challenge, pub_key_cred_params, user_verification_required, user_verified }`
   - `FfiPasskeyCreateResponse { credential_id, attestation_object, client_data_json, algorithm }`
-  - `FfiPasskeyAssertionRequest { origin, rp_id, challenge, allow_credential_ids, user_verification_required }`
+  - `FfiPasskeyAssertionRequest { origin, rp_id, challenge, allow_credential_ids, user_verification_required, user_verified }`
   - `FfiPasskeyAssertionResponse { credential_id, authenticator_data, client_data_json, signature, user_handle }`
   - `FfiError::{Locked, InvalidCredentials { detail }, NotFound { detail }, Platform { detail }, Passkey { detail }, Internal { detail }}`
 - **Android JNI symbols (`crates/basepass-ffi/src/android_jni.rs`):**

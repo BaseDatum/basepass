@@ -923,8 +923,18 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
     assert_eq!(anchored.anchored_share_count, 1);
 
     let now = now_unix_secs();
+    let attestor_sk =
+        signing_key_from_seeds_deterministic([0x81; 32], [0x82; 32]).expect("attestor key");
+    let verify_opts = evidence_verify::VerifyOptions {
+        attestor_keys: vec![attestor_sk.verifying_key().clone()],
+        ..evidence_verify::VerifyOptions::default()
+    };
     let evidence = alice_mgr
-        .export_and_verify_evidence(&share_id, Period::range(now.saturating_sub(3_600), now))
+        .export_and_verify_evidence(
+            &share_id,
+            Period::range(now.saturating_sub(3_600), now),
+            &verify_opts,
+        )
         .await
         .expect("export and offline verify evidence");
     assert!(evidence.verified_offline);
@@ -934,10 +944,7 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
 
     let mut tampered = evidence.pack_bytes;
     tampered.extend_from_slice(b"{\"t\":\"tampered\"}\n");
-    assert!(
-        verify_evidence_pack_offline(&tampered, &evidence_verify::VerifyOptions::default())
-            .is_err()
-    );
+    assert!(verify_evidence_pack_offline(&tampered, &verify_opts).is_err());
 
     detach_share_runtime(&alice.privatebase().database().expect("alice db"));
     detach_share_runtime(&bob.privatebase().database().expect("bob db"));

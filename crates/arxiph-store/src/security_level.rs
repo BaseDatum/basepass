@@ -614,15 +614,29 @@ pub fn seal_level_handoff_envelope(
     })
 }
 
-/// Verify the attestation signature and unwrap a [`VaultKeyHandoffEnvelope`] using `recipient_sk`.
+/// Verify the attestation signature against the pinned `expected_issuer_vk` and minimum
+/// `expected_min_level`, then unwrap a [`VaultKeyHandoffEnvelope`] using `recipient_sk`.
 ///
-/// Fails closed on algorithm mismatch, downgrade, tampered metadata/ciphertext, or wrong key.
+/// Fails closed on issuer key mismatch, security-level downgrade below `expected_min_level`,
+/// algorithm mismatch, tampered metadata/ciphertext, or wrong recipient key.
 pub fn open_level_handoff_envelope(
     envelope: &VaultKeyHandoffEnvelope,
     recipient_sk: &RecipientSecretKey,
+    expected_issuer_vk: &VaultVerifyingKey,
+    expected_min_level: SecurityLevel,
 ) -> Result<VaultItemKey, StoreError> {
+    if !envelope.security_level.meets(expected_min_level) {
+        return Err(StoreError::Validation(format!(
+            "handoff envelope security level {} does not meet required minimum {}",
+            envelope.security_level.display_label(),
+            expected_min_level.display_label()
+        )));
+    }
+
+    expected_issuer_vk.validate()?;
     let expected_sig_alg = envelope.security_level.signature_algorithm();
-    if envelope.signature_alg_id != expected_sig_alg.as_u8()
+    if expected_issuer_vk.alg_id != expected_sig_alg.as_u8()
+        || envelope.signature_alg_id != expected_sig_alg.as_u8()
         || envelope.issuer_verifying_key.alg_id != expected_sig_alg.as_u8()
         || envelope.attestation.alg_id != expected_sig_alg.as_u8()
     {
@@ -631,8 +645,13 @@ pub fn open_level_handoff_envelope(
         )));
     }
 
+    if !envelope.issuer_verifying_key.ct_eq(expected_issuer_vk) {
+        return Err(StoreError::Crypto(CryptoError::Signature));
+    }
+
     let wrap_alg = arxiph_crypto::RecipientWrapAlgorithm::from_u8(envelope.alg_id)?;
     if !wrap_alg.security_level().meets(envelope.security_level)
+        || !wrap_alg.security_level().meets(expected_min_level)
         || envelope.wrapped_key.alg_id != envelope.alg_id
     {
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
@@ -651,7 +670,7 @@ pub fn open_level_handoff_envelope(
         &envelope.issuer_verifying_key,
     )?;
     verify_vault(
-        &envelope.issuer_verifying_key,
+        expected_issuer_vk,
         LEVEL_HANDOFF_SIG_CONTEXT.as_bytes(),
         &transcript,
         &envelope.attestation,
@@ -710,26 +729,46 @@ fn build_export_transcript(export: &SignedVaultExport) -> Result<Vec<u8>, StoreE
     Ok(out)
 }
 
-/// Verify a [`SignedVaultExport`] manifest and confirm its signing `alg_id` matches
-/// `export.security_level` (`0x12` for CNSA 2.0, `0x01` for Standard).
-pub fn verify_signed_export(export: &SignedVaultExport) -> Result<(), StoreError> {
+/// Verify a [`SignedVaultExport`] manifest against the pinned `expected_vk` and minimum
+/// `expected_min_level`, confirming its signing `alg_id` matches `export.security_level`
+/// (`0x12` for CNSA 2.0, `0x01` for Standard).
+///
+/// Fails closed on signer mismatch, security-level downgrade below `expected_min_level`,
+/// unsupported format version, algorithm mismatch, or signature tampering.
+pub fn verify_signed_export(
+    export: &SignedVaultExport,
+    expected_vk: &VaultVerifyingKey,
+    expected_min_level: SecurityLevel,
+) -> Result<(), StoreError> {
     if export.format_version != SIGNED_VAULT_EXPORT_FORMAT_V1 {
         return Err(StoreError::Validation(format!(
             "unsupported signed export format version {}",
             export.format_version
         )));
     }
+    if !export.security_level.meets(expected_min_level) {
+        return Err(StoreError::Validation(format!(
+            "signed export security level {} does not meet required minimum {}",
+            export.security_level.display_label(),
+            expected_min_level.display_label()
+        )));
+    }
+    expected_vk.validate()?;
     let expected_sig_alg = export.security_level.signature_algorithm().as_u8();
-    if export.verifying_key.alg_id != expected_sig_alg
+    if expected_vk.alg_id != expected_sig_alg
+        || export.verifying_key.alg_id != expected_sig_alg
         || export.signature.alg_id != expected_sig_alg
     {
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
             export.signature.alg_id,
         )));
     }
+    if !export.verifying_key.ct_eq(expected_vk) {
+        return Err(StoreError::Crypto(CryptoError::Signature));
+    }
     let transcript = build_export_transcript(export)?;
     verify_vault(
-        &export.verifying_key,
+        expected_vk,
         VAULT_EXPORT_SIG_CONTEXT.as_bytes(),
         &transcript,
         &export.signature,

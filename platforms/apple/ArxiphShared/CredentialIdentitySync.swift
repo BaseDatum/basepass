@@ -260,7 +260,8 @@ public struct CredentialProviderEngine: Sendable {
         relyingParty: String,
         clientDataHash: Data,
         allowCredentialIds: [Data] = [],
-        userVerificationRequired: Bool = true
+        userVerificationRequired: Bool = true,
+        userVerified: Bool = false
     ) async throws -> PasskeyAssertionOutput {
         guard await !client.isLocked() else {
             throw ArxiphError.locked
@@ -276,7 +277,8 @@ public struct CredentialProviderEngine: Sendable {
             rpId: relyingParty,
             clientDataHash: clientDataHash,
             allowCredentialIds: allowCredentialIds,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
         return try await client.passkeyGetAssertionWithClientDataHash(input)
     }
@@ -295,6 +297,7 @@ public struct CredentialProviderEngine: Sendable {
         clientDataHash: Data,
         supportedAlgorithms: [Int32] = [],
         userVerificationRequired: Bool = true,
+        userVerified: Bool = false,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
     ) async throws -> PasskeyCreateOutput {
         guard await !client.isLocked() else {
@@ -315,7 +318,8 @@ public struct CredentialProviderEngine: Sendable {
             userDisplayName: userDisplayName ?? userName,
             clientDataHash: clientDataHash,
             pubKeyCredParams: supportedAlgorithms,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
         return try await client.passkeyMakeCredentialWithClientDataHash(input, nowMs: nowMs)
     }

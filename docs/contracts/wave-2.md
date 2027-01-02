@@ -1430,6 +1430,7 @@ pub struct FfiPasskeyCreateRequest {
     pub challenge: Vec<u8>,
     pub pub_key_cred_params: Vec<i32>,
     pub user_verification_required: bool,
+    pub user_verified: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1447,6 +1448,7 @@ pub struct FfiPasskeyAssertionRequest {
     pub challenge: Vec<u8>,
     pub allow_credential_ids: Vec<Vec<u8>>,
     pub user_verification_required: bool,
+    pub user_verified: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

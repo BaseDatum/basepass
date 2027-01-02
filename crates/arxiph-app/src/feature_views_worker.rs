@@ -644,7 +644,11 @@ pub async fn handle_feature_views_command(
         FeatureViewsCommand::ExportComplianceEvidence { share_id } => {
             let mgr = SharedVaultManager::new(vault);
             let period = Period::last_days(30, now_unix_ms() / 1_000);
-            match mgr.export_and_verify_evidence(&share_id, period).await {
+            let verify_opts = arxiph_store::evidence_verify::VerifyOptions::default();
+            match mgr
+                .export_and_verify_evidence(&share_id, period, &verify_opts)
+                .await
+            {
                 Ok(report) => {
                     inbox.push(WorkerEvent::FeatureViews(
                         FeatureViewsEvent::EvidenceExported(Box::new(report)),
@@ -662,7 +666,11 @@ pub async fn handle_feature_views_command(
         } => {
             let mgr = SharedVaultManager::new(vault);
             let period = Period::last_days(30, now_unix_ms() / 1_000);
-            match mgr.export_and_verify_evidence(&share_id, period).await {
+            let verify_opts = arxiph_store::evidence_verify::VerifyOptions::default();
+            match mgr
+                .export_and_verify_evidence(&share_id, period, &verify_opts)
+                .await
+            {
                 Ok(report) => {
                     let verified_offline = report.verified_offline;
                     if let Err(err) = write_export_file_secure(&dest_path, &report.pack_bytes) {

@@ -151,7 +151,11 @@ object WebAuthnJsonCodec {
     }
 
     /** Parse `PublicKeyCredentialCreationOptionsJSON` into [PasskeyCreateInput]. */
-    fun parseCreateRequest(requestJson: String, resolvedOrigin: String): PasskeyCreateInput {
+    fun parseCreateRequest(
+        requestJson: String,
+        resolvedOrigin: String,
+        userVerified: Boolean = false,
+    ): PasskeyCreateInput {
         val root = JSONObject(requestJson)
         val rpObj = root.getJSONObject("rp")
         val rpId = rpObj.getString("id").trim().lowercase()
@@ -176,6 +180,7 @@ object WebAuthnJsonCodec {
             challenge = challenge,
             pubKeyCredParams = algorithms,
             userVerificationRequired = uvRequired,
+            userVerified = userVerified,
         )
     }
 
@@ -188,6 +193,7 @@ object WebAuthnJsonCodec {
         requestJson: String,
         resolvedOrigin: String,
         clientDataHash: ByteArray,
+        userVerified: Boolean = false,
     ): PasskeyCreateWithHashInput {
         require(clientDataHash.size == CLIENT_DATA_HASH_BYTES) {
             "WebAuthn clientDataHash must be exactly 32 bytes"
@@ -215,6 +221,7 @@ object WebAuthnJsonCodec {
             clientDataHash = clientDataHash.copyOf(),
             pubKeyCredParams = algorithms,
             userVerificationRequired = uvRequired,
+            userVerified = userVerified,
         )
     }
 
@@ -243,7 +250,11 @@ object WebAuthnJsonCodec {
     }
 
     /** Parse `PublicKeyCredentialRequestOptionsJSON` into [PasskeyAssertionInput]. */
-    fun parseAssertionRequest(requestJson: String, resolvedOrigin: String): PasskeyAssertionInput {
+    fun parseAssertionRequest(
+        requestJson: String,
+        resolvedOrigin: String,
+        userVerified: Boolean = false,
+    ): PasskeyAssertionInput {
         val root = JSONObject(requestJson)
         val rpId = root.getString("rpId").trim().lowercase()
         val challenge = decodeBase64Url(root.getString("challenge"))
@@ -257,6 +268,7 @@ object WebAuthnJsonCodec {
             challenge = challenge,
             allowCredentialIds = allowIds,
             userVerificationRequired = uvRequired,
+            userVerified = userVerified,
         )
     }
 
@@ -269,6 +281,7 @@ object WebAuthnJsonCodec {
         requestJson: String,
         resolvedOrigin: String,
         clientDataHash: ByteArray,
+        userVerified: Boolean = false,
     ): PasskeyAssertionWithHashInput {
         require(clientDataHash.size == CLIENT_DATA_HASH_BYTES) {
             "WebAuthn clientDataHash must be exactly 32 bytes"
@@ -285,6 +298,7 @@ object WebAuthnJsonCodec {
             clientDataHash = clientDataHash.copyOf(),
             allowCredentialIds = allowIds,
             userVerificationRequired = uvRequired,
+            userVerified = userVerified,
         )
     }
 

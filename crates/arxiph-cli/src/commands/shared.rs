@@ -192,6 +192,10 @@ pub enum SharedCommand {
         /// Calendar quarter in `YYYY-Q[1-4]` format (e.g. `2026-Q1`).
         #[arg(long, conflicts_with = "days")]
         quarter: Option<String>,
+        /// Path to a JSON file containing pinned hybrid (Ed25519 + ML-DSA-65) time-attestor
+        /// verifying keys required for offline evidence verification.
+        #[arg(long)]
+        attestor_keys: Option<PathBuf>,
         /// Path to a local Arxiph vault database.
         #[arg(long)]
         vault: Option<PathBuf>,
@@ -580,6 +584,7 @@ pub async fn execute_shared(
             out,
             days,
             quarter,
+            attestor_keys,
             json,
             ..
         } => {
@@ -587,8 +592,21 @@ pub async fn execute_shared(
                 return Err(CliError::usage("--out path must not be empty"));
             }
             let period = resolve_evidence_period(days, quarter.as_deref(), now_secs)?;
+            let verify_opts = match attestor_keys.as_deref() {
+                Some(path) => {
+                    let keys = arxiph_store::evidence_verify::time::load_attestor_keys_file(path)
+                        .map_err(|err| {
+                            CliError::usage(format!("failed loading --attestor-keys: {err}"))
+                        })?;
+                    arxiph_store::evidence_verify::VerifyOptions {
+                        attestor_keys: keys,
+                        ..arxiph_store::evidence_verify::VerifyOptions::default()
+                    }
+                }
+                None => arxiph_store::evidence_verify::VerifyOptions::default(),
+            };
             let report = manager
-                .export_and_verify_evidence(share_id.trim(), period)
+                .export_and_verify_evidence(share_id.trim(), period, &verify_opts)
                 .await?;
             write_secret_file_atomic(&out, &report.pack_bytes, Some(DEFAULT_SECRET_FILE_MODE))?;
             if json {

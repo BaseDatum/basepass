@@ -272,7 +272,7 @@ impl StoredPasskey {
         if self.credential_id.is_empty() || self.credential_id.len() > MAX_CREDENTIAL_ID_LEN {
             return Err(PasskeyError::InvalidCredentialId(self.credential_id.len()));
         }
-        if self.rp_id.trim().is_empty() {
+        if !crate::uri::is_valid_rp_id_syntax(&self.rp_id) {
             return Err(PasskeyError::InvalidRpId {
                 rp_id: self.rp_id.clone(),
                 origin: String::new(),

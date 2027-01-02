@@ -10,8 +10,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use arxiph_core::ids::ItemId;
 use arxiph_core::item::{ItemContent, ItemMetadata, ItemPayload, LoginItem, VaultItem};
 use arxiph_crypto::SecretString;
+use arxiph_crypto::signature::signing_key_from_seeds_deterministic;
 use arxiph_store::shared::{
-    PERSONAL_VAULT_DB_NAME, SharedVaultManager, TenantAnchorOptions, verify_evidence_pack_offline,
+    PERSONAL_VAULT_DB_NAME, SharedVaultManager, TenantAnchorOptions, VerifyOptions,
+    verify_evidence_pack_offline,
 };
 use arxiph_store::{ArxiphVault, ItemType, StoreError, VaultOpenOptions, VaultProfile, VaultStore};
 use privatebase::evidence::Period;
@@ -209,8 +211,23 @@ async fn shared_vault_anchors_to_enterprise_tenant_and_exports_offline_verified_
     // 3. Export a .pbevidence compliance pack and verify it offline with evidence_verify.
     let now = now_unix_secs();
     let period = Period::range(now.saturating_sub(3_600), now);
+
+    // Empty attestor trust roots MUST fail closed (never mark verified_offline = true).
+    assert!(
+        mgr.export_and_verify_evidence(&share_id, period, &VerifyOptions::default())
+            .await
+            .is_err(),
+        "export_and_verify_evidence must fail closed when attestor_keys is empty"
+    );
+
+    let attestor_sk =
+        signing_key_from_seeds_deterministic([0x91; 32], [0x92; 32]).expect("attestor key");
+    let verify_opts = VerifyOptions {
+        attestor_keys: vec![attestor_sk.verifying_key().clone()],
+        ..VerifyOptions::default()
+    };
     let report = mgr
-        .export_and_verify_evidence(&share_id, period)
+        .export_and_verify_evidence(&share_id, period, &verify_opts)
         .await
         .expect("export and offline-verify .pbevidence pack");
 
@@ -219,6 +236,12 @@ async fn shared_vault_anchors_to_enterprise_tenant_and_exports_offline_verified_
     assert_eq!(report.period_end_unix_secs, period.to_unix);
     assert!(report.verified_offline);
     assert!(!report.pack_bytes.is_empty());
+
+    // Offline verification with empty trust roots MUST fail closed even on a valid pack.
+    assert!(
+        verify_evidence_pack_offline(&report.pack_bytes, &VerifyOptions::default()).is_err(),
+        "verify_evidence_pack_offline must fail closed when attestor_keys is empty"
+    );
 
     // Confirm findings JSON parses cleanly and contains zero plaintext secrets.
     let findings_json: serde_json::Value =
@@ -232,14 +255,17 @@ async fn shared_vault_anchors_to_enterprise_tenant_and_exports_offline_verified_
     let mut tampered = report.pack_bytes.clone();
     tampered.extend_from_slice(b"{\"t\":\"tampered\"}\n");
     assert!(
-        verify_evidence_pack_offline(&tampered, &evidence_verify::VerifyOptions::default())
-            .is_err(),
+        verify_evidence_pack_offline(&tampered, &verify_opts).is_err(),
         "tampered .pbevidence pack must fail offline verification"
     );
 
     // Future reporting window is rejected with Private Base E8811.
     let future_err = mgr
-        .export_and_verify_evidence(&share_id, Period::range(now + 3_600, now + 7_200))
+        .export_and_verify_evidence(
+            &share_id,
+            Period::range(now + 3_600, now + 7_200),
+            &verify_opts,
+        )
         .await
         .expect_err("future evidence period must fail");
     assert_eq!(future_err.privatebase_code(), Some(8811));

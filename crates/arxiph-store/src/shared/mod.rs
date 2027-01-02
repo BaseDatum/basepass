@@ -22,7 +22,7 @@ use privatebase::tenant::{CreateTenantOptions, TenantSummary};
 
 use crate::{ArxiphVault, StoreError};
 
-pub use evidence::{EvidenceExportReport, verify_evidence_pack_offline};
+pub use evidence::{EvidenceExportReport, VerifyOptions, verify_evidence_pack_offline};
 pub use policy::{
     PERSONAL_VAULT_SHARE_REFUSAL, SHARED_VAULT_ALLOWED_TABLES, SHARED_VAULT_ITEM_TABLES,
     SHARED_VAULTS_SUBDIR, allocate_shared_vault_db_path, ensure_not_personal_vault_for_sharing,
@@ -231,13 +231,16 @@ impl<'a> SharedVaultManager<'a> {
     }
 
     /// Export a `.pbevidence` compliance pack via `pb.evidence().export(share_id, period)` and
-    /// verify it offline with `evidence_verify` (zero network, zero SQLite).
+    /// verify it offline with `evidence_verify` against the caller's pinned `options` (zero
+    /// network, zero SQLite). Fails closed if `options.attestor_keys` is empty or any exception
+    /// is reported.
     pub async fn export_and_verify_evidence(
         &self,
         share_id: &str,
         period: Period,
+        options: &VerifyOptions,
     ) -> Result<EvidenceExportReport, StoreError> {
-        evidence::export_and_verify_evidence(self.vault, share_id, period).await
+        evidence::export_and_verify_evidence(self.vault, share_id, period, options).await
     }
 
     /// Share the allowlisted item tables of this dedicated non-personal vault and return both

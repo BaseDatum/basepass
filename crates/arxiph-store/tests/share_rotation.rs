@@ -468,6 +468,50 @@ async fn eviction_rotates_all_keys_reencrypts_items_and_attachments_with_cnsa2()
         .expect("read persisted rotation handoff");
     assert_eq!(persisted, *env);
 
+    // Self-signed envelope from an unpinned attacker key fails closed against the pinned issuer.
+    let attacker_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0xaa; 32])
+        .expect("attacker CNSA 2.0 signing key");
+    let forged_env = arxiph_store::shared::seal_vault_key_envelope(
+        SecurityLevel::Cnsa2,
+        alice.vault_id(),
+        2,
+        &remaining_hex,
+        &remaining_sk.public_key(),
+        &old_vik,
+        &attacker_sk,
+    )
+    .expect("seal forged envelope");
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(
+            &forged_env,
+            &remaining_sk,
+            SecurityLevel::Cnsa2,
+            &issuer_vk,
+        )
+        .is_err(),
+        "self-signed envelope from unpinned attacker must fail closed"
+    );
+
+    // Tampering with the ML-DSA-87 attestation fails closed.
+    let mut bad_sig = env.clone();
+    bad_sig.attestation.signature[0] ^= 0xff;
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(
+            &bad_sig,
+            &remaining_sk,
+            SecurityLevel::Cnsa2,
+            &issuer_vk,
+        )
+        .is_err()
+    );
+
+    // Member count dropped from 3 to 2 on Alice.
+    let members_after = alice_mgr
+        .list_members(&share_id)
+        .expect("members after eviction");
+    assert_eq!(members_after.len(), 2);
+    assert!(!members_after.iter().any(|m| m.member_id_hex == evicted_hex));
+
     detach_share_runtime(&alice.privatebase().database().expect("alice db"));
     detach_share_runtime(&bob.privatebase().database().expect("bob db"));
     detach_share_runtime(&carol.privatebase().database().expect("carol db"));

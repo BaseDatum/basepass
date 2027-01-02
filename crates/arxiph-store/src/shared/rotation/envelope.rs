@@ -252,7 +252,9 @@ pub fn open_vault_key_envelope(
             expected_issuer_vk.alg_id,
         )));
     }
-    if envelope.issuer_verifying_key != *expected_issuer_vk {
+    // Pinned-issuer check (A5): constant-time compare of the embedded key against the caller's
+    // pinned key, before any signature verification or HPKE decapsulation.
+    if !envelope.issuer_verifying_key.ct_eq(expected_issuer_vk) {
         return Err(StoreError::Crypto(CryptoError::Signature));
     }
 
@@ -343,6 +345,26 @@ mod tests {
             open_vault_key_envelope(&envelope, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk)
                 .expect("open CNSA 2.0 envelope");
         assert_eq!(opened, vik);
+
+        // A self-signed envelope forged by an unpinned attacker key (valid attestation under its
+        // own embedded key) MUST fail closed against the pinned issuer key (A5).
+        let attacker_vik =
+            derive_vault_item_key(&VaultKey::from_bytes([0xee; 32]), vault_id.as_uuid());
+        let forged = seal_vault_key_envelope(
+            SecurityLevel::Cnsa2,
+            vault_id,
+            2,
+            member_hex,
+            &cnsa_recipient_sk.public_key(),
+            &attacker_vik,
+            &wrong_issuer_sk,
+        )
+        .expect("seal forged envelope");
+        assert!(
+            open_vault_key_envelope(&forged, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk)
+                .is_err(),
+            "self-signed envelope from unpinned attacker key must fail closed"
+        );
 
         // Wrong recipient, wrong pinned issuer, tampered signature, tampered key_version fail closed.
         assert!(open_vault_key_envelope(&envelope, &other_sk, SecurityLevel::Cnsa2, &issuer_vk).is_err());

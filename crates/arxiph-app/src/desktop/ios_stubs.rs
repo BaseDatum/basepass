@@ -143,6 +143,15 @@ pub mod ipc_server {
             false
         }
 
+        pub fn resolve_verified(
+            &self,
+            _request_id: Uuid,
+            _approved: bool,
+            _user_verified: bool,
+        ) -> bool {
+            false
+        }
+
         pub fn cancel_all(&self) {}
     }
 

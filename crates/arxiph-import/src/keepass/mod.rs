@@ -594,7 +594,7 @@ fn import_entry(
         Some("identity") => import_identity(entry),
         Some("ssh_key") => import_ssh_key(entry),
         Some("api_credential") => import_api_credential(entry),
-        Some("passkey") => import_standalone_passkey(entry, &mut ctx.warnings)?,
+        Some("passkey") => import_standalone_passkey(entry, ctx.now_ms, &mut ctx.warnings)?,
         _ => {
             // Heuristic: if no username, password, URL, TOTP, or history, and notes exist -> SecureNote
             let has_login_fields = entry.get_username().is_some_and(|s| !s.is_empty())
@@ -716,10 +716,31 @@ fn import_login(
 
     // Stored passkeys round-tripped via Arxiph:Passkeys
     let mut passkeys = Vec::new();
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
     if let Some(raw_pks) = entry.get(BP_PASSKEYS) {
         consumed.insert(BP_PASSKEYS.to_owned());
         match serde_json::from_str::<Vec<StoredPasskey>>(raw_pks) {
-            Ok(decoded) => passkeys = decoded,
+            Ok(decoded) => {
+                for mut pk in decoded {
+                    pk.created_at_ms = pk.created_at_ms.clamp(0, now_i64);
+                    if pk.sign_count == u32::MAX {
+                        warnings.push(ImportWarning {
+                            code: "keepass_invalid_passkey_field".to_owned(),
+                            message: "Skipped KeePass passkey with exhausted sign_count (u32::MAX)"
+                                .to_owned(),
+                        });
+                        continue;
+                    }
+                    if let Err(err) = pk.validate() {
+                        warnings.push(ImportWarning {
+                            code: "keepass_invalid_passkey_field".to_owned(),
+                            message: format!("Skipped invalid KeePass passkey: {err}"),
+                        });
+                        continue;
+                    }
+                    passkeys.push(pk);
+                }
+            }
             Err(_) => warnings.push(ImportWarning {
                 code: "keepass_invalid_passkey_field".to_owned(),
                 message: "Could not decode Arxiph:Passkeys field on KeePass entry".to_owned(),
@@ -962,6 +983,7 @@ fn import_api_credential(
 
 fn import_standalone_passkey(
     entry: &EntryRef<'_>,
+    now_ms: u64,
     warnings: &mut Vec<ImportWarning>,
 ) -> Result<(ItemContent, ItemType, HashSet<String>, Option<SecretString>), ImportError> {
     let mut consumed = base_consumed_keys();
@@ -976,11 +998,23 @@ fn import_standalone_passkey(
         return Ok(import_secure_note(entry));
     };
 
-    let passkey: StoredPasskey =
+    let mut passkey: StoredPasskey =
         serde_json::from_str(raw).map_err(|err| ImportError::MalformedInput {
             format: ImportFormat::KeePassKdbx,
             detail: format!("invalid Arxiph:Passkey payload: {err}"),
         })?;
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    passkey.created_at_ms = passkey.created_at_ms.clamp(0, now_i64);
+    if passkey.sign_count == u32::MAX {
+        return Err(ImportError::MalformedInput {
+            format: ImportFormat::KeePassKdbx,
+            detail: "Arxiph:Passkey has exhausted sign_count (u32::MAX)".to_owned(),
+        });
+    }
+    passkey.validate().map_err(|err| ImportError::MalformedInput {
+        format: ImportFormat::KeePassKdbx,
+        detail: format!("invalid Arxiph:Passkey: {err}"),
+    })?;
 
     Ok((
         ItemContent::Passkey(Box::new(PasskeyItem { passkey, uris })),

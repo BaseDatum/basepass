@@ -258,7 +258,7 @@ impl Default for PasskeyAuthenticatorConfig {
             aaguid: ARXIPH_AAGUID,
             enable_sign_count: true,
             enable_prf: true,
-            prf_allow_without_uv: true,
+            prf_allow_without_uv: false,
             credential_id_length: CredentialIdLength::from(32),
             algorithms: Self::default_algorithms(),
         }
@@ -406,21 +406,20 @@ where
         validate_rp_id(&request.rp_id, origin)?;
         request.rp_id = request.rp_id.to_ascii_lowercase();
 
-        // Guard against `u32::MAX + 1` overflow inside `passkey-authenticator::get_assertion`.
-        if let Ok(candidates) = self
+        // Fail closed with SignCountOverflow when every valid matching credential has exhausted
+        // its u32 signature counter; usable credentials with sign_count < u32::MAX remain
+        // selectable because `ArxiphCredentialStore::find_credentials` filters out maxed rows.
+        if self
             .inner
             .store()
-            .find_credentials(
+            .all_valid_matches_exhausted_sign_count(
                 request
                     .allow_list
                     .as_deref()
                     .filter(|list| !list.is_empty()),
                 &request.rp_id,
-                None,
             )
             .await
-            && let Some(selected) = candidates.first()
-            && selected.sign_count == u32::MAX
         {
             return Err(PasskeyError::SignCountOverflow);
         }

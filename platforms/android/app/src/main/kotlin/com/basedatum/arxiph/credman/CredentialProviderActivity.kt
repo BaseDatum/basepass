@@ -79,6 +79,7 @@ class CredentialProviderActivity : AppCompatActivity() {
 
     private var actionKind: String = ACTION_UNLOCK
     private var selectedItemId: String? = null
+    private var freshlyVerifiedUser: Boolean = false
 
     private lateinit var statusLabel: TextView
     private lateinit var passwordInput: EditText
@@ -96,10 +97,15 @@ class CredentialProviderActivity : AppCompatActivity() {
         actionKind = intent.getStringExtra(EXTRA_ACTION) ?: ACTION_UNLOCK
         selectedItemId = intent.getStringExtra(EXTRA_ITEM_ID)
 
-        // If the vault is already unlocked and this is not an explicit unlock action, proceed
-        // directly to the requested credential ceremony.
+        // Passkey ceremonies MUST always perform fresh user verification (never skip the auth
+        // sheet on an already-unlocked session and falsely assert WebAuthn UV = 1).
+        val requiresFreshUv = actionKind == ACTION_GET_PASSKEY || actionKind == ACTION_CREATE_PASSKEY
         val existingGateway = VaultSessionManager.currentOrNull()
-        if (actionKind != ACTION_UNLOCK && existingGateway != null && !existingGateway.isLocked()) {
+        if (!requiresFreshUv &&
+            actionKind != ACTION_UNLOCK &&
+            existingGateway != null &&
+            !existingGateway.isLocked()
+        ) {
             executeCredentialAction(existingGateway)
             return
         }
@@ -207,10 +213,16 @@ class CredentialProviderActivity : AppCompatActivity() {
         uiScope.launch {
             val outcome = runCatching {
                 val gateway = VaultSessionManager.getOrOpen(applicationContext)
-                withContext(Dispatchers.IO) { gateway.unlockWithPassword(password) }
+                withContext(Dispatchers.IO) {
+                    if (!gateway.isLocked()) {
+                        gateway.lock()
+                    }
+                    gateway.unlockWithPassword(password)
+                }
                 gateway
             }
             outcome.onSuccess { gateway ->
+                freshlyVerifiedUser = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     executeCredentialAction(gateway)
                 } else {
@@ -227,10 +239,16 @@ class CredentialProviderActivity : AppCompatActivity() {
         uiScope.launch {
             val outcome = runCatching {
                 val gateway = VaultSessionManager.getOrOpen(applicationContext)
-                withContext(Dispatchers.IO) { gateway.unlockWithBiometric(promptReason, provider) }
+                withContext(Dispatchers.IO) {
+                    if (!gateway.isLocked()) {
+                        gateway.lock()
+                    }
+                    gateway.unlockWithBiometric(promptReason, provider)
+                }
                 gateway
             }
             outcome.onSuccess { gateway ->
+                freshlyVerifiedUser = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     executeCredentialAction(gateway)
                 } else {
@@ -414,12 +432,14 @@ class CredentialProviderActivity : AppCompatActivity() {
                         requestJson = publicKeyOption.requestJson,
                         resolvedOrigin = canonicalOrigin,
                         clientDataHash = preHashedClientData,
+                        userVerified = freshlyVerifiedUser,
                     )
                     gateway.passkeyGetAssertionWithClientDataHash(withHashInput)
                 } else {
                     val assertionInput = WebAuthnJsonCodec.parseAssertionRequest(
                         requestJson = publicKeyOption.requestJson,
                         resolvedOrigin = canonicalOrigin,
+                        userVerified = freshlyVerifiedUser,
                     )
                     gateway.passkeyGetAssertion(assertionInput)
                 }
@@ -464,6 +484,7 @@ class CredentialProviderActivity : AppCompatActivity() {
                         requestJson = createRequest.requestJson,
                         resolvedOrigin = canonicalOrigin,
                         clientDataHash = preHashedClientData,
+                        userVerified = freshlyVerifiedUser,
                     )
                     gateway.passkeyMakeCredentialWithClientDataHash(
                         req = withHashInput,
@@ -473,6 +494,7 @@ class CredentialProviderActivity : AppCompatActivity() {
                     val createInput = WebAuthnJsonCodec.parseCreateRequest(
                         requestJson = createRequest.requestJson,
                         resolvedOrigin = canonicalOrigin,
+                        userVerified = freshlyVerifiedUser,
                     )
                     gateway.passkeyMakeCredential(
                         req = createInput,
