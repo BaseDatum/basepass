@@ -237,20 +237,115 @@ pub fn decode_send_payload_json(json: &str) -> Result<SendPayloadDocument, Store
     Ok(doc)
 }
 
-/// Validate a Send or Request base URL (`https://` or `http://`, non-empty host, no `#`).
+/// Validate a Send or Request base URL (`https://`, or loopback-only `http://`; non-empty valid
+/// host, no userinfo `@`, no whitespace/controls, no `#`).
 pub(crate) fn validate_link_base_url(base: &str) -> Result<String, StoreError> {
-    let trimmed = base.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"));
-    match rest {
-        Some(after_scheme) if !after_scheme.is_empty() && !trimmed.contains('#') => {
-            Ok(trimmed.to_owned())
-        }
-        _ => Err(StoreError::Validation(
-            "link_base must start with https:// or http:// and contain no '#'".to_owned(),
-        )),
+    validate_https_or_loopback_http_url(base, false, "link_base")
+}
+
+/// Validate a Send or Request URL: requires `https://`, or `http://` strictly when targeting a
+/// loopback host (`localhost`, `127.0.0.0/8`, or `::1`). Fails closed on userinfo (`@`),
+/// malformed hosts/ports, backslashes, control chars, whitespace, or unexpected schemes.
+pub(crate) fn validate_https_or_loopback_http_url(
+    raw: &str,
+    allow_fragment: bool,
+    label: &str,
+) -> Result<String, StoreError> {
+    let invalid = |msg: String| StoreError::Validation(msg);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid(format!("{label} must not be empty")));
     }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(invalid(format!(
+            "{label} must not contain control characters or whitespace"
+        )));
+    }
+    if !allow_fragment && trimmed.contains('#') {
+        return Err(invalid(format!("{label} must not contain '#'")));
+    }
+
+    let (is_http, rest) = if let Some(after) = trimmed.strip_prefix("https://") {
+        (false, after)
+    } else if let Some(after) = trimmed.strip_prefix("http://") {
+        (true, after)
+    } else {
+        return Err(invalid(format!(
+            "{label} must start with https:// (or loopback-only http://)"
+        )));
+    };
+
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() {
+        return Err(invalid(format!("{label} must include a non-empty host")));
+    }
+    if authority.contains('@') {
+        return Err(invalid(format!("{label} must not contain userinfo ('@')")));
+    }
+
+    let host = extract_validated_host(authority, label)?;
+    if is_http && !is_loopback_host(host) {
+        return Err(invalid(format!(
+            "{label} refuses non-loopback http:// host '{host}'; use https://"
+        )));
+    }
+
+    Ok(trimmed.to_owned())
+}
+
+fn extract_validated_host<'a>(authority: &'a str, label: &str) -> Result<&'a str, StoreError> {
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let (host, after_close) = after_open
+            .split_once(']')
+            .ok_or_else(|| StoreError::Validation(format!("{label} has an unclosed IPv6 literal")))?;
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(StoreError::Validation(format!("{label} has an invalid IPv6 host '{host}'")));
+        }
+        if let Some(port_str) = after_close.strip_prefix(':') {
+            validate_port(port_str, label)?;
+        } else if !after_close.is_empty() {
+            return Err(StoreError::Validation(format!(
+                "{label} has invalid trailing authority '{after_close}'"
+            )));
+        }
+        return Ok(host);
+    }
+
+    let (host, port_opt) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if let Some(port_str) = port_opt {
+        validate_port(port_str, label)?;
+    }
+    let valid_chars = host
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") || !valid_chars {
+        return Err(StoreError::Validation(format!("{label} has an invalid host '{host}'")));
+    }
+    Ok(host)
+}
+
+fn validate_port(port_str: &str, label: &str) -> Result<(), StoreError> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(StoreError::Validation(format!("{label} has an invalid port '{port_str}'")));
+    }
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| StoreError::Validation(format!("{label} port '{port_str}' out of u16 range")))?;
+    if port == 0 {
+        return Err(StoreError::Validation(format!("{label} port must be non-zero")));
+    }
+    Ok(())
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Convert [`SendKind`] to its canonical SQLite string value in `send_payloads.send_kind`.

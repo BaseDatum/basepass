@@ -169,6 +169,8 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
         TaggedVerifyingKey::from_hybrid(grantor_sign_sk.verifying_key().clone()).expect("vk");
     let guardian_sign_sk =
         signing_key_from_seeds_deterministic([0x31; 32], [0x32; 32]).expect("guardian signing key");
+    let guardian_vk = TaggedVerifyingKey::from_hybrid(guardian_sign_sk.verifying_key().clone())
+        .expect("guardian vk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x5a; 32]),
@@ -197,6 +199,7 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
         .confirm_guardian_and_seal(
             invited.grant_id,
             &guardian_pk,
+            &guardian_vk,
             &secret,
             &grantor_sign_sk,
             t_confirm,
@@ -225,7 +228,7 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     verify_emergency_transition(&req_transition).expect("verify transition");
 
     let requested = mgr
-        .submit_recovery_request(&req_transition)
+        .submit_recovery_request(&req_transition, t_req)
         .expect("submit recovery request");
     assert_eq!(requested.status, EmergencyGrantStatus::RecoveryRequested);
     assert_eq!(requested.requested_at_ms, Some(t_req));
@@ -342,6 +345,8 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
         TaggedVerifyingKey::from_hybrid(grantor_sign_sk.verifying_key().clone()).expect("vk");
     let guardian_sign_sk =
         signing_key_from_seeds_deterministic([0x44; 32], [0x45; 32]).expect("guardian key");
+    let guardian_vk = TaggedVerifyingKey::from_hybrid(guardian_sign_sk.verifying_key().clone())
+        .expect("guardian vk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x6b; 32]),
@@ -360,6 +365,7 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
         mgr.confirm_guardian_and_seal(
             invited.grant_id,
             &guardian_sk.public_key(),
+            &guardian_vk,
             &bad_view_secret,
             &grantor_sign_sk,
             t0 + 1_000,
@@ -377,6 +383,7 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
     mgr.confirm_guardian_and_seal(
         invited.grant_id,
         &guardian_sk.public_key(),
+        &guardian_vk,
         &view_secret,
         &grantor_sign_sk,
         t0 + 1_000,
@@ -391,7 +398,8 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
         &guardian_sign_sk,
     )
     .expect("sign request");
-    mgr.submit_recovery_request(&req).expect("submit request");
+    mgr.submit_recovery_request(&req, t0 + 2_000)
+        .expect("submit request");
 
     // Owner approves immediately, bypassing the 7-day wait period.
     let approved = mgr
@@ -431,6 +439,8 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
     let guardian_sk = RecipientSecretKey::from_seed_deterministic(&[0x53; 32]);
     let guardian_sign_sk =
         signing_key_from_seeds_deterministic([0x54; 32], [0x55; 32]).expect("guardian key");
+    let guardian_vk = TaggedVerifyingKey::from_hybrid(guardian_sign_sk.verifying_key().clone())
+        .expect("guardian vk");
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x7c; 32]),
         vault.vault_id().as_uuid(),
@@ -456,6 +466,7 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
     mgr.confirm_guardian_and_seal(
         g1.grant_id,
         &guardian_sk.public_key(),
+        &guardian_vk,
         &secret,
         &grantor_sign_sk,
         t0 + 100,
@@ -469,7 +480,8 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
         &guardian_sign_sk,
     )
     .expect("sign req1");
-    mgr.submit_recovery_request(&req1).expect("submit req1");
+    mgr.submit_recovery_request(&req1, t0 + 200)
+        .expect("submit req1");
 
     let rejected = mgr
         .reject_recovery_request(g1.grant_id, t0 + 500)
@@ -525,6 +537,7 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
     mgr.confirm_guardian_and_seal(
         g2.grant_id,
         &guardian_sk.public_key(),
+        &guardian_vk,
         &secret2,
         &grantor_sign_sk,
         t0 + 1_100,
@@ -538,7 +551,8 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
         &guardian_sign_sk,
     )
     .expect("sign req2");
-    mgr.submit_recovery_request(&req2).expect("submit req2");
+    mgr.submit_recovery_request(&req2, t0 + 1_200)
+        .expect("submit req2");
     mgr.approve_recovery_request_early(g2.grant_id, t0 + 1_300)
         .expect("early approve g2");
 
@@ -588,6 +602,9 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     let guardian1_sig_vk =
         TaggedVerifyingKey::from_hybrid(guardian1_sig_sk.verifying_key().clone())
             .expect("g1 sig vk");
+    let guardian2_sig_vk =
+        TaggedVerifyingKey::from_hybrid(guardian2_sig_sk.verifying_key().clone())
+            .expect("g2 sig vk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x8d; 32]),
@@ -624,6 +641,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     mgr.confirm_guardian_and_seal(
         g1.grant_id,
         &guardian1_kem_sk.public_key(),
+        &guardian1_sig_vk,
         &secret,
         &grantor_sk,
         t0 + 100,
@@ -632,6 +650,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     mgr.confirm_guardian_and_seal(
         g2.grant_id,
         &guardian2_kem_sk.public_key(),
+        &guardian2_sig_vk,
         &secret,
         &grantor_sk,
         t0 + 100,
@@ -651,7 +670,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     )
     .expect("sign with wrong key");
     assert!(matches!(
-        mgr.submit_recovery_request(&wrong_signer_req),
+        mgr.submit_recovery_request(&wrong_signer_req, t0 + 500),
         Err(StoreError::Validation(_))
     ));
 
@@ -665,7 +684,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     )
     .expect("sign wrong actor");
     assert!(matches!(
-        mgr.submit_recovery_request(&wrong_actor),
+        mgr.submit_recovery_request(&wrong_actor, t0 + 500),
         Err(StoreError::Validation(_))
     ));
 
@@ -679,7 +698,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     )
     .expect("sign wrong action");
     assert!(matches!(
-        mgr.submit_recovery_request(&wrong_action),
+        mgr.submit_recovery_request(&wrong_action, t0 + 500),
         Err(StoreError::Validation(_))
     ));
 
@@ -693,7 +712,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     )
     .expect("sign backdated");
     assert!(matches!(
-        mgr.submit_recovery_request(&backdated),
+        mgr.submit_recovery_request(&backdated, t0 + 500),
         Err(StoreError::Validation(_))
     ));
 
@@ -709,14 +728,14 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
 
     let mut bad_mldsa_req = valid_req.clone();
     bad_mldsa_req.signature.signature.ml_dsa_65[0] ^= 0x01;
-    assert!(mgr.submit_recovery_request(&bad_mldsa_req).is_err());
+    assert!(mgr.submit_recovery_request(&bad_mldsa_req, t0 + 500).is_err());
 
     let mut bad_ed_req = valid_req.clone();
     bad_ed_req.signature.signature.ed25519[0] ^= 0x01;
-    assert!(mgr.submit_recovery_request(&bad_ed_req).is_err());
+    assert!(mgr.submit_recovery_request(&bad_ed_req, t0 + 500).is_err());
 
     // Submit valid request, approve early, release envelope.
-    mgr.submit_recovery_request(&valid_req)
+    mgr.submit_recovery_request(&valid_req, t0 + 500)
         .expect("submit valid req");
     mgr.approve_recovery_request_early(g1.grant_id, t0 + 600)
         .expect("approve g1");
@@ -811,4 +830,158 @@ fn emergency_access_ranked_crdt_order_ensures_reject_and_revoke_outrank_approve(
         r("rejected") < r("revoked"),
         "owner revocation must be the highest irreversible rank"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn emergency_access_blocks_backdated_wait_bypass_and_unpinned_tofu() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = ArxiphVault::open(
+        tmp.path().join("personal.db"),
+        offline_options("Personal", "t40-a2-regression"),
+    )
+    .await
+    .expect("open vault");
+
+    let mgr = EmergencyAccessManager::new(&vault);
+    mgr.ensure_schema().expect("ensure schema");
+
+    let t0 = 1_767_052_800_000_u64;
+    let wait_ms = MIN_EMERGENCY_WAIT_SECS * 1_000;
+    let grantor_sk =
+        signing_key_from_seeds_deterministic([0x91; 32], [0x92; 32]).expect("grantor sk");
+    let guardian_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x93; 32]);
+    let guardian_sig_sk =
+        signing_key_from_seeds_deterministic([0x94; 32], [0x95; 32]).expect("guardian sk");
+    let guardian_sig_vk =
+        TaggedVerifyingKey::from_hybrid(guardian_sig_sk.verifying_key().clone())
+            .expect("guardian vk");
+    let attacker_sig_sk =
+        signing_key_from_seeds_deterministic([0x96; 32], [0x97; 32]).expect("attacker sk");
+
+    let vik = derive_vault_item_key(
+        &VaultKey::from_bytes([0x9a; 32]),
+        vault.vault_id().as_uuid(),
+    );
+    let secret = EmergencyRecoverySecret {
+        vault_id: vault.vault_id(),
+        access_level: EmergencyAccessLevel::Takeover,
+        vault_item_key: vik,
+        recovery_kit_words: Some(SecretString::from(
+            "abandon ability able about above absent absorb abstract absurd abuse access accident",
+        )),
+        vault_share_hint: None,
+    };
+
+    // 1. Backdated `occurred_at_ms = confirmed_at_ms` after wait period has elapsed since
+    //    confirmation MUST NOT bypass the waiting period.
+    let g1 = mgr
+        .invite_guardian(
+            "malicious-guardian@example.com",
+            "Malicious Guardian",
+            EmergencyAccessLevel::Takeover,
+            MIN_EMERGENCY_WAIT_SECS,
+            t0,
+        )
+        .expect("invite g1");
+    let t_confirm = t0 + 5_000;
+    mgr.confirm_guardian_and_seal(
+        g1.grant_id,
+        &guardian_kem_sk.public_key(),
+        &guardian_sig_vk,
+        &secret,
+        &grantor_sk,
+        t_confirm,
+    )
+    .expect("confirm g1");
+
+    let t_attack = t_confirm + wait_ms + 60_000;
+    let backdated_attack = sign_emergency_transition(
+        g1.grant_id,
+        "request",
+        "malicious-guardian@example.com",
+        t_confirm, // backdated to confirmation time
+        &guardian_sig_sk,
+    )
+    .expect("sign backdated attack");
+    assert!(
+        matches!(
+            mgr.submit_recovery_request(&backdated_attack, t_attack),
+            Err(StoreError::Validation(_))
+        ),
+        "backdated occurred_at_ms outside skew must be refused"
+    );
+
+    // Even when backdated within the allowed 5-minute skew window, expiry MUST be computed from
+    // the owner's local receipt time `t_attack`, never from guardian-supplied `occurred_at_ms`.
+    let skewed_ts = t_attack - 60_000;
+    let skewed_req = sign_emergency_transition(
+        g1.grant_id,
+        "request",
+        "malicious-guardian@example.com",
+        skewed_ts,
+        &guardian_sig_sk,
+    )
+    .expect("sign skewed req");
+    let rec = mgr
+        .submit_recovery_request(&skewed_req, t_attack)
+        .expect("submit within skew");
+    assert_eq!(rec.requested_at_ms, Some(t_attack));
+    assert_eq!(rec.request_expires_at_ms, Some(t_attack + wait_ms));
+    // Guardian cannot shave 60s off the waiting period.
+    assert!(
+        mgr.evaluate_wait_periods(skewed_ts + wait_ms)
+            .expect("eval at guardian-supplied expiry")
+            .is_empty()
+    );
+    assert!(matches!(
+        mgr.release_envelope(g1.grant_id, skewed_ts + wait_ms),
+        Err(StoreError::Validation(_))
+    ));
+
+    // 2. Unpinned guardian key MUST fail closed (no TOFU self-signing).
+    let g2 = mgr
+        .invite_guardian(
+            "unpinned@example.com",
+            "Unpinned Guardian",
+            EmergencyAccessLevel::Takeover,
+            MIN_EMERGENCY_WAIT_SECS,
+            t0 + 10_000,
+        )
+        .expect("invite g2");
+    mgr.confirm_guardian_and_seal(
+        g2.grant_id,
+        &guardian_kem_sk.public_key(),
+        &guardian_sig_vk,
+        &secret,
+        &grantor_sk,
+        t0 + 11_000,
+    )
+    .expect("confirm g2");
+    // Simulate a legacy or tampered row missing its pinned guardian verifying key.
+    let g2_id_str = g2.grant_id.to_string();
+    vault
+        .privatebase()
+        .execute(
+            "UPDATE emergency_access_grants SET guardian_verifying_key_json = '' WHERE grant_id = ?1",
+            (g2_id_str.as_str(),),
+        )
+        .expect("clear pinned key");
+
+    let tofu_attack = sign_emergency_transition(
+        g2.grant_id,
+        "request",
+        "unpinned@example.com",
+        t0 + 12_000,
+        &attacker_sig_sk,
+    )
+    .expect("sign tofu attack");
+    assert!(
+        matches!(
+            mgr.submit_recovery_request(&tofu_attack, t0 + 12_000),
+            Err(StoreError::Validation(_))
+        ),
+        "unpinned guardian key must fail closed and refuse TOFU self-sign"
+    );
+
+    vault.close().await;
 }

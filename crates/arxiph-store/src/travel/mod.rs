@@ -15,8 +15,10 @@
 //! - **Secret-free manifest:** The local state file stores only re-sync coordinates (vault ID,
 //!   path, peers, VD endpoint) with owner-only `0o600` permissions on Unix and zero secret bytes.
 
+pub mod audit;
 pub mod policy;
 pub mod purge;
+pub mod restore;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,14 +27,16 @@ use arxiph_core::ids::VaultId;
 
 use crate::{ArxiphVault, StoreError, VaultStore as _};
 
+pub use audit::{
+    SignedTravelAuditManifest, TRAVEL_AUDIT_SIG_CONTEXT, sign_travel_audit_manifest,
+    verify_travel_audit_manifest,
+};
 pub use policy::{
     TRAVEL_MODE_DDL, TRAVEL_MODE_TABLE, VaultTravelPolicy, ensure_schema, travel_mode_merge_rules,
     validate_travel_mode_table,
 };
 pub use purge::{
-    ManagedLocalVault, PurgedVaultRecord, SignedTravelAuditManifest, TRAVEL_AUDIT_SIG_CONTEXT,
-    TravelModeState, TravelPurgeReport, TravelRestoreReport, sign_travel_audit_manifest,
-    verify_travel_audit_manifest,
+    ManagedLocalVault, PurgedVaultRecord, TravelModeState, TravelPurgeReport, TravelRestoreReport,
 };
 
 /// Selective local vault purge and re-sync manager for Travel Mode (`T39`).
@@ -112,7 +116,7 @@ impl<'a> TravelModeManager<'a> {
     /// Load the device-local Travel Mode manifest from disk (returning default inactive state if
     /// not yet created).
     pub fn load_state(&self) -> Result<TravelModeState, StoreError> {
-        purge::load_state_file(&self.state_file_path)
+        restore::load_state_file(&self.state_file_path)
     }
 
     /// Enable Travel Mode and locally purge every vault not marked `safe_for_travel`, refusing to
@@ -150,19 +154,22 @@ impl<'a> TravelModeManager<'a> {
         .await
     }
 
-    /// Disable Travel Mode, re-opening each purged vault via `open_for_resync` to trigger
-    /// Private Base re-sync and cleanly closing the reopened handles once initialized on disk.
+    /// Disable Travel Mode, re-opening each caller-supplied purged vault record (from an
+    /// off-device or remote restore source) via `open_for_resync` to trigger Private Base re-sync
+    /// and cleanly closing the reopened handles once initialized on disk.
     pub async fn disable_travel_mode<F>(
         &self,
+        purged_vaults: &[PurgedVaultRecord],
         now_ms: u64,
         open_for_resync: F,
     ) -> Result<TravelRestoreReport, StoreError>
     where
         F: FnMut(&PurgedVaultRecord) -> crate::VaultOpenOptions,
     {
-        let (report, reopened_vaults) = purge::disable_travel_mode_open(
+        let (report, reopened_vaults) = restore::disable_travel_mode_open(
             self.personal_vault,
             &self.state_file_path,
+            purged_vaults,
             now_ms,
             open_for_resync,
         )
@@ -177,15 +184,17 @@ impl<'a> TravelModeManager<'a> {
     /// the [`TravelRestoreReport`] (useful when keeping P2P/VD sync sessions running immediately).
     pub async fn disable_travel_mode_open<F>(
         &self,
+        purged_vaults: &[PurgedVaultRecord],
         now_ms: u64,
         open_for_resync: F,
     ) -> Result<(TravelRestoreReport, Vec<ArxiphVault>), StoreError>
     where
         F: FnMut(&PurgedVaultRecord) -> crate::VaultOpenOptions,
     {
-        purge::disable_travel_mode_open(
+        restore::disable_travel_mode_open(
             self.personal_vault,
             &self.state_file_path,
+            purged_vaults,
             now_ms,
             open_for_resync,
         )

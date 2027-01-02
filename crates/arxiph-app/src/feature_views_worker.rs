@@ -24,8 +24,9 @@ use arxiph_import::{
 use arxiph_store::requests::{RequestService, SubmittedAnswerValue, responder};
 use arxiph_store::shared::rbac;
 use arxiph_store::{
-    ArxiphVault, EmergencyAccessManager, ItemFilter, ManagedLocalVault, SharedVaultManager,
-    StoreError, TravelModeManager, VaultOpenOptions, VaultStore as _,
+    ArxiphVault, EmergencyAccessManager, ItemFilter, ManagedLocalVault, PrivateBaseProjectConfig,
+    SharedVaultManager, StoreError, TravelModeManager, TravelModeState, VaultOpenOptions,
+    VaultStore as _,
 };
 use arxiph_watchtower::{HibpClient, HibpConfig, WatchtowerConfig, WatchtowerEngine};
 use privatebase::evidence::Period;
@@ -37,9 +38,42 @@ use crate::feature_views_state::{
 };
 use crate::worker::{WorkerEvent, WorkerInbox};
 
-/// Resolve the device-local secret-free Travel Mode state manifest path beside the personal vault.
+/// Resolve the device-local Travel Mode state path beside the personal vault (used only to
+/// remove any legacy plaintext state file on enable/disable).
 fn travel_mode_state_path() -> PathBuf {
     crate::resolve_mobile_vault_path().with_file_name("travel-mode.json")
+}
+
+/// Locate an existing local SQLite replica for a non-safe vault without fabricating nonexistent
+/// filenames. Inspects `<base_dir>/dbs/catalog.json` first, then `<base_dir>/<vault_id>.db`.
+fn resolve_managed_local_vault_path(
+    base_dir: &Path,
+    vault_id: arxiph_core::ids::VaultId,
+    vault_name: &str,
+) -> Option<PathBuf> {
+    let catalog_path = base_dir.join("dbs").join("catalog.json");
+    if let Ok(bytes) = std::fs::read(&catalog_path)
+        && let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(dbs) = doc.get("databases").and_then(serde_json::Value::as_object)
+    {
+        for (name, id_val) in dbs {
+            let Some(id_hex) = id_val.as_str() else {
+                continue;
+            };
+            if name == vault_name || name.eq_ignore_ascii_case(&vault_id.to_string()) {
+                let candidate = base_dir.join("dbs").join(format!("{id_hex}.sqlite"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    let by_id = base_dir.join(format!("{vault_id}.db"));
+    if by_id.is_file() {
+        return Some(by_id);
+    }
+    None
 }
 
 /// Wall-clock Unix milliseconds (used strictly inside the off-UI-thread worker).
@@ -1339,27 +1373,47 @@ pub async fn handle_feature_views_command(
                     .parent()
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| PathBuf::from("."));
-                let managed: Vec<ManagedLocalVault> = policies
-                    .into_iter()
-                    .filter(|p| p.vault_id != personal_id)
-                    .map(|p| ManagedLocalVault {
+                let mut managed = Vec::new();
+                for p in policies {
+                    if p.vault_id == personal_id || p.safe_for_travel {
+                        continue;
+                    }
+                    let Some(db_path) =
+                        resolve_managed_local_vault_path(&base_dir, p.vault_id, &p.vault_name)
+                    else {
+                        inbox.push(WorkerEvent::FeatureViews(FeatureViewsEvent::Error {
+                            message: format!(
+                                "Cannot enable Travel Mode: local database replica for '{}' ({}) \
+                                 was not found on disk.",
+                                p.vault_name, p.vault_id
+                            ),
+                        }));
+                        return false;
+                    };
+                    managed.push(ManagedLocalVault {
                         vault_id: p.vault_id,
                         vault_name: p.vault_name,
-                        db_path: base_dir.join(format!("{}.db", p.vault_id)),
+                        db_path,
                         share_id: p.share_id,
                         resync_peers: Vec::new(),
                         virtual_device_endpoint: None,
                         handle: None,
-                    })
-                    .collect();
+                    });
+                }
                 match mgr.enable_travel_mode(managed, now_ms).await {
                     Ok(report) => {
-                        let state = mgr.load_state().unwrap_or_default();
                         let summary = format!(
-                            "Travel Mode enabled ({} vault(s) purged locally, {} file(s) removed; zero CRDT tombstones)",
+                            "Travel Mode enabled ({} vault(s) purged locally, {} artifact(s) removed; zero CRDT tombstones, zero on-disk inventory)",
                             report.purged_vaults.len(),
                             report.files_removed,
                         );
+                        // Keep restore state in unlocked RAM only (zeroized on lock; never written
+                        // to plaintext travel-mode.json on disk).
+                        let state = TravelModeState {
+                            active: true,
+                            activated_at_ms: Some(now_ms),
+                            purged_vaults: report.purged_vaults,
+                        };
                         inbox.push(WorkerEvent::FeatureViews(
                             FeatureViewsEvent::TravelModeToggled { state, summary },
                         ));
@@ -1367,12 +1421,17 @@ pub async fn handle_feature_views_command(
                     Err(err) => push_store_error(inbox, "Failed to enable Travel Mode", err),
                 }
             } else {
+                let project_cfg = PrivateBaseProjectConfig::from_env();
                 match mgr
-                    .disable_travel_mode(now_ms, |_rec| VaultOpenOptions::default())
+                    .disable_travel_mode(&[], now_ms, |rec| {
+                        let pb_opts =
+                            project_cfg.apply_to_privatebase_options(privatebase::Options::new());
+                        VaultOpenOptions::new(&rec.vault_name).with_privatebase_options(pb_opts)
+                    })
                     .await
                 {
                     Ok(report) => {
-                        let state = mgr.load_state().unwrap_or_default();
+                        let state = TravelModeState::default();
                         let summary = format!(
                             "Travel Mode disabled ({} vault(s) restored, {} pending re-sync)",
                             report.restored_vault_ids.len(),

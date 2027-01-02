@@ -194,3 +194,86 @@ async fn merge_rules_secret_columns_history_and_blob_policies_match_contract() {
 
     mobile.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vault_meta_enforces_singleton_and_rejects_injected_rows_and_wrong_vault_id() {
+    use arxiph_core::ids::VaultId;
+    use arxiph_crypto::SecurityLevel;
+    use arxiph_store::schema::VAULT_META_SINGLETON_KEY;
+    use arxiph_store::{StoreError, VaultStore as _};
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = ArxiphVault::open(
+        tmp.path().join("singleton.db"),
+        offline_test_options(VaultProfile::Desktop).with_security_level(SecurityLevel::Cnsa2),
+    )
+    .await
+    .expect("open CNSA 2.0 vault");
+
+    assert_eq!(vault.security_level().expect("level"), SecurityLevel::Cnsa2);
+
+    // 1. Trigger rejects inserting any second vault_meta row with a non-singleton key.
+    let fake_id = VaultId::new_v7(1_767_052_800_000, [0xee; 10]).to_string();
+    let trigger_err = vault.privatebase().execute(
+        "INSERT INTO vault_meta (singleton, vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
+         VALUES (?1, ?2, 'Evil', 1, 'standard', 0, 0)",
+        ("evil", fake_id.as_str()),
+    );
+    assert!(
+        trigger_err.is_err(),
+        "singleton BEFORE INSERT trigger must reject non-singleton vault_meta rows"
+    );
+
+    // 2. Even if an attacker injects a second row bypassing the local trigger (e.g., via crafted
+    //    CRDT batch or SQLite tampering with created_at_ms = 0 and security_level = 'standard'),
+    //    the reader MUST fail closed instead of downgrading or hijacking vault_item_key.
+    let db = vault.privatebase().database().expect("db");
+    db.with_connection(|conn| {
+        conn.execute_batch("DROP TRIGGER IF EXISTS arxiph_vault_meta_singleton_insert;")
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .expect("drop trigger to simulate injected row");
+
+    vault
+        .privatebase()
+        .execute(
+            "INSERT INTO vault_meta (singleton, vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
+             VALUES (?1, ?2, 'Downgraded', 1, 'standard', 0, 0)",
+            ("injected", fake_id.as_str()),
+        )
+        .expect("insert simulated injected row");
+
+    assert!(
+        matches!(vault.security_level(), Err(StoreError::Schema(_))),
+        "security_level() must fail closed when vault_meta has >1 row"
+    );
+    assert!(
+        matches!(vault.vault_name(), Err(StoreError::Schema(_))),
+        "vault_name() must fail closed when vault_meta has >1 row"
+    );
+
+    // Clean up injected row and verify reader recovers, then tamper vault_id on the single row.
+    vault
+        .privatebase()
+        .execute("DELETE FROM vault_meta WHERE singleton = ?1", ("injected",))
+        .expect("delete injected row");
+    assert_eq!(vault.security_level().expect("recovered"), SecurityLevel::Cnsa2);
+
+    // 3. Single row whose vault_id is NOT this vault's own id MUST fail closed.
+    vault
+        .privatebase()
+        .execute(
+            "UPDATE vault_meta SET vault_id = ?1 WHERE singleton = ?2",
+            (fake_id.as_str(), VAULT_META_SINGLETON_KEY),
+        )
+        .expect("tamper vault_id");
+    assert!(
+        matches!(vault.security_level(), Err(StoreError::Schema(_))),
+        "security_level() must fail closed when vault_meta.vault_id != vault's own id"
+    );
+    assert_ne!(vault.vault_id().to_string(), fake_id);
+
+    drop(db);
+    vault.close().await;
+}

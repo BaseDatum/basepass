@@ -919,18 +919,19 @@ impl ArxiphVault {
         let meta_res = pb
             .execute(
                 "UPDATE vault_meta SET security_level = ?1, key_version = ?2, updated_at_ms = ?3 \
-                 WHERE vault_id = ?4",
+                 WHERE singleton = ?4 AND vault_id = ?5",
                 (
                     target_level.as_str(),
                     new_key_ver_i64,
                     now_i64,
+                    crate::schema::VAULT_META_SINGLETON_KEY,
                     &vault_id_str,
                 ),
             )
             .and_then(|_| {
                 pb.set_secret(
                     "vault_meta",
-                    (&vault_id_str,),
+                    (crate::schema::VAULT_META_SINGLETON_KEY,),
                     "vault_item_key",
                     SecretValue::blob(new_vik.as_bytes().to_vec()),
                 )
@@ -939,16 +940,18 @@ impl ArxiphVault {
 
         if let Err(err) = meta_res {
             let _ = pb.execute(
-                "UPDATE vault_meta SET security_level = ?1, key_version = ?2 WHERE vault_id = ?3",
+                "UPDATE vault_meta SET security_level = ?1, key_version = ?2 \
+                 WHERE singleton = ?3 AND vault_id = ?4",
                 (
                     previous_level.as_str(),
                     i64::from(old_key_ver),
+                    crate::schema::VAULT_META_SINGLETON_KEY,
                     &vault_id_str,
                 ),
             );
             let _ = pb.set_secret(
                 "vault_meta",
-                (&vault_id_str,),
+                (crate::schema::VAULT_META_SINGLETON_KEY,),
                 "vault_item_key",
                 SecretValue::blob(old_vik.as_bytes().to_vec()),
             );
@@ -1031,17 +1034,7 @@ impl ArxiphVault {
         }
 
         let pb = self.privatebase();
-        let vault_name = pb
-            .query(
-                "SELECT vault_name FROM vault_meta WHERE vault_id = ?1 LIMIT 1",
-                (vault_id.to_string(),),
-            )
-            .map_err(StoreError::from_privatebase)?
-            .rows
-            .first()
-            .and_then(|r| r.as_str(0))
-            .unwrap_or("Vault")
-            .to_owned();
+        let vault_name = self.vault_name()?.unwrap_or_else(|| "Vault".to_owned());
 
         let item_rows = pb
             .query(

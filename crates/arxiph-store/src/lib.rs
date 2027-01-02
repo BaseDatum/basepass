@@ -46,6 +46,7 @@ pub mod trash;
 pub mod travel;
 pub(crate) mod util;
 pub mod vault;
+pub(crate) mod vault_meta;
 pub mod viewer_branding;
 pub mod virtual_device;
 pub mod watch;
@@ -59,9 +60,10 @@ pub use device_names::{DeviceLabel, DeviceNames, MAX_DEVICE_NAME_CHARS};
 pub use emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,
     EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
-    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret, MAX_EMERGENCY_WAIT_SECS,
-    MIN_EMERGENCY_WAIT_SECS, PqEmergencyEnvelope, SignedEmergencyTransition,
-    sign_emergency_transition, verify_emergency_transition,
+    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret,
+    MAX_EMERGENCY_REQUEST_SKEW_MS, MAX_EMERGENCY_WAIT_SECS, MIN_EMERGENCY_WAIT_SECS,
+    PqEmergencyEnvelope, SignedEmergencyTransition, sign_emergency_transition,
+    verify_emergency_transition,
 };
 pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
@@ -70,6 +72,7 @@ pub use lan_status::{
     lan_discovery_for_os,
 };
 pub use privatebase;
+pub use schema::VAULT_META_SINGLETON_KEY;
 pub use search::{SearchHit, SearchQuery};
 pub use security_level::{
     EnrolledParticipant, IncompatibleParticipant, LEVEL_HANDOFF_SIG_CONTEXT, ParticipantKind,

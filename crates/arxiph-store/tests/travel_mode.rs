@@ -168,17 +168,25 @@ async fn travel_mode_selective_purge_keeps_safe_removes_sidecars_and_manifest_ha
     let work_id = work.vault_id();
     let personal_id = personal.vault_id();
 
-    // Create companion Private Base sidecar files & directories next to work.db to verify cleanup.
+    // Create companion Private Base sidecar files & directories (including message store)
+    // next to work.db to verify complete local replica purge.
     let work_lock = tmp.path().join("work.db.privatebase-lock");
     let work_acct = tmp.path().join("work.db.privatebase-account.json");
     let work_blobs = tmp.path().join("work.db.blobs");
     let work_parked = tmp.path().join("work.db.privatebase-parked");
+    let work_msg = tmp.path().join("work.db.privatebase-messages");
     fs::write(&work_lock, b"lock-envelope").expect("write mock lock");
     fs::write(&work_acct, b"{}").expect("write mock account sidecar");
     fs::create_dir_all(&work_blobs).expect("mkdir blobs");
     fs::write(work_blobs.join("chunk-01"), b"sealed-blob").expect("write mock blob");
     fs::create_dir_all(&work_parked).expect("mkdir parked");
     fs::write(work_parked.join("env-01"), b"parked-envelope").expect("write mock parked");
+    fs::create_dir_all(&work_msg).expect("mkdir message store");
+    fs::write(work_msg.join("msg-01"), b"msg-frame").expect("write mock msg");
+
+    // Pre-plant a legacy plaintext travel-mode.json to verify enabling Travel Mode removes it.
+    fs::create_dir_all(state_path.parent().expect("state parent")).expect("mkdir state dir");
+    fs::write(&state_path, br#"{"active":true,"purged_vaults":[]}"#).expect("seed legacy state");
 
     let mgr = TravelModeManager::new(&personal, &state_path);
     mgr.ensure_schema().expect("ensure schema");
@@ -216,56 +224,45 @@ async fn travel_mode_selective_purge_keeps_safe_removes_sidecars_and_manifest_ha
     assert_eq!(report.purged_vaults[0].vault_id, work_id);
     assert!(
         report.files_removed >= 5,
-        "expected db + sidecars + blobs removed, got {}",
+        "expected db + sidecars + blobs + message store removed, got {}",
         report.files_removed
     );
 
-    // Work DB and all companion files/dirs are completely gone; personal.db stays intact.
+    // Work DB and all companion files/dirs (including message store) are completely gone;
+    // personal.db stays intact.
     assert!(personal_path.exists());
     assert!(!work_path.exists());
     assert!(!work_lock.exists());
     assert!(!work_acct.exists());
     assert!(!work_blobs.exists());
     assert!(!work_parked.exists());
+    assert!(!work_msg.exists());
 
-    // Device-local state manifest exists, is secret-free, and has 0o600 permissions on Unix.
-    let raw_manifest = fs::read_to_string(&state_path).expect("read state manifest");
+    // Border deniability (A7 #7): NO plaintext travel-mode.json inventory on disk, and NO
+    // TravelModeEnabled / purged_vault_ids leaked into personal.db activity_events.
     assert!(
-        !raw_manifest.contains(secret_pw),
-        "travel mode manifest must never contain vault secrets"
+        !state_path.exists(),
+        "enabling Travel Mode must never persist a plaintext travel-mode.json inventory on disk"
     );
-    assert!(
-        !raw_manifest.contains("corp-admin@example.com"),
-        "travel mode manifest must never contain item contents"
-    );
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&state_path)
-            .expect("manifest metadata")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600, "manifest must be owner-only 0o600 on Unix");
-    }
-
     let state = mgr.load_state().expect("load travel state");
-    assert!(state.active);
-    assert_eq!(state.activated_at_ms, Some(t0 + 1_000));
-    assert_eq!(state.purged_vaults.len(), 1);
+    assert!(!state.active);
+    assert!(state.purged_vaults.is_empty());
 
-    // Activity event logged for TravelModeEnabled.
     let acts = personal.list_activity(10).await.expect("list activity");
     assert!(
-        acts.iter()
+        !acts
+            .iter()
             .any(|ev| ev.action == ActivityAction::TravelModeEnabled),
-        "expected TravelModeEnabled activity event"
+        "personal.db activity_events must not leak TravelModeEnabled or purged_vault_ids"
     );
+    for ev in &acts {
+        assert!(!ev.detail_json.contains(&work_id.to_string()));
+        assert!(!ev.detail_json.contains(secret_pw));
+    }
 
-    // Disable Travel Mode and verify work.db is re-created cleanly on disk.
+    // Disable Travel Mode using caller-held restore records and verify work.db is re-created cleanly.
     let restore = mgr
-        .disable_travel_mode(t0 + 5_000, |rec| {
+        .disable_travel_mode(&report.purged_vaults, t0 + 5_000, |rec| {
             offline_options(&rec.vault_name, "t39-work-restored")
         })
         .await
@@ -431,7 +428,7 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     let item_synced = |vault: &ArxiphVault| -> bool {
         let pb = vault.privatebase();
         let id_str = item_id.to_string();
-        let Some(vault_id_str) = pb
+        let Some(_vault_id_str) = pb
             .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
             .ok()
             .and_then(|r| {
@@ -444,7 +441,11 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
             return false;
         };
         let has_meta_key = pb
-            .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+            .get_secret(
+                "vault_meta",
+                (arxiph_store::VAULT_META_SINGLETON_KEY,),
+                "vault_item_key",
+            )
             .ok()
             .flatten()
             .is_some_and(|h| {
@@ -542,7 +543,7 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     // Device B disables Travel Mode and re-syncs work.db cleanly from Device A.
     let invite_2 = work_a.privatebase().invite().expect("invite 2 from A");
     let (restore, mut reopened) = mgr_b
-        .disable_travel_mode_open(t0 + 10_000, |rec| {
+        .disable_travel_mode_open(&purge.purged_vaults, t0 + 10_000, |rec| {
             let pb_opts = p2p_pb_options("t39-p2p-b2", addr_b).invite(invite_2.clone());
             VaultOpenOptions::new(&rec.vault_name)
                 .with_profile(VaultProfile::Desktop)
@@ -623,4 +624,71 @@ fn travel_mode_pq_audit_manifest_sign_verify_and_tamper_resistance() {
         sign_travel_audit_manifest("delete_all", t0, &kept, &purged, 1, &sk),
         Err(StoreError::Validation(_))
     ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn travel_mode_fails_closed_on_missing_replica_or_live_handle_clone() {
+    let tmp = TempDir::new().expect("tempdir");
+    let personal_path = tmp.path().join("personal.db");
+    let work_path = tmp.path().join("work.db");
+    let state_path = tmp.path().join("travel-mode.json");
+
+    let personal = ArxiphVault::open(&personal_path, offline_options("Personal", "t39-a7-p"))
+        .await
+        .expect("open personal");
+    let work = ArxiphVault::open(&work_path, offline_options("Work", "t39-a7-w"))
+        .await
+        .expect("open work");
+    let work_id = work.vault_id();
+    let t0 = 1_767_052_800_000_u64;
+
+    let mgr = TravelModeManager::new(&personal, &state_path);
+    mgr.ensure_schema().expect("ensure schema");
+
+    // 1. Missing/fabricated db_path MUST fail closed instead of silently skipping the purge.
+    let missing_id = VaultId::new_v7(t0, [0xab; 10]);
+    let missing_err = mgr
+        .enable_travel_mode(
+            vec![ManagedLocalVault {
+                vault_id: missing_id,
+                vault_name: "Fabricated".to_owned(),
+                db_path: tmp.path().join(format!("{missing_id}.db")),
+                share_id: None,
+                resync_peers: vec![],
+                virtual_device_endpoint: None,
+                handle: None,
+            }],
+            t0 + 100,
+        )
+        .await
+        .expect_err("nonexistent db_path must fail closed rather than silently skipping purge");
+    assert!(matches!(missing_err, StoreError::Validation(_)));
+    assert!(!state_path.exists());
+
+    // 2. Live Arc<PrivateBase> clone preventing clean close MUST fail closed without unlinking
+    //    files under an open SQLite descriptor.
+    let leaked_pb_clone = Arc::clone(work.privatebase());
+    let open_err = mgr
+        .enable_travel_mode(
+            vec![ManagedLocalVault {
+                vault_id: work_id,
+                vault_name: "Work".to_owned(),
+                db_path: work_path.clone(),
+                share_id: None,
+                resync_peers: vec![],
+                virtual_device_endpoint: None,
+                handle: Some(work),
+            }],
+            t0 + 200,
+        )
+        .await
+        .expect_err("still-open handle clone must fail closed");
+    assert!(matches!(open_err, StoreError::Validation(_)));
+    assert!(
+        work_path.exists(),
+        "work.db must not be unlinked while another handle remains open"
+    );
+
+    drop(leaked_pb_clone);
+    personal.close().await;
 }

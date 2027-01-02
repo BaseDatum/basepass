@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use arxiph_core::ids::VaultId;
-use arxiph_store::travel::{ManagedLocalVault, TravelModeManager};
+use arxiph_store::travel::{ManagedLocalVault, PurgedVaultRecord, TravelModeManager};
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile, VaultStore as _};
 use clap::{Args, Subcommand};
 
@@ -76,6 +76,10 @@ pub enum TravelCommand {
         /// Optional override path for the device-local Travel Mode state manifest.
         #[arg(long)]
         state_file: Option<PathBuf>,
+        /// Optional path to an off-device JSON restore manifest (array of `PurgedVaultRecord`
+        /// or `TravelPurgeReport` captured from `arx travel enable --json`).
+        #[arg(long)]
+        restore_manifest: Option<PathBuf>,
         /// Emit structured JSON output.
         #[arg(long)]
         json: bool,
@@ -242,9 +246,17 @@ pub async fn execute_travel(
                 report.files_removed
             )))
         }
-        TravelCommand::Disable { json, .. } => {
+        TravelCommand::Disable {
+            restore_manifest,
+            json,
+            ..
+        } => {
+            let restore_records = match restore_manifest {
+                Some(path) => load_restore_manifest(&path)?,
+                None => Vec::new(),
+            };
             let report = manager
-                .disable_travel_mode(now_ms, |rec| {
+                .disable_travel_mode(&restore_records, now_ms, |rec| {
                     let mut pb_opts = default_privatebase_options();
                     if let Some(ref vd) = rec.virtual_device_endpoint {
                         pb_opts = pb_opts.virtual_device(vd.clone());
@@ -303,6 +315,25 @@ pub async fn execute_travel(
             )))
         }
     }
+}
+
+fn load_restore_manifest(path: &Path) -> Result<Vec<PurgedVaultRecord>, CliError> {
+    let raw = std::fs::read(path).map_err(|err| {
+        CliError::general(format!(
+            "failed reading Travel Mode restore manifest '{}': {err}",
+            path.display()
+        ))
+    })?;
+    if let Ok(records) = serde_json::from_slice::<Vec<PurgedVaultRecord>>(&raw) {
+        return Ok(records);
+    }
+    let report: arxiph_store::TravelPurgeReport = serde_json::from_slice(&raw).map_err(|err| {
+        CliError::usage(format!(
+            "invalid Travel Mode restore manifest '{}': {err}",
+            path.display()
+        ))
+    })?;
+    Ok(report.purged_vaults)
 }
 
 fn resolve_travel_state_path(vault_path: &Path, explicit: Option<&Path>) -> PathBuf {

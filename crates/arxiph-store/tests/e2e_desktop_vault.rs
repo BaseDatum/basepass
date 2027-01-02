@@ -191,10 +191,13 @@ fn configure_hub(vault: &ArxiphVault, hub: &Arc<InMemoryRendezvousHub>) {
 }
 
 fn read_vault_item_key_raw(vault: &ArxiphVault) -> VaultItemKey {
-    let vault_id_str = vault.vault_id().to_string();
     let handle = vault
         .privatebase()
-        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .get_secret(
+            "vault_meta",
+            (arxiph_store::VAULT_META_SINGLETON_KEY,),
+            "vault_item_key",
+        )
         .expect("read vault_item_key")
         .expect("vault_item_key present");
     let raw = handle.reveal_bytes().expect("reveal vault_item_key");
@@ -236,7 +239,7 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
 
 fn item_and_meta_synced(vault: &ArxiphVault, id: ItemId) -> bool {
     let pb = vault.privatebase();
-    let Some(vault_id_str) = pb
+    let Some(_vault_id_str) = pb
         .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
         .ok()
         .and_then(|r| {
@@ -249,7 +252,11 @@ fn item_and_meta_synced(vault: &ArxiphVault, id: ItemId) -> bool {
         return false;
     };
     let has_meta_key = pb
-        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .get_secret(
+            "vault_meta",
+            (arxiph_store::VAULT_META_SINGLETON_KEY,),
+            "vault_item_key",
+        )
         .ok()
         .flatten()
         .is_some_and(|handle| {
@@ -1770,18 +1777,11 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     assert!(!work_b_path.exists());
 
     // State manifest must never contain vault secrets and must be 0o600 on Unix.
-    let raw_manifest = fs::read_to_string(&state_path).expect("read state manifest");
-    assert!(!raw_manifest.contains(prod_pw));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&state_path)
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
+    // Plaintext travel-mode state manifest MUST NOT exist on disk (border-inspection deniability).
+    assert!(
+        !state_path.exists(),
+        "travel mode must not persist a plaintext purged-vault inventory on disk"
+    );
 
     // Sign & verify ML-DSA-65 + Ed25519 Travel Mode audit manifest (strict AND-gate).
     let audit_sk = signing_key_from_seeds_deterministic([0x12; 32], [0x34; 32]).expect("sk");
@@ -1811,7 +1811,7 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     // Disable Travel Mode and re-sync work.db cleanly from Device A.
     let invite_2 = work_a.privatebase().invite().expect("invite 2");
     let (restore, mut reopened) = mgr_b
-        .disable_travel_mode_open(TEST_NOW_MS + 10_000, |rec| {
+        .disable_travel_mode_open(&purge.purged_vaults, TEST_NOW_MS + 10_000, |rec| {
             let pb_opts = p2p_pb_options("w5-e2e-trv-b2", addr_b).invite(invite_2.clone());
             VaultOpenOptions::new(&rec.vault_name)
                 .with_profile(VaultProfile::Desktop)
@@ -1872,6 +1872,8 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
 
     let g2_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x41; 32]);
     let g2_sig_sk = signing_key_from_seeds_deterministic([0x42; 32], [0x43; 32]).expect("g2 sig");
+    let g2_sig_vk =
+        TaggedVerifyingKey::from_hybrid(g2_sig_sk.verifying_key().clone()).expect("g2 vk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x9e; 32]),
@@ -1903,6 +1905,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     mgr.confirm_guardian_and_seal(
         g1.grant_id,
         &g1_kem_sk.public_key(),
+        &g1_sig_vk,
         &secret1,
         &grantor_sk,
         TEST_NOW_MS + 1_000,
@@ -1922,7 +1925,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     .expect("sign g1 request");
     verify_emergency_transition(&req1).expect("verify transition");
     let req_rec = mgr
-        .submit_recovery_request(&req1)
+        .submit_recovery_request(&req1, t_req)
         .expect("submit g1 request");
     assert_eq!(req_rec.status, EmergencyGrantStatus::RecoveryRequested);
 
@@ -1994,6 +1997,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     mgr.confirm_guardian_and_seal(
         g2.grant_id,
         &g2_kem_sk.public_key(),
+        &g2_sig_vk,
         &secret2,
         &grantor_sk,
         TEST_NOW_MS + 11_000,
@@ -2007,7 +2011,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
         &g2_sig_sk,
     )
     .expect("sign g2 request");
-    mgr.submit_recovery_request(&req2)
+    mgr.submit_recovery_request(&req2, TEST_NOW_MS + 12_000)
         .expect("submit g2 request");
 
     let vetoed = mgr
@@ -2150,6 +2154,8 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     let guardian_kem_sk = RecipientSecretKey::generate().expect("guardian x-wing key");
     let guardian_sig_sk =
         signing_key_from_seeds_deterministic([0x63; 32], [0x64; 32]).expect("guardian signing key");
+    let guardian_sig_vk = TaggedVerifyingKey::from_hybrid(guardian_sig_sk.verifying_key().clone())
+        .expect("guardian verifying key");
 
     let grant = em_mgr
         .invite_guardian(
@@ -2172,6 +2178,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
         .confirm_guardian_and_seal(
             grant.grant_id,
             &guardian_kem_sk.public_key(),
+            &guardian_sig_vk,
             &recovery_secret,
             &grantor_sk,
             TEST_NOW_MS + 200,
@@ -2186,7 +2193,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     )
     .expect("sign request");
     em_mgr
-        .submit_recovery_request(&req_sig)
+        .submit_recovery_request(&req_sig, TEST_NOW_MS + 300)
         .expect("submit recovery request");
 
     let revoked = em_mgr

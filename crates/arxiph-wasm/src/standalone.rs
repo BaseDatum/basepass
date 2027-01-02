@@ -105,10 +105,12 @@ const STANDALONE_BLOB_COLUMNS: &[(&str, &str)] = &[
 /// Mirrors `arxiph_store::schema::SCHEMA_DDL` (including non-secret `has_totp` on `vault_items`).
 const STANDALONE_SCHEMA_DDL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS vault_meta (
-        vault_id TEXT PRIMARY KEY NOT NULL,
+        singleton TEXT PRIMARY KEY NOT NULL,
+        vault_id TEXT NOT NULL DEFAULT '',
         vault_name TEXT NOT NULL DEFAULT '',
         vault_item_key BLOB NOT NULL DEFAULT X'',
         key_version INTEGER NOT NULL DEFAULT 1,
+        security_level TEXT NOT NULL DEFAULT 'cnsa_2_0',
         created_at_ms INTEGER NOT NULL DEFAULT 0,
         updated_at_ms INTEGER NOT NULL DEFAULT 0
     )",

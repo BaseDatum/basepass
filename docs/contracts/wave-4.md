@@ -769,6 +769,7 @@ impl<'a> TravelModeManager<'a> {
     ) -> Result<TravelPurgeReport, StoreError>;
     pub async fn disable_travel_mode<F>(
         &self,
+        purged_vaults: &[PurgedVaultRecord],
         now_ms: u64,
         mut open_for_resync: F,
     ) -> Result<TravelRestoreReport, StoreError>
@@ -911,13 +912,15 @@ impl<'a> EmergencyAccessManager<'a> {
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError>;
 
-    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) is verified,
-    /// sealing [`EmergencyRecoverySecret`] via X-Wing and signing the manifest with
-    /// `grantor_signing_key` (ML-DSA-65 + Ed25519).
+    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) and
+    /// [`TaggedVerifyingKey`] (ML-DSA-65 + Ed25519) are verified, pinning `guardian_vk`,
+    /// sealing [`EmergencyRecoverySecret`] via X-Wing, and signing the manifest with
+    /// `grantor_signing_key`.
     pub fn confirm_guardian_and_seal(
         &self,
         grant_id: Uuid,
         guardian_pk: &RecipientPublicKey,
+        guardian_vk: &TaggedVerifyingKey,
         recovery_secret: &EmergencyRecoverySecret,
         grantor_signing_key: &HybridSigningKey,
         now_ms: u64,
@@ -927,10 +930,12 @@ impl<'a> EmergencyAccessManager<'a> {
     pub fn list_grants(&self) -> Result<Vec<EmergencyGrantRecord>, StoreError>;
 
     /// Record a signed guardian emergency access request (`Confirmed -> RecoveryRequested`),
-    /// verifying `transition` with ML-DSA-65 + Ed25519 and starting `wait_period_secs`.
+    /// requiring a pinned guardian verifying key, verifying `transition` with ML-DSA-65 + Ed25519,
+    /// and starting `wait_period_secs` from the owner's local receipt time `now_ms`.
     pub fn submit_recovery_request(
         &self,
         transition: &SignedEmergencyTransition,
+        now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError>;
 
     /// Owner rejects an active recovery request (`RecoveryRequested -> Rejected`) and wipes the

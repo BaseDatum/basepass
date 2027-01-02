@@ -1539,3 +1539,106 @@ fn link_display_text_keeps_host_and_path_and_masks_only_the_key() {
         "https://link.arxiph.com/s/"
     );
 }
+
+#[tokio::test]
+async fn send_rejects_non_loopback_http_link_base_and_purges_payload_on_max_opens_exhaustion() {
+    let (_dir, vault) = open_test_vault().await;
+    let backend = MockVdShareLinkBackend::new(
+        Arc::clone(vault.privatebase()),
+        MockVdMode::PaidVirtualDevice,
+        TEST_NOW_MS,
+    );
+    let svc = SendService::with_backend(&vault, backend);
+
+    // 1. Non-loopback http:// and authority-confusion link_base URLs MUST fail closed.
+    for bad_base in [
+        "http://evil.example.com/s/",
+        "http://192.168.1.50:8080/s/",
+        "http://0.0.0.0:8080/s/",
+        "http://127.0.0.1@evil.example.com/s/",
+        "http://localhost.evil.example.com/s/",
+        "ftp://link.arxiph.com/s/",
+        "https://link.arxiph.com/s/#fragment",
+    ] {
+        let err = svc
+            .create(
+                CreateSendRequest {
+                    name: "Insecure Base".to_owned(),
+                    kind: SendKind::Text,
+                    source_item_id: None,
+                    text: Some(secret_string("must-not-be-sent".to_owned())),
+                    username: None,
+                    password: None,
+                    notes: None,
+                    file_name: None,
+                    file_mime: None,
+                    file_bytes: None,
+                    hide_sender: false,
+                    expires: Expiry::days(1),
+                    password_mode: LinkPassword::None,
+                    max_opens: Some(1),
+                    link_base: Some(bad_base.to_owned()),
+                    available_offline: false,
+                },
+                TEST_NOW_MS,
+            )
+            .await
+            .expect_err("non-loopback http:// or invalid link_base must fail closed");
+        assert!(
+            matches!(err, StoreError::Validation(_)),
+            "expected Validation for {bad_base:?}, got {err:?}"
+        );
+    }
+
+    // Loopback http:// (local dev/tests) remains permitted.
+    let one_time = svc
+        .create(
+            CreateSendRequest {
+                name: "Loopback One-Time Send".to_owned(),
+                kind: SendKind::Text,
+                source_item_id: None,
+                text: Some(secret_string("burn-after-one-open-payload".to_owned())),
+                username: None,
+                password: None,
+                notes: None,
+                file_name: None,
+                file_mime: None,
+                file_bytes: None,
+                hide_sender: false,
+                expires: Expiry::days(7),
+                password_mode: LinkPassword::None,
+                max_opens: Some(1),
+                link_base: Some("http://127.0.0.1:8080/s/".to_owned()),
+                available_offline: false,
+            },
+            TEST_NOW_MS,
+        )
+        .await
+        .expect("loopback http:// link_base must succeed");
+
+    // 2. Exhaust max_opens = 1 BEFORE expires_at_ms (7 days away) and run cleanup_expired.
+    let send_id_str = one_time.record.id.to_string();
+    vault
+        .privatebase()
+        .execute(
+            "UPDATE sends SET opens = 1 WHERE id = ?1",
+            [send_id_str.as_str()],
+        )
+        .expect("simulate send reaching max_opens");
+
+    let cleanup = svc
+        .cleanup_expired(TEST_NOW_MS + 1_000)
+        .await
+        .expect("cleanup after max_opens exhaustion");
+    assert_eq!(cleanup.expired_marked, 1);
+    assert_eq!(cleanup.payloads_deleted, 1);
+
+    let rec = svc.get(one_time.record.id).expect("get exhausted send");
+    assert_eq!(rec.status, SendStatus::Expired);
+    assert!(
+        svc.read_ephemeral_payload(one_time.record.payload_id)
+            .expect("read ephemeral payload")
+            .is_none(),
+        "send_payloads row must be hard-deleted as soon as max_opens is exhausted"
+    );
+}

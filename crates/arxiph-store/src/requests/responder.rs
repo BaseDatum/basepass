@@ -136,11 +136,11 @@ pub fn delete_request_submission_record(
 
 fn validate_request_url(url: &str) -> Result<&str, StoreError> {
     let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err(StoreError::Validation(
-            "request link URL must not be empty".to_owned(),
-        ));
-    }
+    // Syntactic hardening (no control chars/whitespace, no userinfo, https or loopback http)
+    // followed by the R8 untrusted-link policy (https only, decodable fragment, public hints).
+    // Loopback `http://` passes the first check but is refused by the second: a request link
+    // is always fetched through `SafeLinkFetch`, which never dials loopback.
+    crate::sends::payload::validate_https_or_loopback_http_url(trimmed, true, "request link URL")?;
     validate_untrusted_link_url(trimmed)?;
     Ok(trimmed)
 }
@@ -254,6 +254,42 @@ mod tests {
             assert!(
                 validate_request_url(&bad_url).is_err(),
                 "expected SSRF request link to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_request_url_rejects_empty_non_loopback_http_and_bad_schemes() {
+        for bad in [
+            "",
+            "   ",
+            "http://evil.example.com/s/abc#1xyz",
+            "http://192.168.1.10:47474/s/abc#1xyz",
+            "http://0.0.0.0:8080/s/abc#1xyz",
+            "http://127.0.0.1@evil.example.com/s/abc#1xyz",
+            "http://localhost.evil.example.com/s/abc#1xyz",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://example.com/s/abc",
+            "HTTP://evil.example.com/s/abc",
+        ] {
+            assert!(
+                validate_request_url(bad).is_err(),
+                "expected request URL {bad:?} to be refused"
+            );
+        }
+
+        // R8: request links are fetched via `SafeLinkFetch`, so loopback `http://` is refused
+        // as well, and a bare `https://` URL without a decodable link fragment is refused.
+        for bad in [
+            "http://127.0.0.1:8080/s/abc#1xyz",
+            "http://localhost:3000/s/abc#1xyz",
+            "http://[::1]:8080/s/abc#1xyz",
+            "https://link.arxiph.com/s/abc#1xyz",
+        ] {
+            assert!(
+                validate_request_url(bad).is_err(),
+                "expected request URL {bad:?} to be refused"
             );
         }
     }
