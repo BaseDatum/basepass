@@ -59,7 +59,7 @@ impl<'a> InboxService<'a> {
     /// Merge incoming connect requests, received links (deduped by delivery id `d`, keeping the
     /// newest), and non-dismissed contact shared-vault offers, ordered newest first (§7.4).
     pub fn list(&self) -> Result<Vec<InboxEntry>, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
 
         let pb = self.vault.privatebase();
         let nicknames = schema::all_nicknames(self.vault)?;
@@ -139,7 +139,7 @@ impl<'a> InboxService<'a> {
         entry_id: &str,
         password: Option<&SecretString>,
     ) -> Result<ReceivedSendPreview, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
 
         let pb = self.vault.privatebase();
         let link = find_received_link(pb, entry_id)?;
@@ -187,7 +187,7 @@ impl<'a> InboxService<'a> {
         folder_id: Option<FolderId>,
         now_ms: u64,
     ) -> Result<ItemId, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
 
         let pb = self.vault.privatebase();
         let link = find_received_link(pb, entry_id)?;
@@ -271,14 +271,14 @@ impl<'a> InboxService<'a> {
     /// Return the access-granting URL of a received link entry (for Request "Answer" and
     /// "Open in browser").
     pub fn link_url(&self, entry_id: &str) -> Result<SecretString, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
         let link = find_received_link(self.vault.privatebase(), entry_id)?;
         Ok(secret_string(link.url))
     }
 
     /// Return the access-granting invite URI of a contact-delivered shared-vault offer.
     pub fn vault_invite_url(&self, entry_id: &str) -> Result<SecretString, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
         let pb = self.vault.privatebase();
         let dismissed = load_dismissed_offers(pb)?;
         if dismissed.contains(entry_id) {
@@ -296,7 +296,7 @@ impl<'a> InboxService<'a> {
     /// Dismiss a received link (and every duplicate envelope sharing its delivery id `d`) or
     /// hide a contact-delivered shared-vault offer in `_arxiph_dismissed_offers` (§11.3.9, §12).
     pub fn dismiss(&self, entry_id: &str) -> Result<(), StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
         let pb = self.vault.privatebase();
 
         let received = pb

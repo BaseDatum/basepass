@@ -27,7 +27,7 @@ use arxiph_app::worker::{WorkerEvent, WorkerInbox};
 use arxiph_core::project::{DEFAULT_PRIVATEBASE_APP_ID, DEFAULT_PRIVATEBASE_PUBLISHABLE_KEY};
 use arxiph_crypto::secret::secret_string;
 use arxiph_platform::unlock::UnlockController;
-use arxiph_store::contacts::{ContactsAuth, ContactsSetup};
+use arxiph_store::contacts::{ContactsAuth, ContactsSetup, HandleService};
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -160,13 +160,41 @@ async fn start_auth_stub(status: &'static str, body: String) -> (String, Arc<Mut
     (base_url, seen)
 }
 
+/// The enrolled scripted security key of a test vault.
+struct SecurityKey {
+    key: Arc<dyn PasskeyAuthenticator>,
+    cred: Vec<u8>,
+}
+
+impl SecurityKey {
+    fn gate(&self) -> PasskeyPrfKeyGate {
+        let diag: Arc<dyn PasskeyAuthenticator> =
+            Arc::new(DiagnosticPasskeyAuthenticator::new(Arc::clone(&self.key)));
+        PasskeyPrfKeyGate::new("arxiph-fido2", "FIDO2 Hardware Security Key", RP_ID, diag)
+            .expect("gate")
+            .with_credential_id(self.cred.clone())
+    }
+
+    /// Unlock `vault` with this key on the CTAP HID thread (the production path).
+    async fn unlock(&self, vault: &Arc<ArxiphVault>) {
+        let unlocking = Arc::clone(vault);
+        let unlock_gate = self.gate();
+        ctap_hid_executor()
+            .run(move || unlocking.unlock_with_key_gate(&unlock_gate).map(|_| ()))
+            .await
+            .expect("HID job")
+            .expect("security key unlock");
+        assert!(!vault.privatebase().is_locked());
+    }
+}
+
 /// Open a throwaway vault, give it a master password plus an enrolled security key, lock it,
 /// and unlock it with the security key on the CTAP HID thread (the production path).
 async fn passkey_unlocked_vault(
     tmp: &TempDir,
     slot: &str,
     auth_base_url: &str,
-) -> Arc<ArxiphVault> {
+) -> (Arc<ArxiphVault>, SecurityKey) {
     let vault = Arc::new(
         ArxiphVault::open(
             tmp.path().join(format!("{slot}.db")),
@@ -192,17 +220,15 @@ async fn passkey_unlocked_vault(
         .expect("configure master password");
 
     let key: Arc<dyn PasskeyAuthenticator> = Arc::new(FakeSecurityKey::default());
-    let gate = |cred: Vec<u8>| {
-        let diag: Arc<dyn PasskeyAuthenticator> =
-            Arc::new(DiagnosticPasskeyAuthenticator::new(Arc::clone(&key)));
-        PasskeyPrfKeyGate::new("arxiph-fido2", "FIDO2 Hardware Security Key", RP_ID, diag)
-            .expect("gate")
-            .with_credential_id(cred)
-    };
     let cred = create_prf_credential_for_enrollment(key.as_ref(), RP_ID, "Personal")
         .expect("create credential");
-    UnlockController::enroll_passkey_prf(vault.privatebase(), &gate(cred.clone()), Some(&password))
-        .expect("enroll security key");
+    let security_key = SecurityKey { key, cred };
+    UnlockController::enroll_passkey_prf(
+        vault.privatebase(),
+        &security_key.gate(),
+        Some(&password),
+    )
+    .expect("enroll security key");
 
     // Hosted auth pointed at the loopback stub, configured before the unlock like a real launch
     // of a device that signed in earlier (`configure_hosted_sign_in` then treats it as done).
@@ -221,15 +247,8 @@ async fn passkey_unlocked_vault(
 
     vault.lock().expect("lock vault");
     assert!(vault.privatebase().is_locked());
-    let unlocking = Arc::clone(&vault);
-    let unlock_gate = gate(cred);
-    ctap_hid_executor()
-        .run(move || unlocking.unlock_with_key_gate(&unlock_gate).map(|_| ()))
-        .await
-        .expect("HID job")
-        .expect("security key unlock");
-    assert!(!vault.privatebase().is_locked());
-    vault
+    security_key.unlock(&vault).await;
+    (vault, security_key)
 }
 
 fn hosted_setup() -> ContactsSetup {
@@ -261,7 +280,7 @@ async fn passkey_unlock_then_email_sign_in_reaches_the_sign_in_service() {
         .to_string(),
     )
     .await;
-    let vault = passkey_unlocked_vault(&tmp, "passkey-then-email", &auth_url).await;
+    let (vault, _key) = passkey_unlocked_vault(&tmp, "passkey-then-email", &auth_url).await;
 
     let inbox = WorkerInbox::new();
     let mut state = ContactsWorkerState::default();
@@ -325,7 +344,7 @@ async fn sign_in_service_errors_are_not_reported_as_connection_problems() {
         .to_string(),
     )
     .await;
-    let vault = passkey_unlocked_vault(&tmp, "passkey-then-email-refused", &auth_url).await;
+    let (vault, _key) = passkey_unlocked_vault(&tmp, "passkey-then-email-refused", &auth_url).await;
     let inbox = WorkerInbox::new();
     let mut state = ContactsWorkerState::default();
     on_vault_unlocked(&vault, hosted_setup(), &mut state, &inbox).await;
@@ -356,4 +375,130 @@ async fn sign_in_service_errors_are_not_reported_as_connection_problems() {
         message, CONNECTION_MESSAGE,
         "a service answer (E{code}) is not a connection problem"
     );
+}
+
+/// Events of one attach: the contacts snapshot's account must be configured (hosted auth and
+/// handles attached) and nothing may report an error (the owner saw `E1000` mapped to
+/// "Something went wrong" and "Sign in to Private Base to use handles").
+fn assert_attached(events: &[WorkerEvent], when: &str) {
+    let errors: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, WorkerEvent::Contacts(ContactsEvent::Error { .. })))
+        .collect();
+    assert!(errors.is_empty(), "{when}: attach reported {errors:?}");
+    let account = events
+        .iter()
+        .find_map(|e| match e {
+            WorkerEvent::Contacts(ContactsEvent::Loaded(snap)) => Some(snap.account.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{when}: no contacts snapshot in {events:?}"));
+    assert!(account.configured, "{when}: account card not attached");
+}
+
+/// The handles engine answers, and the handle's single `configure()` was already used by the
+/// attach (a further one is Private Base's `E1000`).
+fn assert_handles_engine_works(vault: &ArxiphVault, when: &str) {
+    HandleService::new(vault)
+        .mine()
+        .unwrap_or_else(|err| panic!("{when}: handle engine: {err:?}"));
+    HandleService::new(vault)
+        .directory_status()
+        .unwrap_or_else(|err| panic!("{when}: directory status: {err:?}"));
+    let again = vault
+        .privatebase()
+        .handles()
+        .configure(privatebase::HandlesConfig::default())
+        .expect_err("handles configured once by the attach");
+    assert_eq!(privatebase::error_code(&again), 1000, "{when}: {again}");
+}
+
+/// What the worker's lock path does to the contacts state (`detach_contacts`).
+fn detach(vault: &ArxiphVault, state: &mut ContactsWorkerState) {
+    if let Some(id) = state.notice_subscription.take() {
+        let _ = arxiph_store::contacts::setup::unsubscribe_contact_notices(vault, id);
+    }
+    state.detach_auth();
+    state.wipe();
+}
+
+/// Contacts commands the worker can run between a security-key unlock (HID thread) and its
+/// queued `CompleteUnlock`: Settings › Account's refreshes and the Handles display watch.
+async fn run_refreshes(
+    vault: &Arc<ArxiphVault>,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+) {
+    for cmd in [ContactsCommand::Refresh, ContactsCommand::RefreshAccount] {
+        let _ = handle_contacts_command(Some(vault), cmd, state, inbox).await;
+    }
+}
+
+/// Owner report 2027-01-02 (launch, security-key unlock, Auto Unlock armed): refreshes ran in
+/// the gap before the attach and built Private Base's handles engines without hosted auth, so
+/// the attach's `handles().configure()` failed with `E1000` and the handle card showed "Sign in
+/// to Private Base to use handles" with "Claim @sky". A duplicate attach (Auto Unlock racing the
+/// manual unlock) must be a no-op.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn security_key_unlock_then_auto_unlock_configures_handles_once() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (auth_url, _) = start_auth_stub("200 OK", "{}".to_owned()).await;
+    let (vault, _key) = passkey_unlocked_vault(&tmp, "attach-once-auto", &auth_url).await;
+    let inbox = WorkerInbox::new();
+    let mut state = ContactsWorkerState::default();
+
+    run_refreshes(&vault, &mut state, &inbox).await;
+    let early = drain(&inbox);
+    assert!(
+        early.is_empty(),
+        "refreshes before the attach must neither build engines nor show a signed-out card: {early:?}"
+    );
+
+    // `CompleteUnlock` of the manual unlock, then the racing Auto Unlock's.
+    on_vault_unlocked(&vault, hosted_setup(), &mut state, &inbox).await;
+    assert_attached(&drain(&inbox), "first attach");
+    on_vault_unlocked(&vault, hosted_setup(), &mut state, &inbox).await;
+    assert_attached(&drain(&inbox), "duplicate attach");
+    assert_handles_engine_works(&vault, "after duplicate attach");
+}
+
+/// Owner report 2027-01-02 08:44: lock then master-password unlock in the same process failed
+/// the attach with `E1000` (Account card signed out, handle stuck on "Publishing…"). Any number
+/// of lock/unlock cycles, with any mix of methods, must re-attach cleanly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lock_unlock_cycles_with_password_and_security_key_keep_handles_attached() {
+    let tmp = TempDir::new().expect("tempdir");
+    let (auth_url, _) = start_auth_stub("200 OK", "{}".to_owned()).await;
+    let (vault, key) = passkey_unlocked_vault(&tmp, "attach-cycles", &auth_url).await;
+    let inbox = WorkerInbox::new();
+    let mut state = ContactsWorkerState::default();
+    on_vault_unlocked(&vault, hosted_setup(), &mut state, &inbox).await;
+    assert_attached(&drain(&inbox), "launch unlock");
+
+    let password = secret_string(MASTER_PASSWORD.to_owned());
+    for (cycle, with_password) in [true, false, true, false].into_iter().enumerate() {
+        let when = format!(
+            "cycle {cycle} ({})",
+            if with_password {
+                "master password"
+            } else {
+                "security key"
+            }
+        );
+        vault.lock().expect("lock");
+        detach(&vault, &mut state);
+        let _ = drain(&inbox);
+        if with_password {
+            vault
+                .unlock_with_password(&password)
+                .expect("password unlock");
+        } else {
+            key.unlock(&vault).await;
+        }
+        run_refreshes(&vault, &mut state, &inbox).await;
+        let _ = drain(&inbox);
+        on_vault_unlocked(&vault, hosted_setup(), &mut state, &inbox).await;
+        assert_attached(&drain(&inbox), &when);
+        assert_handles_engine_works(&vault, &when);
+    }
 }

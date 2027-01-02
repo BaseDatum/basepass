@@ -102,8 +102,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let contacts = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .list()
             .map_err(StoreError::from_privatebase)?;
         let nicknames = schema::all_nicknames(self.vault)?;
@@ -134,8 +133,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .get(&id)
             .map_err(StoreError::from_privatebase)?
             .ok_or_else(contact_not_found)?;
@@ -149,8 +147,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let requests = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .requests()
             .map_err(StoreError::from_privatebase)?;
         let nicknames = schema::all_nicknames(self.vault)?;
@@ -251,8 +248,7 @@ impl<'a> ContactsService<'a> {
         let addr = parse_recipient(input).map_err(validation)?;
         let resolved = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .resolve(&addr.handle)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -284,8 +280,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let resolved = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .open_link(url.trim())
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -331,8 +326,7 @@ impl<'a> ContactsService<'a> {
         };
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .connect(ConnectTarget::Resolved(resolved), opts)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -349,8 +343,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let payload = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .lan_show()
             .map_err(StoreError::from_privatebase)?;
         Ok(secret_string(payload))
@@ -362,8 +355,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .lan_scan(payload)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -384,8 +376,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .accept(&id)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -401,8 +392,7 @@ impl<'a> ContactsService<'a> {
         self.vault.ensure_unlocked()?;
         let id = parse_contact_id(contact_id)?;
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .decline(&id)
             .map_err(StoreError::from_privatebase)?;
         Ok(())
@@ -414,8 +404,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let id_hex = id.to_hex();
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .block(&id)
             .map_err(StoreError::from_privatebase)?;
         record_contact_activity_sync(self.vault, ActivityAction::ContactBlocked, &id_hex, now_ms);
@@ -428,8 +417,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let id_hex = id.to_hex();
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .unblock(&id)
             .map_err(StoreError::from_privatebase)?;
         self.get(&id_hex)
@@ -442,8 +430,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let id_hex = id.to_hex();
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .remove(&id)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -475,8 +462,7 @@ impl<'a> ContactsService<'a> {
         let id_hex = id.to_hex();
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .get(&id)
             .map_err(StoreError::from_privatebase)?
             .ok_or_else(contact_not_found)?;
@@ -491,8 +477,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let code = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .security_code(&id)
             .map_err(StoreError::from_privatebase)?;
         Ok((code.digits, secret_string(code.qr_payload)))
@@ -511,8 +496,7 @@ impl<'a> ContactsService<'a> {
         let trimmed_qr = scanned_qr.map(str::trim);
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .mark_verified(&id, trimmed_qr)
             .map_err(StoreError::from_privatebase)?;
         let id_hex = contact.id.to_hex();
@@ -532,8 +516,7 @@ impl<'a> ContactsService<'a> {
         let id = parse_contact_id(contact_id)?;
         let contact = self
             .vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .acknowledge_key_change(&id)
             .map_err(StoreError::from_privatebase)?;
         let id_hex = contact.id.to_hex();

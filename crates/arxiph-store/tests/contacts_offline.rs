@@ -357,6 +357,64 @@ async fn configure_contacts_is_idempotent() {
     vault.close().await;
 }
 
+/// Owner report 2027-01-02: a contacts refresh that reached `pb.handles()` before the unlock's
+/// attach made Private Base build the engines without hosted auth, so the attach's
+/// `handles().configure()` failed with `E1000` on that unlock and every later one. Engine access
+/// is refused until the attach, the attach configures handles exactly once, and the `E1000` is
+/// never presented as a sign-in problem.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn engines_refused_before_attach_and_handles_configured_once() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = open_vault(tmp.path(), "attach-once").await;
+
+    for err in [
+        HandleService::new(&vault)
+            .mine()
+            .expect_err("mine before attach"),
+        ContactsService::new(&vault)
+            .list()
+            .expect_err("contacts before attach"),
+        InboxService::new(&vault)
+            .list()
+            .expect_err("inbox before attach"),
+    ] {
+        assert!(
+            matches!(err, StoreError::ContactsNotAttached),
+            "engine access before the attach must be refused, got {err:?}"
+        );
+        assert_ne!(
+            user_message(&err),
+            "Sign in to Private Base to use handles."
+        );
+    }
+
+    for _ in 0..3 {
+        configure_contacts(&vault, offline_setup_no_auth()).expect("attach (repeatable)");
+    }
+    assert!(HandleService::new(&vault).mine().expect("mine").is_none());
+    assert!(
+        ContactsService::new(&vault)
+            .list()
+            .expect("list")
+            .is_empty()
+    );
+
+    // The attach already used the handle's single configure: a second one is Private Base's
+    // E1000, which must map to neither the sign-in message nor "auth required".
+    let err = StoreError::from_privatebase(
+        vault
+            .privatebase()
+            .handles()
+            .configure(privatebase::HandlesConfig::default())
+            .expect_err("handles configured exactly once by the attach"),
+    );
+    assert_eq!(err.privatebase_code(), Some(1000), "{err:?}");
+    assert!(!is_auth_required(&err));
+    assert_eq!(user_message(&err), "Something went wrong. Try again.");
+
+    vault.close().await;
+}
+
 #[test]
 fn user_message_maps_every_handles_code() {
     let cases: &[(u32, &str)] = &[
@@ -381,6 +439,7 @@ fn user_message_maps_every_handles_code() {
         (6209, "Too many tries. Wait a moment and try again."),
         (6210, "You've reached today's limit. Try again tomorrow."),
         (6211, "Sign in to Private Base to use handles."),
+        (1000, "Something went wrong. Try again."),
         (
             6212,
             "Can't reach the handle directory. Your contacts and vault still work. Try again later.",

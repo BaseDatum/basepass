@@ -48,8 +48,7 @@ impl<'a> HandleService<'a> {
         self.vault.ensure_unlocked()?;
         let mine = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .mine()
             .map_err(StoreError::from_privatebase)?;
         Ok(mine.map(my_handle_summary))
@@ -71,8 +70,7 @@ impl<'a> HandleService<'a> {
 
         let availability = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .check(&canonical)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -96,8 +94,7 @@ impl<'a> HandleService<'a> {
         let canonical = check_claimable_by_human(input).map_err(validation)?;
         let claimed = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .claim(&canonical)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -111,8 +108,7 @@ impl<'a> HandleService<'a> {
         let canonical = check_claimable_by_human(input).map_err(validation)?;
         let changed = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .change(&canonical)
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -125,8 +121,7 @@ impl<'a> HandleService<'a> {
     pub async fn release(&self, now_ms: u64) -> Result<(), StoreError> {
         self.vault.ensure_unlocked()?;
         self.vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .release()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -139,8 +134,7 @@ impl<'a> HandleService<'a> {
         self.vault.ensure_unlocked()?;
         let link = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .create_link()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -153,8 +147,7 @@ impl<'a> HandleService<'a> {
         self.vault.ensure_unlocked()?;
         let link = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .reset_link()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -165,8 +158,7 @@ impl<'a> HandleService<'a> {
     pub async fn delete_contact_link(&self) -> Result<(), StoreError> {
         self.vault.ensure_unlocked()?;
         self.vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .delete_link()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -178,8 +170,7 @@ impl<'a> HandleService<'a> {
     pub async fn reset_contact_identity(&self, now_ms: u64) -> Result<(), StoreError> {
         self.vault.ensure_unlocked()?;
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .reset_identity()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -192,8 +183,7 @@ impl<'a> HandleService<'a> {
         self.vault.ensure_unlocked()?;
         let status = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .status()
             .map_err(StoreError::from_privatebase)?;
         Ok(directory_status_from_pb(status))
@@ -204,8 +194,7 @@ impl<'a> HandleService<'a> {
         self.vault.ensure_unlocked()?;
         let status = self
             .vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .check_now()
             .await
             .map_err(StoreError::from_privatebase)?;
@@ -234,8 +223,7 @@ impl<'a> HandleService<'a> {
     pub fn clear_directory_alarm(&self) -> Result<(), StoreError> {
         self.vault.ensure_unlocked()?;
         self.vault
-            .privatebase()
-            .handles()
+            .pb_handles()?
             .clear_directory_alarm()
             .map_err(StoreError::from_privatebase)?;
         Ok(())

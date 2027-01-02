@@ -30,6 +30,9 @@ const PB_CODE_AUTH_CUSTOM_DOMAIN_SUSPENDED: u32 = 8914;
 /// Fallback error string (§10.1, §10.3 `GENERIC_ERROR`).
 const GENERIC_ERROR: &str = "Something went wrong. Try again.";
 
+/// Handles/contacts still attaching right after an unlock.
+const CONTACTS_STARTING: &str = "Handles and contacts are still starting. Try again in a moment.";
+
 /// Fallback string for Private Base hosted-auth sign-in failures (§10.1, §10.3 `SIGN_IN_FAILED`).
 const SIGN_IN_FAILED: &str = "Couldn't sign in. Check your connection and try again.";
 
@@ -42,6 +45,9 @@ const SIGN_IN_FAILED: &str = "Couldn't sign in. Check your connection and try ag
 pub fn user_message(err: &StoreError) -> String {
     if matches!(err, StoreError::Locked) {
         return "Unlock your vault first.".to_owned();
+    }
+    if matches!(err, StoreError::ContactsNotAttached) {
+        return CONTACTS_STARTING.to_owned();
     }
 
     if let Some(code) = err.privatebase_code() {
@@ -90,7 +96,8 @@ pub fn user_message(err: &StoreError) -> String {
                 log_collapsed(err, code, mapped);
                 mapped
             }
-            // 6224, 6226, and any other unmapped Private Base code.
+            // 6224, 6226, and any other unmapped Private Base code (including `E1000` invalid
+            // argument: never a sign-in problem).
             _ => {
                 log_collapsed(err, code, GENERIC_ERROR);
                 GENERIC_ERROR

@@ -408,6 +408,10 @@ pub struct ArxiphVault {
     /// on this handle (Private Base accepts that configuration only once per handle).
     #[cfg(feature = "full")]
     contacts_setup: std::sync::OnceLock<()>,
+    /// Set as soon as `pb.handles().configure()` succeeded on this handle, so a setup that
+    /// failed later (auth, engine build) retries without a second `configure()` (`E1000`).
+    #[cfg(feature = "full")]
+    handles_configured: std::sync::OnceLock<()>,
     /// When this process may next ask Private Base to connect the hosted Virtual Device
     /// ([`crate::virtual_device::VdConnectGate`]).
     vd_gate: std::sync::Mutex<crate::virtual_device::VdConnectGate>,
@@ -570,6 +574,8 @@ impl ArxiphVault {
             link_relay_ws_url: std::sync::OnceLock::new(),
             #[cfg(feature = "full")]
             contacts_setup: std::sync::OnceLock::new(),
+            #[cfg(feature = "full")]
+            handles_configured: std::sync::OnceLock::new(),
             vd_gate: std::sync::Mutex::new(crate::virtual_device::VdConnectGate::default()),
             _lock_sub: Some(lock_sub),
             _items_watch: None,
@@ -622,6 +628,40 @@ impl ArxiphVault {
     #[cfg(feature = "full")]
     pub(crate) fn contacts_setup_cell(&self) -> &std::sync::OnceLock<()> {
         &self.contacts_setup
+    }
+
+    /// One-shot marker for this handle's single `pb.handles().configure()`.
+    #[cfg(feature = "full")]
+    pub(crate) fn handles_configured_cell(&self) -> &std::sync::OnceLock<()> {
+        &self.handles_configured
+    }
+
+    /// `pb.handles()` once handles/contacts are attached ([`crate::contacts::configure_contacts`]).
+    ///
+    /// Fails with [`StoreError::Locked`] while locked and [`StoreError::ContactsNotAttached`]
+    /// before the attach: Private Base builds its engines on the first handles/contacts call,
+    /// and a build before the attach has no hosted auth and rejects the later `configure()`.
+    #[cfg(feature = "full")]
+    pub(crate) fn pb_handles(&self) -> Result<privatebase::Handles<'_>, StoreError> {
+        self.ensure_contacts_attached()?;
+        Ok(self.pb.handles())
+    }
+
+    /// `pb.contacts()` once handles/contacts are attached (see [`Self::pb_handles`]).
+    #[cfg(feature = "full")]
+    pub(crate) fn pb_contacts(&self) -> Result<privatebase::Contacts<'_>, StoreError> {
+        self.ensure_contacts_attached()?;
+        Ok(self.pb.contacts())
+    }
+
+    /// Unlocked and handles/contacts attached on this handle.
+    #[cfg(feature = "full")]
+    pub(crate) fn ensure_contacts_attached(&self) -> Result<(), StoreError> {
+        self.ensure_unlocked()?;
+        if self.contacts_setup.get().is_none() {
+            return Err(StoreError::ContactsNotAttached);
+        }
+        Ok(())
     }
 
     pub(crate) fn blob_bridge_active(&self) -> &Arc<AtomicBool> {

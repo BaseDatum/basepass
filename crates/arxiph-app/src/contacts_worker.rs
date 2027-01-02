@@ -398,7 +398,9 @@ pub async fn on_vault_unlocked(
 /// Partial failures (such as the handle directory being unreachable) degrade to defaults so
 /// local contacts, requests, inbox entries, and deliveries still load cleanly.
 pub async fn push_snapshot(vault: &ArxiphVault, inbox: &WorkerInbox) {
-    if vault.is_locked() {
+    // Not attached yet: the attach pushes the first snapshot (an earlier one would show a
+    // signed-out account with no handle).
+    if vault.is_locked() || !arxiph_store::contacts::setup::is_attached(vault) {
         return;
     }
     let account = AccountService::new(vault)
@@ -460,6 +462,11 @@ pub async fn handle_contacts_command(
     match cmd {
         ContactsCommand::Refresh => {
             push_snapshot(vault, inbox).await;
+            false
+        }
+        // Before this unlock's attach (a security-key unlock finishes on the HID thread and
+        // queues `CompleteUnlock`) the account would read as signed out; the attach pushes it.
+        ContactsCommand::RefreshAccount if !arxiph_store::contacts::setup::is_attached(vault) => {
             false
         }
         ContactsCommand::RefreshAccount => {

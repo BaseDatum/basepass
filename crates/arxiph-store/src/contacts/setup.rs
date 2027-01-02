@@ -78,24 +78,35 @@ impl fmt::Debug for ContactsSetup {
     }
 }
 
+/// `true` once [`configure_contacts`] attached handles/contacts on this handle (kept across
+/// lock/unlock for the life of the handle).
+#[must_use]
+pub fn is_attached(vault: &ArxiphVault) -> bool {
+    vault.contacts_setup_cell().get().is_some()
+}
+
 /// Idempotently configure Private Base hosted auth, handles, and contacts engines on `vault`.
 ///
-/// Uses `vault.contacts_setup_cell()` so a second call on the same handle returns `Ok(())`
-/// without side effects. Must run after the vault is unlocked and before any other
-/// `pb.handles()` / `pb.contacts()` call.
+/// Safe to call on every unlock, any number of times, for the life of the handle: hosted auth
+/// and `pb.handles().configure()` run once per handle (Private Base rejects a second
+/// `configure()` with `E1000`), and every call (re)builds the engines, which a lock drops. The
+/// service types refuse `pb.handles()` / `pb.contacts()` with
+/// [`StoreError::ContactsNotAttached`] until this succeeded once, so no engine is built
+/// before the configuration and auth are in place.
 ///
-/// Initialization order:
+/// Initialization order (first successful call; a failed step is retried by the next call):
 /// 1. `pb.auth().configure(...)` (unless [`ContactsAuth::None`]), then passkey authenticator or
 ///    external identity provider.
 /// 2. `pb.handles().configure(...)` with Arxiph's frozen policy flags.
 /// 3. `pb.contacts().list()` to build the engines and start Private Base's inbox scheduler.
 pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(), StoreError> {
     vault.ensure_unlocked()?;
-    if vault.contacts_setup_cell().get().is_some() {
+    let pb = vault.privatebase();
+    if is_attached(vault) {
+        // Reuse the configuration; rebuild the engines a lock dropped.
+        let _ = pb.contacts().list().map_err(StoreError::from_privatebase)?;
         return Ok(());
     }
-
-    let pb = vault.privatebase();
 
     // 1. Hosted or external auth (must run before handles/contacts engines are built).
     match setup.auth {
@@ -113,9 +124,11 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
         } => {
             let auth_cfg = hosted_auth_config(&setup.app_id_hex, &setup.publishable_key)?
                 .with_base_url(&auth_base_url);
-            pb.auth()
-                .configure(auth_cfg)
-                .map_err(StoreError::from_privatebase)?;
+            match pb.auth().configure(auth_cfg) {
+                // `InvalidArgument` is Private Base's "already configured on this handle".
+                Ok(()) | Err(privatebase::Error::InvalidArgument(_)) => {}
+                Err(err) => return Err(StoreError::from_privatebase(err)),
+            }
             pb.auth()
                 .use_external_identity(Some(provider))
                 .map_err(StoreError::from_privatebase)?;
@@ -125,15 +138,18 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
 
     // 2. Handles configuration (Arxiph defaults: rotate on device removal, share handle in
     //    requests, never auto-accept share offers).
-    pb.handles()
-        .configure(HandlesConfig {
-            base_url: setup.handles_base_url,
-            rotate_on_device_removal: true,
-            share_my_handle_in_requests: true,
-            auto_accept_offers_from_contacts: false,
-            ohttp_relay: None,
-        })
-        .map_err(StoreError::from_privatebase)?;
+    if vault.handles_configured_cell().get().is_none() {
+        pb.handles()
+            .configure(HandlesConfig {
+                base_url: setup.handles_base_url,
+                rotate_on_device_removal: true,
+                share_my_handle_in_requests: true,
+                auto_accept_offers_from_contacts: false,
+                ohttp_relay: None,
+            })
+            .map_err(StoreError::from_privatebase)?;
+        let _ = vault.handles_configured_cell().set(());
+    }
 
     // 3. Build the engines, which starts Private Base's background inbox scheduler.
     let _ = pb.contacts().list().map_err(StoreError::from_privatebase)?;

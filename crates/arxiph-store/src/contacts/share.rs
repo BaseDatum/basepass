@@ -87,7 +87,7 @@ impl<'a> ShareService<'a> {
         cache: &mut LookupCache,
         now_ms: u64,
     ) -> Result<ShareOutcome, StoreError> {
-        self.vault.ensure_unlocked()?;
+        self.vault.ensure_contacts_attached()?;
         validate_subject_preconditions(&req.recipient, &req.subject)?;
 
         let (contact, for_agent) = self.resolve_recipient(req.recipient, cache, now_ms).await?;
@@ -178,8 +178,7 @@ impl<'a> ShareService<'a> {
         });
 
         self.vault
-            .privatebase()
-            .contacts()
+            .pb_contacts()?
             .send_link(&pb_contact_id, url.expose_secret(), Some(&note))
             .await
             .map_err(StoreError::from_privatebase)?;

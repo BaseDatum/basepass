@@ -82,6 +82,12 @@ pub enum StoreError {
     /// Local filesystem or reader I/O error.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+    /// Handles and contacts are not attached on this unlocked handle yet
+    /// (`contacts::configure_contacts` has not finished). Touching `pb.handles()` /
+    /// `pb.contacts()` before that would build Private Base's engines without hosted auth and
+    /// lock out the one allowed `handles().configure()`.
+    #[error("handles and contacts are not attached yet")]
+    ContactsNotAttached,
 }
 
 impl StoreError {
@@ -137,7 +143,8 @@ impl StoreError {
             | Self::Uri(_)
             | Self::Passkey(_)
             | Self::Blob(_)
-            | Self::Io(_) => None,
+            | Self::Io(_)
+            | Self::ContactsNotAttached => None,
         }
     }
 }
