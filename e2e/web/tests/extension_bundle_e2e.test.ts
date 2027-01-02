@@ -641,7 +641,7 @@ describe("Built MV3 Extension Bundles E2E", () => {
         assert.equal(manifest.background?.service_worker, "background.js");
       } else if (target === "firefox") {
         assert.deepEqual(manifest.background?.scripts, ["background.js"]);
-        assert.equal(manifest.browser_specific_settings?.gecko?.id, "arxiph@arxiph.com");
+        assert.equal(manifest.browser_specific_settings?.gecko?.id, "extension@arxiph.com");
         assert.equal(manifest.browser_specific_settings?.gecko?.strict_min_version, "128.0");
       } else if (target === "safari") {
         assert.equal(manifest.background?.service_worker, "background.js");

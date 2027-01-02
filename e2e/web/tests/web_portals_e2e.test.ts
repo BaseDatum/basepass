@@ -564,7 +564,7 @@ describe("Send & Request Portal HTTP Serving, Headers, SRI & Hygiene E2E", () =>
       const assetLinks = (await assetLinksResp.json()) as unknown[];
       assert.ok(Array.isArray(assetLinks) && assetLinks.length >= 1);
       const assetLinksRaw = JSON.stringify(assetLinks);
-      assert.match(assetLinksRaw, /com\.basedatum\.arxiph/);
+      assert.match(assetLinksRaw, /"package_name":"com\.arxiph\.android"/);
       assert.match(assetLinksRaw, /delegate_permission\/common\.get_login_creds/);
     } finally {
       await server.close();

@@ -14,7 +14,7 @@ Arxiph ships **zero server component**. The HTTP server in [`fixtures/portal_ser
 Runs directly under Node (`node --experimental-strip-types --test`) and Bun (`bun test`) with **zero `npm install`**:
 
 1. **`tests/extension_bundle_e2e.test.ts`**:
-   - Verifies built `extension/dist/{chrome,firefox,edge,safari}/` bundles exist, stay strictly under the `1.5 MiB` Paired Mode gzipped budget, carry valid MV3 manifests (PNG icons on Chrome/Edge, Gecko ID `arxiph@arxiph.com` on Firefox, strict CSP, zero `<all_urls>`), and contain zero secret storage / `WasmIpcClient` inside `content.js` or `passkey_hook.js` while enforcing Closed Shadow DOM.
+   - Verifies built `extension/dist/{chrome,firefox,edge,safari}/` bundles exist, stay strictly under the `1.5 MiB` Paired Mode gzipped budget, carry valid MV3 manifests (PNG icons on Chrome/Edge, Gecko ID `extension@arxiph.com` on Firefox, strict CSP, zero `<all_urls>`), and contain zero secret storage / `WasmIpcClient` inside `content.js` or `passkey_hook.js` while enforcing Closed Shadow DOM.
    - Exercises end-to-end pairing (`X-Wing` KEM `0x01` + `XChaCha20-Poly1305`), locked-vault fail-closed behavior, HTTPS login + TOTP autofill with honeypot exclusion, `userGesture` + insecure-HTTP gating, cross-origin iframe phishing isolation, WebAuthn passkey PQ `ML-DSA-65` + classical `ES256` fallback + `PRF` salts + RP ID validation, and Safari one-shot `sendNativeMessage` transport.
 2. **`tests/web_portals_e2e.test.ts`**:
    - Starts an ephemeral loopback `127.0.0.1` server serving `web/dist/{send,request}/` (or `web/{send,request}/` fallback), `web/branded-viewer/`, `web/tokens/arxiph.css`, and `web/well-known/` with exact Private Base `/s/*` & `/s/r/*` security headers.

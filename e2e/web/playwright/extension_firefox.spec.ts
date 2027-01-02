@@ -11,7 +11,7 @@
  *   Unlike Chromium's `--load-extension`, Playwright's stock Firefox driver does not expose a
  *   stable unsigned temporary-addon CLI flag across releases. Therefore this spec:
  *     1. Validates the real built `extension/dist/firefox/` MV3 bundle (`manifest.json` Gecko ID
- *        `arxiph@arxiph.com`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
+ *        `extension@arxiph.com`, `strict_min_version`, strict CSP, zero `<all_urls>`, gzipped
  *        size budget, and zero-secret `content.js`/`passkey_hook.js` isolation).
  *     2. Launches real Playwright Desktop Firefox against `e2e/web/fixtures/` and injects the
  *        compiled `extension/dist/firefox/content.js` and `extension/dist/firefox/passkey_hook.js`
@@ -224,7 +224,7 @@ test.describe("Arxiph MV3 Extension — Firefox Bundle & Live Playwright Firefox
     expect(manifest.action?.default_popup).toBe("popup.html");
     expect(manifest.background?.scripts).toEqual(["background.js"]);
     expect(manifest.background?.type).toBe("module");
-    expect(manifest.browser_specific_settings?.gecko?.id).toBe("arxiph@arxiph.com");
+    expect(manifest.browser_specific_settings?.gecko?.id).toBe("extension@arxiph.com");
     expect(manifest.browser_specific_settings?.gecko?.strict_min_version).toBe("128.0");
     expect(manifest.host_permissions).toBeUndefined();
 
