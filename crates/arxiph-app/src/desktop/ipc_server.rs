@@ -190,13 +190,13 @@ impl IpcApprovalBridge {
             map.remove(&request_id)
         };
         match waiter {
-            Some(w) => w
-                .tx
-                .send(IpcApprovalDecision {
+            Some(w) => {
+                w.tx.send(IpcApprovalDecision {
                     approved,
                     user_verified: approved && user_verified,
                 })
-                .is_ok(),
+                .is_ok()
+            }
             None => false,
         }
     }
@@ -1233,7 +1233,9 @@ async fn check_ipc_seat_reveal_policy(
                 && seat.access_mode.allows_reveal() =>
         {
             match mgr.lookup_seat_disclosure(&seat.grant_id) {
-                Ok(Some(record)) if record.covers_item(item_id) => Ok((record.grant_id, record.label)),
+                Ok(Some(record)) if record.covers_item(item_id) => {
+                    Ok((record.grant_id, record.label))
+                }
                 _ => {
                     let _ = mgr
                         .record_secret_access_audit(

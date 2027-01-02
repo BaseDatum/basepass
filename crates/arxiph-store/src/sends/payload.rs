@@ -296,11 +296,13 @@ pub(crate) fn validate_https_or_loopback_http_url(
 
 fn extract_validated_host<'a>(authority: &'a str, label: &str) -> Result<&'a str, StoreError> {
     if let Some(after_open) = authority.strip_prefix('[') {
-        let (host, after_close) = after_open
-            .split_once(']')
-            .ok_or_else(|| StoreError::Validation(format!("{label} has an unclosed IPv6 literal")))?;
+        let (host, after_close) = after_open.split_once(']').ok_or_else(|| {
+            StoreError::Validation(format!("{label} has an unclosed IPv6 literal"))
+        })?;
         if host.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err(StoreError::Validation(format!("{label} has an invalid IPv6 host '{host}'")));
+            return Err(StoreError::Validation(format!(
+                "{label} has an invalid IPv6 host '{host}'"
+            )));
         }
         if let Some(port_str) = after_close.strip_prefix(':') {
             validate_port(port_str, label)?;
@@ -322,21 +324,32 @@ fn extract_validated_host<'a>(authority: &'a str, label: &str) -> Result<&'a str
     let valid_chars = host
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") || !valid_chars {
-        return Err(StoreError::Validation(format!("{label} has an invalid host '{host}'")));
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !valid_chars
+    {
+        return Err(StoreError::Validation(format!(
+            "{label} has an invalid host '{host}'"
+        )));
     }
     Ok(host)
 }
 
 fn validate_port(port_str: &str, label: &str) -> Result<(), StoreError> {
     if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(StoreError::Validation(format!("{label} has an invalid port '{port_str}'")));
+        return Err(StoreError::Validation(format!(
+            "{label} has an invalid port '{port_str}'"
+        )));
     }
-    let port: u16 = port_str
-        .parse()
-        .map_err(|_| StoreError::Validation(format!("{label} port '{port_str}' out of u16 range")))?;
+    let port: u16 = port_str.parse().map_err(|_| {
+        StoreError::Validation(format!("{label} port '{port_str}' out of u16 range"))
+    })?;
     if port == 0 {
-        return Err(StoreError::Validation(format!("{label} port must be non-zero")));
+        return Err(StoreError::Validation(format!(
+            "{label} port must be non-zero"
+        )));
     }
     Ok(())
 }

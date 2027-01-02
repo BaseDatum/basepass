@@ -393,8 +393,8 @@ fn public_proton_pass_imports_ed25519_pkcs8_and_warns_on_malformed_passkey() {
 
 #[test]
 fn detect_import_format_inspects_zip_central_directory_without_inflating_attachments() {
-    use std::io::{Cursor, Write as _};
     use arxiph_import::detect_import_format;
+    use std::io::{Cursor, Write as _};
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
 

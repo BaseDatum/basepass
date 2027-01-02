@@ -72,7 +72,11 @@ pub(crate) fn seal_emergency_envelope(
 
     // Validate guardian public key and enforce vault SecurityLevel (refuse 0x01 on CNSA 2.0).
     params.guardian_pk.validate()?;
-    if !params.guardian_pk.security_level()?.meets(params.security_level) {
+    if !params
+        .guardian_pk
+        .security_level()?
+        .meets(params.security_level)
+    {
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
             params.guardian_pk.alg_id,
         )));

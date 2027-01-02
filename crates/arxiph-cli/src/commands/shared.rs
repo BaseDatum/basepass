@@ -274,12 +274,7 @@ fn resolve_dedicated_shared_path(
             action_desc,
         );
     }
-    resolve_dedicated_shared_path_with_default(
-        explicit,
-        Path::new(""),
-        display_name,
-        action_desc,
-    )
+    resolve_dedicated_shared_path_with_default(explicit, Path::new(""), display_name, action_desc)
 }
 
 fn resolve_dedicated_shared_path_with_default(
@@ -595,8 +590,8 @@ pub async fn execute_shared(
                 Some(path) => {
                     let keys = arxiph_store::evidence_verify::time::load_attestor_keys_file(path)
                         .map_err(|err| {
-                            CliError::usage(format!("failed loading --attestor-keys: {err}"))
-                        })?;
+                        CliError::usage(format!("failed loading --attestor-keys: {err}"))
+                    })?;
                     arxiph_store::evidence_verify::VerifyOptions {
                         attestor_keys: keys,
                         ..arxiph_store::evidence_verify::VerifyOptions::default()
@@ -1033,7 +1028,13 @@ mod tests {
         let now_ms = now_secs * 1_000;
         let item_id = ItemId::new_v7(now_ms, [0x12; 10]);
         let item = VaultItem::new(
-            ItemMetadata::new(item_id, alice.vault_id(), ItemType::Login, "CLI Secret", now_ms),
+            ItemMetadata::new(
+                item_id,
+                alice.vault_id(),
+                ItemType::Login,
+                "CLI Secret",
+                now_ms,
+            ),
             ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
                 username: Some("ops@example.com".to_owned()),
                 password: Some(SecretString::from("cli-rotated-password")),
@@ -1073,10 +1074,7 @@ mod tests {
             .await
             .expect("invite carol");
         let _ = SharedVaultManager::new(&carol)
-            .accept_shared_vault_invite(
-                &invite_carol,
-                AcceptShareDestination::database("cli-team"),
-            )
+            .accept_shared_vault_invite(&invite_carol, AcceptShareDestination::database("cli-team"))
             .await
             .expect("carol accepts");
         let _ = cancel_tx.send(true);

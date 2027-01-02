@@ -186,8 +186,12 @@ fn enforce_owner_only_permissions(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("failed setting 0600 permissions on '{}': {e}", path.display()))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+            format!(
+                "failed setting 0600 permissions on '{}': {e}",
+                path.display()
+            )
+        })?;
     }
     #[cfg(not(unix))]
     {

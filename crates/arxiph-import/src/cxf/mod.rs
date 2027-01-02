@@ -1106,8 +1106,9 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
     // and unconditionally validate the resulting StoredPasskey.
     let mut cose_key = match RustCryptoSecretKey::from_pkcs8(&raw_key_bytes) {
         Ok(secret_key) => secret_key.to_cose_key(),
-        Err(_) => CoseKey::from_slice(&raw_key_bytes)
-            .map_err(|_| "key is neither supported PKCS#8 DER nor valid COSE_Key CBOR".to_owned())?,
+        Err(_) => CoseKey::from_slice(&raw_key_bytes).map_err(|_| {
+            "key is neither supported PKCS#8 DER nor valid COSE_Key CBOR".to_owned()
+        })?,
     };
     let algorithm = match cose_key.alg {
         Some(RegisteredLabelWithPrivate::Assigned(alg)) => PasskeyAlgorithm::from_iana(alg),
@@ -1142,8 +1143,8 @@ fn parse_cxf_passkey(cred: &JsonValue, now_ms: u64) -> Result<StoredPasskey, Str
         .map(str::to_owned);
     let sign_count = match cred.get("signCount").and_then(JsonValue::as_u64) {
         Some(n) => {
-            let count = u32::try_from(n)
-                .map_err(|_| "passkey signCount exceeds u32 range".to_owned())?;
+            let count =
+                u32::try_from(n).map_err(|_| "passkey signCount exceeds u32 range".to_owned())?;
             if count == u32::MAX {
                 return Err("passkey signCount is exhausted (u32::MAX)".to_owned());
             }

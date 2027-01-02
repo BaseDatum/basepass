@@ -265,7 +265,11 @@ mod tests {
             // CPU hang DoS (huge time cost or parallelism).
             (MIN_ACCOUNT_KDF_MEMORY_KIB, u32::MAX, 1),
             (MIN_ACCOUNT_KDF_MEMORY_KIB, MAX_ACCOUNT_KDF_TIME_COST + 1, 1),
-            (MIN_ACCOUNT_KDF_MEMORY_KIB, 3, MAX_ACCOUNT_KDF_PARALLELISM + 1),
+            (
+                MIN_ACCOUNT_KDF_MEMORY_KIB,
+                3,
+                MAX_ACCOUNT_KDF_PARALLELISM + 1,
+            ),
             // KDF work-factor downgrade below OWASP floor.
             (8, 1, 1),
             (MIN_ACCOUNT_KDF_MEMORY_KIB - 1, 3, 1),

@@ -101,9 +101,7 @@ pub(crate) async fn evict_member_and_rotate_keys_with_options(
     }
 
     let pb = vault.privatebase();
-    let current_members = pb
-        .members(share_id)
-        .map_err(StoreError::from_privatebase)?;
+    let current_members = pb.members(share_id).map_err(StoreError::from_privatebase)?;
     let expected_remaining: BTreeSet<String> = current_members
         .iter()
         .filter(|m| !m.is_me)

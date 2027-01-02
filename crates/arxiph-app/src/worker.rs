@@ -4099,20 +4099,21 @@ async fn run_worker_loop(
                                     .map(crate::desktop::mcp_server::vault_settings_key)
                                     .unwrap_or_else(|| state.vault_name.clone());
                                 let seat_id = format!("seat-{}", tool.slug());
-                                let mcp_tok = match crate::desktop::mcp_server::load_or_create_bearer_token(
-                                    &vault_key, false,
-                                ) {
-                                    Ok((t, _)) => t,
-                                    Err(err) => {
-                                        tracing::warn!(error = %err, "failed to load MCP bearer token for tool plan");
-                                        inbox.push(WorkerEvent::Error {
-                                            message: format!(
-                                                "Unable to prepare tool connection: {err}"
-                                            ),
-                                        });
-                                        continue;
-                                    }
-                                };
+                                let mcp_tok =
+                                    match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                        &vault_key, false,
+                                    ) {
+                                        Ok((t, _)) => t,
+                                        Err(err) => {
+                                            tracing::warn!(error = %err, "failed to load MCP bearer token for tool plan");
+                                            inbox.push(WorkerEvent::Error {
+                                                message: format!(
+                                                    "Unable to prepare tool connection: {err}"
+                                                ),
+                                            });
+                                            continue;
+                                        }
+                                    };
                                 let proxy_tok = match crate::desktop::agent_proxy::load_or_create_seat_proxy_token(
                                     &vault_key, &seat_id, false,
                                 ) {
@@ -4187,20 +4188,21 @@ async fn run_worker_loop(
                                     .map(crate::desktop::mcp_server::vault_settings_key)
                                     .unwrap_or_else(|| state.vault_name.clone());
                                 let seat_id = format!("seat-{}", tool.slug());
-                                let mcp_tok = match crate::desktop::mcp_server::load_or_create_bearer_token(
-                                    &vault_key, false,
-                                ) {
-                                    Ok((t, _)) => t,
-                                    Err(err) => {
-                                        tracing::warn!(error = %err, "refusing to connect tool without keystore MCP bearer token");
-                                        inbox.push(WorkerEvent::Error {
+                                let mcp_tok =
+                                    match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                        &vault_key, false,
+                                    ) {
+                                        Ok((t, _)) => t,
+                                        Err(err) => {
+                                            tracing::warn!(error = %err, "refusing to connect tool without keystore MCP bearer token");
+                                            inbox.push(WorkerEvent::Error {
                                             message: format!(
                                                 "Failed to load MCP bearer token from keystore: {err}"
                                             ),
                                         });
-                                        continue;
-                                    }
-                                };
+                                            continue;
+                                        }
+                                    };
                                 let proxy_tok = match crate::desktop::agent_proxy::load_or_create_seat_proxy_token(
                                     &vault_key, &seat_id, false,
                                 ) {
@@ -5876,7 +5878,8 @@ fn reset_pin_after_password_unlock(state: &WorkerState, inbox: &WorkerInbox) {
     let tracker = pin_attempt_tracker(state, path);
     if pin_gate_enrolled(vault) {
         if tracker.is_exhausted() {
-            if let Err(err) = UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
+            if let Err(err) =
+                UnlockController::remove_key_gate(vault.privatebase(), PIN_GATE_ID, None)
             {
                 inbox.push(WorkerEvent::Error {
                     message: format!("Failed to remove disabled PIN: {err}"),

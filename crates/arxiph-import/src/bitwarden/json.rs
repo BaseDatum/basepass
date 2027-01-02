@@ -584,8 +584,11 @@ fn parse_unencrypted_payload(
             .unwrap_or(created_at_ms);
         let deleted_at_ms = raw_item.deleted_date.as_deref().and_then(parse_iso8601_ms);
 
-        let custom_fields =
-            map_custom_fields(raw_item.fields.take().unwrap_or_default(), idx, &mut warnings);
+        let custom_fields = map_custom_fields(
+            raw_item.fields.take().unwrap_or_default(),
+            idx,
+            &mut warnings,
+        );
 
         let password_history =
             map_password_history(raw_item.password_history.take().unwrap_or_default(), now_ms);

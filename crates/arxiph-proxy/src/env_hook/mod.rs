@@ -292,7 +292,13 @@ pub fn eval_hook_for_dir(
 ) -> Result<HookEvalResult, String> {
     let manifest_path = find_arxiph_file(cwd, stop_at);
     let Some(path) = manifest_path else {
-        return cleanup_only_result(None, HookTrustStatus::NoManifest, prev_exported_vars, shell, None);
+        return cleanup_only_result(
+            None,
+            HookTrustStatus::NoManifest,
+            prev_exported_vars,
+            shell,
+            None,
+        );
     };
 
     let (canonical_path, raw_bytes, content_hash) = read_and_hash_manifest(&path)?;

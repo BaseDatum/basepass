@@ -586,7 +586,14 @@ fn prf_hmac_secret_deterministic_per_credential_and_salt() {
     // Default configuration enforces UV-only PRF (`prf_allow_without_uv == false`), so
     // unverified PRF evaluation fails closed with `PrfUserVerificationRequired`.
     assert!(!PasskeyAuthenticatorConfig::default().prf_allow_without_uv);
-    assert!(stored1.prf_seeds.as_ref().expect("prf").cred_without_uv.is_none());
+    assert!(
+        stored1
+            .prf_seeds
+            .as_ref()
+            .expect("prf")
+            .cred_without_uv
+            .is_none()
+    );
     assert!(matches!(
         stored1.evaluate_prf(&hashed1, Some(&hashed2), false),
         Err(PasskeyError::PrfUserVerificationRequired)
@@ -764,8 +771,7 @@ fn rp_id_validation_enforces_origin_and_psl_rules() {
     ));
 
     // Unverified native Android origins MUST be rejected by `validate_rp_id`.
-    let android_origin =
-        origin("android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    let android_origin = origin("android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     assert!(matches!(
         validate_rp_id("example.com", &android_origin),
         Err(PasskeyError::InvalidRpId { .. })
@@ -845,7 +851,12 @@ fn verified_android_asset_links_enforces_package_cert_relation_and_rp_id() {
         Err(PasskeyError::AndroidAssetLinkFailed(_))
     ));
     assert!(matches!(
-        VerifiedAndroidAssetLink::verify("localhost", "com.example.mobile", &cert_digest, &valid_dal),
+        VerifiedAndroidAssetLink::verify(
+            "localhost",
+            "com.example.mobile",
+            &cert_digest,
+            &valid_dal
+        ),
         Err(PasskeyError::AndroidAssetLinkFailed(_))
     ));
     assert!(matches!(
@@ -853,7 +864,12 @@ fn verified_android_asset_links_enforces_package_cert_relation_and_rp_id() {
         Err(PasskeyError::AndroidAssetLinkFailed(_))
     ));
     assert!(matches!(
-        VerifiedAndroidAssetLink::verify("example.com", "com.example.mobile", &[0xAB; 16], &valid_dal),
+        VerifiedAndroidAssetLink::verify(
+            "example.com",
+            "com.example.mobile",
+            &[0xAB; 16],
+            &valid_dal
+        ),
         Err(PasskeyError::AndroidAssetLinkFailed(_))
     ));
 
@@ -866,9 +882,8 @@ fn verified_android_asset_links_enforces_package_cert_relation_and_rp_id() {
     ));
 
     let ok_req = sample_make_request("example.com", b"u3", &[iana::Algorithm::ES256], None);
-    let created =
-        block_on(auth.make_credential_for_verified_android_app(&verified, ok_req, 1_000))
-            .expect("DAL-verified make_credential must succeed");
+    let created = block_on(auth.make_credential_for_verified_android_app(&verified, ok_req, 1_000))
+        .expect("DAL-verified make_credential must succeed");
     assert!(created.auth_data.attested_credential_data.is_some());
 
     let bad_get = sample_get_request("other.com", [0xCD; 32], None, None, true);
@@ -1108,7 +1123,12 @@ fn stored_passkey_rejects_public_suffix_rp_id_and_skips_poisoned_rows_without_rp
     let orig = origin("https://example.com");
     let make_res = block_on(auth.make_credential(
         &orig,
-        sample_make_request("example.com", b"legit-user", &[iana::Algorithm::ES256], None),
+        sample_make_request(
+            "example.com",
+            b"legit-user",
+            &[iana::Algorithm::ES256],
+            None,
+        ),
         1_735_000_100_000,
     ))
     .expect("create legit passkey");
@@ -1127,7 +1147,14 @@ fn stored_passkey_rejects_public_suffix_rp_id_and_skips_poisoned_rows_without_rp
         .clone();
 
     // Public-suffix and malformed rp_id values MUST fail StoredPasskey::validate().
-    for bad_rp in ["com", "co.uk", ".example.com", "example.com.", "127.0.0.1", ""] {
+    for bad_rp in [
+        "com",
+        "co.uk",
+        ".example.com",
+        "example.com.",
+        "127.0.0.1",
+        "",
+    ] {
         let mut bad = legit.clone();
         bad.rp_id = bad_rp.to_owned();
         assert!(

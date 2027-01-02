@@ -22,9 +22,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq as _;
 
 use super::ArxiphProjectManifest;
-use super::fs_io::{
-    read_and_hash_manifest, read_regular_file_bounded, write_atomic_private_file,
-};
+use super::fs_io::{read_and_hash_manifest, read_regular_file_bounded, write_atomic_private_file};
 use super::policy::validate_manifest;
 
 /// Maximum allowed byte size of the hook trust-approval store JSON file (1 MiB).
@@ -76,7 +74,10 @@ impl HookTrustStore {
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let allowed_ca_dir = path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.join("ca"));
+        let allowed_ca_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join("ca"));
         Self {
             path,
             allowed_ca_dir,
@@ -148,12 +149,8 @@ impl HookTrustStore {
     /// (forbidden env vars, non-loopback proxy/endpoints, or unauthorized CA path).
     pub fn allow_manifest(&self, manifest_path: &Path) -> Result<(PathBuf, String), String> {
         let (canonical, raw_bytes, hash) = read_and_hash_manifest(manifest_path)?;
-        let raw_str = std::str::from_utf8(&raw_bytes).map_err(|e| {
-            format!(
-                "manifest '{}' is not valid UTF-8: {e}",
-                canonical.display()
-            )
-        })?;
+        let raw_str = std::str::from_utf8(&raw_bytes)
+            .map_err(|e| format!("manifest '{}' is not valid UTF-8: {e}", canonical.display()))?;
         let manifest = ArxiphProjectManifest::parse(raw_str)?;
         validate_manifest(&manifest, self.allowed_ca_dir())?;
 
@@ -167,7 +164,8 @@ impl HookTrustStore {
 
     /// Revoke approval for `manifest_path`. Returns `true` if a previously approved entry existed.
     pub fn deny_manifest(&self, manifest_path: &Path) -> Result<bool, String> {
-        let canonical = fs::canonicalize(manifest_path).unwrap_or_else(|_| manifest_path.to_path_buf());
+        let canonical =
+            fs::canonicalize(manifest_path).unwrap_or_else(|_| manifest_path.to_path_buf());
         let mut store = self.load_store_file()?;
         let removed = store
             .allowed
@@ -206,12 +204,8 @@ impl HookTrustStore {
                 ));
             }
         }
-        let raw_str = std::str::from_utf8(&raw_bytes).map_err(|e| {
-            format!(
-                "manifest '{}' is not valid UTF-8: {e}",
-                canonical.display()
-            )
-        })?;
+        let raw_str = std::str::from_utf8(&raw_bytes)
+            .map_err(|e| format!("manifest '{}' is not valid UTF-8: {e}", canonical.display()))?;
         let manifest = ArxiphProjectManifest::parse(raw_str)?;
         manifest.to_validated_env_map(self.allowed_ca_dir())
     }

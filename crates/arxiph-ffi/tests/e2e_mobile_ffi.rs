@@ -464,7 +464,7 @@ async fn mobile_master_password_19mib_biometric_and_lock_lifecycle() {
                     challenge: b"locked-challenge".to_vec(),
                     pub_key_cred_params: vec![-49, -7],
                     user_verification_required: true,
-                user_verified: true,
+                    user_verified: true,
                 },
                 1_767_052_800_000,
             )
@@ -1103,7 +1103,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: b"es256-assert-challenge-1".to_vec(),
             allow_credential_ids: vec![es256.credential_id.clone()],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect("ES256 assertion succeeds");
@@ -1169,7 +1169,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: vec![],
             allow_credential_ids: vec![],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect_err("empty challenge must be rejected");
@@ -1202,7 +1202,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: b"valid-chal".to_vec(),
             allow_credential_ids: vec![b"nonexistent-cred-id".to_vec()],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect_err("unknown allow_credential_id must fail");
@@ -1472,7 +1472,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
             client_data_hash: es256_hash.to_vec(),
             allow_credential_ids: vec![es256_created.credential_id.clone()],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect("pre-hashed ES256 assertion succeeds");
@@ -1500,7 +1500,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                     client_data_hash: vec![0x11u8; bad_len],
                     pub_key_cred_params: vec![-49],
                     user_verification_required: true,
-                user_verified: true,
+                    user_verified: true,
                 },
                 now_ms + 2_000,
             )

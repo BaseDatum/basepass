@@ -395,9 +395,10 @@ async fn a1_share_scope_refuses_personal_vault_and_excludes_sensitive_tables() {
         matches!(err_invite, StoreError::Validation(ref msg) if msg == PERSONAL_VAULT_SHARE_REFUSAL),
         "unexpected error: {err_invite:?}"
     );
-    let err_with_id = create_shared_vault_with_id(&personal_by_file, ShareOptions::role(Role::Viewer))
-        .await
-        .expect_err("personal.db must refuse create_shared_vault_with_id");
+    let err_with_id =
+        create_shared_vault_with_id(&personal_by_file, ShareOptions::role(Role::Viewer))
+            .await
+            .expect_err("personal.db must refuse create_shared_vault_with_id");
     assert!(
         matches!(err_with_id, StoreError::Validation(ref msg) if msg == PERSONAL_VAULT_SHARE_REFUSAL),
         "unexpected error: {err_with_id:?}"
@@ -579,15 +580,21 @@ async fn a1_share_scope_refuses_personal_vault_and_excludes_sensitive_tables() {
         );
         for action in [Action::Read, Action::Insert, Action::Update, Action::Delete] {
             assert!(
-                !owner_mgr.can_perform(&share_id, action, table).expect("owner can"),
+                !owner_mgr
+                    .can_perform(&share_id, action, table)
+                    .expect("owner can"),
                 "owner can_perform({action:?}, {table}) must fail closed"
             );
             assert!(
-                !editor_mgr.can_perform(&share_id, action, table).expect("editor can"),
+                !editor_mgr
+                    .can_perform(&share_id, action, table)
+                    .expect("editor can"),
                 "editor can_perform({action:?}, {table}) must fail closed"
             );
             assert!(
-                !viewer_mgr.can_perform(&share_id, action, table).expect("viewer can"),
+                !viewer_mgr
+                    .can_perform(&share_id, action, table)
+                    .expect("viewer can"),
                 "viewer can_perform({action:?}, {table}) must fail closed"
             );
         }
@@ -638,7 +645,12 @@ async fn a1_share_scope_refuses_personal_vault_and_excludes_sensitive_tables() {
     detach_share_runtime(&owner.privatebase().database().expect("owner db"));
     detach_share_runtime(&editor.privatebase().database().expect("editor db"));
     detach_share_runtime(&viewer.privatebase().database().expect("viewer db"));
-    detach_share_runtime(&personal_by_file.privatebase().database().expect("personal db"));
+    detach_share_runtime(
+        &personal_by_file
+            .privatebase()
+            .database()
+            .expect("personal db"),
+    );
     viewer.close().await;
     editor.close().await;
     owner.close().await;

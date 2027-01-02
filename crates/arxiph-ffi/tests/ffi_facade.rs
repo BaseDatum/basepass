@@ -446,7 +446,7 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
             challenge: b"assertion-challenge-one".to_vec(),
             allow_credential_ids: vec![],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect("first assertion succeeds");
@@ -477,7 +477,7 @@ async fn passkey_make_credential_and_get_assertion_over_vault_handle() {
             challenge: b"assertion-challenge-two".to_vec(),
             allow_credential_ids: vec![create_res.credential_id.clone()],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .expect("second assertion succeeds");

@@ -236,7 +236,10 @@ impl ArxiphVault {
             .map_err(|err| StoreError::Schema(format!("decode PqVaultKeyEnvelope: {err}")))
     }
 
-    fn read_handoff_secret_bytes(&self, handoff_id: &str) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    fn read_handoff_secret_bytes(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Zeroizing<Vec<u8>>, StoreError> {
         let handle = self
             .privatebase()
             .get_secret(

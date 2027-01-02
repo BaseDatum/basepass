@@ -2196,8 +2196,9 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     let grantor_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x61; 32])
         .expect("grantor signing key");
     let guardian_kem_sk = RecipientSecretKey::generate_cnsa2().expect("guardian ML-KEM-1024 key");
-    let guardian_sig_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x63; 32])
-        .expect("guardian signing key");
+    let guardian_sig_sk =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x63; 32])
+            .expect("guardian signing key");
     let guardian_sig_vk = guardian_sig_sk.verifying_key();
 
     let grant = em_mgr

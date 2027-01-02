@@ -1157,7 +1157,10 @@ impl ArxiphVault {
 
     /// Read `(vault_id, key_version)` from the singleton `vault_meta` row if initialized.
     pub(crate) fn load_vault_meta_header(&self) -> Result<Option<(VaultId, u32)>, StoreError> {
-        Ok(crate::vault_meta::load_vault_meta_row(self)?.map(|row| (row.vault_id, row.key_version)))
+        Ok(
+            crate::vault_meta::load_vault_meta_row(self)?
+                .map(|row| (row.vault_id, row.key_version)),
+        )
     }
 
     /// Load or create the single `vault_meta` row and return `(vault_id, VaultItemKey, key_ver)`.
@@ -1285,9 +1288,7 @@ impl ArxiphVault {
             .reveal_bytes()
             .map_err(StoreError::from_privatebase)?;
         if raw.as_slice().is_empty() {
-            return Err(StoreError::NotYetSynced(format!(
-                "attachment {id_str} key"
-            )));
+            return Err(StoreError::NotYetSynced(format!("attachment {id_str} key")));
         }
         let wrapped = decode_wrapped_item_key(raw.as_slice())?;
         drop(raw);

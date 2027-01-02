@@ -805,13 +805,13 @@ pub fn classify_scanned_payload(bytes: &[u8]) -> Result<ScannedInvitePayload, In
             let decodes = [&URL_SAFE_NO_PAD, &URL_SAFE, &STANDARD]
                 .iter()
                 .any(|engine| {
-                if let Ok(mut decoded) = engine.decode(compact.as_bytes()) {
-                    decoded.zeroize();
-                    true
-                } else {
-                    false
-                }
-            });
+                    if let Ok(mut decoded) = engine.decode(compact.as_bytes()) {
+                        decoded.zeroize();
+                        true
+                    } else {
+                        false
+                    }
+                });
             return if decodes {
                 Ok(ScannedInvitePayload::Token(compact))
             } else {

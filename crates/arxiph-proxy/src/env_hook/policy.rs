@@ -133,8 +133,8 @@ pub fn validate_loopback_proxy_url(raw: &str) -> Result<(), String> {
 /// Validate an `[endpoints]` URI in `.arxiph`: must parse as a URL targeting loopback.
 pub fn validate_loopback_endpoint_url(key: &str, raw: &str) -> Result<(), String> {
     validate_env_value(key, raw)?;
-    let parsed = Url::parse(raw)
-        .map_err(|e| format!("endpoint '{key}' has invalid URL '{raw}': {e}"))?;
+    let parsed =
+        Url::parse(raw).map_err(|e| format!("endpoint '{key}' has invalid URL '{raw}': {e}"))?;
     if !is_loopback_host(parsed.host()) {
         return Err(format!(
             "endpoint '{key}' URL '{raw}' must target a loopback host (127.0.0.1, ::1, or localhost)"
@@ -325,7 +325,10 @@ mod tests {
             );
         }
 
-        assert!(validate_loopback_endpoint_url("DATABASE_URL", "postgres://127.0.0.1:15432/app").is_ok());
+        assert!(
+            validate_loopback_endpoint_url("DATABASE_URL", "postgres://127.0.0.1:15432/app")
+                .is_ok()
+        );
         assert!(
             validate_loopback_endpoint_url("DATABASE_URL", "postgres://evil.example:5432/app")
                 .is_err()
@@ -335,7 +338,11 @@ mod tests {
         let ca_dir = tmp.path().join("ca");
         fs::create_dir_all(&ca_dir).unwrap();
         let valid_ca = ca_dir.join("arxiph-local-ca-deadbeef.pem");
-        fs::write(&valid_ca, "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n").unwrap();
+        fs::write(
+            &valid_ca,
+            "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
         let evil_ca = tmp.path().join("arxiph-local-ca-evil.pem");
         fs::write(&evil_ca, "evil").unwrap();
 

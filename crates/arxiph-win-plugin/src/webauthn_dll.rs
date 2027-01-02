@@ -160,8 +160,7 @@ type WebAuthNPluginGetOperationSigningPublicKeyFn = unsafe extern "system" fn(
     ppb_op_sign_pub_key: *mut *mut u8,
 ) -> HRESULT;
 
-type WebAuthNPluginFreePublicKeyResponseFn =
-    unsafe extern "system" fn(pb_op_sign_pub_key: *mut u8);
+type WebAuthNPluginFreePublicKeyResponseFn = unsafe extern "system" fn(pb_op_sign_pub_key: *mut u8);
 
 /// Dynamically loaded handle to `System32\webauthn.dll` with all Windows 11 24H2+
 /// third-party passkey plugin exports resolved.
@@ -278,8 +277,7 @@ impl WebAuthnPluginLibrary {
             let p_free = get_proc_raw(module, s!("WebAuthNPluginFreeAddAuthenticatorResponse"))?;
             let p_get_pub =
                 get_proc_raw(module, s!("WebAuthNPluginGetOperationSigningPublicKey")).ok();
-            let p_free_pub =
-                get_proc_raw(module, s!("WebAuthNPluginFreePublicKeyResponse")).ok();
+            let p_free_pub = get_proc_raw(module, s!("WebAuthNPluginFreePublicKeyResponse")).ok();
 
             // SAFETY: Each procedure address was resolved by exact export name from
             // `System32\webauthn.dll` and matches the documented `extern "system"` ABI.
@@ -962,11 +960,7 @@ impl RequestSignatureVerifier for CngP256SignatureVerifier {
         self.verify_cng_sha256_ecdsa(encoded_request, &sig_p1363)
     }
 
-    fn verify_cancel(
-        &self,
-        transaction_id: Uuid,
-        signature: &[u8],
-    ) -> Result<(), WinPluginError> {
+    fn verify_cancel(&self, transaction_id: Uuid, signature: &[u8]) -> Result<(), WinPluginError> {
         if transaction_id.is_nil() {
             return Err(WinPluginError::InvalidRequestSignature(
                 "nil transaction_id is not permitted in CancelOperation".to_owned(),

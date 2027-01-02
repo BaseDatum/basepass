@@ -99,7 +99,10 @@ fn build_client_data(
 }
 
 /// Parse and validate web `origin` and `rp_id` according to WebAuthn + Public Suffix List rules.
-fn authorize_web_origin_rp(origin_str: String, rp_id: &str) -> Result<OriginAuthorization, FfiError> {
+fn authorize_web_origin_rp(
+    origin_str: String,
+    rp_id: &str,
+) -> Result<OriginAuthorization, FfiError> {
     let origin = Url::parse(&origin_str).map_err(|err| FfiError::Passkey {
         detail: format!("invalid WebAuthn origin URL: {err}"),
     })?;
@@ -275,7 +278,9 @@ async fn run_make_credential_inner<S: PasskeyStorage>(
 
     let response = match &authz {
         OriginAuthorization::Web { origin, .. } => {
-            authenticator.make_credential(origin, ctap_request, now_ms).await
+            authenticator
+                .make_credential(origin, ctap_request, now_ms)
+                .await
         }
         OriginAuthorization::VerifiedAndroid(verified) => {
             authenticator

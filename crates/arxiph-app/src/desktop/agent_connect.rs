@@ -167,7 +167,11 @@ mod tests {
 
         assert_eq!(t_claude.expose_secret(), t_claude_again.expose_secret());
         assert_ne!(t_claude.expose_secret(), t_codex.expose_secret());
-        assert!(t_claude.expose_secret().starts_with(PROXY_SEAT_TOKEN_PREFIX));
+        assert!(
+            t_claude
+                .expose_secret()
+                .starts_with(PROXY_SEAT_TOKEN_PREFIX)
+        );
         assert!(t_claude.expose_secret().len() >= 49);
         assert!(!t_claude.expose_secret().contains("arxiph-local"));
         assert!(!t_claude.expose_secret().contains("local-mcp-token"));

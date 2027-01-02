@@ -226,7 +226,12 @@ async fn r8_safe_link_fetch_blocks_lan_plaintext_private_and_traversal() {
     for base in &bad_bases {
         assert!(fetch.store_get(base, "abc/m").await.is_err());
         assert!(fetch.store_request(base, &env).await.is_err());
-        assert!(fetch.store_post(base, "abc/s", vec![1, 2, 3]).await.is_err());
+        assert!(
+            fetch
+                .store_post(base, "abc/s", vec![1, 2, 3])
+                .await
+                .is_err()
+        );
     }
     assert!(
         fetch
@@ -364,7 +369,10 @@ async fn r9_handle_takeover_blocks_silent_autoconnect_and_secret_delivery() {
     //    silently create a contact for Carol.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
-        carol_contacts.requests().expect("carol requests").is_empty(),
+        carol_contacts
+            .requests()
+            .expect("carol requests")
+            .is_empty(),
         "carol must not receive any silent connect request on handle takeover"
     );
     assert!(

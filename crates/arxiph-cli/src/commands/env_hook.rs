@@ -359,9 +359,8 @@ pub fn run_hook_command_with_store(
 fn resolve_target_manifest(path: Option<PathBuf>) -> Result<PathBuf, CliError> {
     let target = match path {
         Some(p) => p,
-        None => std::env::current_dir().map_err(|e| {
-            CliError::general(format!("failed determining current directory: {e}"))
-        })?,
+        None => std::env::current_dir()
+            .map_err(|e| CliError::general(format!("failed determining current directory: {e}")))?,
     };
     if target.is_dir() {
         return find_arxiph_file(&target, None).ok_or_else(|| {

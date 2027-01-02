@@ -18,10 +18,10 @@ use crate::security_level::{EnrolledParticipant, ParticipantKind};
 use crate::util::u64_to_i64;
 use crate::vault::ArxiphVault;
 
-pub use storage::{StoredKeyHandoff, ensure_schema};
 pub(crate) use storage::persist_level_handoffs_in_tx;
 #[cfg(feature = "full")]
 pub(crate) use storage::persist_rotation_handoffs_in_tx;
+pub use storage::{StoredKeyHandoff, ensure_schema};
 
 /// Synced CRDT table storing enrolled recipient public keys for devices, agent seats, and members.
 pub const VAULT_KEY_PARTICIPANTS_TABLE: &str = "vault_key_participants";
@@ -56,11 +56,7 @@ fn kind_from_sql(raw: &str) -> Option<ParticipantKind> {
     }
 }
 
-fn unenrolled_participant(
-    kind: ParticipantKind,
-    id: String,
-    label: String,
-) -> EnrolledParticipant {
+fn unenrolled_participant(kind: ParticipantKind, id: String, label: String) -> EnrolledParticipant {
     EnrolledParticipant {
         id,
         label,
@@ -211,12 +207,11 @@ impl ArxiphVault {
             })?;
             let label = row.as_str(2).unwrap_or(&id).to_owned();
             let raw_pk = row.as_bytes(3).unwrap_or(&[]);
-            let wrap_public_key = RecipientPublicKey::from_bytes(raw_pk).unwrap_or_else(|_| {
-                RecipientPublicKey {
+            let wrap_public_key =
+                RecipientPublicKey::from_bytes(raw_pk).unwrap_or_else(|_| RecipientPublicKey {
                     alg_id: 0x00,
                     public_key: Vec::new(),
-                }
-            });
+                });
             let max_level_str = row.as_str(4).unwrap_or("standard");
             let max_supported_level =
                 SecurityLevel::parse_str(max_level_str).unwrap_or(SecurityLevel::Standard);

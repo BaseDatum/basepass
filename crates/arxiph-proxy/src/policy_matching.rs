@@ -16,9 +16,11 @@ pub fn parse_host_and_optional_port(raw: &str) -> Option<(String, Option<u16>)> 
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.contains("://")
-        || trimmed
-            .bytes()
-            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#'))
+        || trimmed.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || b.is_ascii_control()
+                || matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#')
+        })
     {
         return None;
     }

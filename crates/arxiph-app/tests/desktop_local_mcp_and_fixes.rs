@@ -1698,9 +1698,8 @@ fn desktop_tool_connect_uses_distinct_per_seat_proxy_tokens_and_rejects_static_c
     let claude_tok =
         load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code", false)
             .expect("claude proxy token");
-    let codex_tok =
-        load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-codex", false)
-            .expect("codex proxy token");
+    let codex_tok = load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-codex", false)
+        .expect("codex proxy token");
     assert_ne!(claude_tok.expose_secret(), codex_tok.expose_secret());
     assert_ne!(claude_tok.expose_secret(), "arxiph-local");
 
@@ -1725,11 +1724,23 @@ fn desktop_tool_connect_uses_distinct_per_seat_proxy_tokens_and_rejects_static_c
     )
     .expect("connect codex");
 
-    assert!(claude_plan.proposed_contents.contains(claude_tok.expose_secret()));
+    assert!(
+        claude_plan
+            .proposed_contents
+            .contains(claude_tok.expose_secret())
+    );
     assert!(!claude_plan.proposed_contents.contains("arxiph-local"));
-    assert!(codex_plan.proposed_contents.contains(codex_tok.expose_secret()));
+    assert!(
+        codex_plan
+            .proposed_contents
+            .contains(codex_tok.expose_secret())
+    );
     assert!(!codex_plan.proposed_contents.contains("arxiph-local"));
-    assert!(!codex_plan.proposed_contents.contains(claude_tok.expose_secret()));
+    assert!(
+        !codex_plan
+            .proposed_contents
+            .contains(claude_tok.expose_secret())
+    );
 
     // Deleting the seat token (as Disconnect does) forces a fresh token on next connect.
     delete_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code")

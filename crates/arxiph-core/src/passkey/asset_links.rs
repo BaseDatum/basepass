@@ -140,9 +140,14 @@ impl VerifiedAndroidAssetLink {
             )));
         }
 
-        let origin_str = format!("android:apk-key-hash:{}", URL_SAFE_NO_PAD.encode(cert_digest));
+        let origin_str = format!(
+            "android:apk-key-hash:{}",
+            URL_SAFE_NO_PAD.encode(cert_digest)
+        );
         let origin = Url::parse(&origin_str).map_err(|_| {
-            PasskeyError::AndroidAssetLinkFailed("failed to construct canonical Android origin".to_owned())
+            PasskeyError::AndroidAssetLinkFailed(
+                "failed to construct canonical Android origin".to_owned(),
+            )
         })?;
 
         Ok(Self {

@@ -262,7 +262,10 @@ impl PolicyEngine {
                 ProxyAuditAction::BlockedUnauthorized,
                 "rule not included in seat grant",
             );
-            return Err(format!("seat '{}' is not granted '{}'", grant.seat_label, rule.name));
+            return Err(format!(
+                "seat '{}' is not granted '{}'",
+                grant.seat_label, rule.name
+            ));
         }
         if !rule.matches_endpoint(scheme, host, port, path) {
             self.record_audit(
@@ -608,11 +611,23 @@ mod tests {
         assert!(engine.authenticate_seat("tok-once").is_some());
 
         engine
-            .authorize_rule_use(&grant_once, &rule, "api.openai.com", "POST", "/v1/responses")
+            .authorize_rule_use(
+                &grant_once,
+                &rule,
+                "api.openai.com",
+                "POST",
+                "/v1/responses",
+            )
             .await
             .expect("first ask_once");
         engine
-            .authorize_rule_use(&grant_once, &rule, "api.openai.com", "POST", "/v1/responses")
+            .authorize_rule_use(
+                &grant_once,
+                &rule,
+                "api.openai.com",
+                "POST",
+                "/v1/responses",
+            )
             .await
             .expect("second ask_once cached");
         assert_eq!(approver.requests().len(), 1);
@@ -626,11 +641,23 @@ mod tests {
             expires_at_unix_secs: Some(2_000),
         };
         engine
-            .authorize_rule_use(&grant_each, &rule, "api.openai.com", "POST", "/v1/responses")
+            .authorize_rule_use(
+                &grant_each,
+                &rule,
+                "api.openai.com",
+                "POST",
+                "/v1/responses",
+            )
             .await
             .expect("ask_each 1");
         engine
-            .authorize_rule_use(&grant_each, &rule, "api.openai.com", "POST", "/v1/responses")
+            .authorize_rule_use(
+                &grant_each,
+                &rule,
+                "api.openai.com",
+                "POST",
+                "/v1/responses",
+            )
             .await
             .expect("ask_each 2");
         assert_eq!(approver.requests().len(), 3);
@@ -638,7 +665,13 @@ mod tests {
         engine.set_clock_override(Some(2_001));
         assert!(engine.authenticate_seat("tok-once").is_none());
         let err = engine
-            .authorize_rule_use(&grant_once, &rule, "api.openai.com", "POST", "/v1/responses")
+            .authorize_rule_use(
+                &grant_once,
+                &rule,
+                "api.openai.com",
+                "POST",
+                "/v1/responses",
+            )
             .await
             .expect_err("expired grant must fail");
         assert!(err.contains("expired"));

@@ -771,7 +771,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xB2, 0x12),
             allow_credential_ids: vec![pq_cred_id],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .map_err(|err| {
@@ -792,7 +792,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xB3, 0x13),
             allow_credential_ids: Vec::new(),
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .map_err(|err| {
@@ -845,7 +845,7 @@ async fn run_autofill(
             client_data_hash: deterministic_hash(0xC2, 0x22),
             allow_credential_ids: vec![classical_cred_id],
             user_verification_required: true,
-                user_verified: true,
+            user_verified: true,
         })
         .await
         .map_err(|err| {

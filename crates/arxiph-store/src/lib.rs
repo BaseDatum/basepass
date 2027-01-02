@@ -67,6 +67,8 @@ pub use emergency::{
     verify_emergency_transition,
 };
 pub use error::StoreError;
+#[cfg(feature = "full")]
+pub use evidence_verify;
 pub use history::PasswordHistorySnapshot;
 pub use key_handoffs::{
     StoredKeyHandoff, VAULT_KEY_HANDOFF_SECRET_COLUMN, VAULT_KEY_HANDOFFS_TABLE,
@@ -76,8 +78,6 @@ pub use lan_status::{
     IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
     lan_discovery_for_os,
 };
-#[cfg(feature = "full")]
-pub use evidence_verify;
 pub use privatebase;
 pub use schema::VAULT_META_SINGLETON_KEY;
 pub use search::{SearchHit, SearchQuery};

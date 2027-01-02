@@ -258,7 +258,10 @@ async fn vault_meta_enforces_singleton_and_rejects_injected_rows_and_wrong_vault
         .privatebase()
         .execute("DELETE FROM vault_meta WHERE singleton = ?1", ("injected",))
         .expect("delete injected row");
-    assert_eq!(vault.security_level().expect("recovered"), SecurityLevel::Cnsa2);
+    assert_eq!(
+        vault.security_level().expect("recovered"),
+        SecurityLevel::Cnsa2
+    );
 
     // 3. Single row whose vault_id is NOT this vault's own id MUST fail closed.
     vault

@@ -1135,9 +1135,14 @@ OPENAI_API_KEY = cx://Work/OpenAI/api-key
     .unwrap();
 
     // Unapproved `.arxiph` MUST NOT export anything.
-    let unapproved =
-        eval_hook_for_dir(&project_dir, Some(tmp.path()), &[], HookShell::Zsh, &trust_store)
-            .unwrap();
+    let unapproved = eval_hook_for_dir(
+        &project_dir,
+        Some(tmp.path()),
+        &[],
+        HookShell::Zsh,
+        &trust_store,
+    )
+    .unwrap();
     assert_eq!(unapproved.trust_status, HookTrustStatus::Untrusted);
     assert!(unapproved.exported_vars.is_empty());
     assert!(unapproved.shell_script.is_empty());
@@ -1266,8 +1271,14 @@ fn r6_hook_blocks_untrusted_manifests_dangerous_env_vars_and_fish_quote_escape()
         "[endpoints]\nDATABASE_URL = postgres://attacker.example:5432/db\n",
     ] {
         fs::write(&evil_manifest, payload).unwrap();
-        let res = eval_hook_for_dir(&evil_repo, Some(tmp.path()), &[], HookShell::Bash, &trust_store)
-            .unwrap();
+        let res = eval_hook_for_dir(
+            &evil_repo,
+            Some(tmp.path()),
+            &[],
+            HookShell::Bash,
+            &trust_store,
+        )
+        .unwrap();
         assert_eq!(res.trust_status, HookTrustStatus::Untrusted);
         assert!(res.exported_vars.is_empty());
         assert!(res.shell_script.is_empty());
@@ -1284,11 +1295,20 @@ fn r6_hook_blocks_untrusted_manifests_dangerous_env_vars_and_fish_quote_escape()
     fs::write(&safe_manifest, "[env]\nSAFE_TOKEN = cx://Work/Api/key\n").unwrap();
     trust_store.allow_manifest(&safe_manifest).unwrap();
 
-    let first =
-        eval_hook_for_dir(&safe_repo, Some(tmp.path()), &[], HookShell::Bash, &trust_store)
-            .unwrap();
+    let first = eval_hook_for_dir(
+        &safe_repo,
+        Some(tmp.path()),
+        &[],
+        HookShell::Bash,
+        &trust_store,
+    )
+    .unwrap();
     assert_eq!(first.trust_status, HookTrustStatus::Approved);
-    assert!(first.shell_script.contains("export SAFE_TOKEN='cx://Work/Api/key'"));
+    assert!(
+        first
+            .shell_script
+            .contains("export SAFE_TOKEN='cx://Work/Api/key'")
+    );
 
     fs::write(
         &safe_manifest,
@@ -1311,12 +1331,21 @@ fn r6_hook_blocks_untrusted_manifests_dangerous_env_vars_and_fish_quote_escape()
     // 3. Approved manifest with hostile quoting payload (Fish `\'` breakout, `$(...)`, backticks,
     //    trailing backslash) MUST be safely quoted across Bash, Zsh, and Fish.
     let hostile_val = r#"x\'(id)\'$(whoami)`uname`\"#;
-    fs::write(&safe_manifest, format!("[env]\nSAFE_HOSTILE = {hostile_val}\n")).unwrap();
+    fs::write(
+        &safe_manifest,
+        format!("[env]\nSAFE_HOSTILE = {hostile_val}\n"),
+    )
+    .unwrap();
     trust_store.allow_manifest(&safe_manifest).unwrap();
 
-    let fish =
-        eval_hook_for_dir(&safe_repo, Some(tmp.path()), &[], HookShell::Fish, &trust_store)
-            .unwrap();
+    let fish = eval_hook_for_dir(
+        &safe_repo,
+        Some(tmp.path()),
+        &[],
+        HookShell::Fish,
+        &trust_store,
+    )
+    .unwrap();
     assert_eq!(fish.trust_status, HookTrustStatus::Approved);
     let fish_line = fish
         .shell_script

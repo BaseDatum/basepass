@@ -249,8 +249,12 @@ impl PinAttemptTracker {
             wrapped_bytes: decoded.wrapped_bytes,
         };
         let mac_key = self.keystore.unwrap_key(&wrapped).ok()?;
-        let expected_mac =
-            compute_record_mac(mac_key.as_bytes(), &self.vault_tag, decoded.attempts, &wrapped);
+        let expected_mac = compute_record_mac(
+            mac_key.as_bytes(),
+            &self.vault_tag,
+            decoded.attempts,
+            &wrapped,
+        );
         if !bool::from(expected_mac.ct_eq(&decoded.mac)) {
             return None;
         }
@@ -373,8 +377,9 @@ fn compute_record_mac(
     let slot_bytes = wrapped.key_slot.as_bytes();
     let slot_len = slot_bytes.len() as u16;
     let wrapped_len = wrapped.wrapped_bytes.len() as u32;
-    let mut input =
-        Vec::with_capacity(32 + VAULT_TAG_LEN + 4 + 2 + 2 + slot_bytes.len() + 4 + wrapped.wrapped_bytes.len());
+    let mut input = Vec::with_capacity(
+        32 + VAULT_TAG_LEN + 4 + 2 + 2 + slot_bytes.len() + 4 + wrapped.wrapped_bytes.len(),
+    );
     input.extend_from_slice(mac_key);
     input.extend_from_slice(vault_tag);
     input.extend_from_slice(&attempts.to_be_bytes());

@@ -138,7 +138,9 @@ mod tests {
             return Err("unterminated single quote".to_owned());
         }
         if chars.next().is_some() {
-            return Err("unexpected unquoted characters after closing quote (breakout!)".to_owned());
+            return Err(
+                "unexpected unquoted characters after closing quote (breakout!)".to_owned(),
+            );
         }
         Ok(decoded)
     }

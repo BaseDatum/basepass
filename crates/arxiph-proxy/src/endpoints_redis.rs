@@ -87,9 +87,7 @@ pub(crate) async fn handle_redis_client(
         }
         Ok(Err(RedisClientAuthError::Io(err))) => return Err(err),
         Err(_) => {
-            let _ = client
-                .write_all(b"-ERR authentication timed out\r\n")
-                .await;
+            let _ = client.write_all(b"-ERR authentication timed out\r\n").await;
             let _ = client.flush().await;
             return Ok(());
         }
@@ -141,9 +139,9 @@ pub(crate) async fn handle_redis_client(
         return Ok(());
     }
 
-    let secret = resolver.resolve(&cfg.secret_ref).map_err(|_| {
-        "unable to resolve Redis secret".to_owned()
-    })?;
+    let secret = resolver
+        .resolve(&cfg.secret_ref)
+        .map_err(|_| "unable to resolve Redis secret".to_owned())?;
 
     let mut auth_cmd = Zeroizing::new(String::new());
     if let Some(user) = cfg.username.as_deref().filter(|u| !u.is_empty()) {

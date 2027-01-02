@@ -1631,10 +1631,7 @@ async fn r7_raw_pb_propose_is_removed_and_direct_sdk_bypass_is_blocked_at_merge(
             .await
             .expect("structured error");
         assert_eq!(res.is_error, Some(true), "column {bad_col} must fail");
-        assert_eq!(
-            res.structured_content.expect("sc")["code"],
-            json!("E8507")
-        );
+        assert_eq!(res.structured_content.expect("sc")["code"], json!("E8507"));
     }
 
     // 5. Defense-in-depth: even if a rogue seat bypasses `arxiph-mcp` and submits raw signed

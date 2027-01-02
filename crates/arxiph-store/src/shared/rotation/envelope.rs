@@ -323,8 +323,30 @@ mod tests {
 
         // CNSA 2.0 refuses Standard (0x01) recipient key and Standard (0x01) signing key.
         let member_hex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        assert!(seal_vault_key_envelope(SecurityLevel::Cnsa2, vault_id, 2, member_hex, &std_recipient_sk.public_key(), &vik, &cnsa_issuer_sk).is_err());
-        assert!(seal_vault_key_envelope(SecurityLevel::Cnsa2, vault_id, 2, member_hex, &cnsa_recipient_sk.public_key(), &vik, &std_issuer_sk).is_err());
+        assert!(
+            seal_vault_key_envelope(
+                SecurityLevel::Cnsa2,
+                vault_id,
+                2,
+                member_hex,
+                &std_recipient_sk.public_key(),
+                &vik,
+                &cnsa_issuer_sk
+            )
+            .is_err()
+        );
+        assert!(
+            seal_vault_key_envelope(
+                SecurityLevel::Cnsa2,
+                vault_id,
+                2,
+                member_hex,
+                &cnsa_recipient_sk.public_key(),
+                &vik,
+                &std_issuer_sk
+            )
+            .is_err()
+        );
 
         let envelope = seal_vault_key_envelope(
             SecurityLevel::Cnsa2,
@@ -341,9 +363,13 @@ mod tests {
         assert_eq!(envelope.security_level, SecurityLevel::Cnsa2);
 
         let issuer_vk = cnsa_issuer_sk.verifying_key();
-        let opened =
-            open_vault_key_envelope(&envelope, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk)
-                .expect("open CNSA 2.0 envelope");
+        let opened = open_vault_key_envelope(
+            &envelope,
+            &cnsa_recipient_sk,
+            SecurityLevel::Cnsa2,
+            &issuer_vk,
+        )
+        .expect("open CNSA 2.0 envelope");
         assert_eq!(opened, vik);
 
         // A self-signed envelope forged by an unpinned attacker key (valid attestation under its
@@ -361,20 +387,52 @@ mod tests {
         )
         .expect("seal forged envelope");
         assert!(
-            open_vault_key_envelope(&forged, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk)
-                .is_err(),
+            open_vault_key_envelope(
+                &forged,
+                &cnsa_recipient_sk,
+                SecurityLevel::Cnsa2,
+                &issuer_vk
+            )
+            .is_err(),
             "self-signed envelope from unpinned attacker key must fail closed"
         );
 
         // Wrong recipient, wrong pinned issuer, tampered signature, tampered key_version fail closed.
-        assert!(open_vault_key_envelope(&envelope, &other_sk, SecurityLevel::Cnsa2, &issuer_vk).is_err());
-        assert!(open_vault_key_envelope(&envelope, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &wrong_issuer_sk.verifying_key()).is_err());
+        assert!(
+            open_vault_key_envelope(&envelope, &other_sk, SecurityLevel::Cnsa2, &issuer_vk)
+                .is_err()
+        );
+        assert!(
+            open_vault_key_envelope(
+                &envelope,
+                &cnsa_recipient_sk,
+                SecurityLevel::Cnsa2,
+                &wrong_issuer_sk.verifying_key()
+            )
+            .is_err()
+        );
         let mut bad_sig = envelope.clone();
         bad_sig.attestation.signature[0] ^= 0x01;
-        assert!(open_vault_key_envelope(&bad_sig, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk).is_err());
+        assert!(
+            open_vault_key_envelope(
+                &bad_sig,
+                &cnsa_recipient_sk,
+                SecurityLevel::Cnsa2,
+                &issuer_vk
+            )
+            .is_err()
+        );
         let mut bad_ver = envelope;
         bad_ver.key_version = 3;
-        assert!(open_vault_key_envelope(&bad_ver, &cnsa_recipient_sk, SecurityLevel::Cnsa2, &issuer_vk).is_err());
+        assert!(
+            open_vault_key_envelope(
+                &bad_ver,
+                &cnsa_recipient_sk,
+                SecurityLevel::Cnsa2,
+                &issuer_vk
+            )
+            .is_err()
+        );
 
         // Standard envelope refused when CNSA 2.0 minimum is required.
         let std_env = seal_vault_key_envelope(
@@ -387,6 +445,14 @@ mod tests {
             &std_issuer_sk,
         )
         .expect("seal Standard envelope");
-        assert!(open_vault_key_envelope(&std_env, &std_recipient_sk, SecurityLevel::Cnsa2, &std_issuer_sk.verifying_key()).is_err());
+        assert!(
+            open_vault_key_envelope(
+                &std_env,
+                &std_recipient_sk,
+                SecurityLevel::Cnsa2,
+                &std_issuer_sk.verifying_key()
+            )
+            .is_err()
+        );
     }
 }

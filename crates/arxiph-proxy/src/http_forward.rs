@@ -77,7 +77,10 @@ pub(crate) async fn forward_http_request<W: AsyncWrite + Unpin>(
             "Blocked: secret injection requires HTTPS (TLS); refusing plaintext HTTP.".to_owned();
         policy.record_audit(
             grant,
-            cx_refs.first().map(String::as_str).unwrap_or("plaintext_http"),
+            cx_refs
+                .first()
+                .map(String::as_str)
+                .unwrap_or("plaintext_http"),
             host,
             &method,
             &path_only,

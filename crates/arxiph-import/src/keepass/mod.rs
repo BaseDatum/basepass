@@ -1011,10 +1011,12 @@ fn import_standalone_passkey(
             detail: "Arxiph:Passkey has exhausted sign_count (u32::MAX)".to_owned(),
         });
     }
-    passkey.validate().map_err(|err| ImportError::MalformedInput {
-        format: ImportFormat::KeePassKdbx,
-        detail: format!("invalid Arxiph:Passkey: {err}"),
-    })?;
+    passkey
+        .validate()
+        .map_err(|err| ImportError::MalformedInput {
+            format: ImportFormat::KeePassKdbx,
+            detail: format!("invalid Arxiph:Passkey: {err}"),
+        })?;
 
     Ok((
         ItemContent::Passkey(Box::new(PasskeyItem { passkey, uris })),

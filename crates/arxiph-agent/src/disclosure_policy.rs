@@ -216,7 +216,11 @@ pub(crate) fn lookup_seat_disclosure(
 mod tests {
     use super::*;
 
-    fn sample_record(status: &str, expires_at_unix_secs: u64, items: Vec<ItemId>) -> SeatDisclosureRecord {
+    fn sample_record(
+        status: &str,
+        expires_at_unix_secs: u64,
+        items: Vec<ItemId>,
+    ) -> SeatDisclosureRecord {
         SeatDisclosureRecord {
             grant_id: "00112233445566778899aabbccddeeff".to_owned(),
             label: "Server Seat".to_owned(),

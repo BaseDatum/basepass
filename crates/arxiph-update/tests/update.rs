@@ -145,7 +145,12 @@ fn manifest_rejects_expired_and_excessive_ttl_manifests() {
     let mut long_ttl = m.clone();
     long_ttl.expires_at = manifest::format_rfc3339_utc(base + manifest::MAX_MANIFEST_TTL_SECS + 1);
     assert!(matches!(
-        manifest::parse_verified_at(&signer.latest_json(&long_ttl), &signer.keys(), None, base + 10),
+        manifest::parse_verified_at(
+            &signer.latest_json(&long_ttl),
+            &signer.keys(),
+            None,
+            base + 10
+        ),
         Err(UpdateError::Manifest(_))
     ));
 

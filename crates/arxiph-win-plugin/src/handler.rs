@@ -105,7 +105,11 @@ struct TransactionState {
 }
 
 impl TransactionState {
-    fn check_not_replayed(&self, tx_id: Uuid, request_digest: [u8; 32]) -> Result<(), WinPluginError> {
+    fn check_not_replayed(
+        &self,
+        tx_id: Uuid,
+        request_digest: [u8; 32],
+    ) -> Result<(), WinPluginError> {
         if tx_id.is_nil() {
             return Err(WinPluginError::InvalidRequestSignature(
                 "nil transaction_id is not permitted".to_owned(),

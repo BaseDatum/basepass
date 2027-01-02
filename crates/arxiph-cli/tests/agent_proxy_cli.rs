@@ -9,10 +9,10 @@ use std::fs;
 use arxiph_cli::commands::env_hook::{
     HookArgs, HookCommand, execute_env_check, run_hook_command, run_hook_command_with_store,
 };
-use arxiph_proxy::env_hook::HookTrustStore;
 use arxiph_cli::{Cli, Command, dispatch_cli};
 use arxiph_core::item::{ApiCredentialItem, ItemContent, ItemMetadata, ItemPayload, VaultItem};
 use arxiph_crypto::{ItemType, secret_string};
+use arxiph_proxy::env_hook::HookTrustStore;
 use arxiph_store::{ArxiphVault, VaultOpenOptions, VaultProfile, VaultStore as _};
 use clap::{CommandFactory as _, Parser as _};
 

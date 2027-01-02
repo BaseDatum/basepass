@@ -204,9 +204,7 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
                 .current()
                 .is_some_and(|p| p.request_id == request_id);
             state.desktop.ipc_approvals.remove(request_id);
-            if was_active
-                && let Some(next) = state.desktop.ipc_approvals.current()
-            {
+            if was_active && let Some(next) = state.desktop.ipc_approvals.current() {
                 tx.announce(
                     format!(
                         "Next local IPC request from {}: {}",

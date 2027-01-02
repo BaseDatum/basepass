@@ -250,7 +250,8 @@ impl LinkFetch for SafeLinkFetch {
     }
 
     async fn store_get(&self, base_url: &str, path: &str) -> Result<Option<Vec<u8>>, LinkError> {
-        validate_https_url(base_url).map_err(|err| LinkError::Transport(err.message().to_owned()))?;
+        validate_https_url(base_url)
+            .map_err(|err| LinkError::Transport(err.message().to_owned()))?;
         let rel = validate_store_path(path)?;
         let base = base_url.trim().trim_end_matches('/');
         let url = format!("{base}/{rel}");
@@ -291,7 +292,8 @@ impl LinkFetch for SafeLinkFetch {
         base_url: &str,
         envelope: &LinkRequestEnvelope,
     ) -> Result<LinkResponse, LinkError> {
-        validate_https_url(base_url).map_err(|err| LinkError::Transport(err.message().to_owned()))?;
+        validate_https_url(base_url)
+            .map_err(|err| LinkError::Transport(err.message().to_owned()))?;
         let url = base_url.trim().trim_end_matches('/');
         let body = encode_link_request(envelope);
 
@@ -340,7 +342,8 @@ impl LinkIntakePost for SafeLinkFetch {
         path: &str,
         body: Vec<u8>,
     ) -> Result<(u16, Vec<u8>), LinkError> {
-        validate_https_url(base_url).map_err(|err| LinkError::Transport(err.message().to_owned()))?;
+        validate_https_url(base_url)
+            .map_err(|err| LinkError::Transport(err.message().to_owned()))?;
         let rel = validate_store_path(path)?;
         let base = base_url.trim().trim_end_matches('/');
         let url = format!("{base}/{rel}");
@@ -388,7 +391,8 @@ pub(crate) async fn open_untrusted_link_with_mapper(
 ) -> Result<OpenedLink, StoreError> {
     let trimmed = url.trim();
     validate_untrusted_link_url(trimmed)?;
-    let fetch = SafeLinkFetch::new(options.timeout).map_err(|err| map_pb_err(map_link_error(err)))?;
+    let fetch =
+        SafeLinkFetch::new(options.timeout).map_err(|err| map_pb_err(map_link_error(err)))?;
     open_link_with_fetch(fetch, trimmed, &options)
         .await
         .map_err(map_pb_err)

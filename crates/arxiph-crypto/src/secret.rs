@@ -421,6 +421,10 @@ mod tests {
         let empty_oversized = Vec::with_capacity(128);
         assert!(secret_bytes(empty_oversized).expose_secret().is_empty());
         let empty_str_oversized = String::with_capacity(128);
-        assert!(secret_string(empty_str_oversized).expose_secret().is_empty());
+        assert!(
+            secret_string(empty_str_oversized)
+                .expose_secret()
+                .is_empty()
+        );
     }
 }

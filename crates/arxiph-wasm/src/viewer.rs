@@ -146,9 +146,8 @@ fn parse_fragment(input: &str) -> Result<ZeroizingFragment, LinkError> {
 /// browser viewer dials any relay WebSocket or store endpoint.
 fn validate_viewer_link_input(normalized_url: &str, same_origin_lan: bool) -> Result<(), String> {
     if !normalized_url.starts_with('#') {
-        arxiph_core::link_url::validate_https_url(normalized_url).map_err(|err| {
-            format_link_error(&LinkError::Malformed(err.message().to_owned()))
-        })?;
+        arxiph_core::link_url::validate_https_url(normalized_url)
+            .map_err(|err| format_link_error(&LinkError::Malformed(err.message().to_owned())))?;
     }
     let frag = decode_link_url(normalized_url).map_err(|err| format_link_error(&err))?;
 

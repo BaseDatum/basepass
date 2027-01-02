@@ -175,19 +175,20 @@ mod tests {
         ));
 
         // Attack 2: Set on item_uris or item_custom_fields.
-        let mutate_uri = [sample_op(
-            0,
-            ProposalOpKind::Set,
-            "item_uris",
-            Some("uri"),
-        )];
+        let mutate_uri = [sample_op(0, ProposalOpKind::Set, "item_uris", Some("uri"))];
         assert!(matches!(
             validate_proposal_ops(&mutate_uri, &OpSelection::All),
             Err(AgentError::InvalidScope(_))
         ));
 
         // Attack 3: Corrupt AEAD-bound metadata (`rev`, `key_version`, `item_type`).
-        for col in ["rev", "key_version", "item_type", "trashed_at_ms", "password_secret"] {
+        for col in [
+            "rev",
+            "key_version",
+            "item_type",
+            "trashed_at_ms",
+            "password_secret",
+        ] {
             let corrupt = [sample_op(
                 0,
                 ProposalOpKind::Set,
@@ -204,7 +205,12 @@ mod tests {
         }
 
         // Attack 4: Delete vault item or empty selection.
-        let delete_item = [sample_op(0, ProposalOpKind::Delete, VAULT_ITEMS_TABLE, None)];
+        let delete_item = [sample_op(
+            0,
+            ProposalOpKind::Delete,
+            VAULT_ITEMS_TABLE,
+            None,
+        )];
         assert!(matches!(
             validate_proposal_ops(&delete_item, &OpSelection::All),
             Err(AgentError::InvalidScope(_))

@@ -303,7 +303,9 @@ pub fn parse_rfc3339_utc(raw: &str) -> Result<u64, UpdateError> {
     let days_u64 = u64::try_from(days).map_err(|_| bad())?;
     days_u64
         .checked_mul(86_400)
-        .and_then(|s| s.checked_add(u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second)))
+        .and_then(|s| {
+            s.checked_add(u64::from(hour) * 3600 + u64::from(minute) * 60 + u64::from(second))
+        })
         .ok_or_else(bad)
 }
 

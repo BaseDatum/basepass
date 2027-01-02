@@ -300,7 +300,12 @@ impl<'a> ContactsService<'a> {
             ResolvedStatus::OwnerChanged => {
                 if let Some(ref canonical) = handle {
                     let prev_id = existing_contact_id.as_deref().unwrap_or("");
-                    schema::record_handle_takeover(self.vault, canonical, prev_id, system_now_ms())?;
+                    schema::record_handle_takeover(
+                        self.vault,
+                        canonical,
+                        prev_id,
+                        system_now_ms(),
+                    )?;
                 }
                 (LookupStatus::OwnerChanged, true)
             }
@@ -724,7 +729,8 @@ impl<'a> ContactsService<'a> {
 fn security_codes_match(expected: &str, provided: &str) -> bool {
     let expected_digits = security_code_groups(expected).concat();
     let provided_digits = security_code_groups(provided).concat();
-    if expected_digits.len() != SECURITY_CODE_DIGITS || expected_digits.len() != provided_digits.len()
+    if expected_digits.len() != SECURITY_CODE_DIGITS
+        || expected_digits.len() != provided_digits.len()
     {
         return false;
     }

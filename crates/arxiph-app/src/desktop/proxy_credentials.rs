@@ -202,8 +202,7 @@ mod tests {
                 .expect("rotate claude");
         assert_ne!(claude.expose_secret(), rotated.expose_secret());
 
-        delete_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code")
-            .expect("delete token");
+        delete_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code").expect("delete token");
         let after_delete =
             load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code", false)
                 .expect("recreate after delete");
@@ -216,7 +215,10 @@ mod tests {
         let url = format_seat_proxy_url("127.0.0.1:7461", &after_delete).expect("valid url");
         assert_eq!(
             url.expose_secret(),
-            format!("http://seat:{}@127.0.0.1:7461", after_delete.expose_secret())
+            format!(
+                "http://seat:{}@127.0.0.1:7461",
+                after_delete.expose_secret()
+            )
         );
     }
 }

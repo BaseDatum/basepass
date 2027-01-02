@@ -486,7 +486,10 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
     // 1. Desktop-style participant collection MUST fail closed for an unenrolled active seat
     //    instead of fabricating dummy target_level keys.
     let unenrolled = vault
-        .collect_enrolled_participants(&[("seat-unregistered".to_owned(), "Unregistered Seat".to_owned())])
+        .collect_enrolled_participants(&[(
+            "seat-unregistered".to_owned(),
+            "Unregistered Seat".to_owned(),
+        )])
         .expect("collect participants");
     let cnsa_signer = vault
         .load_or_create_signing_key(SecurityLevel::Cnsa2, base_ms + 5)
@@ -501,7 +504,12 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
     );
 
     assert!(matches!(
-        vault.set_security_level(SecurityLevel::Cnsa2, &unenrolled, &cnsa_signer, base_ms + 10),
+        vault.set_security_level(
+            SecurityLevel::Cnsa2,
+            &unenrolled,
+            &cnsa_signer,
+            base_ms + 10
+        ),
         Err(StoreError::IncompatibleParticipants { .. })
     ));
     assert_eq!(vault.security_level().unwrap(), SecurityLevel::Standard);
@@ -520,7 +528,10 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
         )
         .expect("register participant");
     let collected = vault
-        .collect_enrolled_participants(&[("seat-unregistered".to_owned(), "Registered CNSA Seat".to_owned())])
+        .collect_enrolled_participants(&[(
+            "seat-unregistered".to_owned(),
+            "Registered CNSA Seat".to_owned(),
+        )])
         .expect("collect registered participants");
     let report = vault
         .set_security_level(SecurityLevel::Cnsa2, &collected, &cnsa_signer, base_ms + 20)
@@ -529,7 +540,9 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
     assert_eq!(report.new_key_version, 2);
 
     // 3. Handoff envelopes are persisted in vault_key_handoffs (not dropped) and open cleanly.
-    let handoffs = vault.list_key_handoffs(Some(2)).expect("list persisted handoffs");
+    let handoffs = vault
+        .list_key_handoffs(Some(2))
+        .expect("list persisted handoffs");
     assert_eq!(handoffs.len(), 1);
     assert_eq!(handoffs[0].security_level, SecurityLevel::Cnsa2);
     assert_eq!(handoffs[0].wrap_alg_id, 0x02);
@@ -558,7 +571,12 @@ async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_
         .load_or_create_signing_key(SecurityLevel::Standard, base_ms + 30)
         .expect("load Standard signer");
     assert!(matches!(
-        vault.set_security_level(SecurityLevel::Standard, &collected, &std_signer, base_ms + 40),
+        vault.set_security_level(
+            SecurityLevel::Standard,
+            &collected,
+            &std_signer,
+            base_ms + 40
+        ),
         Err(StoreError::Validation(_))
     ));
     assert_eq!(vault.security_level().unwrap(), SecurityLevel::Cnsa2);
@@ -643,7 +661,12 @@ async fn set_security_level_is_atomic_and_rolls_back_all_items_on_mid_tx_failure
         .expect("install abort trigger");
 
     let err = vault
-        .set_security_level(SecurityLevel::Cnsa2, &participants, &cnsa_signer, base_ms + 50)
+        .set_security_level(
+            SecurityLevel::Cnsa2,
+            &participants,
+            &cnsa_signer,
+            base_ms + 50,
+        )
         .expect_err("mid-transaction failure must abort set_security_level");
     let _ = err;
 
@@ -693,7 +716,12 @@ async fn set_security_level_is_atomic_and_rolls_back_all_items_on_mid_tx_failure
 
     // Once the fault is cleared, the upgrade succeeds cleanly.
     let report = vault
-        .set_security_level(SecurityLevel::Cnsa2, &participants, &cnsa_signer, base_ms + 60)
+        .set_security_level(
+            SecurityLevel::Cnsa2,
+            &participants,
+            &cnsa_signer,
+            base_ms + 60,
+        )
         .expect("upgrade succeeds cleanly after rollback");
     assert_eq!(report.new_level, SecurityLevel::Cnsa2);
     assert_eq!(report.items_rewrapped, 2);
@@ -711,8 +739,7 @@ async fn self_signed_handoff_and_export_and_level_downgrade_fail_closed() {
     let legit_cnsa_vk = legit_cnsa_signer.verifying_key();
     let attacker_cnsa_signer = VaultSigningKey::generate(SecurityLevel::Cnsa2).unwrap();
     let victim_cnsa_sk = RecipientSecretKey::generate_cnsa2().unwrap();
-    let attacker_vik =
-        derive_vault_item_key(&VaultKey::from_bytes([0xde; 32]), vault_id.as_uuid());
+    let attacker_vik = derive_vault_item_key(&VaultKey::from_bytes([0xde; 32]), vault_id.as_uuid());
 
     // 1. Forged self-signed CNSA 2.0 handoff envelope MUST fail closed against pinned issuer key.
     let forged_handoff = seal_level_handoff_envelope(
@@ -751,13 +778,8 @@ async fn self_signed_handoff_and_export_and_level_downgrade_fail_closed() {
     )
     .expect("seal Standard handoff");
     assert!(
-        open_level_handoff_envelope(
-            &std_handoff,
-            &victim_std_sk,
-            &std_vk,
-            SecurityLevel::Cnsa2,
-        )
-        .is_err(),
+        open_level_handoff_envelope(&std_handoff, &victim_std_sk, &std_vk, SecurityLevel::Cnsa2,)
+            .is_err(),
         "Standard handoff must be rejected when expected_min_level is CNSA 2.0"
     );
 

@@ -92,7 +92,10 @@ impl SecretRule {
         if !is_https_scheme(scheme) {
             return false;
         }
-        let host_ok = self.hosts.iter().any(|p| p.matches_host_and_port(host, port));
+        let host_ok = self
+            .hosts
+            .iter()
+            .any(|p| p.matches_host_and_port(host, port));
         if !host_ok {
             return false;
         }
@@ -106,13 +109,20 @@ impl SecretRule {
         let Some((cand_host, cand_port)) = parse_host_and_optional_port(host) else {
             return false;
         };
-        self.matches_endpoint("https", &cand_host, cand_port.unwrap_or(DEFAULT_HTTPS_PORT), path)
+        self.matches_endpoint(
+            "https",
+            &cand_host,
+            cand_port.unwrap_or(DEFAULT_HTTPS_PORT),
+            path,
+        )
     }
 
     /// Returns `true` when `(host, port)` matches any host pattern on this rule.
     #[must_use]
     pub fn matches_host_and_port(&self, host: &str, port: u16) -> bool {
-        self.hosts.iter().any(|p| p.matches_host_and_port(host, port))
+        self.hosts
+            .iter()
+            .any(|p| p.matches_host_and_port(host, port))
     }
 
     /// Returns `true` when `host` (default port 443) matches any host pattern on this rule.
@@ -225,7 +235,12 @@ mod tests {
         assert!(!rule.matches_endpoint("https", "api.example.com", 8443, "/v1/allowed/items"));
         assert!(!rule.matches_endpoint("https", "api.example.com", 443, "/v1/allowed-evil"));
         assert!(!rule.matches_endpoint("https", "api.example.com", 443, "/v1/allowed/../admin"));
-        assert!(!rule.matches_endpoint("https", "api.example.com", 443, "/v1/allowed/%2e%2e/admin"));
+        assert!(!rule.matches_endpoint(
+            "https",
+            "api.example.com",
+            443,
+            "/v1/allowed/%2e%2e/admin"
+        ));
         assert!(!rule.matches_endpoint("https", "api.example.com", 443, "/v1/allowed/%2fadmin"));
         assert!(!rule.matches_endpoint("https", "api.example.com", 443, "/v1/allowed\\..\\admin"));
     }

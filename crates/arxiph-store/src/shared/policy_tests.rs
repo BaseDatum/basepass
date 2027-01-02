@@ -190,9 +190,7 @@ fn validate_permissions_change_rejects_loosening_vault_meta_and_excluded_tables(
 
 #[test]
 fn validate_accept_destination_rejects_personal_targets() {
-    assert!(
-        validate_accept_destination(&AcceptShareDestination::database("team_vault")).is_ok()
-    );
+    assert!(validate_accept_destination(&AcceptShareDestination::database("team_vault")).is_ok());
     for bad in ["", "  ", "personal", "personal.db", "PERSONAL.DB"] {
         assert!(matches!(
             validate_accept_destination(&AcceptShareDestination::database(bad)),

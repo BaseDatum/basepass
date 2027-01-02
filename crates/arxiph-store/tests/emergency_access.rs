@@ -226,8 +226,7 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
         &guardian_sign_sk,
     )
     .expect("sign recovery request");
-    verify_emergency_transition(&req_transition, SecurityLevel::Cnsa2)
-        .expect("verify transition");
+    verify_emergency_transition(&req_transition, SecurityLevel::Cnsa2).expect("verify transition");
 
     let requested = mgr
         .submit_recovery_request(&req_transition, t_req)
@@ -600,9 +599,8 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     mgr.ensure_schema().expect("ensure schema");
 
     let t0 = 1_767_052_800_000_u64;
-    let grantor_sk =
-        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x61; 32])
-            .expect("grantor sk");
+    let grantor_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x61; 32])
+        .expect("grantor sk");
     let grantor_vk = grantor_sk.verifying_key();
     let wrong_grantor_sk =
         VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x63; 32])
@@ -752,7 +750,10 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     let mut bad_sig_tail_req = valid_req.clone();
     let last = bad_sig_tail_req.signature.signature.len() - 1;
     bad_sig_tail_req.signature.signature[last] ^= 0x01;
-    assert!(mgr.submit_recovery_request(&bad_sig_tail_req, t0 + 500).is_err());
+    assert!(
+        mgr.submit_recovery_request(&bad_sig_tail_req, t0 + 500)
+            .is_err()
+    );
 
     // Submit valid request, approve early, release envelope.
     mgr.submit_recovery_request(&valid_req, t0 + 500)
@@ -866,12 +867,10 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
 
     let xwing_sk = RecipientSecretKey::from_seed_deterministic(&[0x91; 32]);
     let cnsa_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x92; 32]);
-    let std_signer =
-        VaultSigningKey::from_seed_deterministic(SecurityLevel::Standard, [0x93; 32])
-            .expect("Standard signer");
-    let cnsa_signer =
-        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x94; 32])
-            .expect("CNSA 2.0 signer");
+    let std_signer = VaultSigningKey::from_seed_deterministic(SecurityLevel::Standard, [0x93; 32])
+        .expect("Standard signer");
+    let cnsa_signer = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x94; 32])
+        .expect("CNSA 2.0 signer");
     let cnsa_guardian_signer =
         VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x95; 32])
             .expect("CNSA 2.0 guardian signer");

@@ -35,11 +35,7 @@ pub trait RequestSignatureVerifier: Send + Sync {
     ) -> Result<(), WinPluginError>;
 
     /// Verify `pbRequestSignature` on `CancelOperation`.
-    fn verify_cancel(
-        &self,
-        transaction_id: Uuid,
-        signature: &[u8],
-    ) -> Result<(), WinPluginError>;
+    fn verify_cancel(&self, transaction_id: Uuid, signature: &[u8]) -> Result<(), WinPluginError>;
 }
 
 /// Structural fail-closed verifier requiring a non-empty request signature byte slice and a
@@ -75,11 +71,7 @@ impl RequestSignatureVerifier for RequireNonEmptySignatureVerifier {
         Ok(())
     }
 
-    fn verify_cancel(
-        &self,
-        transaction_id: Uuid,
-        signature: &[u8],
-    ) -> Result<(), WinPluginError> {
+    fn verify_cancel(&self, transaction_id: Uuid, signature: &[u8]) -> Result<(), WinPluginError> {
         if transaction_id.is_nil() {
             return Err(WinPluginError::InvalidRequestSignature(
                 "nil transaction_id is not permitted in CancelOperation".to_owned(),

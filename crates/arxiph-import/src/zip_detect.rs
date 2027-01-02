@@ -110,8 +110,7 @@ pub(crate) fn inspect_zip_for_detection(bytes: &[u8]) -> Result<ZipDetectionInfo
                 let actual_len = buf.len() as u64;
                 let ratio_ok = (actual_len == 0 || compressed_size > 0)
                     && (actual_len <= MIN_ZIP_RATIO_CHECK_BYTES
-                        || actual_len
-                            <= compressed_size.saturating_mul(MAX_ZIP_COMPRESSION_RATIO));
+                        || actual_len <= compressed_size.saturating_mul(MAX_ZIP_COMPRESSION_RATIO));
                 if actual_len <= max_probe && ratio_ok {
                     data_json_probe = Some(secret_bytes(buf));
                 } else {

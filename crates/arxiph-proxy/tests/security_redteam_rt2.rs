@@ -273,7 +273,10 @@ async fn r4_blocks_plaintext_http_scrubs_response_headers_and_rejects_compressed
     )
     .await;
     assert!(resp_redir.starts_with("HTTP/1.1 302"), "got: {resp_redir}");
-    assert!(!resp_redir.contains(secret_val), "header leaked secret: {resp_redir}");
+    assert!(
+        !resp_redir.contains(secret_val),
+        "header leaked secret: {resp_redir}"
+    );
     assert!(resp_redir.contains("Location: https://api.r4.test/v2?api_key=cx://Work/Api/key"));
     assert!(resp_redir.contains("Set-Cookie: sid=cx://Work/Api/key; HttpOnly"));
     let upstream_seen = seen_req.lock().unwrap().to_ascii_lowercase();
@@ -442,7 +445,10 @@ async fn f6_and_f7_block_domain_fronting_path_traversal_ssrf_expired_connect_and
     )
     .await;
     for req in seen_bound.lock().unwrap().iter() {
-        assert!(!req.contains(api_secret), "traversal received secret: {req}");
+        assert!(
+            !req.contains(api_secret),
+            "traversal received secret: {req}"
+        );
     }
 
     // 3. F6 Expired seat cannot open blind CONNECT tunnel -> 407.
@@ -458,7 +464,10 @@ async fn f6_and_f7_block_domain_fronting_path_traversal_ssrf_expired_connect_and
     assert!(resp_exp.starts_with("HTTP/1.1 407"), "got: {resp_exp}");
 
     // 4. F6 Blind CONNECT SSRF to loopback / IMDS -> 403 and victim never connected.
-    for target in [format!("127.0.0.1:{ssrf_port}"), "169.254.169.254:80".to_owned()] {
+    for target in [
+        format!("127.0.0.1:{ssrf_port}"),
+        "169.254.169.254:80".to_owned(),
+    ] {
         let resp_ssrf = send_connect_and_inner(
             proxy.bound_addr(),
             "tok-live",
@@ -683,7 +692,10 @@ async fn r5_protocol_endpoints_reject_unauth_http_csrf_expired_and_enforce_appro
     let n = exp_cli.read(&mut buf).await.unwrap();
     assert!(String::from_utf8_lossy(&buf[..n]).contains("-WRONGPASS"));
 
-    assert!(!up_hit.load(Ordering::SeqCst), "upstream must NEVER be touched");
+    assert!(
+        !up_hit.load(Ordering::SeqCst),
+        "upstream must NEVER be touched"
+    );
     assert!(
         audit
             .list()
@@ -705,7 +717,9 @@ fn f8_connect_writes_0600_atomically_and_rejects_symlinks() {
         seat_label: "Claude Code".to_owned(),
         mcp_url: "http://127.0.0.1:7460/mcp".to_owned(),
         mcp_bearer_token: secret_string("pbseat_test_random_token_1234567890".to_owned()),
-        proxy_url: secret_string("http://seat:pxy_test_random_token_1234567890@127.0.0.1:7461".to_owned()),
+        proxy_url: secret_string(
+            "http://seat:pxy_test_random_token_1234567890@127.0.0.1:7461".to_owned(),
+        ),
         ca_pem_path: state_dir.join("ca").join("arxiph-local-ca.pem"),
     };
 
@@ -726,7 +740,10 @@ fn f8_connect_writes_0600_atomically_and_rejects_symlinks() {
     // No leftover temp files in parent directory.
     for entry in fs::read_dir(target.parent().unwrap()).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        assert!(!name.contains(".tmp."), "stale temp file left behind: {name}");
+        assert!(
+            !name.contains(".tmp."),
+            "stale temp file left behind: {name}"
+        );
     }
 
     disconnect(AgentTool::ClaudeCode, &paths).expect("disconnect");
