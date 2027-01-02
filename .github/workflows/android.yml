@@ -31,7 +31,7 @@ jobs:
       - name: Configure Private Base git auth
         uses: ./.github/actions/setup-privatebase-git
         with:
-          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
       - name: Free disk space (keep preinstalled Android SDK and NDK)
         run: |
           df -h /

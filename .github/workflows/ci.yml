@@ -31,7 +31,7 @@ jobs:
       - name: Configure Private Base git auth
         uses: ./.github/actions/setup-privatebase-git
         with:
-          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
@@ -49,7 +49,7 @@ jobs:
       - name: Configure Private Base git auth
         uses: ./.github/actions/setup-privatebase-git
         with:
-          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
       - name: Free disk space on Linux runner
         run: |
           df -h /
@@ -127,7 +127,7 @@ jobs:
       - name: Configure Private Base git auth
         uses: ./.github/actions/setup-privatebase-git
         with:
-          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
       - name: Install clang for wasm32 C dependencies
         run: |
           sudo apt-get update
@@ -170,7 +170,7 @@ jobs:
       - name: Configure Private Base git auth
         uses: ./.github/actions/setup-privatebase-git
         with:
-          token: ${{ secrets.PRIVATEBASE_GIT_TOKEN }}
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
       - name: Install Linux dependencies for workspace path crates
         run: |
           sudo apt-get update
