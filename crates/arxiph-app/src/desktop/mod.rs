@@ -22,6 +22,8 @@ pub mod ipc_approval;
 pub mod ipc_server;
 #[cfg(not(target_os = "ios"))]
 pub mod mcp_server;
+#[cfg(not(target_os = "ios"))]
+pub mod proxy_credentials;
 pub mod quick_access;
 pub mod security;
 pub mod shortcuts;

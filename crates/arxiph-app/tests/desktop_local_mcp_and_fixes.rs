@@ -1206,12 +1206,14 @@ mod agent_tray {
         vault.on_unlocked().expect("schema");
 
         let inbox = WorkerInbox::new();
-        let proxy = DesktopAgentProxyRuntime::start(
+        let proxy_ks = InMemoryKeystore::new();
+        let proxy = DesktopAgentProxyRuntime::start_with_keystore(
             "127.0.0.1:0".parse().unwrap(),
             Arc::clone(&vault),
             "tray-e2e",
             dir.path(),
             inbox.clone(),
+            &proxy_ks,
         )
         .await
         .expect("start proxy runtime");
@@ -1658,4 +1660,82 @@ mod pending_tray {
         assert!(commands(&mut rx).is_empty());
         assert!(rt.state.desktop.window_visible);
     }
+}
+
+#[cfg(not(target_os = "ios"))]
+#[test]
+fn desktop_tool_connect_uses_distinct_per_seat_proxy_tokens_and_rejects_static_credential() {
+    use arxiph_app::desktop::agent_proxy::{
+        build_connect_plan, delete_seat_proxy_token_in, execute_connect,
+        load_or_create_seat_proxy_token_in,
+    };
+    use arxiph_proxy::connect::{AgentTool, ConnectPaths};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let paths = ConnectPaths::new(tmp.path().join("home"), tmp.path().join("state"));
+    let ca_pem = tmp.path().join("ca").join("arxiph-local-ca.pem");
+    let ks = InMemoryKeystore::new();
+    let (mcp_tok, _) =
+        load_or_create_bearer_token_in(&ks, "/tmp/vault.db", false).expect("mcp token");
+
+    // Static shared credential ("arxiph-local") MUST be rejected fail-closed.
+    let static_tok = secret_string("arxiph-local".to_owned());
+    assert!(
+        build_connect_plan(
+            AgentTool::ClaudeCode,
+            &paths,
+            "http://127.0.0.1:7460/mcp",
+            &mcp_tok,
+            "127.0.0.1:7461",
+            &static_tok,
+            &ca_pem,
+        )
+        .is_err(),
+        "static arxiph-local proxy credential must be rejected"
+    );
+
+    // Distinct tools MUST receive distinct 256-bit keystore-minted proxy tokens.
+    let claude_tok =
+        load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code", false)
+            .expect("claude proxy token");
+    let codex_tok =
+        load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-codex", false)
+            .expect("codex proxy token");
+    assert_ne!(claude_tok.expose_secret(), codex_tok.expose_secret());
+    assert_ne!(claude_tok.expose_secret(), "arxiph-local");
+
+    let claude_plan = execute_connect(
+        AgentTool::ClaudeCode,
+        &paths,
+        "http://127.0.0.1:7460/mcp",
+        &mcp_tok,
+        "127.0.0.1:7461",
+        &claude_tok,
+        &ca_pem,
+    )
+    .expect("connect claude");
+    let codex_plan = execute_connect(
+        AgentTool::Codex,
+        &paths,
+        "http://127.0.0.1:7460/mcp",
+        &mcp_tok,
+        "127.0.0.1:7461",
+        &codex_tok,
+        &ca_pem,
+    )
+    .expect("connect codex");
+
+    assert!(claude_plan.proposed_contents.contains(claude_tok.expose_secret()));
+    assert!(!claude_plan.proposed_contents.contains("arxiph-local"));
+    assert!(codex_plan.proposed_contents.contains(codex_tok.expose_secret()));
+    assert!(!codex_plan.proposed_contents.contains("arxiph-local"));
+    assert!(!codex_plan.proposed_contents.contains(claude_tok.expose_secret()));
+
+    // Deleting the seat token (as Disconnect does) forces a fresh token on next connect.
+    delete_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code")
+        .expect("delete claude proxy token");
+    let refreshed =
+        load_or_create_seat_proxy_token_in(&ks, "/tmp/vault.db", "seat-claude-code", false)
+            .expect("mint fresh claude proxy token");
+    assert_ne!(refreshed.expose_secret(), claude_tok.expose_secret());
 }

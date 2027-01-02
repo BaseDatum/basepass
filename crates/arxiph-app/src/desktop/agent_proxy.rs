@@ -34,10 +34,14 @@ use arxiph_proxy::policy::{
     PolicyEngine, ProxyAuditAction, ProxyAuditEntry, ProxyAuditLog, SecretResolver,
 };
 use arxiph_store::{ArxiphVault, ItemFilter, VaultStore as _};
-use privatebase::sync_engine::{InMemoryKeystore, Keystore};
+use privatebase::sync_engine::Keystore;
 use uuid::Uuid;
 
 use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
+pub use crate::desktop::proxy_credentials::{
+    delete_seat_proxy_token, delete_seat_proxy_token_in, format_seat_proxy_url,
+    load_or_create_seat_proxy_token, load_or_create_seat_proxy_token_in, resolve_proxy_keystore,
+};
 use crate::desktop_state::{
     AgentApprovalChoice, DesktopEvent, ProtocolEndpointUiRow, ToolConnectUiRow, ToolConnectUiStatus,
 };
@@ -218,15 +222,17 @@ pub fn build_connect_plan(
     mcp_url: &str,
     mcp_bearer: &SecretString,
     proxy_addr: &str,
+    proxy_token: &SecretString,
     ca_pem_path: &Path,
 ) -> Result<arxiph_proxy::connect::ConnectPlan, String> {
     let seat_id = format!("seat-{}", tool.slug());
+    let proxy_url = format_seat_proxy_url(proxy_addr, proxy_token)?;
     let cfg = ConnectConfig {
         seat_id,
         seat_label: tool.display_name().to_owned(),
         mcp_url: mcp_url.to_owned(),
         mcp_bearer_token: mcp_bearer.clone(),
-        proxy_url: secret_string(format!("http://seat:arxiph-local@{proxy_addr}")),
+        proxy_url,
         ca_pem_path: ca_pem_path.to_path_buf(),
     };
     plan_connect(tool, paths, &cfg)
@@ -239,15 +245,17 @@ pub fn execute_connect(
     mcp_url: &str,
     mcp_bearer: &SecretString,
     proxy_addr: &str,
+    proxy_token: &SecretString,
     ca_pem_path: &Path,
 ) -> Result<arxiph_proxy::connect::ConnectPlan, String> {
     let seat_id = format!("seat-{}", tool.slug());
+    let proxy_url = format_seat_proxy_url(proxy_addr, proxy_token)?;
     let cfg = ConnectConfig {
         seat_id,
         seat_label: tool.display_name().to_owned(),
         mcp_url: mcp_url.to_owned(),
         mcp_bearer_token: mcp_bearer.clone(),
-        proxy_url: secret_string(format!("http://seat:arxiph-local@{proxy_addr}")),
+        proxy_url,
         ca_pem_path: ca_pem_path.to_path_buf(),
     };
     apply_connect(tool, paths, &cfg)
@@ -374,7 +382,7 @@ pub struct DesktopAgentProxyRuntime {
 
 impl DesktopAgentProxyRuntime {
     /// Start the per-vault local CA, outbound HTTP(S) proxy, and any saved fixed-port protocol
-    /// endpoints for `vault`.
+    /// endpoints for `vault` using the resolved OS keystore (honoring `ARXIPH_KEYSTORE`).
     pub async fn start(
         bind_addr: SocketAddr,
         vault: Arc<ArxiphVault>,
@@ -382,11 +390,22 @@ impl DesktopAgentProxyRuntime {
         data_dir: &Path,
         inbox: WorkerInbox,
     ) -> Result<Self, String> {
+        let ks = resolve_proxy_keystore()?;
+        Self::start_with_keystore(bind_addr, vault, vault_id, data_dir, inbox, ks.as_ref()).await
+    }
+
+    /// Keystore-injectable core of [`Self::start`] for hermetic tests.
+    pub async fn start_with_keystore(
+        bind_addr: SocketAddr,
+        vault: Arc<ArxiphVault>,
+        vault_id: &str,
+        data_dir: &Path,
+        inbox: WorkerInbox,
+        keystore: &dyn Keystore,
+    ) -> Result<Self, String> {
         let ca_dir = data_dir.join("ca");
-        // Honor ARXIPH_KEYSTORE=memory (and never touch the system trust store).
-        let ks: Box<dyn Keystore> = Box::new(InMemoryKeystore::new());
         let ca = Arc::new(
-            LocalCa::load_or_create(ks.as_ref(), vault_id, &ca_dir)
+            LocalCa::load_or_create(keystore, vault_id, &ca_dir)
                 .map_err(|e| format!("Failed initializing local proxy CA: {e}"))?,
         );
 
