@@ -431,7 +431,7 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
     let item_synced = |vault: &ArxiphVault| -> bool {
         let pb = vault.privatebase();
         let id_str = item_id.to_string();
-        let Some(vault_id_str) = pb
+        let Some(_vault_id_str) = pb
             .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
             .ok()
             .and_then(|r| {
@@ -444,7 +444,11 @@ async fn travel_mode_two_device_purge_emits_zero_tombstones_and_resyncs_cleanly(
             return false;
         };
         let has_meta_key = pb
-            .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+            .get_secret(
+                "vault_meta",
+                (arxiph_store::VAULT_META_SINGLETON_KEY,),
+                "vault_item_key",
+            )
             .ok()
             .flatten()
             .is_some_and(|h| {

@@ -54,10 +54,13 @@ fn configure_hub(vault: &ArxiphVault, hub: &Arc<InMemoryRendezvousHub>) {
 }
 
 fn read_vault_item_key_raw(vault: &ArxiphVault) -> VaultItemKey {
-    let vault_id_str = vault.vault_id().to_string();
     let handle = vault
         .privatebase()
-        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .get_secret(
+            "vault_meta",
+            (arxiph_store::VAULT_META_SINGLETON_KEY,),
+            "vault_item_key",
+        )
         .expect("read vault_item_key")
         .expect("vault_item_key present");
     let raw = handle.reveal_bytes().expect("reveal vault_item_key");

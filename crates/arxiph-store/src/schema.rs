@@ -26,6 +26,23 @@ pub const MOBILE_BLOB_CACHE_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
 /// Canonical synced column-history table managed by Private Base (`sqlite-change-capture`).
 pub const COLUMN_HISTORY_TABLE: &str = sqlite_change_capture::COLUMN_HISTORY_TABLE;
 
+/// Canonical singleton primary key for `vault_meta`.
+///
+/// Enforces that `vault_meta` holds at most one row so `ColumnMergeRule::Ranked` on
+/// `security_level` applies across every write and no peer can inject a second row.
+pub const VAULT_META_SINGLETON_KEY: &str = "singleton";
+
+/// `BEFORE INSERT` SQLite guard refusing any `vault_meta` row whose `singleton` PK is not
+/// [`VAULT_META_SINGLETON_KEY`]. Installed in [`initialize_schema`].
+pub const VAULT_META_SINGLETON_TRIGGER_DDL: &str = "\
+CREATE TRIGGER IF NOT EXISTS arxiph_vault_meta_singleton_insert
+BEFORE INSERT ON vault_meta
+FOR EACH ROW
+WHEN NEW.singleton != 'singleton'
+BEGIN
+    SELECT RAISE(ABORT, 'vault_meta singleton key must be ''singleton''');
+END;";
+
 /// All 14 Arxiph synced SQLite table names in canonical initialization order.
 pub const SYNCED_TABLES: &[&str] = &[
     "vault_meta",
@@ -83,9 +100,10 @@ pub const BLOB_COLUMNS: &[(&str, &str)] = &[
 /// Ordered DDL statements creating all 14 synced Arxiph tables and non-unique lookup
 /// indexes. Idempotent (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`).
 pub const SCHEMA_DDL: &[&str] = &[
-    // 1. vault_meta
+    // 1. vault_meta (singleton row keyed by constant `singleton = 'singleton'`)
     "CREATE TABLE IF NOT EXISTS vault_meta (
-        vault_id TEXT PRIMARY KEY NOT NULL,
+        singleton TEXT PRIMARY KEY NOT NULL,
+        vault_id TEXT NOT NULL DEFAULT '',
         vault_name TEXT NOT NULL DEFAULT '',
         vault_item_key BLOB NOT NULL DEFAULT X'',
         key_version INTEGER NOT NULL DEFAULT 1,
@@ -377,10 +395,12 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
         pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
     }
 
-    // 1b. In-place upgrade for pre-existing vaults created before `vault_meta.security_level`.
-    // Existing vaults stay on `standard` until explicitly upgraded; newly created vaults default
-    // to `cnsa_2_0` via the table DDL and `ensure_vault_meta`.
-    ensure_vault_meta_security_level_column(&db)?;
+    // 1b. Enforce `vault_meta` singleton primary key (`singleton = 'singleton'`) at SQLite level.
+    db.with_connection(|conn| {
+        conn.execute_batch(VAULT_META_SINGLETON_TRIGGER_DDL)
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .map_err(|err| StoreError::Schema(format!("install vault_meta singleton trigger: {err}")))?;
 
     // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
     let sync_opts = SyncTableOptions::default();
@@ -543,7 +563,7 @@ fn mobile_schema_already_initialized(
     if !synced_ok {
         return false;
     }
-    if !tables_ok || !vault_meta_has_security_level_column(db) {
+    if !tables_ok || !vault_meta_has_required_columns(db) {
         return false;
     }
 
@@ -562,7 +582,7 @@ fn mobile_schema_already_initialized(
     })
 }
 
-fn vault_meta_has_security_level_column(db: &privatebase::sync_engine::SyncedDatabase) -> bool {
+fn vault_meta_has_required_columns(db: &privatebase::sync_engine::SyncedDatabase) -> bool {
     db.with_connection(|conn| {
         let mut stmt = conn
             .prepare("PRAGMA table_info(vault_meta)")
@@ -570,33 +590,20 @@ fn vault_meta_has_security_level_column(db: &privatebase::sync_engine::SyncedDat
         let cols = stmt
             .query_map([], |row| row.get::<_, String>(1))
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        let mut has_singleton = false;
+        let mut has_security_level = false;
         for col in cols {
-            if col.map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?
-                == "security_level"
-            {
-                return Ok(true);
+            let name =
+                col.map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+            if name == "singleton" {
+                has_singleton = true;
+            } else if name == "security_level" {
+                has_security_level = true;
             }
         }
-        Ok(false)
+        Ok(has_singleton && has_security_level)
     })
     .unwrap_or(false)
-}
-
-fn ensure_vault_meta_security_level_column(
-    db: &privatebase::sync_engine::SyncedDatabase,
-) -> Result<(), StoreError> {
-    if vault_meta_has_security_level_column(db) {
-        return Ok(());
-    }
-    db.with_connection(|conn| {
-        conn.execute(
-            "ALTER TABLE vault_meta ADD COLUMN security_level TEXT NOT NULL DEFAULT 'standard'",
-            [],
-        )
-        .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
-        Ok(())
-    })
-    .map_err(|err| StoreError::Schema(format!("upgrade vault_meta.security_level: {err}")))
 }
 
 /// Run [`sqlite_change_capture::validate_table_for_sync`] against every one of the 14 synced

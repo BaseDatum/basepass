@@ -674,23 +674,23 @@ impl ArxiphVault {
         self.profile
     }
 
-    /// Read this vault's configured [`SecurityLevel`] from `vault_meta` (defaults to
-    /// [`SecurityLevel::Cnsa2`] for newly created vaults).
+    /// Read this vault's configured [`SecurityLevel`] from the singleton `vault_meta` row
+    /// (defaults to [`SecurityLevel::Cnsa2`] when uninitialized).
     pub fn security_level(&self) -> Result<SecurityLevel, StoreError> {
         self.ensure_unlocked()?;
-        let res = self
-            .pb
-            .query(
-                "SELECT security_level FROM vault_meta ORDER BY created_at_ms ASC, vault_id ASC LIMIT 1",
-                (),
-            )
-            .map_err(StoreError::from_privatebase)?;
-        let Some(row) = res.rows.first() else {
-            return Ok(self.initial_security_level);
-        };
-        let raw = row.as_str(0).unwrap_or(SecurityLevel::Cnsa2.as_str());
-        SecurityLevel::parse_str(raw)
-            .ok_or_else(|| StoreError::Schema(format!("invalid vault_meta.security_level '{raw}'")))
+        match crate::vault_meta::load_vault_meta_row(self)? {
+            Some(row) => Ok(row.security_level),
+            None => Ok(self.initial_security_level),
+        }
+    }
+
+    /// Read this vault's human-readable name from the singleton `vault_meta` row.
+    pub fn vault_name(&self) -> Result<Option<String>, StoreError> {
+        self.ensure_unlocked()?;
+        Ok(crate::vault_meta::load_vault_meta_row(self)?
+            .map(|row| row.vault_name)
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()))
     }
 
     /// Lock the vault, evicting all Private Base encryption keys from RAM, invalidating
@@ -1132,28 +1132,9 @@ impl ArxiphVault {
         *guard = id;
     }
 
-    /// Read `(vault_id, key_version)` from `vault_meta` if initialized.
+    /// Read `(vault_id, key_version)` from the singleton `vault_meta` row if initialized.
     pub(crate) fn load_vault_meta_header(&self) -> Result<Option<(VaultId, u32)>, StoreError> {
-        let res = self
-            .pb
-            .query(
-                "SELECT vault_id, key_version FROM vault_meta ORDER BY created_at_ms ASC, vault_id ASC LIMIT 1",
-                (),
-            )
-            .map_err(StoreError::from_privatebase)?;
-        let Some(row) = res.rows.first() else {
-            return Ok(None);
-        };
-        let id_str = row
-            .as_str(0)
-            .ok_or_else(|| StoreError::Schema("vault_meta.vault_id is not TEXT".to_owned()))?;
-        let vault_id = VaultId::parse_str(id_str)
-            .map_err(|e| StoreError::Schema(format!("invalid vault_meta.vault_id: {e}")))?;
-        let key_ver_i64 = row.as_i64(1).unwrap_or(1);
-        let key_ver = u32::try_from(key_ver_i64).map_err(|_| {
-            StoreError::Schema("vault_meta.key_version out of u32 range".to_owned())
-        })?;
-        Ok(Some((vault_id, key_ver)))
+        Ok(crate::vault_meta::load_vault_meta_row(self)?.map(|row| (row.vault_id, row.key_version)))
     }
 
     /// Load or create the single `vault_meta` row and return `(vault_id, VaultItemKey, key_ver)`.
@@ -1170,7 +1151,8 @@ impl ArxiphVault {
             return Ok((vault_id, vik, key_ver));
         }
 
-        let vault_id = self.vault_id();
+        let vault_id = vault_id_from_database_id(self.pb.database_id());
+        self.set_cached_vault_id(vault_id);
         let vault_key = VaultKey::try_generate()?;
         let vault_item_key = derive_vault_item_key(&vault_key, vault_id.as_uuid());
         let id_str = vault_id.to_string();
@@ -1178,9 +1160,11 @@ impl ArxiphVault {
 
         self.pb
             .execute(
-                "INSERT INTO vault_meta (vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO vault_meta \
+                 (singleton, vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
+                    schema::VAULT_META_SINGLETON_KEY,
                     &id_str,
                     &self.vault_name,
                     1_i64,
@@ -1193,7 +1177,7 @@ impl ArxiphVault {
         self.pb
             .set_secret(
                 "vault_meta",
-                (&id_str,),
+                (schema::VAULT_META_SINGLETON_KEY,),
                 "vault_item_key",
                 SecretValue::blob(vault_item_key.as_bytes().to_vec()),
             )
@@ -1207,19 +1191,7 @@ impl ArxiphVault {
         &self,
         vault_id: VaultId,
     ) -> Result<VaultItemKey, StoreError> {
-        let id_str = vault_id.to_string();
-        let handle = self
-            .pb
-            .get_secret("vault_meta", (&id_str,), "vault_item_key")
-            .map_err(StoreError::from_privatebase)?
-            .ok_or_else(|| StoreError::Schema("vault_meta.vault_item_key is missing".to_owned()))?;
-        let raw = handle
-            .reveal_bytes()
-            .map_err(StoreError::from_privatebase)?;
-        let vik = VaultItemKey::try_from_slice(raw.as_slice())?;
-        drop(raw);
-        handle.close();
-        Ok(vik)
+        crate::vault_meta::read_vault_item_key(self, vault_id)
     }
 
     /// Load `(vault_id, VaultItemKey, key_ver)` requiring `vault_meta` to already exist.

@@ -117,9 +117,9 @@ pub(crate) fn ensure_member_cap(current_member_count: usize) -> Result<(), Store
 
 /// Share all synced tables of `vault` in Private Base `roles-v1` mode.
 ///
-/// Always ensures `vault_meta` requires at least `Writers::Admin` unless the caller supplied an
-/// explicit rule for `vault_meta`, which both protects vault key metadata from `Editor` writes
-/// and guarantees Private Base enables `roles-v1` mode immediately on share creation.
+/// Always forces `vault_meta` to `Writers::Owner`, which protects vault key metadata and
+/// `security_level` from `Admin`/`Editor` writes (under `roles-v1`, only `Writers::Owner` rules
+/// are locked against `Admin` relaxation) and guarantees `roles-v1` mode from share genesis.
 pub(crate) async fn create_shared_vault_invite(
     vault: &ArxiphVault,
     mut options: ShareOptions,
@@ -127,8 +127,7 @@ pub(crate) async fn create_shared_vault_invite(
     vault.ensure_unlocked()?;
     options
         .writers
-        .entry("vault_meta".to_owned())
-        .or_insert(Writers::Admin);
+        .insert("vault_meta".to_owned(), Writers::Owner);
 
     let pb = vault.privatebase();
     let target = ShareTarget::all_tables(pb.database_name());
@@ -146,8 +145,7 @@ pub async fn create_shared_vault_with_id(
     vault.ensure_unlocked()?;
     options
         .writers
-        .entry("vault_meta".to_owned())
-        .or_insert(Writers::Admin);
+        .insert("vault_meta".to_owned(), Writers::Owner);
 
     let pb = vault.privatebase();
     let target = ShareTarget::all_tables(pb.database_name());
@@ -384,22 +382,7 @@ pub(crate) fn summarize_shared_vault(
 }
 
 fn read_vault_name(vault: &ArxiphVault) -> Result<Option<String>, StoreError> {
-    use privatebase::QueryRowExt as _;
-
-    let res = vault
-        .privatebase()
-        .query(
-            "SELECT vault_name FROM vault_meta ORDER BY created_at_ms ASC, vault_id ASC LIMIT 1",
-            (),
-        )
-        .map_err(StoreError::from_privatebase)?;
-    Ok(res
-        .rows
-        .first()
-        .and_then(|row| row.as_str(0))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned))
+    vault.vault_name()
 }
 
 pub(crate) fn validate_non_empty<'a>(

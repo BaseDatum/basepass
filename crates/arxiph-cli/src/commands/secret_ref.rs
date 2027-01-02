@@ -725,11 +725,7 @@ fn vault_matches_selector(vault: &ArxiphVault, selector: &str) -> bool {
     {
         return true;
     }
-    if let Ok(res) = vault.privatebase().query(
-        "SELECT vault_name FROM vault_meta ORDER BY created_at_ms ASC, vault_id ASC LIMIT 1",
-        (),
-    ) && let Some(row) = res.rows.first()
-        && let Some(meta_name) = row.as_str(0)
+    if let Ok(Some(meta_name)) = vault.vault_name()
         && meta_name.eq_ignore_ascii_case(selector)
     {
         return true;

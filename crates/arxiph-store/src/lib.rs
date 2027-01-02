@@ -44,6 +44,7 @@ pub mod trash;
 pub mod travel;
 pub(crate) mod util;
 pub mod vault;
+pub(crate) mod vault_meta;
 pub mod viewer_branding;
 pub mod virtual_device;
 pub mod watch;
@@ -69,6 +70,7 @@ pub use lan_status::{
     lan_discovery_for_os,
 };
 pub use privatebase;
+pub use schema::VAULT_META_SINGLETON_KEY;
 pub use search::{SearchHit, SearchQuery};
 pub use security_level::{
     EnrolledParticipant, IncompatibleParticipant, LEVEL_HANDOFF_SIG_CONTEXT, ParticipantKind,

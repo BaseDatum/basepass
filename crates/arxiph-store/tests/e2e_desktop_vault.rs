@@ -191,10 +191,13 @@ fn configure_hub(vault: &ArxiphVault, hub: &Arc<InMemoryRendezvousHub>) {
 }
 
 fn read_vault_item_key_raw(vault: &ArxiphVault) -> VaultItemKey {
-    let vault_id_str = vault.vault_id().to_string();
     let handle = vault
         .privatebase()
-        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .get_secret(
+            "vault_meta",
+            (arxiph_store::VAULT_META_SINGLETON_KEY,),
+            "vault_item_key",
+        )
         .expect("read vault_item_key")
         .expect("vault_item_key present");
     let raw = handle.reveal_bytes().expect("reveal vault_item_key");
@@ -236,7 +239,7 @@ async fn wait_until(label: &str, timeout: Duration, mut pred: impl FnMut() -> bo
 
 fn item_and_meta_synced(vault: &ArxiphVault, id: ItemId) -> bool {
     let pb = vault.privatebase();
-    let Some(vault_id_str) = pb
+    let Some(_vault_id_str) = pb
         .query("SELECT vault_id FROM vault_meta LIMIT 1", ())
         .ok()
         .and_then(|r| {
@@ -249,7 +252,11 @@ fn item_and_meta_synced(vault: &ArxiphVault, id: ItemId) -> bool {
         return false;
     };
     let has_meta_key = pb
-        .get_secret("vault_meta", (&vault_id_str,), "vault_item_key")
+        .get_secret(
+            "vault_meta",
+            (arxiph_store::VAULT_META_SINGLETON_KEY,),
+            "vault_item_key",
+        )
         .ok()
         .flatten()
         .is_some_and(|handle| {

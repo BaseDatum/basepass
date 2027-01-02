@@ -393,13 +393,19 @@ pub(crate) async fn evict_member_and_rotate_keys(
     let vault_id_str = vault_id.to_string();
     let meta_res = pb
         .execute(
-            "UPDATE vault_meta SET key_version = ?1, updated_at_ms = ?2 WHERE vault_id = ?3",
-            (new_key_ver_i64, now_i64, &vault_id_str),
+            "UPDATE vault_meta SET key_version = ?1, updated_at_ms = ?2 \
+             WHERE singleton = ?3 AND vault_id = ?4",
+            (
+                new_key_ver_i64,
+                now_i64,
+                crate::schema::VAULT_META_SINGLETON_KEY,
+                &vault_id_str,
+            ),
         )
         .and_then(|_| {
             pb.set_secret(
                 "vault_meta",
-                (&vault_id_str,),
+                (crate::schema::VAULT_META_SINGLETON_KEY,),
                 "vault_item_key",
                 SecretValue::blob(new_vik.as_bytes().to_vec()),
             )
@@ -408,12 +414,16 @@ pub(crate) async fn evict_member_and_rotate_keys(
 
     if let Err(err) = meta_res {
         let _ = pb.execute(
-            "UPDATE vault_meta SET key_version = ?1 WHERE vault_id = ?2",
-            (i64::from(old_key_ver), &vault_id_str),
+            "UPDATE vault_meta SET key_version = ?1 WHERE singleton = ?2 AND vault_id = ?3",
+            (
+                i64::from(old_key_ver),
+                crate::schema::VAULT_META_SINGLETON_KEY,
+                &vault_id_str,
+            ),
         );
         let _ = pb.set_secret(
             "vault_meta",
-            (&vault_id_str,),
+            (crate::schema::VAULT_META_SINGLETON_KEY,),
             "vault_item_key",
             SecretValue::blob(old_vik.as_bytes().to_vec()),
         );
