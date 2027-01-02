@@ -61,6 +61,7 @@ data class PasskeyCreateInput(
     val challenge: ByteArray,
     val pubKeyCredParams: List<Int> = emptyList(),
     val userVerificationRequired: Boolean = true,
+    val userVerified: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -73,7 +74,8 @@ data class PasskeyCreateInput(
             userDisplayName == other.userDisplayName &&
             challenge.contentEquals(other.challenge) &&
             pubKeyCredParams == other.pubKeyCredParams &&
-            userVerificationRequired == other.userVerificationRequired
+            userVerificationRequired == other.userVerificationRequired &&
+            userVerified == other.userVerified
     }
 
     override fun hashCode(): Int {
@@ -86,6 +88,7 @@ data class PasskeyCreateInput(
         result = 31 * result + challenge.contentHashCode()
         result = 31 * result + pubKeyCredParams.hashCode()
         result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + userVerified.hashCode()
         return result
     }
 }
@@ -126,6 +129,7 @@ data class PasskeyAssertionInput(
     val challenge: ByteArray,
     val allowCredentialIds: List<ByteArray> = emptyList(),
     val userVerificationRequired: Boolean = true,
+    val userVerified: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -134,6 +138,7 @@ data class PasskeyAssertionInput(
             rpId != other.rpId ||
             !challenge.contentEquals(other.challenge) ||
             userVerificationRequired != other.userVerificationRequired ||
+            userVerified != other.userVerified ||
             allowCredentialIds.size != other.allowCredentialIds.size
         ) {
             return false
@@ -151,6 +156,7 @@ data class PasskeyAssertionInput(
             31 * acc + bytes.contentHashCode()
         }
         result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + userVerified.hashCode()
         return result
     }
 }
@@ -204,6 +210,7 @@ data class PasskeyCreateWithHashInput(
     val clientDataHash: ByteArray,
     val pubKeyCredParams: List<Int> = emptyList(),
     val userVerificationRequired: Boolean = true,
+    val userVerified: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -216,7 +223,8 @@ data class PasskeyCreateWithHashInput(
             userDisplayName == other.userDisplayName &&
             clientDataHash.contentEquals(other.clientDataHash) &&
             pubKeyCredParams == other.pubKeyCredParams &&
-            userVerificationRequired == other.userVerificationRequired
+            userVerificationRequired == other.userVerificationRequired &&
+            userVerified == other.userVerified
     }
 
     override fun hashCode(): Int {
@@ -229,6 +237,7 @@ data class PasskeyCreateWithHashInput(
         result = 31 * result + clientDataHash.contentHashCode()
         result = 31 * result + pubKeyCredParams.hashCode()
         result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + userVerified.hashCode()
         return result
     }
 }
@@ -243,6 +252,7 @@ data class PasskeyAssertionWithHashInput(
     val clientDataHash: ByteArray,
     val allowCredentialIds: List<ByteArray> = emptyList(),
     val userVerificationRequired: Boolean = true,
+    val userVerified: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -251,6 +261,7 @@ data class PasskeyAssertionWithHashInput(
             rpId != other.rpId ||
             !clientDataHash.contentEquals(other.clientDataHash) ||
             userVerificationRequired != other.userVerificationRequired ||
+            userVerified != other.userVerified ||
             allowCredentialIds.size != other.allowCredentialIds.size
         ) {
             return false
@@ -268,6 +279,7 @@ data class PasskeyAssertionWithHashInput(
             31 * acc + bytes.contentHashCode()
         }
         result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + userVerified.hashCode()
         return result
     }
 }

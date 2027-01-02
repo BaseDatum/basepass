@@ -258,7 +258,7 @@ impl Default for PasskeyAuthenticatorConfig {
             aaguid: ARXIPH_AAGUID,
             enable_sign_count: true,
             enable_prf: true,
-            prf_allow_without_uv: true,
+            prf_allow_without_uv: false,
             credential_id_length: CredentialIdLength::from(32),
             algorithms: Self::default_algorithms(),
         }

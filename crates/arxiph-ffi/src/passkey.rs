@@ -108,6 +108,7 @@ pub(crate) async fn run_make_credential<S: PasskeyStorage>(
         ClientDataInput::RawChallenge(req.challenge),
         req.pub_key_cred_params,
         req.user_verification_required,
+        req.user_verified,
         now_ms,
     )
     .await
@@ -130,6 +131,7 @@ pub(crate) async fn run_make_credential_with_client_data_hash<S: PasskeyStorage>
         ClientDataInput::PreHashed(req.client_data_hash),
         req.pub_key_cred_params,
         req.user_verification_required,
+        req.user_verified,
         now_ms,
     )
     .await
@@ -147,6 +149,7 @@ async fn run_make_credential_inner<S: PasskeyStorage>(
     client_data_input: ClientDataInput,
     pub_key_cred_params_in: Vec<i32>,
     user_verification_required: bool,
+    user_verified: bool,
     now_ms: i64,
 ) -> Result<FfiPasskeyCreateResponse, FfiError> {
     let origin = parse_and_validate_origin_rp(&origin_str, &rp_id)?;
@@ -205,9 +208,15 @@ async fn run_make_credential_inner<S: PasskeyStorage>(
         pin_protocol: None,
     };
 
+    let validation = if user_verified {
+        StaticUserValidation::verified()
+    } else {
+        StaticUserValidation::presence_only()
+    };
+
     let mut authenticator = PasskeyAuthenticator::new(
         ArxiphCredentialStore::new(storage),
-        StaticUserValidation::verified(),
+        validation,
         PasskeyAuthenticatorConfig::default(),
     )
     .map_err(map_passkey_error)?;
@@ -259,6 +268,7 @@ pub(crate) async fn run_get_assertion<S: PasskeyStorage>(
         ClientDataInput::RawChallenge(req.challenge),
         req.allow_credential_ids,
         req.user_verification_required,
+        req.user_verified,
     )
     .await
 }
@@ -275,6 +285,7 @@ pub(crate) async fn run_get_assertion_with_client_data_hash<S: PasskeyStorage>(
         ClientDataInput::PreHashed(req.client_data_hash),
         req.allow_credential_ids,
         req.user_verification_required,
+        req.user_verified,
     )
     .await
 }
@@ -286,6 +297,7 @@ async fn run_get_assertion_inner<S: PasskeyStorage>(
     client_data_input: ClientDataInput,
     allow_credential_ids: Vec<Vec<u8>>,
     user_verification_required: bool,
+    user_verified: bool,
 ) -> Result<FfiPasskeyAssertionResponse, FfiError> {
     let origin = parse_and_validate_origin_rp(&origin_str, &rp_id)?;
     let (client_data_json, client_data_hash) =
@@ -320,9 +332,15 @@ async fn run_get_assertion_inner<S: PasskeyStorage>(
         pin_protocol: None,
     };
 
+    let validation = if user_verified {
+        StaticUserValidation::verified()
+    } else {
+        StaticUserValidation::presence_only()
+    };
+
     let mut authenticator = PasskeyAuthenticator::new(
         ArxiphCredentialStore::new(storage),
-        StaticUserValidation::verified(),
+        validation,
         PasskeyAuthenticatorConfig::default(),
     )
     .map_err(map_passkey_error)?;
@@ -417,6 +435,7 @@ mod tests {
                 challenge: b"pq-challenge-bytes-32-bytes-long".to_vec(),
                 pub_key_cred_params: vec![],
                 user_verification_required: true,
+                user_verified: true,
             },
             1_767_052_800_000,
         )
@@ -440,6 +459,7 @@ mod tests {
                 challenge: b"assert-challenge-bytes".to_vec(),
                 allow_credential_ids: vec![pq_res.credential_id.clone()],
                 user_verification_required: true,
+                user_verified: true,
             },
         )
         .await
@@ -480,6 +500,7 @@ mod tests {
                 challenge: b"legacy-challenge".to_vec(),
                 pub_key_cred_params: vec![-7],
                 user_verification_required: true,
+                user_verified: true,
             },
             1_767_052_801_000,
         )
@@ -503,6 +524,7 @@ mod tests {
                 challenge: b"chal".to_vec(),
                 pub_key_cred_params: vec![-7],
                 user_verification_required: true,
+                user_verified: true,
             },
             1_000,
         )
@@ -531,6 +553,7 @@ mod tests {
                 client_data_hash: vec![0xAA; 16],
                 pub_key_cred_params: vec![-49, -7],
                 user_verification_required: true,
+                user_verified: true,
             },
             1_767_052_810_000,
         )
@@ -553,6 +576,7 @@ mod tests {
                 client_data_hash: exact_create_hash.to_vec(),
                 pub_key_cred_params: vec![-49, -7],
                 user_verification_required: true,
+                user_verified: true,
             },
             1_767_052_811_000,
         )
@@ -570,6 +594,7 @@ mod tests {
                 client_data_hash: exact_assert_hash.to_vec(),
                 allow_credential_ids: vec![created.credential_id.clone()],
                 user_verification_required: true,
+                user_verified: true,
             },
         )
         .await
@@ -588,5 +613,90 @@ mod tests {
         stored
             .verify_assertion(&auth_data, &exact_assert_hash, &asserted.signature)
             .expect("signature must verify directly over exact pre-hashed 32-byte clientDataHash");
+    }
+
+    #[tokio::test]
+    async fn unverified_ffi_passkey_request_never_asserts_uv_flag_and_blocks_uv_required() {
+        use passkey_types::ctap2::Flags;
+
+        let storage = SharedMemoryPasskeyStorage::default();
+        // UV=required without fresh user verification MUST fail closed.
+        let err = run_make_credential(
+            storage.clone(),
+            FfiPasskeyCreateRequest {
+                origin: "https://login.example.com".to_owned(),
+                rp_id: "example.com".to_owned(),
+                rp_name: Some("Example".to_owned()),
+                user_id: b"user-unverified".to_vec(),
+                user_name: "uv@example.com".to_owned(),
+                user_display_name: "UV".to_owned(),
+                challenge: b"challenge-uv-12345".to_vec(),
+                pub_key_cred_params: vec![-7],
+                user_verification_required: true,
+                user_verified: false,
+            },
+            1_767_052_820_000,
+        )
+        .await
+        .expect_err("user_verified=false must fail closed when UV is required");
+        assert!(matches!(err, FfiError::Passkey { .. }));
+
+        // Create with user_verified=false & UV=false succeeds, and assertion with user_verified=false
+        // MUST emit UV=0 (never falsely assert UV=1).
+        let created = run_make_credential(
+            storage.clone(),
+            FfiPasskeyCreateRequest {
+                origin: "https://login.example.com".to_owned(),
+                rp_id: "example.com".to_owned(),
+                rp_name: Some("Example".to_owned()),
+                user_id: b"user-up-only".to_vec(),
+                user_name: "up@example.com".to_owned(),
+                user_display_name: "UP".to_owned(),
+                challenge: b"challenge-up-12345".to_vec(),
+                pub_key_cred_params: vec![-7],
+                user_verification_required: false,
+                user_verified: false,
+            },
+            1_767_052_821_000,
+        )
+        .await
+        .expect("UP-only make_credential succeeds when UV is not required");
+
+        // Assertion requiring UV with user_verified=false MUST fail closed.
+        let assert_err = run_get_assertion(
+            storage.clone(),
+            FfiPasskeyAssertionRequest {
+                origin: "https://login.example.com".to_owned(),
+                rp_id: "example.com".to_owned(),
+                challenge: b"assert-uv-req".to_vec(),
+                allow_credential_ids: vec![created.credential_id.clone()],
+                user_verification_required: true,
+                user_verified: false,
+            },
+        )
+        .await
+        .expect_err("user_verified=false assertion must fail closed when UV is required");
+        assert!(matches!(assert_err, FfiError::Passkey { .. }));
+
+        let asserted = run_get_assertion(
+            storage,
+            FfiPasskeyAssertionRequest {
+                origin: "https://login.example.com".to_owned(),
+                rp_id: "example.com".to_owned(),
+                challenge: b"assert-up-only".to_vec(),
+                allow_credential_ids: vec![created.credential_id],
+                user_verification_required: false,
+                user_verified: false,
+            },
+        )
+        .await
+        .expect("UP-only assertion succeeds when UV is not required");
+        let auth_data =
+            AuthenticatorData::from_slice(&asserted.authenticator_data).expect("valid auth_data");
+        assert!(auth_data.flags.contains(Flags::UP));
+        assert!(
+            !auth_data.flags.contains(Flags::UV),
+            "UV flag MUST be 0 when user_verified is false"
+        );
     }
 }

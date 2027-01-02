@@ -83,16 +83,28 @@ const MAX_IPC_CLIPBOARD_CLEAR_SECS: u32 = 300;
 /// Maximum decoded SSH signing payload size accepted over IPC (1 MiB).
 const MAX_SSH_SIGN_DATA_BYTES: usize = 1024 * 1024;
 
+/// Owner approval outcome delivered by [`IpcApprovalBridge`].
+///
+/// `user_verified` is `true` ONLY when the user completed a fresh biometric or master-password
+/// verification step for the ceremony (never set for click-only User Presence prompts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpcApprovalDecision {
+    pub approved: bool,
+    pub user_verified: bool,
+}
+
 /// Thread-safe bridge correlating pending desktop IPC approval modals with awaiting IPC handler
 /// tasks on the background Tokio worker.
 #[derive(Default)]
 pub struct IpcApprovalBridge {
     waiters: Mutex<HashMap<Uuid, oneshot::Sender<bool>>>,
+    uv_waiters: Mutex<HashMap<Uuid, oneshot::Sender<IpcApprovalDecision>>>,
 }
 
 impl std::fmt::Debug for IpcApprovalBridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let count = self.waiters.lock().map(|m| m.len()).unwrap_or(0);
+        let count = self.waiters.lock().map(|m| m.len()).unwrap_or(0)
+            + self.uv_waiters.lock().map(|m| m.len()).unwrap_or(0);
         f.debug_struct("IpcApprovalBridge")
             .field("pending_waiters", &count)
             .finish()
@@ -117,45 +129,100 @@ impl IpcApprovalBridge {
         rx
     }
 
-    /// Deliver the desktop user's approval decision (`true` = Approve, `false` = Deny).
+    /// Register a pending approval waiter that distinguishes User Presence (`user_verified = false`)
+    /// from fresh biometric/password User Verification (`user_verified = true`).
+    #[must_use]
+    pub fn register_with_uv(&self, request_id: Uuid) -> oneshot::Receiver<IpcApprovalDecision> {
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut map) = self.uv_waiters.lock() {
+            map.insert(request_id, tx);
+        }
+        rx
+    }
+
+    /// Deliver the desktop user's click-only approval decision (`true` = Approve UP-only,
+    /// `false` = Deny). Never asserts WebAuthn `UV = 1`.
     ///
     /// Returns `true` if a waiting IPC handler received the decision.
     pub fn resolve(&self, request_id: Uuid, approved: bool) -> bool {
-        let sender = {
-            let Ok(mut map) = self.waiters.lock() else {
-                return false;
-            };
-            map.remove(&request_id)
-        };
-        match sender {
-            Some(tx) => tx.send(approved).is_ok(),
+        self.resolve_verified(request_id, approved, false)
+    }
+
+    /// Deliver the desktop user's approval decision along with whether fresh biometric or
+    /// master-password user verification succeeded during this ceremony.
+    pub fn resolve_verified(
+        &self,
+        request_id: Uuid,
+        approved: bool,
+        user_verified: bool,
+    ) -> bool {
+        let bool_sender = self
+            .waiters
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&request_id));
+        if let Some(tx) = bool_sender {
+            return tx.send(approved).is_ok();
+        }
+        let uv_sender = self
+            .uv_waiters
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&request_id));
+        match uv_sender {
+            Some(tx) => tx
+                .send(IpcApprovalDecision {
+                    approved,
+                    user_verified: approved && user_verified,
+                })
+                .is_ok(),
             None => false,
         }
     }
 
     /// Remove and deny a pending waiter (used on timeout or disconnect).
     pub fn cancel(&self, request_id: Uuid) {
-        let sender = {
-            let Ok(mut map) = self.waiters.lock() else {
-                return;
-            };
-            map.remove(&request_id)
-        };
-        if let Some(tx) = sender {
+        if let Some(tx) = self
+            .waiters
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&request_id))
+        {
             let _ = tx.send(false);
+        }
+        if let Some(tx) = self
+            .uv_waiters
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&request_id))
+        {
+            let _ = tx.send(IpcApprovalDecision {
+                approved: false,
+                user_verified: false,
+            });
         }
     }
 
     /// Deny and drop every pending waiter (used on server shutdown or vault lock).
     pub fn cancel_all(&self) {
-        let drained: Vec<oneshot::Sender<bool>> = {
-            let Ok(mut map) = self.waiters.lock() else {
-                return;
-            };
-            map.drain().map(|(_, tx)| tx).collect()
-        };
+        let drained: Vec<oneshot::Sender<bool>> = self
+            .waiters
+            .lock()
+            .map(|mut map| map.drain().map(|(_, tx)| tx).collect())
+            .unwrap_or_default();
         for tx in drained {
             let _ = tx.send(false);
+        }
+        let drained_uv: Vec<oneshot::Sender<IpcApprovalDecision>> = self
+            .uv_waiters
+            .lock()
+            .map(|mut map| map.drain().map(|(_, tx)| tx).collect())
+            .unwrap_or_default();
+        for tx in drained_uv {
+            let _ = tx.send(IpcApprovalDecision {
+                approved: false,
+                user_verified: false,
+            });
         }
     }
 }
@@ -735,6 +802,39 @@ async fn request_owner_approval(
         approvals,
     )
     .await
+}
+
+async fn request_owner_approval_with_uv(
+    client_label: &str,
+    action_summary: String,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> IpcApprovalDecision {
+    let request_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
+    let prompt = IpcApprovalPrompt::for_secret_access(request_id, client_label, action_summary);
+    let rx = approvals.register_with_uv(request_id);
+    inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(
+        prompt,
+    )));
+
+    let decision = match tokio::time::timeout(
+        Duration::from_secs(SECRET_APPROVAL_TIMEOUT_SECS),
+        rx,
+    )
+    .await
+    {
+        Ok(Ok(dec)) => dec,
+        _ => IpcApprovalDecision {
+            approved: false,
+            user_verified: false,
+        },
+    };
+
+    approvals.cancel(request_id);
+    inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalCleared {
+        request_id,
+    }));
+    decision
 }
 
 /// Queue an AI-agent secret request in the shared agent request queue (dialog, tray,
@@ -1955,7 +2055,8 @@ async fn handle_passkey_create(
         "Create passkey for \"{rp_id_lower}\" ({}) on {}",
         input.user_name, input.origin
     );
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    let decision = request_owner_approval_with_uv(client_label, summary, inbox, approvals).await;
+    if !decision.approved {
         if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
             return IpcResponse::Error {
                 code: IpcErrorCode::VaultLocked,
@@ -1965,6 +2066,19 @@ async fn handle_passkey_create(
         return IpcResponse::Error {
             code: IpcErrorCode::UserDenied,
             message: "passkey creation denied by user".to_owned(),
+        };
+    }
+
+    let uv_required = matches!(
+        input.user_verification,
+        UserVerificationRequirement::Required
+    );
+    let prf_requested = prf_first_bytes.is_some();
+    if (uv_required || prf_requested) && !decision.user_verified {
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "passkey creation requires fresh biometric or password user verification"
+                .to_owned(),
         };
     }
 
@@ -1978,9 +2092,20 @@ async fn handle_passkey_create(
     storage.set_now_ms(now_ms);
     storage.set_origin(Some(canonical_origin));
 
+    let effective_uv = decision.user_verified
+        && !matches!(
+            input.user_verification,
+            UserVerificationRequirement::Discouraged
+        );
+    let user_validation = if effective_uv {
+        StaticUserValidation::verified()
+    } else {
+        StaticUserValidation::presence_only()
+    };
+
     let mut authenticator = match PasskeyAuthenticator::new(
         ArxiphCredentialStore::new(storage),
-        StaticUserValidation::verified(),
+        user_validation,
         default_config,
     ) {
         Ok(auth) => auth,
@@ -1993,10 +2118,11 @@ async fn handle_passkey_create(
         prf: Some(prf_inputs_from_raw_salts(&first, None)),
     });
 
-    let uv = !matches!(
-        input.user_verification,
-        UserVerificationRequirement::Discouraged
-    );
+    let uv = match input.user_verification {
+        UserVerificationRequirement::Required => true,
+        UserVerificationRequirement::Preferred => effective_uv,
+        UserVerificationRequirement::Discouraged => false,
+    };
     let make_req = make_credential::Request {
         client_data_hash: PasskeyBytes::from(client_data_hash.as_slice()),
         rp: make_credential::PublicKeyCredentialRpEntity {
@@ -2219,7 +2345,8 @@ async fn handle_passkey_get(
         "Sign in with passkey for \"{rp_id_lower}\" on {}",
         input.origin
     );
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    let decision = request_owner_approval_with_uv(client_label, summary, inbox, approvals).await;
+    if !decision.approved {
         if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
             return IpcResponse::Error {
                 code: IpcErrorCode::VaultLocked,
@@ -2232,6 +2359,19 @@ async fn handle_passkey_get(
         };
     }
 
+    let uv_required = matches!(
+        input.user_verification,
+        UserVerificationRequirement::Required
+    );
+    let prf_requested = prf_inputs.is_some();
+    if (uv_required || prf_requested) && !decision.user_verified {
+        return IpcResponse::Error {
+            code: IpcErrorCode::UserDenied,
+            message: "passkey sign-in requires fresh biometric or password user verification"
+                .to_owned(),
+        };
+    }
+
     let vault_after = match require_unlocked_vault(vault_slot) {
         Ok(v) => v,
         Err(err_resp) => return *err_resp,
@@ -2241,9 +2381,20 @@ async fn handle_passkey_get(
     storage.set_now_ms(now_unix_ms());
     storage.set_origin(Some(canonical_origin));
 
+    let effective_uv = decision.user_verified
+        && !matches!(
+            input.user_verification,
+            UserVerificationRequirement::Discouraged
+        );
+    let user_validation = if effective_uv {
+        StaticUserValidation::verified()
+    } else {
+        StaticUserValidation::presence_only()
+    };
+
     let mut authenticator = match PasskeyAuthenticator::new(
         ArxiphCredentialStore::new(storage),
-        StaticUserValidation::verified(),
+        user_validation,
         PasskeyAuthenticatorConfig::default(),
     ) {
         Ok(auth) => auth,
@@ -2276,10 +2427,11 @@ async fn handle_passkey_get(
         prf: Some(prf),
     });
 
-    let uv = !matches!(
-        input.user_verification,
-        UserVerificationRequirement::Discouraged
-    );
+    let uv = match input.user_verification {
+        UserVerificationRequirement::Required => true,
+        UserVerificationRequirement::Preferred => effective_uv,
+        UserVerificationRequirement::Discouraged => false,
+    };
     let get_req = get_assertion::Request {
         rp_id: rp_id_lower,
         client_data_hash: PasskeyBytes::from(client_data_hash.as_slice()),

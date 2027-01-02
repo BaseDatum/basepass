@@ -414,6 +414,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     // MARK: - Vault Lifecycle & Interactive Auth
 
+    private var freshlyVerifiedUser: Bool = false
+
     private func ensureVaultOpen() async throws -> VaultCoordinator {
         if let existing = coordinator {
             return existing
@@ -442,6 +444,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                             )
                             self.viewModel.isLocked = await vault.isLocked()
                             if !self.viewModel.isLocked {
+                                self.freshlyVerifiedUser = true
                                 Self.unlockState.markUnlocked()
                             }
                         } catch {
@@ -475,6 +478,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 try await vault.unlockWithPassword(password)
                 self.viewModel.isLocked = await vault.isLocked()
                 if !self.viewModel.isLocked {
+                    self.freshlyVerifiedUser = true
                     Self.unlockState.markUnlocked()
                     try await self.continueAfterUnlock(using: vault)
                 }
@@ -503,6 +507,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 )
                 self.viewModel.isLocked = await vault.isLocked()
                 if !self.viewModel.isLocked {
+                    self.freshlyVerifiedUser = true
                     Self.unlockState.markUnlocked()
                     try await self.continueAfterUnlock(using: vault)
                 }
@@ -562,7 +567,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                         relyingParty: params.relyingPartyIdentifier,
                         clientDataHash: params.clientDataHash,
                         allowCredentialIds: params.allowedCredentials,
-                        userVerificationRequired: params.userVerificationPreference == .required
+                        userVerificationRequired: params.userVerificationPreference == .required,
+                        userVerified: self.freshlyVerifiedUser
                     )
                     let credential = ASPasskeyAssertionCredential(
                         userHandle: assertion.userHandle ?? Data(),
@@ -626,7 +632,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                     userHandle: identity.userHandle,
                     clientDataHash: registrationRequest.clientDataHash,
                     supportedAlgorithms: algorithms,
-                    userVerificationRequired: registrationRequest.userVerificationPreference == .required
+                    userVerificationRequired: registrationRequest.userVerificationPreference == .required,
+                    userVerified: self.freshlyVerifiedUser
                 )
 
                 let descriptor = PasskeyIdentityDescriptor(
@@ -686,7 +693,8 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
                 relyingParty: identity.relyingPartyIdentifier,
                 clientDataHash: passkeyRequest.clientDataHash,
                 allowCredentialIds: allowList,
-                userVerificationRequired: passkeyRequest.userVerificationPreference == .required
+                userVerificationRequired: passkeyRequest.userVerificationPreference == .required,
+                userVerified: self.freshlyVerifiedUser
             )
             let credential = ASPasskeyAssertionCredential(
                 userHandle: assertion.userHandle ?? identity.userHandle,

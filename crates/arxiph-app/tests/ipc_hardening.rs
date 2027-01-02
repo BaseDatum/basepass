@@ -369,7 +369,7 @@ async fn s6_clipboard_copy_enforces_approval_and_clamps_clear_timeout() {
         let approvals_ok = Arc::clone(&approvals);
         let resolver = tokio::spawn(async move {
             let prompt = wait_for_prompt(&inbox_ok).await;
-            assert!(approvals_ok.resolve(prompt.request_id, true));
+            assert!(approvals_ok.resolve_verified(prompt.request_id, true, true));
         });
 
         let secret_val = format!("ClipboardSecret-{req_id}");
@@ -603,7 +603,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
         let resolver = tokio::spawn(async move {
             let prompt = wait_for_prompt(&inbox_ok).await;
             assert!(prompt.action_summary.contains("alice@example.com"));
-            assert!(approvals_ok.resolve(prompt.request_id, true));
+            assert!(approvals_ok.resolve_verified(prompt.request_id, true, true));
         });
 
         let create_resp = client
@@ -693,7 +693,7 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
         let resolver = tokio::spawn(async move {
             let prompt = wait_for_prompt(&inbox_ok).await;
             assert!(prompt.action_summary.contains("example.com"));
-            assert!(approvals_ok.resolve(prompt.request_id, true));
+            assert!(approvals_ok.resolve_verified(prompt.request_id, true, true));
         });
 
         let get_resp = client
@@ -773,6 +773,87 @@ async fn s6_passkey_create_and_get_enforce_rp_id_approval_pq_preference_and_sign
             .expect("list passkeys");
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].sign_count, expected_sign_count);
+    }
+
+    // 6b. Presence-only click approval (no biometric/password UV) MUST fail closed for
+    //     UV=Required or PRF requests, and MUST set UV=0 (never UV=1) when UV=Discouraged.
+    {
+        let inbox_up = inbox.clone();
+        let approvals_up = Arc::clone(&approvals);
+        let resolver = tokio::spawn(async move {
+            let prompt = wait_for_prompt(&inbox_up).await;
+            assert!(approvals_up.resolve(prompt.request_id, true));
+        });
+        let denied_uv = client
+            .request(
+                10,
+                &IpcRequest::PasskeyGet {
+                    origin: "https://app.example.com".into(),
+                    rp_id: "example.com".into(),
+                    challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
+                    allow_credential_ids_b64: vec![created_cred_id.clone()],
+                    user_verification: UserVerificationRequirement::Required,
+                    prf_eval_first_b64: None,
+                    prf_eval_second_b64: None,
+                },
+            )
+            .await
+            .expect("unverified UV=Required response");
+        resolver.await.expect("resolver");
+        assert!(
+            matches!(
+                denied_uv.payload,
+                IpcResponse::Error {
+                    code: IpcErrorCode::UserDenied,
+                    ..
+                }
+            ),
+            "click-only approval without UV must fail closed when UV=Required: {:?}",
+            denied_uv.payload
+        );
+
+        let inbox_disc = inbox.clone();
+        let approvals_disc = Arc::clone(&approvals);
+        let resolver_disc = tokio::spawn(async move {
+            let prompt = wait_for_prompt(&inbox_disc).await;
+            assert!(approvals_disc.resolve(prompt.request_id, true));
+        });
+        let disc_resp = client
+            .request(
+                11,
+                &IpcRequest::PasskeyGet {
+                    origin: "https://app.example.com".into(),
+                    rp_id: "example.com".into(),
+                    challenge_b64: challenge.clone(),
+                    client_data_hash_b64: None,
+                    allow_credential_ids_b64: vec![created_cred_id.clone()],
+                    user_verification: UserVerificationRequirement::Discouraged,
+                    prf_eval_first_b64: None,
+                    prf_eval_second_b64: None,
+                },
+            )
+            .await
+            .expect("UP-only discouraged response");
+        resolver_disc.await.expect("resolver");
+        match disc_resp.payload {
+            IpcResponse::PasskeyAssertion {
+                authenticator_data_b64,
+                ..
+            } => {
+                let auth_data = URL_SAFE_NO_PAD
+                    .decode(&authenticator_data_b64)
+                    .expect("authData");
+                assert!(auth_data.len() >= 37);
+                assert_ne!(auth_data[32] & 0x01, 0, "UP flag must be 1");
+                assert_eq!(
+                    auth_data[32] & 0x04,
+                    0,
+                    "UV flag MUST be 0 without real user verification"
+                );
+            }
+            other => panic!("expected PasskeyAssertion, got {other:?}"),
+        }
     }
 
     client.close();
@@ -1071,7 +1152,7 @@ async fn passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
         let approvals_ok = Arc::clone(&approvals);
         let resolver = tokio::spawn(async move {
             let prompt = wait_for_prompt(&inbox_ok).await;
-            assert!(approvals_ok.resolve(prompt.request_id, true));
+            assert!(approvals_ok.resolve_verified(prompt.request_id, true, true));
         });
         let resp = client
             .request(
@@ -1115,7 +1196,7 @@ async fn passkey_client_data_hash_signs_directly_and_validates_exclusivity() {
         let approvals_ok = Arc::clone(&approvals);
         let resolver = tokio::spawn(async move {
             let prompt = wait_for_prompt(&inbox_ok).await;
-            assert!(approvals_ok.resolve(prompt.request_id, true));
+            assert!(approvals_ok.resolve_verified(prompt.request_id, true, true));
         });
         let resp = client
             .request(

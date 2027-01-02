@@ -582,11 +582,14 @@ fn prf_hmac_secret_deterministic_per_credential_and_salt() {
         out1.second
     );
 
-    // Different UV state yields distinct PRF output (cred_without_uv vs cred_with_uv).
-    let direct_no_uv = stored1
-        .evaluate_prf(&hashed1, Some(&hashed2), false)
-        .expect("no-UV PRF");
-    assert_ne!(direct_no_uv.first.expose_secret(), &out1.first);
+    // Default configuration enforces UV-only PRF (`prf_allow_without_uv == false`), so
+    // unverified PRF evaluation fails closed with `PrfUserVerificationRequired`.
+    assert!(!PasskeyAuthenticatorConfig::default().prf_allow_without_uv);
+    assert!(stored1.prf_seeds.as_ref().expect("prf").cred_without_uv.is_none());
+    assert!(matches!(
+        stored1.evaluate_prf(&hashed1, Some(&hashed2), false),
+        Err(PasskeyError::PrfUserVerificationRequired)
+    ));
 
     // `eval_by_credential` selects per-credential salts.
     let custom_salt = hash_prf_salt(b"per-cred-salt");

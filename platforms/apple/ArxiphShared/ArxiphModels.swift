@@ -131,6 +131,7 @@ public struct PasskeyCreateInput: Equatable, Hashable, Sendable {
     public let challenge: Data
     public let pubKeyCredParams: [Int32]
     public let userVerificationRequired: Bool
+    public let userVerified: Bool
 
     public init(
         origin: String,
@@ -141,7 +142,8 @@ public struct PasskeyCreateInput: Equatable, Hashable, Sendable {
         userDisplayName: String,
         challenge: Data,
         pubKeyCredParams: [Int32] = [],
-        userVerificationRequired: Bool = true
+        userVerificationRequired: Bool = true,
+        userVerified: Bool = false
     ) {
         self.origin = origin
         self.rpId = rpId
@@ -152,6 +154,7 @@ public struct PasskeyCreateInput: Equatable, Hashable, Sendable {
         self.challenge = challenge
         self.pubKeyCredParams = pubKeyCredParams
         self.userVerificationRequired = userVerificationRequired
+        self.userVerified = userVerified
     }
 
     public func toFfi() -> FfiPasskeyCreateRequest {
@@ -164,7 +167,8 @@ public struct PasskeyCreateInput: Equatable, Hashable, Sendable {
             userDisplayName: userDisplayName,
             challenge: challenge,
             pubKeyCredParams: pubKeyCredParams,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
     }
 }
@@ -203,19 +207,22 @@ public struct PasskeyAssertionInput: Equatable, Hashable, Sendable {
     public let challenge: Data
     public let allowCredentialIds: [Data]
     public let userVerificationRequired: Bool
+    public let userVerified: Bool
 
     public init(
         origin: String,
         rpId: String,
         challenge: Data,
         allowCredentialIds: [Data] = [],
-        userVerificationRequired: Bool = true
+        userVerificationRequired: Bool = true,
+        userVerified: Bool = false
     ) {
         self.origin = origin
         self.rpId = rpId
         self.challenge = challenge
         self.allowCredentialIds = allowCredentialIds
         self.userVerificationRequired = userVerificationRequired
+        self.userVerified = userVerified
     }
 
     public func toFfi() -> FfiPasskeyAssertionRequest {
@@ -224,7 +231,8 @@ public struct PasskeyAssertionInput: Equatable, Hashable, Sendable {
             rpId: rpId,
             challenge: challenge,
             allowCredentialIds: allowCredentialIds,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
     }
 }
@@ -272,6 +280,7 @@ public struct PasskeyCreateWithHashInput: Equatable, Hashable, Sendable {
     public let clientDataHash: Data
     public let pubKeyCredParams: [Int32]
     public let userVerificationRequired: Bool
+    public let userVerified: Bool
 
     public init(
         origin: String,
@@ -282,7 +291,8 @@ public struct PasskeyCreateWithHashInput: Equatable, Hashable, Sendable {
         userDisplayName: String,
         clientDataHash: Data,
         pubKeyCredParams: [Int32] = [],
-        userVerificationRequired: Bool = true
+        userVerificationRequired: Bool = true,
+        userVerified: Bool = false
     ) {
         self.origin = origin
         self.rpId = rpId
@@ -293,6 +303,7 @@ public struct PasskeyCreateWithHashInput: Equatable, Hashable, Sendable {
         self.clientDataHash = clientDataHash
         self.pubKeyCredParams = pubKeyCredParams
         self.userVerificationRequired = userVerificationRequired
+        self.userVerified = userVerified
     }
 
     public func toFfi() -> FfiPasskeyCreateWithHashRequest {
@@ -305,7 +316,8 @@ public struct PasskeyCreateWithHashInput: Equatable, Hashable, Sendable {
             userDisplayName: userDisplayName,
             clientDataHash: clientDataHash,
             pubKeyCredParams: pubKeyCredParams,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
     }
 }
@@ -318,19 +330,22 @@ public struct PasskeyAssertionWithHashInput: Equatable, Hashable, Sendable {
     public let clientDataHash: Data
     public let allowCredentialIds: [Data]
     public let userVerificationRequired: Bool
+    public let userVerified: Bool
 
     public init(
         origin: String,
         rpId: String,
         clientDataHash: Data,
         allowCredentialIds: [Data] = [],
-        userVerificationRequired: Bool = true
+        userVerificationRequired: Bool = true,
+        userVerified: Bool = false
     ) {
         self.origin = origin
         self.rpId = rpId
         self.clientDataHash = clientDataHash
         self.allowCredentialIds = allowCredentialIds
         self.userVerificationRequired = userVerificationRequired
+        self.userVerified = userVerified
     }
 
     public func toFfi() -> FfiPasskeyAssertionWithHashRequest {
@@ -339,7 +354,8 @@ public struct PasskeyAssertionWithHashInput: Equatable, Hashable, Sendable {
             rpId: rpId,
             clientDataHash: clientDataHash,
             allowCredentialIds: allowCredentialIds,
-            userVerificationRequired: userVerificationRequired
+            userVerificationRequired: userVerificationRequired,
+            userVerified: userVerified
         )
     }
 }

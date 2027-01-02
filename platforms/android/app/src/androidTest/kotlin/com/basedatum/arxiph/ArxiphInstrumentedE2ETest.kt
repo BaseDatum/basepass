@@ -253,6 +253,7 @@ class ArxiphInstrumentedE2ETest {
                     challenge = "android-pq-reg-challenge-12345678".toByteArray(),
                     pubKeyCredParams = listOf(-49, -7),
                     userVerificationRequired = true,
+                    userVerified = true,
                 ),
                 nowMs = nowMs,
             )
@@ -267,6 +268,7 @@ class ArxiphInstrumentedE2ETest {
                     challenge = "android-pq-assert-challenge-1".toByteArray(),
                     allowCredentialIds = listOf(pqCreated.credentialId),
                     userVerificationRequired = true,
+                    userVerified = true,
                 ),
             )
             assertArrayEquals(pqCreated.credentialId, pqAssertion.credentialId)
@@ -286,6 +288,7 @@ class ArxiphInstrumentedE2ETest {
                     challenge = "android-es256-challenge-12345678".toByteArray(),
                     pubKeyCredParams = listOf(-7),
                     userVerificationRequired = true,
+                    userVerified = true,
                 ),
                 nowMs = nowMs + 1_000L,
             )
@@ -309,6 +312,7 @@ class ArxiphInstrumentedE2ETest {
                     clientDataHash = ByteArray(32) { 0x4A },
                     pubKeyCredParams = listOf(-7, -49),
                     userVerificationRequired = true,
+                    userVerified = true,
                 ),
                 nowMs = nowMs + 2_000L,
             )
@@ -322,6 +326,7 @@ class ArxiphInstrumentedE2ETest {
                     clientDataHash = ByteArray(32) { 0x5B },
                     allowCredentialIds = listOf(preHashedCreate.credentialId),
                     userVerificationRequired = true,
+                    userVerified = true,
                 ),
             )
             assertArrayEquals(preHashedCreate.credentialId, preHashedAssert.credentialId)
@@ -338,6 +343,7 @@ class ArxiphInstrumentedE2ETest {
                         clientDataHash = ByteArray(31) { 0x5B },
                         allowCredentialIds = listOf(preHashedCreate.credentialId),
                         userVerificationRequired = true,
+                    userVerified = true,
                     ),
                 )
             } catch (_: FfiException.Passkey) {

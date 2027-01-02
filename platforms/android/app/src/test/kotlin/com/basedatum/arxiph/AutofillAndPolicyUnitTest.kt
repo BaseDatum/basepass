@@ -310,6 +310,7 @@ class AutofillAndPolicyUnitTest {
                 challenge = "pq-challenge".toByteArray(),
                 pubKeyCredParams = listOf(-49, -7),
                 userVerificationRequired = true,
+                userVerified = true,
             ),
             nowMs = 1_767_052_800_000L,
         )
@@ -326,6 +327,7 @@ class AutofillAndPolicyUnitTest {
                 challenge = "es256-challenge".toByteArray(),
                 pubKeyCredParams = listOf(-7),
                 userVerificationRequired = true,
+                userVerified = true,
             ),
             nowMs = 1_767_052_801_000L,
         )
@@ -338,6 +340,7 @@ class AutofillAndPolicyUnitTest {
                 challenge = "assert-challenge".toByteArray(),
                 allowCredentialIds = listOf(pqCreated.credentialId),
                 userVerificationRequired = true,
+                userVerified = true,
             ),
         )
         assertArrayEquals(pqCreated.credentialId, assertion.credentialId)
@@ -357,6 +360,7 @@ class AutofillAndPolicyUnitTest {
                 clientDataHash = createHash,
                 pubKeyCredParams = listOf(-49, -7),
                 userVerificationRequired = true,
+                userVerified = true,
             ),
             nowMs = 1_767_052_802_000L,
         )
@@ -370,6 +374,7 @@ class AutofillAndPolicyUnitTest {
                 clientDataHash = assertHash,
                 allowCredentialIds = listOf(preHashedCreated.credentialId),
                 userVerificationRequired = true,
+                userVerified = true,
             ),
         )
         assertArrayEquals(preHashedCreated.credentialId, preHashedAssertion.credentialId)
@@ -485,6 +490,7 @@ class AutofillAndPolicyUnitTest {
                 challenge = req.clientDataHash,
                 pubKeyCredParams = req.pubKeyCredParams,
                 userVerificationRequired = req.userVerificationRequired,
+                userVerified = req.userVerified,
             ) to credId
             return PasskeyCreateOutput(
                 credentialId = credId,

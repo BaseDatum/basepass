@@ -464,6 +464,7 @@ async fn mobile_master_password_19mib_biometric_and_lock_lifecycle() {
                     challenge: b"locked-challenge".to_vec(),
                     pub_key_cred_params: vec![-49, -7],
                     user_verification_required: true,
+                user_verified: true,
                 },
                 1_767_052_800_000,
             )
@@ -478,6 +479,7 @@ async fn mobile_master_password_19mib_biometric_and_lock_lifecycle() {
                 challenge: b"locked-assertion".to_vec(),
                 allow_credential_ids: vec![],
                 user_verification_required: true,
+                user_verified: true,
             })
             .await,
         Err(FfiError::Locked)
@@ -997,6 +999,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"pq65-registration-challenge-0001".to_vec(),
                 pub_key_cred_params: vec![-49, -7],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms,
         )
@@ -1023,6 +1026,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"pq44-registration-challenge-0002".to_vec(),
                 pub_key_cred_params: vec![-48, -7],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms + 1_000,
         )
@@ -1043,6 +1047,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"es256-registration-challenge-0003".to_vec(),
                 pub_key_cred_params: vec![-7],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms + 2_000,
         )
@@ -1064,6 +1069,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: format!("pq65-assert-challenge-{expected_count}").into_bytes(),
                 allow_credential_ids: allow_ids,
                 user_verification_required: true,
+                user_verified: true,
             })
             .await
             .expect("ML-DSA-65 assertion succeeds");
@@ -1097,6 +1103,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: b"es256-assert-challenge-1".to_vec(),
             allow_credential_ids: vec![es256.credential_id.clone()],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .expect("ES256 assertion succeeds");
@@ -1127,6 +1134,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"chal".to_vec(),
                 pub_key_cred_params: vec![-49, -7],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms + 3_000,
         )
@@ -1146,6 +1154,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"chal".to_vec(),
                 pub_key_cred_params: vec![-49],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms + 4_000,
         )
@@ -1160,6 +1169,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: vec![],
             allow_credential_ids: vec![],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .expect_err("empty challenge must be rejected");
@@ -1177,6 +1187,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
                 challenge: b"valid-chal".to_vec(),
                 pub_key_cred_params: vec![-49],
                 user_verification_required: true,
+                user_verified: true,
             },
             base_ms + 5_000,
         )
@@ -1191,6 +1202,7 @@ async fn mobile_passkeys_pq_and_classical_with_monotone_sign_count() {
             challenge: b"valid-chal".to_vec(),
             allow_credential_ids: vec![b"nonexistent-cred-id".to_vec()],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .expect_err("unknown allow_credential_id must fail");
@@ -1375,6 +1387,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                 client_data_hash: create_hash_pq,
                 pub_key_cred_params: vec![-7, -49],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms,
         )
@@ -1398,6 +1411,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                 client_data_hash: assert_hash.clone(),
                 allow_credential_ids: vec![pq_created.credential_id.clone()],
                 user_verification_required: true,
+                user_verified: true,
             })
             .await
             .expect("pre-hashed ML-DSA-65 assertion succeeds");
@@ -1441,6 +1455,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                 client_data_hash: vec![0x5Au8; 32],
                 pub_key_cred_params: vec![-7],
                 user_verification_required: true,
+                user_verified: true,
             },
             now_ms + 1_000,
         )
@@ -1457,6 +1472,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
             client_data_hash: es256_hash.to_vec(),
             allow_credential_ids: vec![es256_created.credential_id.clone()],
             user_verification_required: true,
+                user_verified: true,
         })
         .await
         .expect("pre-hashed ES256 assertion succeeds");
@@ -1484,6 +1500,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                     client_data_hash: vec![0x11u8; bad_len],
                     pub_key_cred_params: vec![-49],
                     user_verification_required: true,
+                user_verified: true,
                 },
                 now_ms + 2_000,
             )
@@ -1498,6 +1515,7 @@ async fn e2e_mobile_prehashed_client_data_hash_pq_classical_zero_prf_unlock_and_
                 client_data_hash: vec![0x22u8; bad_len],
                 allow_credential_ids: vec![pq_created.credential_id.clone()],
                 user_verification_required: true,
+                user_verified: true,
             })
             .await
             .expect_err("non-32-byte clientDataHash assertion must fail");

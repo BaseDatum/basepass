@@ -507,7 +507,8 @@ final class ArxiphSharedTests: XCTestCase {
                 userDisplayName: "Alice",
                 challenge: Data("chal-create-01".utf8),
                 pubKeyCredParams: [-49, -7],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                userVerified: true
             ),
             nowMs: 1_767_052_800_000
         )
@@ -520,7 +521,8 @@ final class ArxiphSharedTests: XCTestCase {
                 rpId: "example.com",
                 challenge: Data("chal-assert-01".utf8),
                 allowCredentialIds: [],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                userVerified: true
             )
         )
         let assertion2 = try await client.passkeyGetAssertion(
@@ -529,7 +531,8 @@ final class ArxiphSharedTests: XCTestCase {
                 rpId: "example.com",
                 challenge: Data("chal-assert-02".utf8),
                 allowCredentialIds: [created.credentialId],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                userVerified: true
             )
         )
         XCTAssertEqual(assertion1.credentialId, created.credentialId)

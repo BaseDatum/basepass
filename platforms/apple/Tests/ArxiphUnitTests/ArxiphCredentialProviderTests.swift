@@ -137,7 +137,8 @@ final class ArxiphCredentialProviderTests: XCTestCase {
                     userDisplayName: "Octocat",
                     challenge: Data("locked-chal".utf8),
                     pubKeyCredParams: [-49, -7],
-                    userVerificationRequired: true
+                    userVerificationRequired: true,
+                    userVerified: true
                 ),
                 nowMs: 1_767_052_800_000
             )
@@ -155,7 +156,8 @@ final class ArxiphCredentialProviderTests: XCTestCase {
                     rpId: "github.com",
                     challenge: Data("locked-assert".utf8),
                     allowCredentialIds: [],
-                    userVerificationRequired: true
+                    userVerificationRequired: true,
+                    userVerified: true
                 )
             )
             XCTFail("Locked extension must not sign passkey assertions")
@@ -180,7 +182,8 @@ final class ArxiphCredentialProviderTests: XCTestCase {
                 userDisplayName: "Alice",
                 challenge: Data("pq-reg-challenge".utf8),
                 pubKeyCredParams: [-49, -7],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                    userVerified: true
             ),
             nowMs: 1_767_052_900_000
         )
@@ -199,7 +202,8 @@ final class ArxiphCredentialProviderTests: XCTestCase {
                 userDisplayName: "Bob",
                 challenge: Data("legacy-reg-challenge".utf8),
                 pubKeyCredParams: [-7],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                    userVerified: true
             ),
             nowMs: 1_767_052_901_000
         )
@@ -212,7 +216,8 @@ final class ArxiphCredentialProviderTests: XCTestCase {
                 rpId: "pq.example",
                 challenge: Data("pq-assert-challenge".utf8),
                 allowCredentialIds: [pqCreate.credentialId],
-                userVerificationRequired: true
+                userVerificationRequired: true,
+                    userVerified: true
             )
         )
         XCTAssertEqual(assertion.credentialId, pqCreate.credentialId)
