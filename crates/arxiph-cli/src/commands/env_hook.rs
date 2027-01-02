@@ -250,20 +250,23 @@ pub fn default_hook_trust_store() -> Result<HookTrustStore, CliError> {
 
 /// Execute `arx hook <shell | allow | deny | status | eval>`.
 pub fn run_hook_command(args: HookArgs) -> Result<CommandOutput, CliError> {
-    match &args.command {
-        HookCommand::Zsh => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Zsh))),
-        HookCommand::Bash => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Bash))),
-        HookCommand::Fish => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Fish))),
-        HookCommand::Powershell => Ok(CommandOutput::stdout(render_shell_hook(
-            HookShell::PowerShell,
-        ))),
+    if let Some(shell) = shell_init_for_command(&args.command) {
+        return Ok(CommandOutput::stdout(render_shell_hook(shell)));
+    }
+    let trust_store = default_hook_trust_store()?;
+    run_hook_command_with_store(args, &trust_store)
+}
+
+fn shell_init_for_command(cmd: &HookCommand) -> Option<HookShell> {
+    match cmd {
+        HookCommand::Zsh => Some(HookShell::Zsh),
+        HookCommand::Bash => Some(HookShell::Bash),
+        HookCommand::Fish => Some(HookShell::Fish),
+        HookCommand::Powershell => Some(HookShell::PowerShell),
         HookCommand::Allow { .. }
         | HookCommand::Deny { .. }
         | HookCommand::Status { .. }
-        | HookCommand::Eval { .. } => {
-            let trust_store = default_hook_trust_store()?;
-            run_hook_command_with_store(args, &trust_store)
-        }
+        | HookCommand::Eval { .. } => None,
     }
 }
 
@@ -272,13 +275,13 @@ pub fn run_hook_command_with_store(
     args: HookArgs,
     trust_store: &HookTrustStore,
 ) -> Result<CommandOutput, CliError> {
+    if let Some(shell) = shell_init_for_command(&args.command) {
+        return Ok(CommandOutput::stdout(render_shell_hook(shell)));
+    }
     match args.command {
-        HookCommand::Zsh => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Zsh))),
-        HookCommand::Bash => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Bash))),
-        HookCommand::Fish => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Fish))),
-        HookCommand::Powershell => Ok(CommandOutput::stdout(render_shell_hook(
-            HookShell::PowerShell,
-        ))),
+        HookCommand::Zsh | HookCommand::Bash | HookCommand::Fish | HookCommand::Powershell => {
+            unreachable!("handled above")
+        }
         HookCommand::Allow { path } => {
             let manifest_path = resolve_target_manifest(path)?;
             let (canonical, hash) = trust_store

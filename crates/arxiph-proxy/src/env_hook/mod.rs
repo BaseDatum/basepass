@@ -14,6 +14,9 @@
 //!   variables, and arbitrary proxy/CA overrides are unconditionally refused.
 //! - Shell quoting safely handles hostile values across `bash`, `zsh`, `fish`, and `powershell`.
 
+mod blocklist;
+pub mod env_check;
+mod fs_io;
 pub mod policy;
 pub mod quote;
 pub mod trust;
@@ -24,20 +27,19 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ca::proxy_and_ca_env_vars;
-use crate::policy::{PolicyEngine, SecretResolver};
 
+pub use env_check::{EnvCheckRow, EnvRefKind, check_env_contents};
+pub use fs_io::MAX_ARXIPH_MANIFEST_BYTES;
 pub use policy::{
     is_allowed_hook_env_name, is_valid_env_identifier, validate_ca_path, validate_env_value,
     validate_loopback_endpoint_url, validate_loopback_proxy_url, validate_manifest,
     validate_seat_name,
 };
 pub use quote::{fish_single_quote, posix_single_quote, ps_single_quote};
-pub use trust::{
-    HOOK_TRUST_STORE_FILENAME, HookTrustStatus, HookTrustStore, MAX_ARXIPH_MANIFEST_BYTES,
-};
+pub use trust::{HOOK_TRUST_STORE_FILENAME, HookTrustStatus, HookTrustStore};
 
+use fs_io::read_and_hash_manifest;
 use quote::render_shell_mutations;
-use trust::read_and_hash_manifest;
 
 /// Name of the direnv-style project manifest file checked by the shell hook.
 pub const ARXIPH_PROJECT_FILE: &str = ".arxiph";
@@ -172,7 +174,7 @@ impl ArxiphProjectManifest {
     }
 }
 
-fn strip_quotes(val: &str) -> String {
+pub(crate) fn strip_quotes(val: &str) -> String {
     if val.len() >= 2
         && ((val.starts_with('"') && val.ends_with('"'))
             || (val.starts_with('\'') && val.ends_with('\'')))
@@ -383,100 +385,4 @@ fn cleanup_only_result(
         shell_script: script,
         notice,
     })
-}
-
-/// Kind of reference discovered by `arx env check`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EnvRefKind {
-    SecretReference,
-    LocalEndpoint,
-}
-
-/// Status row returned by `arx env check` (NEVER contains raw secret values).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EnvCheckRow {
-    pub env_key: String,
-    pub reference: String,
-    pub kind: EnvRefKind,
-    pub resolves: bool,
-    pub granted: bool,
-    pub bound_hosts: Vec<String>,
-    pub detail: String,
-}
-
-/// Inspect a `.env` file's `cx://` references and local loopback endpoint URLs, verifying
-/// resolution and seat grant status without ever returning or printing secret values.
-#[must_use]
-pub fn check_env_contents(
-    env_contents: &str,
-    resolver: &dyn SecretResolver,
-    policy: &PolicyEngine,
-    seat_id: Option<&str>,
-) -> Vec<EnvCheckRow> {
-    let mut rows = Vec::new();
-    for raw_line in env_contents.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let line = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let env_key = k.trim().to_owned();
-        let val = strip_quotes(v.trim());
-
-        if val.starts_with("cx://") {
-            let resolves = resolver.resolve(&val).is_ok();
-            let rule = policy.find_rule_by_ref(&val);
-            let bound_hosts = rule
-                .as_ref()
-                .map(|r| r.hosts.iter().map(|h| h.0.clone()).collect())
-                .unwrap_or_default();
-            let granted = match (&rule, seat_id) {
-                (Some(r), Some(sid)) => policy.seat_allows_rule(sid, &r.id),
-                (Some(_), None) => true,
-                (None, _) => false,
-            };
-            let detail = match (resolves, rule.is_some(), granted) {
-                (true, true, true) => "resolves and granted".to_owned(),
-                (true, true, false) => "resolves, but seat is not granted this rule".to_owned(),
-                (true, false, _) => {
-                    "resolves in vault, but no host-bound proxy rule configured".to_owned()
-                }
-                (false, _, _) if resolver.is_locked() => "vault is locked".to_owned(),
-                (false, _, _) => "reference does not resolve in unlocked vault".to_owned(),
-            };
-            rows.push(EnvCheckRow {
-                env_key,
-                reference: val,
-                kind: EnvRefKind::SecretReference,
-                resolves,
-                granted,
-                bound_hosts,
-                detail,
-            });
-        } else if is_local_protocol_endpoint_uri(&val) {
-            rows.push(EnvCheckRow {
-                env_key,
-                reference: val,
-                kind: EnvRefKind::LocalEndpoint,
-                resolves: true,
-                granted: true,
-                bound_hosts: vec!["127.0.0.1".to_owned()],
-                detail: "local loopback protocol endpoint (no embedded password)".to_owned(),
-            });
-        }
-    }
-    rows
-}
-
-fn is_local_protocol_endpoint_uri(val: &str) -> bool {
-    let lower = val.to_ascii_lowercase();
-    (lower.starts_with("postgres://")
-        || lower.starts_with("postgresql://")
-        || lower.starts_with("redis://")
-        || lower.starts_with("rediss://"))
-        && (lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("[::1]"))
 }
