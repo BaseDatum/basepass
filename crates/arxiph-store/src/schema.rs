@@ -373,17 +373,17 @@ pub(crate) fn initialize_schema_with_cache(
     profile: VaultProfile,
     low_memory_cache: bool,
 ) -> Result<(), StoreError> {
-    // 0. Bound SQLite page cache immediately on mobile profiles:
-    // - Local-only mobile extensions (iOS AutoFill, 30 MiB Jetsam limit): 64 KiB + FILE temp store.
+    // 0. Bound SQLite page cache on mobile profiles:
+    // - Local-only mobile extensions (iOS AutoFill, 30 MiB Jetsam limit): disable mmap right away
+    //   and defer the 64 KiB page-cache cap until step 6 / fast-path return so one-time initial
+    //   DDL does not thrash 16-page cache spills.
     // - Synced mobile apps: 2 MiB bounded cache with mmap disabled so multi-batch background
     //   parked-update draining does not thrash encrypted WAL pages on a 16-page cache.
     let db = pb.database().map_err(StoreError::from_privatebase)?;
     if low_memory_cache {
         db.with_connection(|conn| {
-            conn.execute_batch(
-                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
-            )
-            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch("PRAGMA mmap_size = 0;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
     } else if profile == VaultProfile::Mobile {
@@ -397,12 +397,25 @@ pub(crate) fn initialize_schema_with_cache(
     if schema_already_initialized(&db, profile) {
         if low_memory_cache {
             db.with_connection(|conn| {
-                conn.execute_batch("PRAGMA shrink_memory;")
-                    .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+                conn.execute_batch(
+                    "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+                )
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
             })
             .map_err(|err| StoreError::Schema(err.to_string()))?;
         }
         return Ok(());
+    }
+
+    // Bound transient page cache during one-time DDL creation on low-memory mobile extensions
+    // (1 MiB) without forcing 64 KiB cache-spill churn across ~100 initial DDL/trigger statements;
+    // step 6 immediately tightens to the 64 KiB AutoFill budget and shrinks memory before return.
+    if low_memory_cache {
+        db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
     }
 
     // 0b. On first-ever schema initialization (or upgrade), ensure Private Base's lazily created
@@ -468,12 +481,14 @@ pub(crate) fn initialize_schema_with_cache(
         crate::contacts::schema::ensure_schema(pb)?;
     }
 
-    // 6. Release transient DDL/schema-init SQLite page buffers immediately on low-memory
-    // mobile extensions.
+    // 6. Enforce the tight AutoFill page-cache and temp-store limits and release transient
+    // DDL/schema-init SQLite page buffers immediately on low-memory mobile extensions.
     if low_memory_cache {
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA shrink_memory;")
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch(
+                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+            )
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
     }

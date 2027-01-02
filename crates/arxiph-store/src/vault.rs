@@ -1131,11 +1131,19 @@ impl ArxiphVault {
                 Err(shared) => {
                     #[cfg(feature = "sync")]
                     shared.stop_sync().await;
-                    if tokio::time::Instant::now() >= deadline {
-                        return false;
+                    match Arc::try_unwrap(shared) {
+                        Ok(owned) => {
+                            owned.close().await;
+                            return true;
+                        }
+                        Err(still_shared) => {
+                            if tokio::time::Instant::now() >= deadline {
+                                return false;
+                            }
+                            pb = still_shared;
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
                     }
-                    pb = shared;
-                    tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }
         }
