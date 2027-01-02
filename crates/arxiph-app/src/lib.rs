@@ -34,6 +34,7 @@ pub mod logging;
 pub mod mobile_bridge;
 pub mod onboarding_state;
 pub mod responsive_state;
+pub mod resume_state;
 pub mod settings_store;
 pub mod state;
 pub mod views;

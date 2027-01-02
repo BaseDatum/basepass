@@ -1981,6 +1981,9 @@ pub struct AppState {
     /// `AppSpec::poll` clock of the last automatic sync-status refresh while the Sync & Devices
     /// panel is visible (`None` while hidden so re-entry refreshes immediately).
     pub sync_status_polled_at: Option<f64>,
+    /// Where the user was when the vault locked; the next unlock of the same vault puts them
+    /// back (memory only, see [`crate::resume_state`]).
+    pub resume: Option<crate::resume_state::ResumePoint>,
 }
 
 /// One security-key unlock ceremony started from the lock screen ([`AppState::passkey_attempt`]).
@@ -2100,6 +2103,7 @@ impl AppState {
             passkey_attempt: None,
             next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
+            resume: None,
         }
     }
 
@@ -2137,6 +2141,7 @@ impl AppState {
             passkey_attempt: None,
             next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
+            resume: None,
         }
     }
 
@@ -3016,6 +3021,13 @@ impl AppState {
             .unlocked()
             .map(|u| crate::desktop::tray_pending::pending_counts(&u.contacts))
             .unwrap_or_default();
+        // Remember where the user was (and any open edit) for the next unlock.
+        if let VaultSession::Unlocked(unlocked) = &mut self.session {
+            self.resume = Some(crate::resume_state::ResumePoint::capture(
+                unlocked,
+                &self.responsive,
+            ));
+        }
         let mut locked = LockedState::default();
         locked.biometric_available = self.biometric_available;
         locked.biometric_label = self.biometric_label.clone();
@@ -4596,16 +4608,34 @@ impl AppState {
                     return;
                 }
 
-                if let Some(first_idx) = st.filtered_indices.first().copied()
+                // Back where the user was before the lock (same vault only).
+                let mut resume = self.resume.take().filter(|r| r.is_for(&st.vault_name));
+                let restored = resume.as_mut().map(|r| r.apply_to(&mut st));
+                let reload = if restored.is_some_and(|r| r.selection) {
+                    st.selected_id.filter(|_| !st.detail_draft.is_new_unsaved)
+                } else if let Some(first_idx) = st.filtered_indices.first().copied()
                     && let Some(first_id) = st.items.get(first_idx).map(|e| e.metadata.id)
                 {
                     st.selected_id = Some(first_id);
-                    if let Some(worker) = &self.worker {
-                        let _ = worker.send(WorkerCommand::LoadItem { item_id: first_id });
-                    }
+                    Some(first_id)
+                } else {
+                    None
+                };
+                if let (Some(item_id), Some(worker)) = (reload, &self.worker) {
+                    let _ = worker.send(WorkerCommand::LoadItem { item_id });
                 }
+                let resumed_nav = resume.is_some().then(|| st.nav.clone());
                 self.onboarding_stage = OnboardingStage::Complete;
                 self.session = VaultSession::Unlocked(Box::new(st));
+                if let (Some(point), Some(restored), Some(nav)) = (&resume, restored, resumed_nav) {
+                    point.apply_layout(&mut self.responsive, restored.selection);
+                    if let (Some(cmd), Some(worker)) =
+                        (self.nav_refresh_command(&nav), &self.worker)
+                    {
+                        let _ = worker.send(cmd);
+                    }
+                }
+                drop(resume);
                 // Unlocked by any method: a later manual lock must not auto-prompt biometrics.
                 self.auto_biometric_armed = false;
                 self.desktop.auto_unlock_rearm_on_focus = false;
@@ -4732,7 +4762,12 @@ impl AppState {
                 if let Some(unlocked) = self.unlocked_mut()
                     && unlocked.selected_id == Some(item.metadata.id)
                 {
-                    unlocked.detail_draft.load_from_item(&item);
+                    // An open edit of this item (kept across a lock) keeps the typed values.
+                    let editing_this = unlocked.detail_draft.editing
+                        && unlocked.detail_draft.item_id == Some(item.metadata.id);
+                    if !editing_this {
+                        unlocked.detail_draft.load_from_item(&item);
+                    }
                     unlocked
                         .item_cache
                         .insert(item.metadata.id, (*item).clone());
