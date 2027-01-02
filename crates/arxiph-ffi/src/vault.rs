@@ -40,7 +40,8 @@ use crate::callbacks::{FfiBiometricProvider, FfiPasskeyAuthenticator};
 use crate::config::FfiClientConfig;
 use crate::error::{FfiError, map_privatebase_code, map_store_error, map_unlock_error};
 use crate::passkey::{
-    run_get_assertion, run_get_assertion_with_client_data_hash, run_make_credential,
+    run_get_assertion, run_get_assertion_android_native, run_get_assertion_with_client_data_hash,
+    run_make_credential, run_make_credential_android_native,
     run_make_credential_with_client_data_hash,
 };
 #[cfg(not(feature = "sync"))]
@@ -53,10 +54,11 @@ use crate::sync::{
 };
 use crate::types::{
     FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
-    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
-    FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
-    FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode,
-    FfiWakeConfig,
+    FfiPasskeyAssertionAndroidNativeRequest, FfiPasskeyAssertionRequest,
+    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyCreateAndroidNativeRequest, FfiPasskeyCreateRequest, FfiPasskeyCreateResponse,
+    FfiPasskeyCreateWithHashRequest, FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus,
+    FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
 };
 
 /// Mobile-safe UniFFI handle wrapping an open [`ArxiphVault`].
@@ -956,6 +958,56 @@ impl FfiVaultHandle {
             storage.set_now_ms(current_unix_ms());
             storage.set_origin(Some(req.origin.clone()));
             run_get_assertion_with_client_data_hash(storage, req).await
+        })
+        .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
+        release_apple_malloc_pressure();
+        result
+    }
+
+    /// Create and persist a synced WebAuthn passkey for a native Android app whose Digital Asset
+    /// Links proof (`assetlinks.json`) authorizes `req.rp_id`.
+    pub async fn passkey_make_credential_android_native(
+        &self,
+        req: FfiPasskeyCreateAndroidNativeRequest,
+        now_ms: i64,
+    ) -> Result<FfiPasskeyCreateResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let now_ms_u64 = u64::try_from(now_ms).unwrap_or(0);
+        let vault_for_shrink = Arc::clone(&vault);
+        let result = run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(now_ms_u64);
+            storage.set_origin(None);
+            run_make_credential_android_native(storage, req, now_ms).await
+        })
+        .await;
+        shrink_mobile_sqlite_memory(&vault_for_shrink);
+        release_apple_malloc_pressure();
+        result
+    }
+
+    /// Produce a WebAuthn assertion signature for a native Android app whose Digital Asset Links
+    /// proof (`assetlinks.json`) authorizes `req.rp_id`.
+    pub async fn passkey_get_assertion_android_native(
+        &self,
+        req: FfiPasskeyAssertionAndroidNativeRequest,
+    ) -> Result<FfiPasskeyAssertionResponse, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+
+        let vault_for_shrink = Arc::clone(&vault);
+        let result = run_on_pq_stack(async move {
+            let mut storage = VaultPasskeyStorage::new(vault);
+            storage.set_now_ms(current_unix_ms());
+            storage.set_origin(None);
+            run_get_assertion_android_native(storage, req).await
         })
         .await;
         shrink_mobile_sqlite_memory(&vault_for_shrink);

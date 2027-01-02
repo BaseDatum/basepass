@@ -21,9 +21,11 @@
 //!   ML-DSA-44 (`-48`) and ML-DSA-65 (`-49`) alongside classical ES256 (`-7`) and
 //!   Ed25519 (`-8` / `-19`) for Relying Party compatibility.
 
+mod asset_links;
 mod authenticator;
 mod store;
 mod stored;
+mod user_validation;
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +34,9 @@ use passkey_crypto::iana::{self, EnumI64};
 use passkey_types::ctap2::{Flags, StatusCode};
 use serde::{Deserialize, Serialize};
 
+pub use self::asset_links::{
+    ANDROID_LOGIN_CREDS_RELATION, MAX_ASSET_LINKS_JSON_BYTES, VerifiedAndroidAssetLink,
+};
 pub use self::authenticator::{
     ARXIPH_AAGUID, CallbackUserValidation, PasskeyAuthenticator, PasskeyAuthenticatorConfig,
     StaticUserValidation, hash_prf_salt, prf_inputs_from_raw_salts, validate_rp_id,
@@ -56,6 +61,10 @@ pub enum PasskeyError {
     /// Relying Party ID failed WebAuthn origin / Public Suffix List validation.
     #[error("relying party ID '{rp_id}' is not valid for origin '{origin}'")]
     InvalidRpId { rp_id: String, origin: String },
+
+    /// Native Android caller failed Digital Asset Links (`assetlinks.json`) verification.
+    #[error("Android Digital Asset Links verification failed: {0}")]
+    AndroidAssetLinkFailed(String),
 
     /// Supplied pre-hashed `clientDataHash` was not exactly 32 bytes (SHA-256).
     #[error("invalid clientDataHash length: expected {CLIENT_DATA_HASH_LEN} bytes, got {0}")]

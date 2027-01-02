@@ -46,10 +46,10 @@ async fn run() -> Result<(), WinPluginError> {
                             .to_owned(),
                     ));
                 }
-                arxiph_win_plugin::webauthn_dll::persist_op_signing_pubkey(&pubkey)?;
+                let _ = arxiph_win_plugin::handler::parse_spki_p256_uncompressed(&pubkey)?;
             }
             println!(
-                "Registered {ARXIPH_PLUGIN_DISPLAY_NAME} passkey plugin (CLSID {{{ARXIPH_PLUGIN_CLSID_STR}}}, opSigningPubKey={} bytes persisted).",
+                "Registered {ARXIPH_PLUGIN_DISPLAY_NAME} passkey plugin (CLSID {{{ARXIPH_PLUGIN_CLSID_STR}}}, opSigningPubKey={} bytes).",
                 pubkey.len()
             );
             Ok(())
@@ -122,13 +122,13 @@ async fn serve_com() -> Result<(), WinPluginError> {
     use std::sync::Arc;
 
     use arxiph_win_plugin::PluginAuthenticatorHandler;
-    use arxiph_win_plugin::com_server::ComServerRegistration;
-    use arxiph_win_plugin::webauthn_dll::{
-        CngP256SignatureVerifier, load_persisted_op_signing_pubkey,
-    };
+    use arxiph_win_plugin::com_server::{CLSID_ARXIPH_PLUGIN, ComServerRegistration};
+    use arxiph_win_plugin::webauthn_dll::{CngP256SignatureVerifier, WebAuthnPluginLibrary};
 
-    // Fail closed if pbOpSigningPubKey is missing or invalid; never serve unverified requests.
-    let pubkey = load_persisted_op_signing_pubkey()?;
+    // Query pbOpSigningPubKey directly from System32\webauthn.dll; never trust user-writable
+    // Credential Manager storage and fail closed if unavailable.
+    let lib = WebAuthnPluginLibrary::load()?;
+    let pubkey = lib.get_operation_signing_public_key(CLSID_ARXIPH_PLUGIN)?;
     let verifier = Arc::new(CngP256SignatureVerifier::from_spki_bytes(&pubkey)?);
 
     let bridge = Arc::new(IpcDesktopPasskeyBridge::with_defaults()?);

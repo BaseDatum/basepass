@@ -14,15 +14,12 @@ use std::ptr;
 
 use uuid::Uuid;
 use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_NOT_FOUND, FreeLibrary, HMODULE, HWND};
-use windows::Win32::Security::Credentials::{
-    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
-    CredWriteW,
-};
+use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows_core::{BOOL, GUID, HRESULT, PCWSTR, PWSTR, s, w};
+use windows_core::{BOOL, GUID, HRESULT, PCWSTR, s, w};
 
 use crate::ctap::encode_authenticator_get_info_cbor;
 use crate::handler::{
@@ -31,12 +28,11 @@ use crate::handler::{
 };
 use crate::{PluginAuthenticatorState, WinPluginError};
 
-/// Windows Credential Manager target storing the `pbOpSigningPubKey` returned by
-/// `WebAuthNPluginAddAuthenticator` (`G19`).
+/// Legacy Windows Credential Manager target cleaned up on `--unregister`.
+///
+/// `serve_com()` NEVER reads `pbOpSigningPubKey` from user-writable Credential Manager; it queries
+/// `WebAuthNPluginGetOperationSigningPublicKey` directly from `System32\webauthn.dll`.
 pub const OP_SIGNING_PUBKEY_CRED_TARGET: &str = "Arxiph:WinPasskeyPlugin:OpSigningPubKey:v1";
-
-/// Maximum credential blob size accepted by Windows Credential Manager Generic credentials.
-const MAX_CRED_BLOB_BYTES: usize = 512;
 
 /// Maximum operation signing public key size accepted from `webauthn.dll` (16 KiB guard).
 const MAX_OP_SIGNING_PUBKEY_BYTES: usize = 16 * 1024;
@@ -158,6 +154,15 @@ type WebAuthNPluginPerformUserVerificationFn = unsafe extern "system" fn(
 type WebAuthNPluginFreeAddAuthenticatorResponseFn =
     unsafe extern "system" fn(response: *mut WebAuthnPluginAddAuthenticatorResponse);
 
+type WebAuthNPluginGetOperationSigningPublicKeyFn = unsafe extern "system" fn(
+    clsid: *const GUID,
+    pcb_op_sign_pub_key: *mut u32,
+    ppb_op_sign_pub_key: *mut *mut u8,
+) -> HRESULT;
+
+type WebAuthNPluginFreePublicKeyResponseFn =
+    unsafe extern "system" fn(pb_op_sign_pub_key: *mut u8);
+
 /// Dynamically loaded handle to `System32\webauthn.dll` with all Windows 11 24H2+
 /// third-party passkey plugin exports resolved.
 pub struct WebAuthnPluginLibrary {
@@ -170,6 +175,10 @@ pub struct WebAuthnPluginLibrary {
     remove_all_credentials: WebAuthNPluginAuthenticatorRemoveAllCredentialsFn,
     perform_user_verification: WebAuthNPluginPerformUserVerificationFn,
     free_add_authenticator_response: WebAuthNPluginFreeAddAuthenticatorResponseFn,
+    get_operation_signing_public_key: Option<(
+        WebAuthNPluginGetOperationSigningPublicKeyFn,
+        WebAuthNPluginFreePublicKeyResponseFn,
+    )>,
 }
 
 // SAFETY: `module` is a process-wide DLL handle whose exported function addresses remain
@@ -267,6 +276,10 @@ impl WebAuthnPluginLibrary {
             )?;
             let p_uv = get_proc_raw(module, s!("WebAuthNPluginPerformUserVerification"))?;
             let p_free = get_proc_raw(module, s!("WebAuthNPluginFreeAddAuthenticatorResponse"))?;
+            let p_get_pub =
+                get_proc_raw(module, s!("WebAuthNPluginGetOperationSigningPublicKey")).ok();
+            let p_free_pub =
+                get_proc_raw(module, s!("WebAuthNPluginFreePublicKeyResponse")).ok();
 
             // SAFETY: Each procedure address was resolved by exact export name from
             // `System32\webauthn.dll` and matches the documented `extern "system"` ABI.
@@ -279,7 +292,21 @@ impl WebAuthnPluginLibrary {
                 remove_all_credentials,
                 perform_user_verification,
                 free_add_authenticator_response,
+                get_operation_signing_public_key,
             ) = unsafe {
+                let get_pub_pair = match (p_get_pub, p_free_pub) {
+                    (Some(g), Some(f)) => Some((
+                        core::mem::transmute::<
+                            unsafe extern "system" fn() -> isize,
+                            WebAuthNPluginGetOperationSigningPublicKeyFn,
+                        >(g),
+                        core::mem::transmute::<
+                            unsafe extern "system" fn() -> isize,
+                            WebAuthNPluginFreePublicKeyResponseFn,
+                        >(f),
+                    )),
+                    _ => None,
+                };
                 (
                     core::mem::transmute::<
                         unsafe extern "system" fn() -> isize,
@@ -313,6 +340,7 @@ impl WebAuthnPluginLibrary {
                         unsafe extern "system" fn() -> isize,
                         WebAuthNPluginFreeAddAuthenticatorResponseFn,
                     >(p_free),
+                    get_pub_pair,
                 )
             };
 
@@ -326,6 +354,7 @@ impl WebAuthnPluginLibrary {
                 remove_all_credentials,
                 perform_user_verification,
                 free_add_authenticator_response,
+                get_operation_signing_public_key,
             })
         })();
 
@@ -531,6 +560,58 @@ impl WebAuthnPluginLibrary {
         let bytes = unsafe { core::slice::from_raw_parts(pb_response, len) };
         Ok(bytes.to_vec())
     }
+
+    /// Query the OS-authoritative operation-signing public key (`pbOpSigningPubKey`) directly
+    /// from `System32\webauthn.dll` (`WebAuthNPluginGetOperationSigningPublicKey`) instead of
+    /// trusting user-writable Windows Credential Manager storage.
+    #[allow(unsafe_code)]
+    pub fn get_operation_signing_public_key(&self, clsid: GUID) -> Result<Vec<u8>, WinPluginError> {
+        let (get_fn, free_fn) = self
+            .get_operation_signing_public_key
+            .ok_or(WinPluginError::UnsupportedWindowsBuild)?;
+
+        struct PubKeyGuard {
+            ptr: *mut u8,
+            free_fn: WebAuthNPluginFreePublicKeyResponseFn,
+        }
+        impl Drop for PubKeyGuard {
+            #[allow(unsafe_code)]
+            fn drop(&mut self) {
+                if !self.ptr.is_null() {
+                    // SAFETY: `self.ptr` was allocated by `WebAuthNPluginGetOperationSigningPublicKey`
+                    // and is freed once by its paired `WebAuthNPluginFreePublicKeyResponse` export.
+                    unsafe {
+                        (self.free_fn)(self.ptr);
+                    }
+                }
+            }
+        }
+
+        let mut cb_key: u32 = 0;
+        let mut pb_key: *mut u8 = ptr::null_mut();
+        // SAFETY: `&clsid` and out-pointers are valid and aligned for the synchronous call.
+        let hr = unsafe { get_fn(&clsid, &mut cb_key, &mut pb_key) };
+        let guard = PubKeyGuard {
+            ptr: pb_key,
+            free_fn,
+        };
+        check_hresult("WebAuthNPluginGetOperationSigningPublicKey", hr)?;
+
+        let key_len = usize::try_from(cb_key).map_err(|_| {
+            WinPluginError::InvalidRequestSignature("pbOpSigningPubKey size overflow".to_owned())
+        })?;
+        if key_len == 0 || guard.ptr.is_null() || key_len > MAX_OP_SIGNING_PUBKEY_BYTES {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "WebAuthNPluginGetOperationSigningPublicKey returned empty or oversized key"
+                    .to_owned(),
+            ));
+        }
+
+        // SAFETY: `guard.ptr` is non-null and valid for `key_len` bytes while `guard` is alive.
+        let bytes = unsafe { core::slice::from_raw_parts(guard.ptr, key_len) }.to_vec();
+        let _ = parse_spki_p256_uncompressed(&bytes)?;
+        Ok(bytes)
+    }
 }
 
 /// Owns all UTF-16 strings backing a slice of [`WebAuthnPluginCredentialDetails`] structs
@@ -585,115 +666,8 @@ impl OwnedCredentialBatch {
     }
 }
 
-/// Persist the DER SPKI `pbOpSigningPubKey` returned by `WebAuthNPluginAddAuthenticator` in
-/// Windows Credential Manager (`CredWriteW`, `CRED_PERSIST_LOCAL_MACHINE`) so `serve_com()`
-/// verifies every incoming `WEBAUTHN_PLUGIN_OPERATION_REQUEST` via Windows CNG (`G19`).
-#[allow(unsafe_code)]
-pub fn persist_op_signing_pubkey(pubkey: &[u8]) -> Result<(), WinPluginError> {
-    // Validate key format before persisting so corrupt keys never overwrite good state.
-    let _ = parse_spki_p256_uncompressed(pubkey)?;
-    if pubkey.len() > MAX_CRED_BLOB_BYTES {
-        return Err(WinPluginError::InvalidRequestSignature(format!(
-            "pbOpSigningPubKey ({} bytes) exceeds Windows Credential Manager limit ({MAX_CRED_BLOB_BYTES} bytes)",
-            pubkey.len()
-        )));
-    }
-
-    let mut target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
-    let mut user_wide = to_wide_null("Arxiph")?;
-    let mut key_buf = pubkey.to_vec();
-    let cb = u32::try_from(key_buf.len()).map_err(|_| WinPluginError::Win32 {
-        hresult: 0x8007_0057,
-        detail: "pbOpSigningPubKey length overflow".to_owned(),
-    })?;
-
-    let mut cred = CREDENTIALW {
-        Flags: 0,
-        Type: CRED_TYPE_GENERIC,
-        TargetName: PWSTR::from_raw(target_wide.as_mut_ptr()),
-        Comment: PWSTR::null(),
-        LastWritten: Default::default(),
-        CredentialBlobSize: cb,
-        CredentialBlob: key_buf.as_mut_ptr(),
-        Persist: CRED_PERSIST_LOCAL_MACHINE,
-        AttributeCount: 0,
-        Attributes: ptr::null_mut(),
-        TargetAlias: PWSTR::null(),
-        UserName: PWSTR::from_raw(user_wide.as_mut_ptr()),
-    };
-
-    // SAFETY: All pointers inside `cred` borrow live local buffers for the synchronous call.
-    unsafe { CredWriteW(&cred, 0) }.map_err(|err| WinPluginError::Win32 {
-        hresult: err.code().0 as u32,
-        detail: format!("CredWriteW(pbOpSigningPubKey) failed: {}", err.message()),
-    })
-}
-
-/// Load the previously persisted `pbOpSigningPubKey` from Windows Credential Manager (`CredReadW`).
-///
-/// Fails closed with [`WinPluginError::InvalidRequestSignature`] when no key has been registered.
-#[allow(unsafe_code)]
-pub fn load_persisted_op_signing_pubkey() -> Result<Vec<u8>, WinPluginError> {
-    let target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
-    let mut cred_ptr: *mut CREDENTIALW = ptr::null_mut();
-    // SAFETY: `target_wide` is NUL-terminated UTF-16 and `cred_ptr` is a valid writable out-pointer.
-    let read_res = unsafe {
-        CredReadW(
-            PCWSTR::from_raw(target_wide.as_ptr()),
-            CRED_TYPE_GENERIC,
-            Some(0),
-            &mut cred_ptr,
-        )
-    };
-    if let Err(err) = read_res {
-        if err.code() == HRESULT::from_win32(ERROR_NOT_FOUND.0) {
-            return Err(WinPluginError::InvalidRequestSignature(
-                "no persisted pbOpSigningPubKey found in Windows Credential Manager; run arxiph-win-plugin --register"
-                    .to_owned(),
-            ));
-        }
-        return Err(WinPluginError::Win32 {
-            hresult: err.code().0 as u32,
-            detail: format!("CredReadW(pbOpSigningPubKey) failed: {}", err.message()),
-        });
-    }
-
-    struct CredGuard(*mut CREDENTIALW);
-    impl Drop for CredGuard {
-        #[allow(unsafe_code)]
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: `self.0` was allocated by `CredReadW` and is freed exactly once.
-                unsafe { CredFree(self.0.cast()) };
-            }
-        }
-    }
-    let guard = CredGuard(cred_ptr);
-    if guard.0.is_null() {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "CredReadW returned null credential pointer".to_owned(),
-        ));
-    }
-
-    // SAFETY: `guard.0` is a valid `CREDENTIALW` allocated by `CredReadW` and stays live until drop.
-    let cred = unsafe { &*guard.0 };
-    let len = usize::try_from(cred.CredentialBlobSize).map_err(|_| {
-        WinPluginError::InvalidRequestSignature("persisted pubkey size overflow".to_owned())
-    })?;
-    if len == 0 || cred.CredentialBlob.is_null() || len > MAX_OP_SIGNING_PUBKEY_BYTES {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "persisted pbOpSigningPubKey blob is empty or invalid".to_owned(),
-        ));
-    }
-
-    // SAFETY: `cred.CredentialBlob` is valid for `len` bytes while `guard` is alive.
-    let bytes = unsafe { core::slice::from_raw_parts(cred.CredentialBlob, len) }.to_vec();
-    let _ = parse_spki_p256_uncompressed(&bytes)?;
-    Ok(bytes)
-}
-
-/// Remove the persisted `pbOpSigningPubKey` from Windows Credential Manager (`CredDeleteW`).
-/// Idempotent when the entry is already absent.
+/// Remove any legacy persisted `pbOpSigningPubKey` entry from Windows Credential Manager
+/// (`CredDeleteW`) during `--unregister`. Idempotent when absent.
 #[allow(unsafe_code)]
 pub fn delete_persisted_op_signing_pubkey() -> Result<(), WinPluginError> {
     let target_wide = to_wide_null(OP_SIGNING_PUBKEY_CRED_TARGET)?;
@@ -964,24 +938,43 @@ impl RequestSignatureVerifier for CngP256SignatureVerifier {
         encoded_request: &[u8],
         signature: &[u8],
     ) -> Result<(), WinPluginError> {
+        if transaction_id.is_nil() {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "nil transaction_id is not permitted".to_owned(),
+            ));
+        }
         if encoded_request.is_empty() {
             return Err(WinPluginError::InvalidRequestSignature(
                 "cannot verify signature over empty request".to_owned(),
             ));
         }
         let sig_p1363 = normalize_ecdsa_p256_signature(signature)?;
-        // Windows 11 `webauthn.dll` signs `pbEncodedRequest` directly; if verification fails,
-        // also check `transaction_id (GUID LE bytes) || pbEncodedRequest` for forward compatibility.
-        if self
-            .verify_cng_sha256_ecdsa(encoded_request, &sig_p1363)
-            .is_ok()
-        {
-            return Ok(());
-        }
+        // Prefer transaction-bound signature (`transaction_id (GUID LE) || pbEncodedRequest`),
+        // falling back to `pbEncodedRequest` for Windows 11 24H2 `webauthn.dll` compatibility
+        // (replay resistance is enforced over both `transaction_id` and `pbEncodedRequest` digest
+        // in `PluginAuthenticatorHandler`, and `h_wnd == NULL` is unconditionally refused).
         let mut bound = Vec::with_capacity(16 + encoded_request.len());
         bound.extend_from_slice(&transaction_id.to_bytes_le());
         bound.extend_from_slice(encoded_request);
-        self.verify_cng_sha256_ecdsa(&bound, &sig_p1363)
+        if self.verify_cng_sha256_ecdsa(&bound, &sig_p1363).is_ok() {
+            return Ok(());
+        }
+        self.verify_cng_sha256_ecdsa(encoded_request, &sig_p1363)
+    }
+
+    fn verify_cancel(
+        &self,
+        transaction_id: Uuid,
+        signature: &[u8],
+    ) -> Result<(), WinPluginError> {
+        if transaction_id.is_nil() {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "nil transaction_id is not permitted in CancelOperation".to_owned(),
+            ));
+        }
+        let sig_p1363 = normalize_ecdsa_p256_signature(signature)?;
+        let guid_bytes = transaction_id.to_bytes_le();
+        self.verify_cng_sha256_ecdsa(&guid_bytes, &sig_p1363)
     }
 }
 

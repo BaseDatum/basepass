@@ -3,9 +3,12 @@
 
 package com.basedatum.arxiph.credman
 
+import com.basedatum.arxiph.vault.AndroidAssetLinkProof
+import com.basedatum.arxiph.vault.PasskeyAssertionAndroidNativeInput
 import com.basedatum.arxiph.vault.PasskeyAssertionInput
 import com.basedatum.arxiph.vault.PasskeyAssertionOutput
 import com.basedatum.arxiph.vault.PasskeyAssertionWithHashInput
+import com.basedatum.arxiph.vault.PasskeyCreateAndroidNativeInput
 import com.basedatum.arxiph.vault.PasskeyCreateInput
 import com.basedatum.arxiph.vault.PasskeyCreateOutput
 import com.basedatum.arxiph.vault.PasskeyCreateWithHashInput
@@ -30,7 +33,6 @@ object WebAuthnJsonCodec {
     private const val ANDROID_ORIGIN_PREFIX = "android:apk-key-hash:"
 
     private val VALID_RP_ID_REGEX = Regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
-    private val VALID_BASE64URL_REGEX = Regex("^[A-Za-z0-9_-]+$")
 
     /**
      * Validate WebAuthn Relying Party ID syntax (DNS hostname or `localhost`).
@@ -102,12 +104,17 @@ object WebAuthnJsonCodec {
     }
 
     /**
-     * Resolve and validate a canonical WebAuthn origin for `arxiph-ffi` RP ID + PSL validation.
+     * Resolve and validate a canonical web WebAuthn origin for `arxiph-ffi` RP ID + PSL validation.
      *
-     * Always validates [rpId] syntax first (even when [verifiedBrowserOrigin] is supplied).
-     * Prefers an OS-verified privileged browser origin (`https://...` matching [rpId],
-     * `http://localhost` for `rpId == "localhost"`, or `android:apk-key-hash:...`); otherwise
-     * derives `https://<rpId>` for native Android apps verified by Android Credential Manager.
+     * Strictly fail-closed:
+     * - Always validates [rpId] syntax first.
+     * - Requires a non-null, non-blank OS-verified privileged browser origin (`https://...` whose
+     *   host equals [rpId] or is a subdomain of [rpId], or `http://localhost` strictly for
+     *   `rpId == "localhost"`).
+     * - Rejects `null`, blank strings, unverified `android:apk-key-hash:` origins, non-HTTPS
+     *   schemes, and cross-origin mismatches with [IllegalArgumentException]. Native Android
+     *   callers must use [DigitalAssetLinksVerifier] and [parseCreateAndroidNativeRequest] /
+     *   [parseAssertionAndroidNativeRequest].
      */
     fun resolveCanonicalOrigin(rpId: String, verifiedBrowserOrigin: String?): String {
         val cleanRpId = rpId.trim().lowercase()
@@ -116,38 +123,39 @@ object WebAuthnJsonCodec {
         }
 
         val candidate = verifiedBrowserOrigin?.trim()
-        if (!candidate.isNullOrEmpty()) {
-            if (candidate.startsWith(ANDROID_ORIGIN_PREFIX)) {
-                val hashPart = candidate.removePrefix(ANDROID_ORIGIN_PREFIX)
-                require(hashPart.isNotEmpty() && VALID_BASE64URL_REGEX.matches(hashPart)) {
-                    "Invalid Android native origin hash"
-                }
-                return candidate
-            }
-            if (candidate.startsWith("https://")) {
-                val uri = runCatching { URI(candidate) }.getOrNull()
-                    ?: throw IllegalArgumentException("Invalid WebAuthn origin URL")
-                val host = uri.host?.lowercase()
-                    ?: throw IllegalArgumentException("WebAuthn origin missing host")
-                require(uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
-                    "WebAuthn origin must not contain userinfo, query, or fragment"
-                }
-                require(host == cleanRpId || host.endsWith(".$cleanRpId")) {
-                    "WebAuthn origin host does not match rpId"
-                }
-                return candidate
-            }
-            if (candidate.startsWith("http://localhost")) {
-                val uri = runCatching { URI(candidate) }.getOrNull()
-                    ?: throw IllegalArgumentException("Invalid localhost WebAuthn origin")
-                require(cleanRpId == "localhost" && uri.host?.lowercase() == "localhost") {
-                    "http://localhost origin is only valid for rpId localhost"
-                }
-                return candidate
-            }
+        require(!candidate.isNullOrEmpty()) {
+            "Missing verified WebAuthn browser origin"
+        }
+        require(!candidate.startsWith(ANDROID_ORIGIN_PREFIX)) {
+            "Native Android origins require verified Digital Asset Links, not resolveCanonicalOrigin"
         }
 
-        return "https://$cleanRpId"
+        if (candidate.startsWith("https://")) {
+            val uri = runCatching { URI(candidate) }.getOrNull()
+                ?: throw IllegalArgumentException("Invalid WebAuthn origin URL")
+            val host = uri.host?.lowercase()
+                ?: throw IllegalArgumentException("WebAuthn origin missing host")
+            require(uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
+                "WebAuthn origin must not contain userinfo, query, or fragment"
+            }
+            require(host == cleanRpId || host.endsWith(".$cleanRpId")) {
+                "WebAuthn origin host does not match rpId"
+            }
+            return candidate
+        }
+        if (candidate.startsWith("http://localhost")) {
+            val uri = runCatching { URI(candidate) }.getOrNull()
+                ?: throw IllegalArgumentException("Invalid localhost WebAuthn origin")
+            require(uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
+                "WebAuthn origin must not contain userinfo, query, or fragment"
+            }
+            require(cleanRpId == "localhost" && uri.host?.lowercase() == "localhost") {
+                "http://localhost origin is only valid for rpId localhost"
+            }
+            return candidate
+        }
+
+        throw IllegalArgumentException("Unsupported WebAuthn origin scheme")
     }
 
     /** Parse `PublicKeyCredentialCreationOptionsJSON` into [PasskeyCreateInput]. */
@@ -225,6 +233,49 @@ object WebAuthnJsonCodec {
         )
     }
 
+    /**
+     * Parse `PublicKeyCredentialCreationOptionsJSON` for a DAL-verified native Android caller.
+     */
+    fun parseCreateAndroidNativeRequest(
+        requestJson: String,
+        dal: VerifiedDalAssociation,
+        userVerified: Boolean = false,
+    ): PasskeyCreateAndroidNativeInput {
+        val root = JSONObject(requestJson)
+        val rpObj = root.getJSONObject("rp")
+        val rpId = rpObj.getString("id").trim().lowercase()
+        require(rpId == dal.rpId) {
+            "Verified Digital Asset Links rpId does not match request rp.id"
+        }
+        val rpName = rpObj.optString("name", "").takeIf { it.isNotBlank() }
+
+        val userObj = root.getJSONObject("user")
+        val userId = decodeBase64Url(userObj.getString("id"))
+        val userName = userObj.getString("name")
+        val userDisplayName = userObj.optString("displayName", userName)
+
+        val challenge = decodeBase64Url(root.getString("challenge"))
+        val algorithms = parsePubKeyCredParams(root)
+        val uvRequired = parseCreateUserVerification(root)
+
+        return PasskeyCreateAndroidNativeInput(
+            rpId = rpId,
+            rpName = rpName,
+            userId = userId,
+            userName = userName,
+            userDisplayName = userDisplayName,
+            challenge = challenge,
+            pubKeyCredParams = algorithms,
+            userVerificationRequired = uvRequired,
+            userVerified = userVerified,
+            assetLinkProof = AndroidAssetLinkProof(
+                packageName = dal.packageName,
+                signingCertSha256 = dal.signingCertSha256.copyOf(),
+                assetLinksJson = dal.assetLinksJson,
+            ),
+        )
+    }
+
     /** Encode [PasskeyCreateOutput] as W3C WebAuthn `RegistrationResponseJSON`. */
     fun encodeCreateResponse(output: PasskeyCreateOutput): String {
         val credIdB64 = encodeBase64Url(output.credentialId)
@@ -299,6 +350,38 @@ object WebAuthnJsonCodec {
             allowCredentialIds = allowIds,
             userVerificationRequired = uvRequired,
             userVerified = userVerified,
+        )
+    }
+
+    /**
+     * Parse `PublicKeyCredentialRequestOptionsJSON` for a DAL-verified native Android caller.
+     */
+    fun parseAssertionAndroidNativeRequest(
+        requestJson: String,
+        dal: VerifiedDalAssociation,
+        userVerified: Boolean = false,
+    ): PasskeyAssertionAndroidNativeInput {
+        val root = JSONObject(requestJson)
+        val rpId = root.getString("rpId").trim().lowercase()
+        require(rpId == dal.rpId) {
+            "Verified Digital Asset Links rpId does not match request rpId"
+        }
+        val challenge = decodeBase64Url(root.getString("challenge"))
+        val allowIds = parseAllowCredentialIds(root)
+        val uvMode = root.optString("userVerification", "preferred").lowercase()
+        val uvRequired = uvMode != "discouraged"
+
+        return PasskeyAssertionAndroidNativeInput(
+            rpId = rpId,
+            challenge = challenge,
+            allowCredentialIds = allowIds,
+            userVerificationRequired = uvRequired,
+            userVerified = userVerified,
+            assetLinkProof = AndroidAssetLinkProof(
+                packageName = dal.packageName,
+                signingCertSha256 = dal.signingCertSha256.copyOf(),
+                assetLinksJson = dal.assetLinksJson,
+            ),
         )
     }
 

@@ -24,6 +24,7 @@
 pub mod ctap;
 pub mod handler;
 pub mod ipc_bridge;
+pub mod signature;
 
 #[cfg(windows)]
 pub mod com_server;
@@ -40,9 +41,9 @@ pub use ctap::{
     extract_origin_from_ctap_make_credential, map_ipc_error_code,
 };
 pub use handler::{
-    AddAuthenticatorConfig, CredentialMetadataEntry, PluginAuthenticatorHandler,
-    PluginOperationRequest, PluginOperationResponse, RequestSignatureVerifier,
-    RequireNonEmptySignatureVerifier,
+    AddAuthenticatorConfig, CredentialMetadataEntry, FailClosedSignatureVerifier,
+    PluginAuthenticatorHandler, PluginOperationRequest, PluginOperationResponse,
+    RequestSignatureVerifier, RequireNonEmptySignatureVerifier, validate_uv_hwnd_non_null,
 };
 pub use ipc_bridge::IpcDesktopPasskeyBridge;
 
@@ -113,6 +114,8 @@ pub enum WinPluginError {
     InvalidCbor(String),
     #[error("Windows plugin request signature verification failed: {0}")]
     InvalidRequestSignature(String),
+    #[error("Windows Hello user verification failed or missing window handle: {0}")]
+    UserVerificationFailed(String),
     #[error("Arxiph desktop vault is locked or unpaired: {0}")]
     VaultUnavailable(String),
     #[error("passkey operation cancelled or denied by user")]

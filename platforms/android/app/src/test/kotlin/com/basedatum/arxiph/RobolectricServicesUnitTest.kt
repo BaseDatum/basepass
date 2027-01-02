@@ -19,8 +19,12 @@ import com.basedatum.arxiph.autofill.AutofillAuthActivity
 import com.basedatum.arxiph.autofill.AutofillFieldKind
 import com.basedatum.arxiph.autofill.AutofillNodeDescriptor
 import com.basedatum.arxiph.autofill.ArxiphAutofillService
+import com.basedatum.arxiph.credman.ArxiphCredentialProviderService
+import com.basedatum.arxiph.credman.AssetLinksFetcher
 import com.basedatum.arxiph.credman.CredentialProviderActivity
+import com.basedatum.arxiph.credman.DigitalAssetLinksVerifier
 import com.basedatum.arxiph.credman.WebAuthnJsonCodec
+import kotlinx.coroutines.runBlocking
 import com.basedatum.arxiph.vault.AutofillDomainResolver
 import com.basedatum.arxiph.vault.BackupExclusionPolicy
 import com.basedatum.arxiph.vault.PasskeyAssertionOutput
@@ -363,6 +367,137 @@ class RobolectricServicesUnitTest {
         // Malicious or syntactically invalid RP IDs are rejected.
         for (badRpId in listOf("", " ", "https://example.com", "a..b.com", "127.0.0.1", "com")) {
             assertFalse("Expected invalid rpId '$badRpId'", WebAuthnJsonCodec.isValidRpId(badRpId))
+        }
+    }
+
+    @Test
+    fun digitalAssetLinksVerifierFailsClosedOnUnverifiedCallersAndAcceptsMatchingApp() = runBlocking {
+        DigitalAssetLinksVerifier.clearCache()
+        val goodDigest = ByteArray(32) { 0x7E }
+        val otherDigest = ByteArray(32) { 0x11 }
+        val goodFp = (0 until 32).joinToString(":") { "7E" }
+        val validDal = """
+            [
+              {
+                "relation": ["delegate_permission/common.get_login_creds"],
+                "target": {
+                  "namespace": "android_app",
+                  "package_name": "com.bank.mobile",
+                  "sha256_cert_fingerprints": ["$goodFp"]
+                }
+              }
+            ]
+        """.trimIndent()
+
+        // 1. Valid DAL statement matches exact rpId + packageName + signing cert fingerprint.
+        val verified = DigitalAssetLinksVerifier.verify(
+            rpId = "bank.example",
+            packageName = "com.bank.mobile",
+            signingCertSha256Digests = listOf(goodDigest),
+            fetcher = AssetLinksFetcher { rp -> if (rp == "bank.example") validDal else null },
+            useCache = false,
+        )
+        assertNotNull("Expected matching DAL statement to verify", verified)
+        assertEquals("bank.example", verified!!.rpId)
+        assertEquals("com.bank.mobile", verified.packageName)
+
+        // 2. Unauthorized package, wrong cert, wrong relation, localhost, missing fetch, and
+        //    multi-signer APKs with an unauthorized co-signer must all fail closed (null).
+        assertNull(
+            DigitalAssetLinksVerifier.verifyStatementJson(
+                rpId = "bank.example",
+                packageName = "com.evil.spoof",
+                signingCertSha256Digests = listOf(goodDigest),
+                assetLinksJson = validDal,
+            ),
+        )
+        assertNull(
+            DigitalAssetLinksVerifier.verifyStatementJson(
+                rpId = "bank.example",
+                packageName = "com.bank.mobile",
+                signingCertSha256Digests = listOf(otherDigest),
+                assetLinksJson = validDal,
+            ),
+        )
+        assertNull(
+            DigitalAssetLinksVerifier.verifyStatementJson(
+                rpId = "bank.example",
+                packageName = "com.bank.mobile",
+                signingCertSha256Digests = listOf(goodDigest, otherDigest),
+                assetLinksJson = validDal,
+            ),
+        )
+        assertNull(
+            DigitalAssetLinksVerifier.verifyStatementJson(
+                rpId = "bank.example",
+                packageName = "com.bank.mobile",
+                signingCertSha256Digests = listOf(goodDigest),
+                assetLinksJson = validDal.replace("common.get_login_creds", "common.handle_all_urls"),
+            ),
+        )
+        assertNull(
+            DigitalAssetLinksVerifier.verifyStatementJson(
+                rpId = "localhost",
+                packageName = "com.bank.mobile",
+                signingCertSha256Digests = listOf(goodDigest),
+                assetLinksJson = validDal,
+            ),
+        )
+        assertNull(
+            DigitalAssetLinksVerifier.verify(
+                rpId = "bank.example",
+                packageName = "com.bank.mobile",
+                signingCertSha256Digests = listOf(goodDigest),
+                fetcher = AssetLinksFetcher { null },
+                useCache = false,
+            ),
+        )
+
+        // 3. Android native request parser enforces exact rpId binding against verified DAL.
+        val nativeAssertJson = """{"rpId":"bank.example","challenge":"AQIDBA"}"""
+        val parsedNative = WebAuthnJsonCodec.parseAssertionAndroidNativeRequest(
+            requestJson = nativeAssertJson,
+            dal = verified,
+        )
+        assertEquals("bank.example", parsedNative.rpId)
+        assertEquals("com.bank.mobile", parsedNative.assetLinkProof.packageName)
+
+        var mismatchedRpRejected = false
+        try {
+            WebAuthnJsonCodec.parseAssertionAndroidNativeRequest(
+                requestJson = """{"rpId":"other.example","challenge":"AQIDBA"}""",
+                dal = verified,
+            )
+        } catch (_: IllegalArgumentException) {
+            mismatchedRpRejected = true
+        }
+        assertTrue("Expected DAL rpId mismatch to throw", mismatchedRpRejected)
+
+        // 4. On API 34+, ArxiphCredentialProviderService.isPasskeyCallerAuthorized allows
+        //    matching privileged browser origins and refuses mismatched origins or null callers.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertTrue(
+                ArxiphCredentialProviderService.isPasskeyCallerAuthorized(
+                    rpId = "bank.example",
+                    callingAppInfo = null,
+                    verifiedBrowserOrigin = "https://login.bank.example",
+                ),
+            )
+            assertFalse(
+                ArxiphCredentialProviderService.isPasskeyCallerAuthorized(
+                    rpId = "bank.example",
+                    callingAppInfo = null,
+                    verifiedBrowserOrigin = "https://evil.example",
+                ),
+            )
+            assertFalse(
+                ArxiphCredentialProviderService.isPasskeyCallerAuthorized(
+                    rpId = "bank.example",
+                    callingAppInfo = null,
+                    verifiedBrowserOrigin = null,
+                    dalFetcher = AssetLinksFetcher { validDal },
+                ),
+            )
         }
     }
 
