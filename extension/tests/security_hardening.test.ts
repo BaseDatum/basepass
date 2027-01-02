@@ -28,13 +28,21 @@ import {
   serializePasskeyGetOptions,
 } from "../src/content/passkey_hook.ts";
 import { copyGeneratedSecret } from "../src/popup/index.ts";
-import type { StorageAreaLike, TabLike, TabsApiLike } from "../src/shared/browser_api.ts";
+import type {
+  MessageSenderLike,
+  StorageAreaLike,
+  TabLike,
+  TabSendMessageOptions,
+  TabsApiLike,
+} from "../src/shared/browser_api.ts";
 import type {
   ContentApplyFillMessage,
   ExtensionMessage,
   PasskeyCreateReply,
   PasskeyGetReply,
   PopupActionReply,
+  QueryMatchesReply,
+  RequestFillReply,
 } from "../src/shared/messages.ts";
 import {
   AEAD_ALG_XCHACHA20_POLY1305_V1,
@@ -175,11 +183,16 @@ interface HarnessOptions {
   readonly activeTabs?: readonly TabLike[];
   readonly clipboardError?: { readonly code: "user_denied" | "vault_locked" | "not_paired"; readonly message: string };
   readonly hostOffline?: boolean;
+  readonly requireVerifiedSender?: boolean;
 }
 
 function createHardeningHarness(opts: HarnessOptions = {}) {
   const seenRequests: NativeRequestEnvelope[] = [];
-  const sentTabMessages: Array<{ readonly tabId: number; readonly message: unknown }> = [];
+  const sentTabMessages: Array<{
+    readonly tabId: number;
+    readonly message: unknown;
+    readonly options?: TabSendMessageOptions;
+  }> = [];
   const storage = new InMemoryStorage();
   const vaultId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const itemId1 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -203,8 +216,20 @@ function createHardeningHarness(opts: HarnessOptions = {}) {
     async query() {
       return opts.activeTabs ?? [{ id: 42, url: "https://login.acme.example/signin", active: true }];
     },
-    async sendMessage<TResponse = unknown>(tabId: number, message: unknown): Promise<TResponse> {
-      sentTabMessages.push({ tabId, message });
+    async sendMessage<TResponse = unknown>(
+      tabId: number,
+      message: unknown,
+      options?: TabSendMessageOptions,
+    ): Promise<TResponse> {
+      const entry: {
+        tabId: number;
+        message: unknown;
+        options?: TabSendMessageOptions;
+      } = { tabId, message };
+      if (options !== undefined) {
+        entry.options = options;
+      }
+      sentTabMessages.push(entry);
       return { ok: true } as TResponse;
     },
   };
@@ -348,6 +373,9 @@ function createHardeningHarness(opts: HarnessOptions = {}) {
     wasm: createPureTsWasmTestDouble(),
     tabs,
     storage,
+    ...(opts.requireVerifiedSender !== undefined
+      ? { requireVerifiedSender: opts.requireVerifiedSender }
+      : {}),
   });
 
   return { service, seenRequests, sentTabMessages, storage, vaultId, itemId1, itemId2 };
@@ -611,6 +639,7 @@ describe("Extension Security Hardening", () => {
     assert.equal(popupOpened, 0);
     assert.equal(single.sentTabMessages.length, 1);
     assert.equal(single.sentTabMessages[0]?.tabId, 77);
+    assert.deepEqual(single.sentTabMessages[0]?.options, { frameId: 0 });
     const pushed = single.sentTabMessages[0]?.message as ContentApplyFillMessage;
     assert.equal(pushed.type, "APPLY_FILL_FROM_POPUP");
     assert.equal(pushed.allowInsecureHttp, false);
@@ -773,5 +802,237 @@ describe("Extension Security Hardening", () => {
     assert.equal(lockedOutcome.ok, true);
     assert.equal(lockedOutcome.via, "browser_clipboard");
     assert.deepEqual(lockedWrites, ["GenSecret!LockedFallback"]);
+  });
+
+  it("targets frameId: 0 on POPUP_FILL_TAB and ignores content-script spoofed URLs/origins (R1)", async () => {
+    const h = createHardeningHarness({ requireVerifiedSender: true });
+
+    // 1. Popup fill MUST send strictly to `{ frameId: 0 }` (never broadcast to all frames).
+    const popupSender: MessageSenderLike = {
+      url: "chrome-extension://arxiph-test/popup.html",
+    };
+    const fillReply = (await h.service.handleMessage(
+      {
+        type: "POPUP_FILL_TAB",
+        tabId: 42,
+        vaultId: h.vaultId,
+        itemId: h.itemId1,
+      },
+      popupSender,
+    )) as PopupActionReply;
+    assert.equal(fillReply.ok, true);
+    assert.equal(h.sentTabMessages.length, 1);
+    assert.deepEqual(h.sentTabMessages[0]?.options, { frameId: 0 });
+
+    // 2. Cross-origin iframe spoofing top-frame URLs in QUERY_MATCHES receives ZERO Acme matches.
+    const evilIframeSender: MessageSenderLike = {
+      tab: { id: 42, url: "https://login.acme.example/signin" },
+      frameId: 7,
+      url: "https://tracker.evil.example/ad-frame",
+      origin: "https://tracker.evil.example",
+    };
+    const spoofedQuery = (await h.service.handleMessage(
+      {
+        type: "QUERY_MATCHES",
+        pageUrl: "https://login.acme.example/signin",
+        frameUrl: "https://login.acme.example/signin",
+        isTopFrame: true,
+      },
+      evilIframeSender,
+    )) as QueryMatchesReply;
+    assert.equal(spoofedQuery.security.isCrossOriginFrame, true);
+    assert.equal(spoofedQuery.security.frameOrigin, "https://tracker.evil.example");
+    assert.equal(spoofedQuery.matches.length, 0);
+
+    // 3. Cross-origin iframe attempting REQUEST_FILL for top-frame itemId is DENIED with zero secrets.
+    const spoofedFill = (await h.service.handleMessage(
+      {
+        type: "REQUEST_FILL",
+        vaultId: h.vaultId,
+        itemId: h.itemId1,
+        pageUrl: "https://login.acme.example/signin",
+        frameUrl: "https://login.acme.example/signin",
+        isTopFrame: true,
+        userGesture: true,
+        allowInsecureHttp: false,
+        targetKind: "login",
+      },
+      evilIframeSender,
+    )) as RequestFillReply;
+    assert.equal(spoofedFill.ok, false);
+    assert.equal(spoofedFill.warningCode, "cross_origin_frame");
+    assert.equal(spoofedFill.instruction, undefined);
+
+    // 4. Content script attempting POPUP_FILL_TAB or POPUP_COPY_SECRET is rejected.
+    const tabPopupAttempt = (await h.service.handleMessage(
+      {
+        type: "POPUP_FILL_TAB",
+        tabId: 42,
+        vaultId: h.vaultId,
+        itemId: h.itemId1,
+      },
+      evilIframeSender,
+    )) as PopupActionReply;
+    assert.equal(tabPopupAttempt.ok, false);
+
+    // 5. Missing sender or opaque origin fails closed when `requireVerifiedSender: true`.
+    const missingSender = (await h.service.handleMessage({
+      type: "REQUEST_FILL",
+      vaultId: h.vaultId,
+      itemId: h.itemId1,
+      pageUrl: "https://login.acme.example/signin",
+      frameUrl: "https://login.acme.example/signin",
+      isTopFrame: true,
+      userGesture: true,
+      allowInsecureHttp: false,
+      targetKind: "login",
+    })) as RequestFillReply;
+    assert.equal(missingSender.ok, false);
+
+    const opaqueOrigin = (await h.service.handleMessage(
+      {
+        type: "REQUEST_FILL",
+        vaultId: h.vaultId,
+        itemId: h.itemId1,
+        pageUrl: "https://login.acme.example/signin",
+        frameUrl: "https://login.acme.example/signin",
+        isTopFrame: true,
+        userGesture: true,
+        allowInsecureHttp: false,
+        targetKind: "login",
+      },
+      {
+        tab: { id: 42, url: "https://login.acme.example/signin" },
+        frameId: 3,
+        url: "https://tracker.evil.example/sandboxed",
+        origin: "null",
+      },
+    )) as RequestFillReply;
+    assert.equal(opaqueOrigin.ok, false);
+  });
+
+  it("blocks iframe WebAuthn bridge relay and enforces sender.frameId === 0 + sender-verified origin (#4)", async () => {
+    const h = createHardeningHarness({ requireVerifiedSender: true });
+    const responses: Array<Record<string, unknown>> = [];
+
+    // 1. Subframe posting PASSKEY_BRIDGE_CHANNEL with active user gesture MUST NOT relay.
+    const iframeRelayed = await relayPasskeyBridgeMessage(
+      {
+        channel: PASSKEY_BRIDGE_CHANNEL,
+        direction: "page_to_extension",
+        requestId: "req-iframe-bypass",
+        action: "get",
+        options: {
+          rpId: "acme.example",
+          challengeB64: "Y2hhbGxlbmdl",
+        },
+      },
+      "https://login.acme.example",
+      {
+        async sendMessage<TResponse = unknown>(m: unknown): Promise<TResponse> {
+          return (await h.service.handleMessage(m as ExtensionMessage)) as TResponse;
+        },
+      },
+      (env) => responses.push(env),
+      { userActivation: { isActive: true } },
+      false,
+    );
+    assert.equal(iframeRelayed, false);
+    assert.equal(responses.length, 0);
+    assert.equal(h.seenRequests.length, 0);
+
+    // 2. Static check: content/index.ts must guard window message listener with isTopFrameContext().
+    const contentIndexSrc = fs.readFileSync(path.join(EXT_SRC_DIR, "content/index.ts"), "utf8");
+    assert.match(
+      contentIndexSrc,
+      /if\s*\(\s*isTopFrameContext\(\)\s*\)\s*\{\s*window\.addEventListener\(\s*"message"/,
+      "Passkey bridge message listener must only attach in top-level frames",
+    );
+
+    // 3. Background rejects PASSKEY_CREATE_REQUEST and PASSKEY_GET_REQUEST from non-zero frameId.
+    const iframeSender: MessageSenderLike = {
+      tab: { id: 42, url: "https://evil-embedder.example/" },
+      frameId: 3,
+      url: "https://login.acme.example/embed",
+      origin: "https://login.acme.example",
+    };
+    const iframeCreate = (await h.service.handleMessage(
+      {
+        type: "PASSKEY_CREATE_REQUEST",
+        origin: "https://login.acme.example",
+        userGesture: true,
+        options: {
+          rpId: "acme.example",
+          userIdB64: "dXNlcg",
+          userName: "alice",
+          challengeB64: "Y2hhbGxlbmdl",
+          pubKeyCredParams: [COSE_ALG_ML_DSA_65, COSE_ALG_ES256],
+        },
+      },
+      iframeSender,
+    )) as PasskeyCreateReply;
+    assert.equal(iframeCreate.ok, false);
+    assert.equal(iframeCreate.fallbackToBrowser, false);
+
+    const iframeGet = (await h.service.handleMessage(
+      {
+        type: "PASSKEY_GET_REQUEST",
+        origin: "https://login.acme.example",
+        userGesture: true,
+        options: {
+          rpId: "acme.example",
+          challengeB64: "Y2hhbGxlbmdl",
+        },
+      },
+      iframeSender,
+    )) as PasskeyGetReply;
+    assert.equal(iframeGet.ok, false);
+    assert.equal(iframeGet.fallbackToBrowser, false);
+    assert.equal(h.seenRequests.length, 0);
+
+    // 4. Top-level frame spoofing msg.origin is rejected using sender-verified origin.
+    const spoofedTopSender: MessageSenderLike = {
+      tab: { id: 42, url: "https://evil.example/phish" },
+      frameId: 0,
+      url: "https://evil.example/phish",
+      origin: "https://evil.example",
+    };
+    const spoofedOriginGet = (await h.service.handleMessage(
+      {
+        type: "PASSKEY_GET_REQUEST",
+        origin: "https://login.acme.example",
+        userGesture: true,
+        options: {
+          rpId: "acme.example",
+          challengeB64: "Y2hhbGxlbmdl",
+        },
+      },
+      spoofedTopSender,
+    )) as PasskeyGetReply;
+    assert.equal(spoofedOriginGet.ok, false);
+    assert.equal(spoofedOriginGet.fallbackToBrowser, false);
+    assert.equal(h.seenRequests.length, 0);
+
+    // 5. Verified top-level frame (frameId: 0) with matching origin succeeds.
+    const validTopSender: MessageSenderLike = {
+      tab: { id: 42, url: "https://login.acme.example/signin" },
+      frameId: 0,
+      url: "https://login.acme.example/signin",
+      origin: "https://login.acme.example",
+    };
+    const validGet = (await h.service.handleMessage(
+      {
+        type: "PASSKEY_GET_REQUEST",
+        origin: "https://login.acme.example",
+        userGesture: true,
+        options: {
+          rpId: "acme.example",
+          challengeB64: "Y2hhbGxlbmdl",
+        },
+      },
+      validTopSender,
+    )) as PasskeyGetReply;
+    assert.equal(validGet.ok, true);
+    assert.equal(h.seenRequests.length, 1);
   });
 });

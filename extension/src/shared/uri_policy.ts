@@ -40,16 +40,26 @@ function tryParseUrl(raw: string): URL | null {
 /**
  * Classify whether a top-level page + active frame may receive credentials and what
  * explicit security warnings must be shown to the user before autofill.
+ *
+ * When `pageUrl` is `null` or empty (e.g. unreadable cross-origin `window.top`), fails closed
+ * and marks any non-top frame as `isCrossOriginFrame: true`.
  */
 export function classifyPageSecurity(
-  pageUrl: string,
+  pageUrl: string | null,
   frameUrl: string,
   isTopFrame: boolean,
 ): PageSecurityClassification {
-  const parsedPage = tryParseUrl(pageUrl);
+  const parsedPage = pageUrl !== null && pageUrl.length > 0 ? tryParseUrl(pageUrl) : null;
   const parsedFrame = tryParseUrl(frameUrl);
 
   if (parsedPage === null || parsedFrame === null) {
+    const frameOrigin =
+      parsedFrame !== null &&
+      (parsedFrame.protocol.toLowerCase() === "https:" ||
+        parsedFrame.protocol.toLowerCase() === "http:") &&
+      parsedFrame.origin !== "null"
+        ? parsedFrame.origin
+        : null;
     return {
       eligible: false,
       secure: false,
@@ -57,8 +67,10 @@ export function classifyPageSecurity(
       isInsecureHttp: false,
       isCrossOriginFrame: !isTopFrame,
       origin: null,
-      frameOrigin: null,
-      warning: "Unsupported or invalid page URL.",
+      frameOrigin,
+      warning: !isTopFrame
+        ? "Unable to verify top-level page origin for embedded cross-origin frame."
+        : "Unsupported or invalid page URL.",
     };
   }
 
@@ -69,7 +81,7 @@ export function classifyPageSecurity(
     (pageProtocol === "https:" || pageProtocol === "http:") &&
     (frameProtocol === "https:" || frameProtocol === "http:");
 
-  if (!allowedScheme) {
+  if (!allowedScheme || parsedPage.origin === "null" || parsedFrame.origin === "null") {
     return {
       eligible: false,
       secure: false,
@@ -78,7 +90,7 @@ export function classifyPageSecurity(
       isCrossOriginFrame: !isTopFrame,
       origin: null,
       frameOrigin: null,
-      warning: "Autofill is disabled on non-HTTP(S) pages.",
+      warning: "Autofill is disabled on non-HTTP(S) or opaque-origin pages.",
     };
   }
 

@@ -83,12 +83,14 @@ async function getService(): Promise<BackgroundService> {
       nativeHost: NativeHostClient;
       wasm: typeof wasm;
       standalone: StandaloneVaultController;
+      requireVerifiedSender: boolean;
       tabs?: NonNullable<typeof ext.tabs>;
       storage?: NonNullable<NonNullable<typeof ext.storage>["local"]>;
     } = {
       nativeHost,
       wasm,
       standalone,
+      requireVerifiedSender: true,
     };
     if (ext.tabs !== undefined) {
       serviceOpts.tabs = ext.tabs;
@@ -111,13 +113,13 @@ function bootstrapBackground(): void {
     return;
   }
 
-  ext.runtime.onMessage.addListener((rawMessage, _sender, sendResponse) => {
+  ext.runtime.onMessage.addListener((rawMessage, sender, sendResponse) => {
     if (!isExtensionMessage(rawMessage)) {
       return false;
     }
 
     getService()
-      .then((service) => service.handleMessage(rawMessage))
+      .then((service) => service.handleMessage(rawMessage, sender))
       .then((reply) => sendResponse(reply))
       .catch((err) => {
         sendResponse({

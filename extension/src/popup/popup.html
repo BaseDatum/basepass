@@ -69,6 +69,13 @@
             Run an encrypted OPFS vault directly in your browser using Private Base WASM when
             Arxiph Desktop is not installed.
           </p>
+          <input
+            type="password"
+            id="cx-standalone-setup-passphrase"
+            class="cx-input"
+            autocomplete="new-password"
+            placeholder="Set Standalone passphrase (min 8 chars)"
+          />
           <button type="button" class="cx-btn cx-btn-secondary" id="cx-enable-standalone-btn">
             Enable Standalone Mode
           </button>
@@ -82,7 +89,7 @@
           Unlock Arxiph Desktop with biometrics or your master passphrase to autofill logins and
           passkeys.
         </p>
-        <div class="cx-stack">
+        <div class="cx-stack" id="cx-unlock-paired-controls">
           <button type="button" class="cx-btn cx-btn-primary" id="cx-unlock-bio-btn">
             Unlock with Biometrics
           </button>
@@ -90,6 +97,19 @@
             Unlock in Desktop App
           </button>
         </div>
+        <form class="cx-stack" id="cx-unlock-standalone-form" hidden>
+          <input
+            type="password"
+            id="cx-standalone-unlock-passphrase"
+            class="cx-input"
+            autocomplete="current-password"
+            placeholder="Enter Standalone passphrase"
+            required
+          />
+          <button type="submit" class="cx-btn cx-btn-primary" id="cx-unlock-standalone-btn">
+            Unlock Standalone Vault
+          </button>
+        </form>
       </section>
 
       <!-- Unlocked Vault View -->
