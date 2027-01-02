@@ -150,11 +150,15 @@ pub const MAX_SHARED_VAULT_MEMBERS: usize = 50;
 /// Reserved filename / database name for the user's personal vault (never tenant-escrowed).
 pub const PERSONAL_VAULT_DB_NAME: &str = "personal.db";
 
-/// Algorithm ID byte for X-Wing recipient-wrapped shared vault key handoffs.
+/// Algorithm ID byte for X-Wing recipient-wrapped shared vault key handoffs (`Standard`).
 pub const SHARED_VAULT_WRAP_ALG_XWING_V1: u8 = 0x01;
 
-/// Domain tag signed with ML-DSA-65 + Ed25519 composite keys on `VaultItemKey` rotation receipts.
-pub const KEY_ROTATION_RECEIPT_DOMAIN: &str = "BasePass 2026 shared-vault key-rotation v1";
+/// Algorithm ID byte for pure FIPS 203 ML-KEM-1024 recipient-wrapped shared vault key handoffs (`CNSA 2.0`).
+pub const SHARED_VAULT_WRAP_ALG_MLKEM1024_V2: u8 = 0x02;
+
+/// Domain tag signed with level-bound keys (`ML-DSA-87` on CNSA 2.0, `ML-DSA-65 + Ed25519` on Standard)
+/// on `VaultItemKey` rotation receipts.
+pub const KEY_ROTATION_RECEIPT_DOMAIN: &str = "Arxiph 2026 shared-vault key-rotation v2";
 ```
 
 #### Core types & methods
@@ -220,27 +224,35 @@ pub struct SharedMemberInfo {
     pub is_local: bool,
 }
 
-/// PQ X-Wing wrapped `VaultItemKey` envelope + ML-DSA-65/Ed25519 rotation attestation
-/// created during member handoff or post-eviction key rotation.
+/// Level-polymorphic PQ wrapped `VaultItemKey` envelope + rotation attestation
+/// created during member handoff or post-eviction key rotation (`0x02`/`0x12` on CNSA 2.0,
+/// `0x01`/`0x01` on Standard).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PqVaultKeyEnvelope {
-    pub alg_id: u8, // SHARED_VAULT_WRAP_ALG_XWING_V1 (0x01)
+    pub alg_id: u8,           // 0x02 (ML-KEM-1024) or 0x01 (X-Wing)
+    pub signature_alg_id: u8, // 0x12 (ML-DSA-87) or 0x01 (ML-DSA-65+Ed25519)
+    pub security_level: SecurityLevel,
     pub vault_id: VaultId,
     pub key_version: u32,
     pub recipient_member_id_hex: String,
     pub wrapped_key: RecipientWrappedKey,
-    pub issuer_verifying_key: TaggedVerifyingKey,
-    pub attestation: TaggedSignature,
+    pub issuer_verifying_key: VaultVerifyingKey,
+    pub attestation: VaultSignature,
 }
 
-/// Report returned after evicting a member and rotating `VaultItemKey` + re-wrapping every item key.
+/// Report returned after evicting a member, rotating `VaultItemKey`, generating fresh per-item
+/// and per-attachment keys, and re-encrypting every item body and attachment atomically.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvictionRotationReport {
     pub share_id: String,
     pub removed_member_id_hex: String,
+    pub security_level: SecurityLevel,
+    pub wrap_alg_id: u8,
+    pub signature_alg_id: u8,
     pub previous_key_version: u32,
     pub new_key_version: u32,
     pub items_rewrapped: usize,
+    pub attachments_reencrypted: usize,
     pub recipient_envelopes: Vec<PqVaultKeyEnvelope>,
     pub pb_removal_summary: String,
 }

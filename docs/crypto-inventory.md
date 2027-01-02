@@ -23,8 +23,8 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 | **CNSA 2.0** | Pure FIPS 203 `ML-KEM-1024` HPKE (`HKDF-SHA384` + `AES-256-GCM`, `alg_id 0x02`) | Pure FIPS 204 `ML-DSA-87` (`alg_id 0x12`) | `SECP384R1MLKEM1024` / `MLKEM1024`, `TLS_AES_256_GCM_SHA384` (refuses classical-only and ML-KEM-768-only servers, naming host & how to allow) | **Default ON for new vaults** |
 | **Standard** | Hybrid HPKE `X-Wing` (`X25519 + ML-KEM-768`, `alg_id 0x01`) | RFC 10073 Composite `ML-DSA-65 + Ed25519` (`alg_id 0x01`) | Loopback CA server: PQ-only (`SECP384R1MLKEM1024`/`X25519MLKEM768`). Upstream APIs & HIBP: offers ML-KEM first with `X25519`/`P-256`/`P-384` fallback flagged in proxy audit & Quantum exposure (per-endpoint `require_pq` refuses classical) | Existing vaults until upgraded |
 
-- **Shared vaults** automatically enforce the **stricter** security level across all members (`CNSA 2.0` overrides `Standard`).
-- **Upgrading a vault's level** verifies that every enrolled device, agent seat, and shared-vault member supports the target level first. If any device or seat cannot meet it, Arxiph refuses the change and lists each one until re-enrolled. Once compatible, Arxiph rotates the vault item key, re-wraps every item key, and seals signed handoff envelopes at the new level.
+- **Shared vaults** automatically enforce the **stricter** security level across all members (`CNSA 2.0` overrides `Standard`). Post-eviction rotation generates fresh per-item `ItemKey`s and independent per-attachment keys, re-encrypts all item bodies and attachments, seals level-matched handoff envelopes (`ML-KEM-1024` + `ML-DSA-87` on `CNSA 2.0`, `X-Wing` + `ML-DSA-65/Ed25519` on `Standard`), and commits atomically inside one SQLite transaction.
+- **Upgrading a vault's level** is one-way (`Standard -> CNSA 2.0`; downgrading a `CNSA 2.0` vault to `Standard` is refused) and verifies every real enrolled device, agent seat, and shared-vault member in `vault_key_participants` first. If any participant lacks a compatible key, Arxiph refuses the change and lists each one until re-enrolled. Once compatible, Arxiph atomically rotates the vault item key, re-wraps every item and attachment key, persists signed handoff envelopes into `vault_key_handoffs`, and updates `vault_meta` inside a single SQLite transaction.
 
 ---
 
@@ -38,8 +38,8 @@ Arxiph is a local-first, zero-server password manager. Every vault item is encry
 | Encrypted local database & sealed blobs | `AES-256-GCM-SIV` / `AES-256-GCM` | **PQ-safe (128-bit Grover)** | Encrypted SQLite pages, WAL frames, sealed blob chunks, CNSA 2.0 HPKE AEAD |
 | Key derivation & digests | `BLAKE3` (domain-separated `derive_key`) | **PQ-safe (128-bit Grover)** | Vault/item/attachment key hierarchy, export manifests, reuse grouping |
 | Master-password KDF | `Argon2id` (64 MiB desktop / 19 MiB mobile) | **PQ-safe (memory-hard)** | Local vault unlock |
-| Recipient key wrapping (CNSA 2.0) | `HPKE ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM` (`alg 0x02`) | **PQ (NIST Category 5)** | CNSA 2.0 vaults, device & agent-seat key handoffs |
-| Signatures (CNSA 2.0) | `ML-DSA-87` (FIPS 204, `alg 0x12`) | **PQ (NIST Category 5)** | CNSA 2.0 vault exports and key handoff attestations |
+| Recipient key wrapping (CNSA 2.0) | `HPKE ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM` (`alg 0x02`) | **PQ (NIST Category 5)** | CNSA 2.0 vaults, device/seat handoffs, shared-vault eviction handoffs, Emergency Access |
+| Signatures (CNSA 2.0) | `ML-DSA-87` (FIPS 204, `alg 0x12`) | **PQ (NIST Category 5)** | CNSA 2.0 vault exports, level handoffs, shared-vault eviction receipts, Emergency Access |
 | Website passkeys (PQ) | `ML-DSA-65` (`-49`), `ML-DSA-87` (`-50`), `ML-DSA-44` (`-48`) | **PQ (FIPS 204)** | Default-on WebAuthn passkeys whenever Relying Party advertises ML-DSA |
 | One-time codes (TOTP / HOTP) | `HMAC-SHA1` / `HMAC-SHA256` / `HMAC-SHA512` | **PQ-safe (symmetric MAC)** | 2FA code generation (symmetric — not vulnerable to Shor's algorithm) |
 | Protocol auth (AWS SigV4 / Postgres) | `HMAC-SHA256`, `PBKDF2-HMAC-SHA256` | **PQ-safe (symmetric)** | Local proxy SigV4 signing & Postgres SCRAM-SHA-256 |

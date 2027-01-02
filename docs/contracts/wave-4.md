@@ -802,11 +802,15 @@ pub const DEFAULT_EMERGENCY_WAIT_SECS: u64 = 604_800;
 /// Maximum configurable waiting period (30 days).
 pub const MAX_EMERGENCY_WAIT_SECS: u64 = 2_592_000;
 
-/// Algorithm ID byte for X-Wing guardian key wrapping (`RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305`).
+/// Algorithm ID byte for X-Wing guardian key wrapping (`Standard`, `RecipientWrapAlgorithm::HpkeXWingChaCha20Poly1305`).
 pub const EMERGENCY_WRAP_ALG_XWING_V1: u8 = 0x01;
 
-/// Domain context for ML-DSA-65 + Ed25519 composite signatures on Emergency Access manifests & transitions.
-pub const EMERGENCY_SIG_CONTEXT: &str = "BasePass 2026 emergency-access v1";
+/// Algorithm ID byte for pure FIPS 203 ML-KEM-1024 guardian key wrapping (`CNSA 2.0`, `RecipientWrapAlgorithm::HpkeMlKem1024Aes256Gcm`).
+pub const EMERGENCY_WRAP_ALG_MLKEM1024_V2: u8 = 0x02;
+
+/// Domain context for level-bound signatures (`ML-DSA-87` on CNSA 2.0, `ML-DSA-65 + Ed25519` on Standard)
+/// on Emergency Access manifests & transitions.
+pub const EMERGENCY_SIG_CONTEXT: &str = "Arxiph 2026 emergency-access v2";
 
 /// Access level granted to an emergency guardian upon approval or wait-period expiry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -844,10 +848,12 @@ pub struct EmergencyRecoverySecret {
     pub vault_share_hint: Option<SecretString>,
 }
 
-/// Post-quantum sealed & composite-signed Emergency Access bundle delivered to a confirmed guardian.
+/// Level-polymorphic post-quantum sealed & signed Emergency Access bundle delivered to a confirmed guardian.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PqEmergencyEnvelope {
-    pub alg_id: u8, // EMERGENCY_WRAP_ALG_XWING_V1 (0x01)
+    pub alg_id: u8,           // 0x02 (ML-KEM-1024) on CNSA 2.0 or 0x01 (X-Wing) on Standard
+    pub signature_alg_id: u8, // 0x12 (ML-DSA-87) on CNSA 2.0 or 0x01 (ML-DSA-65+Ed25519) on Standard
+    pub security_level: SecurityLevel,
     pub grant_id: Uuid,
     pub vault_id: VaultId,
     pub guardian_id: String,
@@ -855,8 +861,8 @@ pub struct PqEmergencyEnvelope {
     pub wait_period_secs: u64,
     pub issued_at_ms: u64,
     pub wrapped_payload: RecipientWrappedKey,
-    pub grantor_verifying_key: TaggedVerifyingKey,
-    pub manifest_signature: TaggedSignature,
+    pub grantor_verifying_key: VaultVerifyingKey,
+    pub manifest_signature: VaultSignature,
 }
 
 /// Non-secret metadata view of an Emergency Access guardian grant.

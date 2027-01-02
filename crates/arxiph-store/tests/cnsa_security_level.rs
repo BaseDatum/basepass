@@ -417,3 +417,251 @@ async fn cnsa2_and_require_pq_transport_refuse_plaintext_sync_endpoints() {
         "expected StoreError::Validation, got {open_err:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cnsa2_upgrade_blocks_downgrade_checks_unenrolled_persists_handoffs_and_is_atomic() {
+    use arxiph_crypto::secret::secret_bytes;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("atomic-upgrade.db");
+    let base_ms = 1_798_588_800_000_u64;
+
+    let vault = ArxiphVault::open(
+        &db_path,
+        test_options("Upgrade", "cnsa-atomic", Some(SecurityLevel::Standard)),
+    )
+    .await
+    .expect("open Standard vault");
+
+    let item = make_login_item(
+        vault.vault_id(),
+        9,
+        "Root SSH",
+        "admin@example.com",
+        "atomic-secret-pw",
+        base_ms,
+    );
+    let meta = vault.put_item(&item, base_ms).await.expect("put item");
+    let att_data = b"encrypted-ssh-cert-payload";
+    let att = vault
+        .put_attachment(
+            meta.id,
+            "id_ed25519.pub",
+            Some("text/plain"),
+            &secret_bytes(att_data.to_vec()),
+            base_ms + 1,
+        )
+        .await
+        .expect("put attachment");
+
+    // 1. Desktop-style participant collection MUST fail closed for an unenrolled active seat
+    //    instead of fabricating dummy target_level keys.
+    let unenrolled = vault
+        .collect_enrolled_participants(&[("seat-unregistered".to_owned(), "Unregistered Seat".to_owned())])
+        .expect("collect participants");
+    let cnsa_signer = vault
+        .load_or_create_signing_key(SecurityLevel::Cnsa2, base_ms + 5)
+        .expect("load persistent CNSA 2.0 signer");
+    let cnsa_signer_again = vault
+        .load_or_create_signing_key(SecurityLevel::Cnsa2, base_ms + 6)
+        .expect("reload identical persistent signer");
+    assert_eq!(
+        cnsa_signer.verifying_key(),
+        cnsa_signer_again.verifying_key(),
+        "signing key must persist across calls instead of being ephemeral"
+    );
+
+    assert!(matches!(
+        vault.set_security_level(SecurityLevel::Cnsa2, &unenrolled, &cnsa_signer, base_ms + 10),
+        Err(StoreError::IncompatibleParticipants { .. })
+    ));
+    assert_eq!(vault.security_level().unwrap(), SecurityLevel::Standard);
+
+    // 2. Register a real CNSA 2.0 participant key, then upgrade cleanly.
+    let seat_sk = RecipientSecretKey::generate_cnsa2().expect("seat ML-KEM-1024 key");
+    vault
+        .register_participant(
+            &EnrolledParticipant::new(
+                "seat-unregistered",
+                "Registered CNSA Seat",
+                ParticipantKind::AgentSeat,
+                seat_sk.public_key(),
+            ),
+            base_ms + 15,
+        )
+        .expect("register participant");
+    let collected = vault
+        .collect_enrolled_participants(&[("seat-unregistered".to_owned(), "Registered CNSA Seat".to_owned())])
+        .expect("collect registered participants");
+    let report = vault
+        .set_security_level(SecurityLevel::Cnsa2, &collected, &cnsa_signer, base_ms + 20)
+        .expect("upgrade to CNSA 2.0");
+    assert_eq!(report.new_level, SecurityLevel::Cnsa2);
+    assert_eq!(report.new_key_version, 2);
+
+    // 3. Handoff envelopes are persisted in vault_key_handoffs (not dropped) and open cleanly.
+    let handoffs = vault.list_key_handoffs(Some(2)).expect("list persisted handoffs");
+    assert_eq!(handoffs.len(), 1);
+    assert_eq!(handoffs[0].security_level, SecurityLevel::Cnsa2);
+    assert_eq!(handoffs[0].wrap_alg_id, 0x02);
+    assert_eq!(handoffs[0].signature_alg_id, 0x12);
+    let stored_env = vault
+        .read_level_handoff_envelope(&handoffs[0].handoff_id)
+        .expect("read persisted handoff");
+    assert_eq!(stored_env, report.handoff_envelopes[0]);
+    let _vik = open_level_handoff_envelope(&stored_env, &seat_sk).expect("open persisted handoff");
+
+    // 4. Attachments remain readable after VaultItemKey rotation (wrapped_file_key re-wrapped).
+    let reopened_att = vault
+        .read_attachment(meta.id, att.id)
+        .await
+        .expect("attachment readable after security-level upgrade");
+    assert_eq!(reopened_att.expose_secret(), att_data);
+
+    // 5. Downgrading CNSA 2.0 -> Standard MUST fail closed without mutating state.
+    let std_signer = vault
+        .load_or_create_signing_key(SecurityLevel::Standard, base_ms + 30)
+        .expect("load Standard signer");
+    assert!(matches!(
+        vault.set_security_level(SecurityLevel::Standard, &collected, &std_signer, base_ms + 40),
+        Err(StoreError::Validation(_))
+    ));
+    assert_eq!(vault.security_level().unwrap(), SecurityLevel::Cnsa2);
+
+    vault.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_security_level_is_atomic_and_rolls_back_all_items_on_mid_tx_failure() {
+    use arxiph_crypto::secret::secret_bytes;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("atomic-rollback.db");
+    let base_ms = 1_798_588_800_000_u64;
+
+    let vault = ArxiphVault::open(
+        &db_path,
+        test_options(
+            "Atomic Rollback",
+            "cnsa-rollback",
+            Some(SecurityLevel::Standard),
+        ),
+    )
+    .await
+    .expect("open Standard vault");
+
+    let item1 = make_login_item(
+        vault.vault_id(),
+        11,
+        "Primary Bank",
+        "owner@bank.example",
+        "rollback-secret-one",
+        base_ms,
+    );
+    let item2 = make_login_item(
+        vault.vault_id(),
+        12,
+        "Secondary Vault",
+        "owner@second.example",
+        "rollback-secret-two",
+        base_ms + 1,
+    );
+    let m1 = vault.put_item(&item1, base_ms).await.expect("put item1");
+    let m2 = vault
+        .put_item(&item2, base_ms + 1)
+        .await
+        .expect("put item2");
+    let att_bytes = b"rollback-attachment-content";
+    let att = vault
+        .put_attachment(
+            m1.id,
+            "recovery.txt",
+            Some("text/plain"),
+            &secret_bytes(att_bytes.to_vec()),
+            base_ms + 2,
+        )
+        .await
+        .expect("put attachment");
+
+    let seat_sk = RecipientSecretKey::generate_cnsa2().expect("CNSA 2.0 seat key");
+    let participants = vec![EnrolledParticipant::new(
+        "seat-atomic",
+        "Atomic Seat",
+        ParticipantKind::AgentSeat,
+        seat_sk.public_key(),
+    )];
+    let cnsa_signer =
+        VaultSigningKey::generate(SecurityLevel::Cnsa2).expect("generate CNSA 2.0 signer");
+
+    // Force an abort right as vault_meta is updated AFTER vault_items and item_attachments
+    // have already been updated inside the transaction.
+    vault
+        .privatebase()
+        .execute(
+            "CREATE TRIGGER fail_vault_meta_update \
+             BEFORE UPDATE ON vault_meta \
+             BEGIN \
+                 SELECT RAISE(ABORT, 'simulated mid-rotation crash'); \
+             END",
+            (),
+        )
+        .expect("install abort trigger");
+
+    let err = vault
+        .set_security_level(SecurityLevel::Cnsa2, &participants, &cnsa_signer, base_ms + 50)
+        .expect_err("mid-transaction failure must abort set_security_level");
+    let _ = err;
+
+    vault
+        .privatebase()
+        .execute("DROP TRIGGER fail_vault_meta_update", ())
+        .expect("drop abort trigger");
+
+    // Rollback invariant: vault_meta stays Standard, zero handoffs were persisted, and EVERY
+    // item and attachment still decrypts cleanly under the original VaultItemKey.
+    assert_eq!(vault.security_level().unwrap(), SecurityLevel::Standard);
+    assert!(
+        vault
+            .list_key_handoffs(None)
+            .expect("list handoffs")
+            .is_empty(),
+        "failed atomic transaction must not persist partial handoffs"
+    );
+
+    let loaded1 = vault.get_item(m1.id).await.expect("item1 still readable");
+    let loaded2 = vault.get_item(m2.id).await.expect("item2 still readable");
+    assert_eq!(loaded1.metadata.key_version, 1);
+    assert_eq!(loaded2.metadata.key_version, 1);
+    match loaded1.payload.content {
+        ItemContent::Login(l) => {
+            assert_eq!(
+                l.password.as_ref().map(|p| p.expose_secret()),
+                Some("rollback-secret-one")
+            );
+        }
+        other => panic!("expected Login, got {other:?}"),
+    }
+    match loaded2.payload.content {
+        ItemContent::Login(l) => {
+            assert_eq!(
+                l.password.as_ref().map(|p| p.expose_secret()),
+                Some("rollback-secret-two")
+            );
+        }
+        other => panic!("expected Login, got {other:?}"),
+    }
+    let att_reopened = vault
+        .read_attachment(m1.id, att.id)
+        .await
+        .expect("attachment still readable after rollback");
+    assert_eq!(att_reopened.expose_secret(), att_bytes);
+
+    // Once the fault is cleared, the upgrade succeeds cleanly.
+    let report = vault
+        .set_security_level(SecurityLevel::Cnsa2, &participants, &cnsa_signer, base_ms + 60)
+        .expect("upgrade succeeds cleanly after rollback");
+    assert_eq!(report.new_level, SecurityLevel::Cnsa2);
+    assert_eq!(report.items_rewrapped, 2);
+
+    vault.close().await;
+}

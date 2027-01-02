@@ -5,20 +5,20 @@
 //! - CRDT schema validation of `emergency_access_grants` + `Ranked` merge rule + secret column
 //! - Wait-period bounds enforcement (`1h..=30d`), early release refusal, and wait-period expiry
 //! - Owner early approval, owner rejection, and owner revocation (wiping stored envelopes)
-//! - Independent per-guardian HPKE X-Wing (`X25519 + ML-KEM-768`) envelopes
-//! - Strict AND-gate RFC 10073 ML-DSA-65 + Ed25519 signature verification & tamper resistance
+//! - Level-polymorphic PQ envelopes (`ML-KEM-1024` + `ML-DSA-87` on CNSA 2.0, `X-Wing` +
+//!   `ML-DSA-65 + Ed25519` on Standard) and refusal of classical/hybrid downgrade on CNSA 2.0
 //! - Secret redaction in `Debug` output and metadata-only `activity_events`
 
 use arxiph_crypto::recipient::RecipientSecretKey;
 use arxiph_crypto::secret::{ExposeSecret, REDACTED, SecretString};
-use arxiph_crypto::signature::{TaggedVerifyingKey, signing_key_from_seeds_deterministic};
-use arxiph_crypto::{VaultKey, derive_vault_item_key};
+use arxiph_crypto::signature::{ML_DSA_65_SIGNATURE_LEN, VaultSigningKey};
+use arxiph_crypto::{CryptoError, SecurityLevel, VaultKey, derive_vault_item_key};
 use arxiph_store::emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_GRANT_STATUS_RANK_ORDER,
-    EMERGENCY_SEALED_ENVELOPE_COLUMN, EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel,
-    EmergencyAccessManager, EmergencyGrantStatus, EmergencyRecoverySecret, MAX_EMERGENCY_WAIT_SECS,
-    MIN_EMERGENCY_WAIT_SECS, emergency_access_merge_rules, sign_emergency_transition,
-    validate_emergency_access_table, verify_emergency_transition,
+    EMERGENCY_SEALED_ENVELOPE_COLUMN, EMERGENCY_WRAP_ALG_MLKEM1024_V2, EMERGENCY_WRAP_ALG_XWING_V1,
+    EmergencyAccessLevel, EmergencyAccessManager, EmergencyGrantStatus, EmergencyRecoverySecret,
+    MAX_EMERGENCY_WAIT_SECS, MIN_EMERGENCY_WAIT_SECS, emergency_access_merge_rules,
+    sign_emergency_transition, validate_emergency_access_table, verify_emergency_transition,
 };
 use arxiph_store::{
     ActivityAction, ArxiphVault, StoreError, VaultOpenOptions, VaultProfile, VaultStore as _,
@@ -160,15 +160,16 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     assert!(!invited.has_sealed_envelope);
     assert_eq!(invited.wait_period_secs, MIN_EMERGENCY_WAIT_SECS);
 
-    // Prepare PQ X-Wing guardian keypair and ML-DSA-65 + Ed25519 signing keys.
-    let guardian_sk = RecipientSecretKey::from_seed_deterministic(&[0x11; 32]);
+    // Prepare CNSA 2.0 ML-KEM-1024 guardian keypair and ML-DSA-87 signing keys (default vault level).
+    let guardian_sk = RecipientSecretKey::from_seed_cnsa2(&[0x11; 32]);
     let guardian_pk = guardian_sk.public_key();
     let grantor_sign_sk =
-        signing_key_from_seeds_deterministic([0x21; 32], [0x22; 32]).expect("grantor signing key");
-    let grantor_vk =
-        TaggedVerifyingKey::from_hybrid(grantor_sign_sk.verifying_key().clone()).expect("vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x21; 32])
+            .expect("grantor signing key");
+    let grantor_vk = grantor_sign_sk.verifying_key();
     let guardian_sign_sk =
-        signing_key_from_seeds_deterministic([0x31; 32], [0x32; 32]).expect("guardian signing key");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x31; 32])
+            .expect("guardian signing key");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x5a; 32]),
@@ -191,7 +192,7 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     assert!(!dbg.contains(kit_words));
     assert!(!dbg.contains(share_hint));
 
-    // Confirm guardian and seal PQ X-Wing envelope.
+    // Confirm guardian and seal CNSA 2.0 ML-KEM-1024 envelope.
     let t_confirm = t0 + 5_000;
     let confirmed = mgr
         .confirm_guardian_and_seal(
@@ -215,6 +216,7 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     // Guardian signs and submits recovery request.
     let t_req = t_confirm + 10_000;
     let req_transition = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         invited.grant_id,
         "request",
         "alice@example.com",
@@ -222,7 +224,8 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
         &guardian_sign_sk,
     )
     .expect("sign recovery request");
-    verify_emergency_transition(&req_transition).expect("verify transition");
+    verify_emergency_transition(&req_transition, SecurityLevel::Cnsa2)
+        .expect("verify transition");
 
     let requested = mgr
         .submit_recovery_request(&req_transition)
@@ -256,7 +259,9 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     let envelope = mgr
         .release_envelope(invited.grant_id, expires_at + 100)
         .expect("release approved envelope");
-    assert_eq!(envelope.alg_id, EMERGENCY_WRAP_ALG_XWING_V1);
+    assert_eq!(envelope.alg_id, EMERGENCY_WRAP_ALG_MLKEM1024_V2);
+    assert_eq!(envelope.signature_alg_id, 0x12);
+    assert_eq!(envelope.security_level, SecurityLevel::Cnsa2);
     assert_eq!(envelope.grant_id, invited.grant_id);
     assert_eq!(envelope.vault_id, vault.vault_id());
 
@@ -264,10 +269,14 @@ async fn emergency_access_wait_period_bounds_and_full_expiry_release_flow() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].status, EmergencyGrantStatus::Completed);
 
-    // Offline guardian verification & X-Wing decryption recovers exact secret material.
-    let opened =
-        EmergencyAccessManager::open_emergency_envelope(&envelope, &guardian_sk, &grantor_vk)
-            .expect("guardian opens PQ envelope offline");
+    // Offline guardian verification & ML-KEM-1024 decryption recovers exact secret material.
+    let opened = EmergencyAccessManager::open_emergency_envelope(
+        &envelope,
+        &guardian_sk,
+        &grantor_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("guardian opens PQ envelope offline");
     assert_eq!(opened.vault_id, vault.vault_id());
     assert_eq!(opened.access_level, EmergencyAccessLevel::Takeover);
     assert_eq!(opened.vault_item_key, vik);
@@ -335,13 +344,14 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
         )
         .expect("invite view_only guardian");
 
-    let guardian_sk = RecipientSecretKey::from_seed_deterministic(&[0x41; 32]);
+    let guardian_sk = RecipientSecretKey::from_seed_cnsa2(&[0x41; 32]);
     let grantor_sign_sk =
-        signing_key_from_seeds_deterministic([0x42; 32], [0x43; 32]).expect("grantor key");
-    let grantor_vk =
-        TaggedVerifyingKey::from_hybrid(grantor_sign_sk.verifying_key().clone()).expect("vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x42; 32])
+            .expect("grantor key");
+    let grantor_vk = grantor_sign_sk.verifying_key();
     let guardian_sign_sk =
-        signing_key_from_seeds_deterministic([0x44; 32], [0x45; 32]).expect("guardian key");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x44; 32])
+            .expect("guardian key");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x6b; 32]),
@@ -384,6 +394,7 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
     .expect("confirm view_only");
 
     let req = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         invited.grant_id,
         "request",
         "bob@example.com",
@@ -403,8 +414,13 @@ async fn emergency_access_early_approval_and_view_only_enforcement() {
     let env = mgr
         .release_envelope(invited.grant_id, t0 + 3_500)
         .expect("release immediately after early approval");
-    let opened = EmergencyAccessManager::open_emergency_envelope(&env, &guardian_sk, &grantor_vk)
-        .expect("open view_only envelope");
+    let opened = EmergencyAccessManager::open_emergency_envelope(
+        &env,
+        &guardian_sk,
+        &grantor_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("open view_only envelope");
     assert_eq!(opened.access_level, EmergencyAccessLevel::ViewOnly);
     assert_eq!(opened.vault_item_key, vik);
     assert!(opened.recovery_kit_words.is_none());
@@ -427,10 +443,12 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
 
     let t0 = 1_767_052_800_000_u64;
     let grantor_sign_sk =
-        signing_key_from_seeds_deterministic([0x51; 32], [0x52; 32]).expect("grantor key");
-    let guardian_sk = RecipientSecretKey::from_seed_deterministic(&[0x53; 32]);
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x51; 32])
+            .expect("grantor key");
+    let guardian_sk = RecipientSecretKey::from_seed_cnsa2(&[0x53; 32]);
     let guardian_sign_sk =
-        signing_key_from_seeds_deterministic([0x54; 32], [0x55; 32]).expect("guardian key");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x54; 32])
+            .expect("guardian key");
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x7c; 32]),
         vault.vault_id().as_uuid(),
@@ -462,6 +480,7 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
     )
     .expect("confirm g1");
     let req1 = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "g1@example.com",
@@ -531,6 +550,7 @@ async fn emergency_access_reject_and_revoke_wipe_envelopes_and_block_release() {
     )
     .expect("confirm g2");
     let req2 = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g2.grant_id,
         "request",
         "g2@example.com",
@@ -570,24 +590,23 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
 
     let t0 = 1_767_052_800_000_u64;
     let grantor_sk =
-        signing_key_from_seeds_deterministic([0x61; 32], [0x62; 32]).expect("grantor sk");
-    let grantor_vk =
-        TaggedVerifyingKey::from_hybrid(grantor_sk.verifying_key().clone()).expect("grantor vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x61; 32])
+            .expect("grantor sk");
+    let grantor_vk = grantor_sk.verifying_key();
     let wrong_grantor_sk =
-        signing_key_from_seeds_deterministic([0x63; 32], [0x64; 32]).expect("wrong grantor sk");
-    let wrong_grantor_vk =
-        TaggedVerifyingKey::from_hybrid(wrong_grantor_sk.verifying_key().clone())
-            .expect("wrong grantor vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x63; 32])
+            .expect("wrong grantor sk");
+    let wrong_grantor_vk = wrong_grantor_sk.verifying_key();
 
-    let guardian1_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x71; 32]);
-    let guardian2_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x72; 32]);
+    let guardian1_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x71; 32]);
+    let guardian2_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x72; 32]);
     let guardian1_sig_sk =
-        signing_key_from_seeds_deterministic([0x73; 32], [0x74; 32]).expect("g1 sig sk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x73; 32])
+            .expect("g1 sig sk");
     let guardian2_sig_sk =
-        signing_key_from_seeds_deterministic([0x75; 32], [0x76; 32]).expect("g2 sig sk");
-    let guardian1_sig_vk =
-        TaggedVerifyingKey::from_hybrid(guardian1_sig_sk.verifying_key().clone())
-            .expect("g1 sig vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x75; 32])
+            .expect("g2 sig sk");
+    let guardian1_sig_vk = guardian1_sig_sk.verifying_key();
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x8d; 32]),
@@ -643,6 +662,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
         .expect("pin g1 vk");
 
     let wrong_signer_req = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "g1@example.com",
@@ -657,6 +677,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
 
     // Wrong actor_id (impersonation) rejected.
     let wrong_actor = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "g2@example.com",
@@ -671,6 +692,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
 
     // Wrong action rejected.
     let wrong_action = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "approve",
         "g1@example.com",
@@ -685,6 +707,7 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
 
     // Backdated request timestamp rejected.
     let backdated = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "g1@example.com",
@@ -697,8 +720,9 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
         Err(StoreError::Validation(_))
     ));
 
-    // Corrupting either ML-DSA-65 or Ed25519 signature component on transition fails closed.
+    // Corrupting ML-DSA-87 signature on transition fails closed.
     let valid_req = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "g1@example.com",
@@ -707,13 +731,9 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     )
     .expect("sign valid req");
 
-    let mut bad_mldsa_req = valid_req.clone();
-    bad_mldsa_req.signature.signature.ml_dsa_65[0] ^= 0x01;
-    assert!(mgr.submit_recovery_request(&bad_mldsa_req).is_err());
-
-    let mut bad_ed_req = valid_req.clone();
-    bad_ed_req.signature.signature.ed25519[0] ^= 0x01;
-    assert!(mgr.submit_recovery_request(&bad_ed_req).is_err());
+    let mut bad_sig_req = valid_req.clone();
+    bad_sig_req.signature.signature[0] ^= 0x01;
+    assert!(mgr.submit_recovery_request(&bad_sig_req).is_err());
 
     // Submit valid request, approve early, release envelope.
     mgr.submit_recovery_request(&valid_req)
@@ -725,15 +745,24 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
         .expect("release g1");
 
     // Guardian 1 decrypts cleanly.
-    let opened =
-        EmergencyAccessManager::open_emergency_envelope(&env1, &guardian1_kem_sk, &grantor_vk)
-            .expect("g1 opens own envelope");
+    let opened = EmergencyAccessManager::open_emergency_envelope(
+        &env1,
+        &guardian1_kem_sk,
+        &grantor_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("g1 opens own envelope");
     assert_eq!(opened.vault_item_key, vik);
 
-    // Guardian 2 CANNOT open Guardian 1's independent X-Wing envelope.
+    // Guardian 2 CANNOT open Guardian 1's independent ML-KEM-1024 envelope.
     assert!(
-        EmergencyAccessManager::open_emergency_envelope(&env1, &guardian2_kem_sk, &grantor_vk)
-            .is_err()
+        EmergencyAccessManager::open_emergency_envelope(
+            &env1,
+            &guardian2_kem_sk,
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
     );
 
     // Wrong expected grantor verifying key fails closed.
@@ -741,31 +770,21 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
         EmergencyAccessManager::open_emergency_envelope(
             &env1,
             &guardian1_kem_sk,
-            &wrong_grantor_vk
+            &wrong_grantor_vk,
+            SecurityLevel::Cnsa2,
         )
         .is_err()
     );
 
-    // Corrupting ML-DSA-65 component of manifest signature fails closed (strict AND-gate).
-    let mut bad_env_ml = env1.clone();
-    bad_env_ml.manifest_signature.signature.ml_dsa_65[0] ^= 0x01;
+    // Corrupting manifest ML-DSA-87 signature fails closed.
+    let mut bad_env_sig = env1.clone();
+    bad_env_sig.manifest_signature.signature[0] ^= 0x01;
     assert!(
         EmergencyAccessManager::open_emergency_envelope(
-            &bad_env_ml,
+            &bad_env_sig,
             &guardian1_kem_sk,
-            &grantor_vk
-        )
-        .is_err()
-    );
-
-    // Corrupting Ed25519 component of manifest signature fails closed (strict AND-gate).
-    let mut bad_env_ed = env1.clone();
-    bad_env_ed.manifest_signature.signature.ed25519[0] ^= 0x01;
-    assert!(
-        EmergencyAccessManager::open_emergency_envelope(
-            &bad_env_ed,
-            &guardian1_kem_sk,
-            &grantor_vk
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
         )
         .is_err()
     );
@@ -774,19 +793,224 @@ async fn emergency_access_independent_guardians_and_pq_tamper_resistance() {
     let mut escalated = env1.clone();
     escalated.access_level = EmergencyAccessLevel::Takeover;
     assert!(
-        EmergencyAccessManager::open_emergency_envelope(&escalated, &guardian1_kem_sk, &grantor_vk)
-            .is_err()
+        EmergencyAccessManager::open_emergency_envelope(
+            &escalated,
+            &guardian1_kem_sk,
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
     );
 
     // Algorithm downgrade / unknown alg_id fails closed.
     let mut bad_alg = env1;
     bad_alg.alg_id = 0x00;
     assert!(
-        EmergencyAccessManager::open_emergency_envelope(&bad_alg, &guardian1_kem_sk, &grantor_vk)
-            .is_err()
+        EmergencyAccessManager::open_emergency_envelope(
+            &bad_alg,
+            &guardian1_kem_sk,
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
     );
 
     vault.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519() {
+    let tmp = TempDir::new().expect("tempdir");
+    let t0 = 1_767_052_800_000_u64;
+
+    // 1. Default CNSA 2.0 vault MUST refuse X-Wing (0x01) guardian keys, Standard (0x01) signers,
+    //    Standard (0x01) pinned verifying keys, and Standard (0x01) signed transitions.
+    let cnsa_vault = ArxiphVault::open(
+        tmp.path().join("cnsa.db"),
+        offline_options("CNSA Personal", "t40-cnsa-refuse"),
+    )
+    .await
+    .expect("open CNSA 2.0 vault");
+    assert_eq!(cnsa_vault.security_level().unwrap(), SecurityLevel::Cnsa2);
+
+    let cnsa_mgr = EmergencyAccessManager::new(&cnsa_vault);
+    cnsa_mgr.ensure_schema().expect("ensure schema");
+    let grant = cnsa_mgr
+        .invite_guardian(
+            "cnsa-guardian@example.com",
+            "CNSA Guardian",
+            EmergencyAccessLevel::ViewOnly,
+            MIN_EMERGENCY_WAIT_SECS,
+            t0,
+        )
+        .expect("invite");
+
+    let xwing_sk = RecipientSecretKey::from_seed_deterministic(&[0x91; 32]);
+    let cnsa_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x92; 32]);
+    let std_signer =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Standard, [0x93; 32])
+            .expect("Standard signer");
+    let cnsa_signer =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x94; 32])
+            .expect("CNSA 2.0 signer");
+
+    let vik = derive_vault_item_key(
+        &VaultKey::from_bytes([0x99; 32]),
+        cnsa_vault.vault_id().as_uuid(),
+    );
+    let secret = EmergencyRecoverySecret {
+        vault_id: cnsa_vault.vault_id(),
+        access_level: EmergencyAccessLevel::ViewOnly,
+        vault_item_key: vik.clone(),
+        recovery_kit_words: None,
+        vault_share_hint: None,
+    };
+
+    // Refuse X-Wing (0x01) guardian key on CNSA 2.0 vault.
+    assert!(matches!(
+        cnsa_mgr.confirm_guardian_and_seal(
+            grant.grant_id,
+            &xwing_sk.public_key(),
+            &secret,
+            &cnsa_signer,
+            t0 + 100,
+        ),
+        Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
+    ));
+    // Refuse Standard (0x01) grantor signer on CNSA 2.0 vault.
+    assert!(matches!(
+        cnsa_mgr.confirm_guardian_and_seal(
+            grant.grant_id,
+            &cnsa_kem_sk.public_key(),
+            &secret,
+            &std_signer,
+            t0 + 100,
+        ),
+        Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
+    ));
+    // Refuse pinning Standard (0x01) guardian verifying key on CNSA 2.0 vault.
+    assert!(matches!(
+        cnsa_mgr.pin_guardian_verifying_key(grant.grant_id, &std_signer.verifying_key()),
+        Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
+    ));
+
+    // Confirm with valid CNSA 2.0 keys, then prove Standard (0x01) recovery request is refused.
+    cnsa_mgr
+        .confirm_guardian_and_seal(
+            grant.grant_id,
+            &cnsa_kem_sk.public_key(),
+            &secret,
+            &cnsa_signer,
+            t0 + 100,
+        )
+        .expect("confirm with CNSA 2.0 keys");
+    let std_req = sign_emergency_transition(
+        SecurityLevel::Standard,
+        grant.grant_id,
+        "request",
+        "cnsa-guardian@example.com",
+        t0 + 200,
+        &std_signer,
+    )
+    .expect("sign standard transition");
+    assert!(matches!(
+        cnsa_mgr.submit_recovery_request(&std_req),
+        Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
+    ));
+    cnsa_vault.close().await;
+
+    // 2. Explicit Standard vault seals with X-Wing (0x01) + strict AND-gate ML-DSA-65/Ed25519
+    //    (0x01), and open_emergency_envelope refuses Standard envelopes when CNSA 2.0 is required.
+    let std_vault = ArxiphVault::open(
+        tmp.path().join("standard.db"),
+        offline_options("Standard Personal", "t40-std-compat")
+            .with_security_level(SecurityLevel::Standard),
+    )
+    .await
+    .expect("open Standard vault");
+    assert_eq!(std_vault.security_level().unwrap(), SecurityLevel::Standard);
+
+    let std_mgr = EmergencyAccessManager::new(&std_vault);
+    std_mgr.ensure_schema().expect("ensure schema");
+    let std_grant = std_mgr
+        .invite_guardian(
+            "std-guardian@example.com",
+            "Standard Guardian",
+            EmergencyAccessLevel::ViewOnly,
+            MIN_EMERGENCY_WAIT_SECS,
+            t0,
+        )
+        .expect("invite std");
+    let std_vik = derive_vault_item_key(
+        &VaultKey::from_bytes([0xaa; 32]),
+        std_vault.vault_id().as_uuid(),
+    );
+    let std_secret = EmergencyRecoverySecret {
+        vault_id: std_vault.vault_id(),
+        access_level: EmergencyAccessLevel::ViewOnly,
+        vault_item_key: std_vik.clone(),
+        recovery_kit_words: None,
+        vault_share_hint: None,
+    };
+    std_mgr
+        .confirm_guardian_and_seal(
+            std_grant.grant_id,
+            &xwing_sk.public_key(),
+            &std_secret,
+            &std_signer,
+            t0 + 100,
+        )
+        .expect("confirm Standard grant");
+    let std_req_valid = sign_emergency_transition(
+        SecurityLevel::Standard,
+        std_grant.grant_id,
+        "request",
+        "std-guardian@example.com",
+        t0 + 200,
+        &std_signer,
+    )
+    .expect("sign std request");
+    // Corrupting either ML-DSA-65 prefix or Ed25519 suffix fails closed (strict AND-gate).
+    let mut bad_ml = std_req_valid.clone();
+    bad_ml.signature.signature[0] ^= 0x01;
+    assert!(std_mgr.submit_recovery_request(&bad_ml).is_err());
+    let mut bad_ed = std_req_valid.clone();
+    bad_ed.signature.signature[ML_DSA_65_SIGNATURE_LEN] ^= 0x01;
+    assert!(std_mgr.submit_recovery_request(&bad_ed).is_err());
+
+    std_mgr
+        .submit_recovery_request(&std_req_valid)
+        .expect("submit std req");
+    std_mgr
+        .approve_recovery_request_early(std_grant.grant_id, t0 + 300)
+        .expect("approve std");
+    let std_env = std_mgr
+        .release_envelope(std_grant.grant_id, t0 + 400)
+        .expect("release std env");
+    assert_eq!(std_env.alg_id, EMERGENCY_WRAP_ALG_XWING_V1);
+    assert_eq!(std_env.signature_alg_id, 0x01);
+    assert_eq!(std_env.security_level, SecurityLevel::Standard);
+
+    // Downgrade check: Standard envelope MUST be refused when caller expects CNSA 2.0.
+    assert!(
+        EmergencyAccessManager::open_emergency_envelope(
+            &std_env,
+            &xwing_sk,
+            &std_signer.verifying_key(),
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
+    );
+    let opened_std = EmergencyAccessManager::open_emergency_envelope(
+        &std_env,
+        &xwing_sk,
+        &std_signer.verifying_key(),
+        SecurityLevel::Standard,
+    )
+    .expect("open Standard envelope when Standard is expected");
+    assert_eq!(opened_std.vault_item_key, std_vik);
+
+    std_vault.close().await;
 }
 
 #[test]
