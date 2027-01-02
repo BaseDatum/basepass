@@ -188,7 +188,8 @@ pub(crate) fn cli_error_from_contacts(err: StoreError) -> CliError {
         ) => CliExitCode::VaultLockedOrAuth,
         (_, Some(6205 | 6216)) | (StoreError::NotFound { .. }, _) => CliExitCode::NotFound,
         (_, Some(6212)) => CliExitCode::ClipboardOrIpcUnavailable,
-        (_, Some(6208..=6210 | 6217..=6219 | 6221)) | (StoreError::SendPlanRequired { .. }, _) => {
+        (_, Some(6208..=6210 | 6217..=6219 | 6221))
+        | (StoreError::SendPlanRequired { .. } | StoreError::ContactOwnerChanged, _) => {
             CliExitCode::PlanOrPolicyDenied
         }
         (StoreError::Validation(_), _) | (_, Some(6201)) => CliExitCode::UsageOrValidation,
@@ -602,6 +603,10 @@ mod tests {
                 "expected PlanOrPolicyDenied for E{code}"
             );
         }
+        assert_eq!(
+            cli_error_from_contacts(StoreError::ContactOwnerChanged).exit_code,
+            CliExitCode::PlanOrPolicyDenied
+        );
         assert_eq!(
             cli_error_from_contacts(pb_err(6201)).exit_code,
             CliExitCode::UsageOrValidation

@@ -74,6 +74,13 @@ pub enum ContactsCommand {
         lookup_id: u64,
         intro: Option<String>,
     },
+    /// Explicitly connect to the new owner of a handle whose ownership changed
+    /// (`LookupStatus::OwnerChanged`) after the user confirmed the 60-digit security code.
+    ConnectOwnerChangedLookup {
+        lookup_id: u64,
+        confirmed_security_code: String,
+        intro: Option<String>,
+    },
     ShowLanOffer,
     SubmitContactPayload {
         payload: SecretBytes,
@@ -191,6 +198,14 @@ impl fmt::Debug for ContactsCommand {
             Self::ConnectLookup { lookup_id, intro } => f
                 .debug_struct("ConnectLookup")
                 .field("lookup_id", lookup_id)
+                .field("has_intro", &intro.is_some())
+                .finish(),
+            Self::ConnectOwnerChangedLookup {
+                lookup_id, intro, ..
+            } => f
+                .debug_struct("ConnectOwnerChangedLookup")
+                .field("lookup_id", lookup_id)
+                .field("confirmed_security_code", &REDACTED)
                 .field("has_intro", &intro.is_some())
                 .finish(),
             Self::ShowLanOffer => f.write_str("ShowLanOffer"),
@@ -607,6 +622,8 @@ pub struct ContactsViewState {
     pub add_input_edit: TextEdit,
     pub add_intro_edit: TextEdit,
     pub add_busy: bool,
+    /// User explicitly confirmed the 60-digit security code for an `OwnerChanged` lookup.
+    pub add_owner_changed_confirmed: bool,
     pub lookup: Option<LookupView>,
     pub lan_offer: Option<SecretString>,
     pub lan_offer_matrix: Option<arxiph_core::qr::QrMatrix>,
@@ -661,6 +678,7 @@ impl Default for ContactsViewState {
             add_input_edit: TextEdit::new(String::new()),
             add_intro_edit: TextEdit::new(String::new()),
             add_busy: false,
+            add_owner_changed_confirmed: false,
             lookup: None,
             lan_offer: None,
             lan_offer_matrix: None,
@@ -789,6 +807,7 @@ impl ContactsViewState {
         self.add_input_edit.replace_text(String::new());
         self.add_intro_edit.replace_text(String::new());
         self.add_busy = false;
+        self.add_owner_changed_confirmed = false;
         self.lookup = None;
         self.lan_offer = None;
         self.lan_offer_matrix = None;
@@ -913,6 +932,10 @@ impl fmt::Debug for ContactsViewState {
             .field("has_selected_inbox", &self.selected_inbox_id.is_some())
             .field("add_modal_open", &self.add_modal_open)
             .field("add_busy", &self.add_busy)
+            .field(
+                "add_owner_changed_confirmed",
+                &self.add_owner_changed_confirmed,
+            )
             .field("has_lookup", &self.lookup.is_some())
             .field("has_lan_offer", &self.lan_offer.is_some())
             .field("scanning", &self.scanning)

@@ -49,7 +49,9 @@ pub const ADD_NEW_BODY: &str =
 pub const ADD_KNOWN_BODY: &str = "{handle} is already your contact.";
 pub const ADD_KEY_CHANGED_BODY: &str = "{handle}'s security code changed since you added them.";
 pub const ADD_OWNER_CHANGED_BODY: &str =
-    "{handle} now belongs to someone else. Your existing contact isn't affected.";
+    "{handle} now belongs to someone else. Your existing contact isn't affected. Verify this 60-digit security code with the new owner before connecting.";
+pub const ADD_OWNER_CHANGED_CONFIRM: &str = "I verified this 60-digit security code";
+pub const ADD_OWNER_CHANGED_CONFIRMED: &str = "Security code verified — ready to connect";
 pub const ADD_AGENT_ADDRESS_NOTE: &str = "{agent} is {handle}'s agent address. You're adding {handle}; things you send to {agent} go to them for approval.";
 pub const ADD_NOT_RECOGNISED: &str = "That isn't a handle, contact link or contact QR code.";
 pub const ADD_INTRO_LABEL: &str = "Message (optional)";
@@ -97,6 +99,8 @@ pub const SHARE_LOOKING_UP: &str = "Looking up…";
 pub const SHARE_LOOK_UP_FIRST: &str = "Look up {handle} to see who you're sending to.";
 pub const SHARE_RESOLVED_NEW: &str =
     "{handle} found. Not in your contacts yet: sharing sends them a contact request first.";
+pub const SHARE_RESOLVED_OWNER_CHANGED: &str =
+    "{handle} now belongs to someone else. Sharing is paused — verify their 60-digit security code in Contacts before connecting or sharing.";
 pub const SHARE_RESOLVED_KNOWN: &str = "{handle} is already your contact.";
 pub const SHARE_RESOLVED_KEY_CHANGED: &str =
     "{handle}'s security code changed. Check it before sharing.";

@@ -283,7 +283,7 @@ fn share_login_copy_arrives_in_inbox_and_saves_to_vault() {
         assert_eq!(outcome.delivery.state, DeliveryState::Sent);
         assert!(outcome.send.is_some());
 
-        let bob_inbox = InboxService::new(&pair.bob);
+        let bob_inbox = InboxService::new(&pair.bob).allow_loopback_for_tests();
         assert!(
             wait_until(WAIT_TIMEOUT, || {
                 bob_inbox
@@ -471,7 +471,7 @@ fn agent_address_delivery_is_flagged_for_agent() {
             .expect("share to @bob-agent");
         assert!(outcome.delivery.for_agent);
 
-        let bob_inbox = InboxService::new(&pair.bob);
+        let bob_inbox = InboxService::new(&pair.bob).allow_loopback_for_tests();
         assert!(
             wait_until(WAIT_TIMEOUT, || {
                 bob_inbox
@@ -606,7 +606,7 @@ fn request_by_handle_arrives_as_request_entry() {
         assert!(outcome.request.is_some());
         assert!(outcome.delivery.request_id.is_some());
 
-        let bob_inbox = InboxService::new(&pair.bob);
+        let bob_inbox = InboxService::new(&pair.bob).allow_loopback_for_tests();
         assert!(
             wait_until(WAIT_TIMEOUT, || {
                 bob_inbox

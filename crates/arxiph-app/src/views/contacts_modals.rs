@@ -196,6 +196,7 @@ fn close_add_modal(state: &mut AppState) {
     if let Some(u) = state.unlocked_mut() {
         u.contacts.add_modal_open = false;
         u.contacts.add_busy = false;
+        u.contacts.add_owner_changed_confirmed = false;
         u.contacts.lookup = None;
         u.contacts.error_message = None;
         u.contacts.add_input_edit.replace_text(String::new());
@@ -250,6 +251,7 @@ fn mount_add_contact_modal(
         .on_change(|s: &mut AppState, _| {
             if let Some(u) = s.unlocked_mut() {
                 u.contacts.error_message = None;
+                u.contacts.add_owner_changed_confirmed = false;
             }
         })
         .on_submit(submit_add_lookup)
@@ -304,13 +306,17 @@ fn mount_add_contact_modal(
         )
         .child(secondary_actions);
 
-    let mut send_lookup_id: Option<u64> = None;
+    let mut send_lookup: Option<(u64, bool, String)> = None;
     if let Some(lookup) = &c.lookup {
         if matches!(
             lookup.status,
             LookupStatus::New | LookupStatus::OwnerChanged
         ) {
-            send_lookup_id = Some(lookup.lookup_id);
+            send_lookup = Some((
+                lookup.lookup_id,
+                lookup.status == LookupStatus::OwnerChanged,
+                lookup.security_code.clone(),
+            ));
         }
         form = form.child(build_lookup_result(unlocked, lookup, compact, k, ext));
     }
@@ -329,12 +335,13 @@ fn mount_add_contact_modal(
                 .key("contacts/add-modal/close-btn"),
         );
 
-    if let Some(lookup_id) = send_lookup_id {
+    if let Some((lookup_id, is_owner_changed, confirmed_security_code)) = send_lookup {
+        let send_disabled = c.add_busy || (is_owner_changed && !c.add_owner_changed_confirmed);
         footer = footer.child(
             Button::new(strings::ADD_SEND_REQUEST)
                 .variant(ButtonVariant::Contrast)
                 .icon(&icons::raw::SEND)
-                .disabled(c.add_busy)
+                .disabled(send_disabled)
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
                     let intro = s.unlocked_mut().and_then(|u| {
@@ -343,11 +350,16 @@ fn mount_add_contact_modal(
                         let trimmed = u.contacts.add_intro_edit.text.trim().to_owned();
                         (!trimmed.is_empty()).then_some(trimmed)
                     });
-                    dispatch_contacts_command(
-                        s,
-                        ContactsCommand::ConnectLookup { lookup_id, intro },
-                        tx,
-                    );
+                    let cmd = if is_owner_changed {
+                        ContactsCommand::ConnectOwnerChangedLookup {
+                            lookup_id,
+                            confirmed_security_code: confirmed_security_code.clone(),
+                            intro,
+                        }
+                    } else {
+                        ContactsCommand::ConnectLookup { lookup_id, intro }
+                    };
+                    dispatch_contacts_command(s, cmd, tx);
                 })
                 .build(k)
                 .key("contacts/add-modal/send-btn"),
@@ -403,7 +415,7 @@ fn build_lookup_result(
         LookupStatus::New | LookupStatus::OwnerChanged => {
             if lookup.status == LookupStatus::OwnerChanged {
                 box_el = box_el.child(
-                    Callout::warning()
+                    Callout::danger()
                         .description(
                             strings::ADD_OWNER_CHANGED_BODY.replace("{handle}", &handle_label),
                         )
@@ -422,32 +434,63 @@ fn build_lookup_result(
                 );
             }
 
-            box_el = box_el
-                .child(security_code_well(
-                    "contacts/add-modal/code-well",
-                    "contacts/add-modal/code",
-                    &lookup.security_code,
-                    compact,
-                    k,
-                    ext,
-                ))
-                .child(
-                    Field::new()
-                        .label(strings::ADD_INTRO_LABEL)
-                        .control(
-                            TextInput::new(&unlocked.contacts.add_intro_edit)
-                                .label(strings::ADD_INTRO_LABEL)
-                                .placeholder("Optional note")
-                                .width(None)
-                                .on_edit_opt(|s: &mut AppState| {
-                                    s.unlocked_mut().map(|u| &mut u.contacts.add_intro_edit)
-                                })
-                                .build(k)
-                                .key("contacts/add-modal/intro"),
-                        )
+            box_el = box_el.child(security_code_well(
+                "contacts/add-modal/code-well",
+                "contacts/add-modal/code",
+                &lookup.security_code,
+                compact,
+                k,
+                ext,
+            ));
+
+            if lookup.status == LookupStatus::OwnerChanged {
+                let confirmed = unlocked.contacts.add_owner_changed_confirmed;
+                let (label, variant, icon) = if confirmed {
+                    (
+                        strings::ADD_OWNER_CHANGED_CONFIRMED,
+                        ButtonVariant::Contrast,
+                        &icons::raw::CIRCLE_CHECK,
+                    )
+                } else {
+                    (
+                        strings::ADD_OWNER_CHANGED_CONFIRM,
+                        ButtonVariant::Outline,
+                        &icons::raw::SHIELD_ALERT,
+                    )
+                };
+                box_el = box_el.child(
+                    Button::new(label)
+                        .variant(variant)
+                        .icon(icon)
+                        .press_on_return(true)
+                        .on_press(|s: &mut AppState, _tx: &mut Tx| {
+                            if let Some(u) = s.unlocked_mut() {
+                                u.contacts.add_owner_changed_confirmed =
+                                    !u.contacts.add_owner_changed_confirmed;
+                            }
+                        })
                         .build(k)
-                        .key("contacts/add-modal/intro-field"),
+                        .key("contacts/add-modal/owner-changed-confirm-btn"),
                 );
+            }
+
+            box_el = box_el.child(
+                Field::new()
+                    .label(strings::ADD_INTRO_LABEL)
+                    .control(
+                        TextInput::new(&unlocked.contacts.add_intro_edit)
+                            .label(strings::ADD_INTRO_LABEL)
+                            .placeholder("Optional note")
+                            .width(None)
+                            .on_edit_opt(|s: &mut AppState| {
+                                s.unlocked_mut().map(|u| &mut u.contacts.add_intro_edit)
+                            })
+                            .build(k)
+                            .key("contacts/add-modal/intro"),
+                    )
+                    .build(k)
+                    .key("contacts/add-modal/intro-field"),
+            );
         }
         LookupStatus::KnownContact => {
             let existing = lookup.existing_contact_id.clone();

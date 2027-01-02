@@ -126,10 +126,7 @@ impl VdShareLinkBackend for PrivateBaseVdShareLinkBackend<'_> {
         url: &str,
         options: privatebase::OpenLinkOptions,
     ) -> Result<privatebase::OpenedLink, StoreError> {
-        self.pb
-            .open_link_with(url, options)
-            .await
-            .map_err(map_vd_link_error)
+        crate::link_fetch::open_untrusted_link_with_mapper(url, options, map_vd_link_error).await
     }
 
     async fn revoke_vd_stored_link(

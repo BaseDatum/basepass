@@ -14,7 +14,7 @@ pub mod types;
 
 pub use account::AccountService;
 pub use directory::ContactsService;
-pub use errors::user_message;
+pub use errors::{is_owner_changed, user_message};
 pub use handle::HandleService;
 pub use inbox::InboxService;
 pub use setup::{ContactsAuth, ContactsSetup, configure_contacts, subscribe_contact_notices};

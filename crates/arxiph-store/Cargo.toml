@@ -28,7 +28,7 @@ sync = [
 ]
 # Full desktop/CLI vault features (Sends, Data Requests, Shared Vaults, Travel Mode, Emergency Access).
 # Disabled by mobile AutoFill extensions (`arxiph-ffi`) to reduce binary size and dirty memory footprint.
-full = ["sync", "dep:link-core", "dep:evidence-verify", "privatebase/full"]
+full = ["sync", "dep:link-core", "dep:evidence-verify", "dep:reqwest", "privatebase/full"]
 # TEST BUILDS ONLY (enabled from dev-dependencies): lets a vault opened with an explicit
 # `LockConfig::off()` stay usable without any unlock method. Never enable in shipped builds.
 insecure-unprotected-vaults = []
@@ -46,6 +46,7 @@ evidence-verify = { workspace = true, optional = true }
 peer-transport = { workspace = true, optional = true }
 peer-transport-iroh = { workspace = true, optional = true }
 relay-server = { workspace = true, optional = true }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "http2"], optional = true }
 virtual-device-protocol = { workspace = true, optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"], optional = true }
 

@@ -39,6 +39,8 @@ use super::types::{
 /// High-level service for listing, previewing, saving, and dismissing contact Inbox entries.
 pub struct InboxService<'a> {
     vault: &'a ArxiphVault,
+    #[cfg(feature = "insecure-unprotected-vaults")]
+    allow_loopback: bool,
 }
 
 impl fmt::Debug for InboxService<'_> {
@@ -53,7 +55,32 @@ impl<'a> InboxService<'a> {
     /// Construct an [`InboxService`] bound to `vault`.
     #[must_use]
     pub fn new(vault: &'a ArxiphVault) -> Self {
-        Self { vault }
+        Self {
+            vault,
+            #[cfg(feature = "insecure-unprotected-vaults")]
+            allow_loopback: false,
+        }
+    }
+
+    /// TEST-ONLY: permit opening loopback LAN-only links in local integration harnesses that do
+    /// not run a public relay or Virtual Device. Never compiled in production builds.
+    #[cfg(feature = "insecure-unprotected-vaults")]
+    #[must_use]
+    pub fn allow_loopback_for_tests(mut self) -> Self {
+        self.allow_loopback = true;
+        self
+    }
+
+    fn loopback_allowed(&self) -> bool {
+        #[cfg(feature = "insecure-unprotected-vaults")]
+        {
+            self.allow_loopback || self.vault.loopback_links_allowed()
+        }
+        #[cfg(not(feature = "insecure-unprotected-vaults"))]
+        {
+            let _ = self.vault.loopback_links_allowed();
+            false
+        }
     }
 
     /// Merge incoming connect requests, received links (deduped by delivery id `d`, keeping the
@@ -144,7 +171,9 @@ impl<'a> InboxService<'a> {
         let pb = self.vault.privatebase();
         let link = find_received_link(pb, entry_id)?;
         let note = decode_delivery_note(link.note.as_deref());
-        let (doc, title) = open_send_from_link(pb, &link.url, password, note.title).await?;
+        let (doc, title) =
+            open_send_from_link(pb, &link.url, password, note.title, self.loopback_allowed())
+                .await?;
 
         let has_secret = match doc.kind {
             SendKind::Text => doc
@@ -193,7 +222,8 @@ impl<'a> InboxService<'a> {
         let link = find_received_link(pb, entry_id)?;
         let note = decode_delivery_note(link.note.as_deref());
         let (doc, resolved_title) =
-            open_send_from_link(pb, &link.url, password, note.title).await?;
+            open_send_from_link(pb, &link.url, password, note.title, self.loopback_allowed())
+                .await?;
 
         let (item_type, default_title, content) = match doc.kind {
             SendKind::Credential => {
@@ -273,6 +303,9 @@ impl<'a> InboxService<'a> {
     pub fn link_url(&self, entry_id: &str) -> Result<SecretString, StoreError> {
         self.vault.ensure_contacts_attached()?;
         let link = find_received_link(self.vault.privatebase(), entry_id)?;
+        if !self.loopback_allowed() {
+            crate::link_fetch::validate_untrusted_link_url(&link.url)?;
+        }
         Ok(secret_string(link.url))
     }
 
@@ -423,15 +456,19 @@ async fn open_send_from_link(
     url: &str,
     password: Option<&SecretString>,
     note_title: Option<String>,
+    allow_loopback_for_tests: bool,
 ) -> Result<(SendPayloadDocument, Option<String>), StoreError> {
     let options = OpenLinkOptions {
         password: password.map(|p| p.expose_secret().to_owned()),
         ..OpenLinkOptions::default()
     };
-    let opened = pb
-        .open_link_with(url, options)
-        .await
-        .map_err(StoreError::from_privatebase)?;
+    let opened = if allow_loopback_for_tests {
+        pb.open_link_with(url, options)
+            .await
+            .map_err(StoreError::from_privatebase)?
+    } else {
+        crate::link_fetch::open_untrusted_link_with(url, options).await?
+    };
     let rows_doc = opened.rows().ok_or_else(|| {
         StoreError::Validation("This share does not contain an Arxiph Send.".to_owned())
     })?;

@@ -641,6 +641,8 @@ async fn worker_save_inbox_for_agent_opens_seat_modal() {
 
     // The sender's link service registers the new Send on its next tick; retry while the
     // link is not reachable yet (each failed attempt pushes a ContactsEvent::Error).
+    // This local fixture serves Sends over loopback LAN with no public relay or Virtual Device.
+    vault_b.set_allow_loopback_links_for_tests(true);
     let deadline = Instant::now() + Duration::from_secs(30);
     let vault_changed = loop {
         let changed = handle_contacts_command(
