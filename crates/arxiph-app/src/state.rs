@@ -5821,6 +5821,7 @@ pub fn scene_settings_security_devices(state: &mut AppState) {
                 is_this_device: idx == 0,
                 active: true,
                 pending_removal: None,
+                device_name: None,
             })
             .collect();
         let hex = |id: &[u8; 32]| DeviceId::from_bytes(*id).to_string();

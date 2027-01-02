@@ -12,6 +12,15 @@
 //! Every security-key call (unlock, enrolment, capability probe, self-test) therefore runs on the
 //! single `arxiph-ctap-hid` thread owned here: started once, fed through a channel, never exiting.
 //! Nothing HID-related may run on tokio's blocking pool or on any other short-lived thread.
+//!
+//! Since engine rev 909318aeb Private Base also runs every `hidapi` call on its own persistent
+//! `privatebase-hid` thread, so a job here blocks on that thread for each `capabilities` /
+//! `create` / `get`, and the `CtapUserInteraction` callbacks (PIN, touch, account choice) run
+//! there, not here. This executor stays as defence in depth: it keeps the blocking gate and vault
+//! calls off the vault worker's current-thread runtime (which delivers the PIN replies) and
+//! serialises Arxiph's ceremonies so one PIN prompt never replaces another. Deadlock rule: a
+//! callback may wait only for the vault worker loop, never for this thread or the UI thread, and
+//! the UI thread never calls into an authenticator.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;

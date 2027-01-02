@@ -3,9 +3,11 @@
 
 //! Live FIDO2 CTAP2 hardware security key prompt bridge and lock-screen dialog.
 //!
-//! Bridges `privatebase_native::ctap::CtapUserInteraction` (invoked synchronously on the dedicated
-//! `arxiph-ctap-hid` thread during `UnlockPasskeyPrf`) to the Rune UI thread via [`CtapPromptBridge`] and
-//! [`WorkerInbox`], without ever blocking the UI thread or leaking PIN bytes in logs.
+//! Bridges `privatebase_native::ctap::CtapUserInteraction` (invoked synchronously on Private
+//! Base's `privatebase-hid` thread while an `arxiph-ctap-hid` job waits on it) to the Rune UI
+//! thread via [`CtapPromptBridge`] and [`WorkerInbox`], without ever blocking the UI thread or
+//! leaking PIN bytes in logs. A blocked callback is answered by the vault worker loop
+//! (`DesktopCommand::SubmitCtapPin` and friends), which never calls into an authenticator itself.
 //!
 //! - When compiled with `--features fido2` on Linux or macOS, implements
 //!   `privatebase_native::ctap::CtapUserInteraction` directly and drives
