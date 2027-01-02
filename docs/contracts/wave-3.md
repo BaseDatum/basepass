@@ -360,10 +360,12 @@ impl<'a> SharedVaultManager<'a> {
         now_ms: u64,
     ) -> Result<EvictionRotationReport, StoreError>;
 
-    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient (X-Wing + ML-DSA-65).
+    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient (X-Wing + ML-DSA-65)
+    /// against the caller's pinned `expected_issuer_vk`.
     pub fn open_vault_key_envelope(
         envelope: &PqVaultKeyEnvelope,
         recipient_sk: &RecipientSecretKey,
+        expected_issuer_vk: &TaggedVerifyingKey,
     ) -> Result<VaultItemKey, StoreError>;
 
     /// Create an enterprise tenant (`pb.tenant().create`), refusing if `self.vault` is `personal.db`.
@@ -380,11 +382,13 @@ impl<'a> SharedVaultManager<'a> {
     ) -> Result<TenantSummary, StoreError>;
 
     /// Export a `.pbevidence` compliance pack via `pb.evidence().export(share_id, period)` and
-    /// verify it offline with `evidence_verify` (zero network, zero SQLite).
+    /// verify it offline with `evidence_verify` (zero network, zero SQLite) against pinned
+    /// `options.attestor_keys`, failing closed on empty trust roots or any audit exceptions.
     pub async fn export_and_verify_evidence(
         &self,
         share_id: &str,
         period: Period,
+        options: &VerifyOptions,
     ) -> Result<EvidenceExportReport, StoreError>;
 }
 ```
