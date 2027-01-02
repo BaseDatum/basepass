@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+#
+# Warm the Swatinem/rust-cache entries that release.yml restores. GitHub Actions caches saved on
+# main are readable from tag runs, but tag runs cannot share caches with each other, so this runs
+# the exact release build (.github/actions/release-rust-build: same toolchain, env, shared-key, and
+# cargo command) on every relevant push to main. Build only: no packaging, signing, or publishing.
+
+name: Arxiph — Release cache warm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'rust-toolchain.toml'
+      - 'platforms/apple/Scripts/build-xcframework.sh'
+      - 'platforms/apple/Scripts/build-rune-xcframework.sh'
+      - '.github/actions/release-rust-build/**'
+      - '.github/workflows/release-cache-warm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.shared-key }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            shared-key: desktop-macos-arm64
+            target: ''
+            release-tool: 'false'
+          - runner: ubuntu-24.04
+            shared-key: desktop-linux-x64
+            target: ''
+            release-tool: 'true'
+          - runner: ubuntu-24.04-arm
+            shared-key: desktop-linux-arm64
+            target: ''
+            release-tool: 'false'
+          - runner: windows-latest
+            shared-key: desktop-windows-x64
+            target: x86_64-pc-windows-msvc
+            release-tool: 'false'
+          - runner: windows-11-arm
+            shared-key: desktop-windows-arm64
+            target: aarch64-pc-windows-msvc
+            release-tool: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
+        with:
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
+      - name: Release build (warms the cache)
+        uses: ./.github/actions/release-rust-build
+        with:
+          shared-key: ${{ matrix.shared-key }}
+          target: ${{ matrix.target }}
+          release-tool: ${{ matrix.release-tool }}
+
+  ios:
+    name: ios-testflight
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure Private Base git auth
+        uses: ./.github/actions/setup-privatebase-git
+        with:
+          deploy-key: ${{ secrets.PRIVATEBASE_DEPLOY_KEY }}
+      - name: iOS XCFramework release build (warms the cache)
+        uses: ./.github/actions/release-rust-build
+        with:
+          shared-key: ios-testflight
+          build: ios
+          extra-targets: aarch64-apple-ios aarch64-apple-ios-sim

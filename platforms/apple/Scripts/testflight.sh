@@ -11,7 +11,11 @@
 #   ASC_KEY_PATH     Path to the AuthKey_<KEY_ID>.p8 private key file
 #
 # Optional environment variables:
-#   MARKETING_VERSION   CFBundleShortVersionString (default: 0.1.0)
+#   MARKETING_VERSION   CFBundleShortVersionString (default: workspace version from Cargo.toml,
+#                       prerelease suffix stripped, e.g. 0.1.1-rc.1 -> 0.1.1)
+#   ASC_APP_ID          App Store Connect app id (default: 6854627687); used with --beta-group
+#   ASC_BETA_GROUP_ID   TestFlight beta group id to add the uploaded build to (same as --beta-group)
+#   BETA_GROUP_TIMEOUT_MINUTES  How long to wait for App Store Connect processing (default: 60)
 #   BUILD_NUMBER        CFBundleVersion integer (default: UTC YYYYMMDDHHMM)
 #   RUST_PROFILE        release | release-small (default: release)
 #   CARGO_BUILD_JOBS    Cargo parallelism (default: 6)
@@ -24,6 +28,9 @@
 # Usage:
 #   ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=... \
 #     platforms/apple/Scripts/testflight.sh [OPTIONS]
+#
+# CI: .github/workflows/release.yml (job `testflight`, every release tag) and
+# .github/workflows/apple.yml (workflow_dispatch `upload_testflight`) both run this script.
 
 set -euo pipefail
 
@@ -34,7 +41,20 @@ REPO_ROOT="$(cd "${APPLE_DIR}/../.." && pwd -P)"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
-MARKETING_VERSION="${MARKETING_VERSION:-0.1.0}"
+workspace_core_version() {
+    awk '
+        /^\[workspace\.package\]/ { in_sec = 1; next }
+        /^\[/ { in_sec = 0 }
+        in_sec && /^version[[:space:]]*=/ {
+            gsub(/^[^"]*"|".*$/, "", $0)
+            sub(/[-+].*$/, "", $0)
+            print $0
+            exit
+        }
+    ' "${REPO_ROOT}/Cargo.toml"
+}
+
+MARKETING_VERSION="${MARKETING_VERSION:-$(workspace_core_version)}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
 RUST_PROFILE="${RUST_PROFILE:-release}"
 XCODEBUILD_JOBS="${XCODEBUILD_JOBS:-6}"
@@ -42,6 +62,9 @@ TEAM_ID="${APPLE_TEAM_ID:-8H548FVL95}"
 DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-${REPO_ROOT}/target/apple/DerivedData-testflight}"
 ARCHIVE_PATH="${ARCHIVE_PATH:-}"
 EXPORT_PATH="${EXPORT_PATH:-}"
+ASC_APP_ID="${ASC_APP_ID:-6854627687}"
+BETA_GROUP_ID="${ASC_BETA_GROUP_ID:-}"
+BETA_GROUP_TIMEOUT_MINUTES="${BETA_GROUP_TIMEOUT_MINUTES:-60}"
 
 SKIP_RUST_BUILD=0
 ARCHIVE_ONLY=0
@@ -73,11 +96,16 @@ One-command iOS TestFlight build & upload pipeline:
   2. Generate platforms/apple/Arxiph.xcodeproj via XcodeGen
   3. Archive ArxiphApp (Release, generic/platform=iOS) with cloud signing
   4. Export and upload to App Store Connect / TestFlight
+  5. Optionally wait for App Store Connect processing and add the build to a TestFlight
+     beta group (--beta-group)
 
 Options:
   --profile <release|release-small>  Rust cargo profile (default: release)
-  --version <semver>                 Marketing version (default: 0.1.0)
+  --version <x.y.z>                  Marketing version (default: Cargo.toml workspace version, no prerelease)
   --build-number <int>               Increasing CFBundleVersion (default: UTC YYYYMMDDHHMM)
+  --app-id <id>                      App Store Connect app id (default: 6854627687)
+  --beta-group <id>                  After upload, add the processed build to this beta group
+                                     (skipped when the group already receives every build)
   --skip-rust-build                  Reuse existing platforms/apple/Generated/ArxiphFFI.xcframework
   --archive-only                     Stop after xcodebuild archive (skip export/upload)
   --export-only                      Export signed IPA locally without uploading
@@ -85,6 +113,7 @@ Options:
 
 Environment:
   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (required for cloud signing and upload)
+  ASC_APP_ID, ASC_BETA_GROUP_ID, BETA_GROUP_TIMEOUT_MINUTES (optional; see --app-id / --beta-group)
 EOF
 }
 
@@ -116,6 +145,24 @@ parse_args() {
                 ;;
             --build-number=*)
                 BUILD_NUMBER="${1#--build-number=}"
+                shift
+                ;;
+            --app-id)
+                [ "$#" -ge 2 ] || die "--app-id requires an argument"
+                ASC_APP_ID="$2"
+                shift 2
+                ;;
+            --app-id=*)
+                ASC_APP_ID="${1#--app-id=}"
+                shift
+                ;;
+            --beta-group)
+                [ "$#" -ge 2 ] || die "--beta-group requires an argument"
+                BETA_GROUP_ID="$2"
+                shift 2
+                ;;
+            --beta-group=*)
+                BETA_GROUP_ID="${1#--beta-group=}"
                 shift
                 ;;
             --skip-rust-build)
@@ -153,6 +200,162 @@ resolve_abs_path() {
     fi
 }
 
+# Wait for App Store Connect to finish processing the uploaded build, then add it to a
+# TestFlight beta group via the App Store Connect REST API. The ES256 JWT is signed with the
+# same API key used for cloud signing (openssl + stdlib python; no third-party packages).
+# Groups with "automatic distribution" (hasAccessToAllBuilds) already receive every build, so
+# they are left untouched.
+assign_beta_group() {
+    local key_path="$1"
+    log "adding build ${MARKETING_VERSION} (${BUILD_NUMBER}) of app ${ASC_APP_ID} to beta group ${BETA_GROUP_ID}..."
+    ASC_KEY_FILE="$key_path" \
+    ASC_APP_ID="$ASC_APP_ID" \
+    ASC_BETA_GROUP_ID="$BETA_GROUP_ID" \
+    ASC_MARKETING_VERSION="$MARKETING_VERSION" \
+    ASC_BUILD_NUMBER="$BUILD_NUMBER" \
+    ASC_TIMEOUT_MINUTES="$BETA_GROUP_TIMEOUT_MINUTES" \
+    python3 - <<'PY'
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "https://api.appstoreconnect.apple.com/v1"
+key_file = os.environ["ASC_KEY_FILE"]
+key_id = os.environ["ASC_KEY_ID"]
+issuer = os.environ["ASC_ISSUER_ID"]
+app_id = os.environ["ASC_APP_ID"]
+group_id = os.environ["ASC_BETA_GROUP_ID"]
+version = os.environ["ASC_MARKETING_VERSION"]
+build_number = os.environ["ASC_BUILD_NUMBER"]
+deadline = time.monotonic() + int(os.environ["ASC_TIMEOUT_MINUTES"]) * 60
+
+
+def log(msg):
+    print(f"testflight: {msg}", file=sys.stderr, flush=True)
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def der_to_raw(der):
+    # ECDSA-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER } -> fixed 64-byte r || s (JWS ES256).
+    if der[0] != 0x30:
+        raise ValueError("unexpected ECDSA signature encoding")
+    idx = 2 + (der[1] & 0x7F if der[1] & 0x80 else 0)
+    raw = b""
+    for _ in range(2):
+        if der[idx] != 0x02:
+            raise ValueError("unexpected ECDSA signature encoding")
+        length = der[idx + 1]
+        value = der[idx + 2 : idx + 2 + length].lstrip(b"\x00")
+        raw += value.rjust(32, b"\x00")
+        idx += 2 + length
+    return raw
+
+
+def token():
+    now = int(time.time())
+    header = {"alg": "ES256", "kid": key_id, "typ": "JWT"}
+    claims = {"iss": issuer, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"}
+    signing_input = (
+        b64url(json.dumps(header, separators=(",", ":")).encode())
+        + "."
+        + b64url(json.dumps(claims, separators=(",", ":")).encode())
+    ).encode()
+    der = subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", key_file],
+        input=signing_input,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return signing_input.decode() + "." + b64url(der_to_raw(der))
+
+
+def request(method, path, body=None, query=None):
+    url = API + path
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Authorization", "Bearer " + token())
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            payload = resp.read()
+            return resp.status, json.loads(payload) if payload else None
+    except urllib.error.HTTPError as err:
+        payload = err.read()
+        try:
+            return err.code, json.loads(payload)
+        except ValueError:
+            return err.code, {"raw": payload.decode(errors="replace")}
+
+
+status, group = request("GET", f"/betaGroups/{group_id}")
+if status != 200:
+    sys.exit(f"testflight: error: GET betaGroups/{group_id} -> HTTP {status}: {json.dumps(group)}")
+attrs = group["data"]["attributes"]
+log(
+    f"beta group '{attrs.get('name')}' internal={attrs.get('isInternalGroup')} "
+    f"automatic distribution={attrs.get('hasAccessToAllBuilds')}"
+)
+if attrs.get("hasAccessToAllBuilds"):
+    log("group automatically receives every build; nothing to add")
+    sys.exit(0)
+
+build_id = None
+while True:
+    status, builds = request(
+        "GET",
+        "/builds",
+        query={
+            "filter[app]": app_id,
+            "filter[version]": build_number,
+            "filter[preReleaseVersion.version]": version,
+            "fields[builds]": "version,processingState",
+            "limit": "1",
+        },
+    )
+    if status != 200:
+        sys.exit(f"testflight: error: GET builds -> HTTP {status}: {json.dumps(builds)}")
+    state = None
+    if builds["data"]:
+        build_id = builds["data"][0]["id"]
+        state = builds["data"][0]["attributes"].get("processingState")
+    if state == "VALID":
+        break
+    if state in ("FAILED", "INVALID"):
+        sys.exit(f"testflight: error: App Store Connect processing of build {build_id} ended in {state}")
+    if time.monotonic() > deadline:
+        sys.exit(
+            f"testflight: error: build {version} ({build_number}) not processed in time "
+            f"(last state: {state or 'not visible yet'})"
+        )
+    log(f"waiting for App Store Connect processing (state: {state or 'not visible yet'})...")
+    time.sleep(30)
+
+status, body = request(
+    "POST",
+    f"/betaGroups/{group_id}/relationships/builds",
+    body={"data": [{"type": "builds", "id": build_id}]},
+)
+if status not in (200, 201, 204):
+    sys.exit(
+        f"testflight: error: adding build {build_id} to beta group {group_id} -> HTTP {status}: "
+        f"{json.dumps(body)}"
+    )
+log(f"added build {build_id} to beta group {group_id}")
+PY
+}
+
 main() {
     parse_args "$@"
 
@@ -163,7 +366,11 @@ main() {
         *) die "invalid --profile '${RUST_PROFILE}' (expected release or release-small)" ;;
     esac
 
-    if ! printf '%s' "$BUILD_NUMBER" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+    if ! grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' <<<"$MARKETING_VERSION"; then
+        die "invalid --version '${MARKETING_VERSION}' (CFBundleShortVersionString must be up to three dot-separated integers)"
+    fi
+
+    if ! grep -Eq '^[0-9]+(\.[0-9]+)*$' <<<"$BUILD_NUMBER"; then
         die "invalid --build-number '${BUILD_NUMBER}' (must be a positive integer or dot-separated integers)"
     fi
 
@@ -207,6 +414,8 @@ main() {
     bash "${SCRIPT_DIR}/generate-project.sh"
 
     # Step 3: Archive generic/platform=iOS with automatic cloud signing.
+    [ "$ARCHIVE_ONLY" = "0" ] || [ -z "$BETA_GROUP_ID" ] || die "--beta-group cannot be combined with --archive-only"
+    [ "$EXPORT_LOCAL_ONLY" = "0" ] || [ -z "$BETA_GROUP_ID" ] || die "--beta-group cannot be combined with --export-only"
     rm -rf "$ARCHIVE_PATH"
     log "archiving ArxiphApp (Release, generic/platform=iOS, -jobs ${XCODEBUILD_JOBS}) -> ${ARCHIVE_PATH}..."
     xcodebuild \
@@ -228,6 +437,19 @@ main() {
         archive
 
     [ -d "$ARCHIVE_PATH" ] || die "archive was not produced at ${ARCHIVE_PATH}"
+
+    # Both the app and the AutoFill extension must come out signed with their App Group /
+    # keychain-access-group entitlements intact.
+    local bundle entitlements
+    for bundle in "${ARCHIVE_PATH}/Products/Applications/"*.app "${ARCHIVE_PATH}/Products/Applications/"*.app/PlugIns/*.appex; do
+        [ -e "$bundle" ] || die "expected signed bundle missing from archive: ${bundle}"
+        entitlements="$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null || true)"
+        case "$entitlements" in
+            *com.apple.security.application-groups*keychain-access-groups*|*keychain-access-groups*com.apple.security.application-groups*) ;;
+            *) die "${bundle} was signed without its App Group / keychain-access-groups entitlements" ;;
+        esac
+        log "signed with App Group + keychain-access-groups entitlements: ${bundle#"${ARCHIVE_PATH}/"}"
+    done
 
     if [ "$ARCHIVE_ONLY" = "1" ]; then
         log "PASS: archive ready at ${ARCHIVE_PATH} (--archive-only)"
@@ -283,6 +505,9 @@ EOF
         log "PASS: exported signed IPA to ${EXPORT_PATH} (version=${MARKETING_VERSION}, build=${BUILD_NUMBER})"
     else
         log "PASS: uploaded Arxiph ${MARKETING_VERSION} (${BUILD_NUMBER}) to App Store Connect / TestFlight"
+        if [ -n "$BETA_GROUP_ID" ]; then
+            assign_beta_group "$abs_key_path"
+        fi
     fi
 }
 

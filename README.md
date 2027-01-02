@@ -43,6 +43,39 @@ Arxiph supports controlled, least-privilege AI agent workflows through `arxiph-a
 - **Expiring, revocable grants:** Access is scoped to specific items/tables, bounded by rate and row limits, and revocable at any time.
 - **Local process only:** `arxiph-mcp` runs strictly as a local process on the user's own machine over `stdio` (or optionally loopback-only Streamable HTTP), reusing `agent-seat`'s `rmcp`-based `SeatMcpHandler`, bearer-token authentication policy, `serve_stdio`, and `serve_http` — never as a hosted server or custom JSON-RPC implementation.
 
+## Downloads & Updates
+
+Desktop builds are published on [GitHub Releases](https://github.com/BaseDatum/arxiph/releases)
+by the tag-driven release workflow. The newest stable build is always at
+`https://github.com/BaseDatum/arxiph/releases/latest/download/<asset>`:
+
+| Platform | Asset |
+| :--- | :--- |
+| macOS (Apple Silicon) | `Arxiph-macos-arm64.dmg` (signed & notarized) |
+| Linux x86_64 / aarch64 | `Arxiph-linux-x86_64.AppImage`, `Arxiph-linux-aarch64.AppImage`, or the `.tar.gz` |
+| Windows x86_64 / ARM64 | `Arxiph-windows-x86_64.zip`, `Arxiph-windows-aarch64.zip` |
+
+The desktop app updates itself from the same releases only (`crates/arxiph-update`): on launch
+and every 6 hours (Settings > About > Software Update) it fetches `latest.json`, which is signed
+with both minisign (Ed25519) and ML-DSA-65 and accepted only when both signatures verify under
+the public keys compiled into the app (`crates/arxiph-update/keys/`). Only a strictly newer
+version is downloaded; the payload streams to disk with progress, connect/idle timeouts and
+retries, and must match its signed size, SHA-256, SHA-512 and both payload signatures before it
+is staged. "Restart to update" then swaps it in:
+
+| Platform | Update payload | Install |
+| :--- | :--- | :--- |
+| macOS | `Arxiph-macos-arm64.app.tar.gz` | Developer ID (team `8H548FVL95`) + Gatekeeper check, atomic bundle swap (`renamex_np(RENAME_SWAP)`), relaunch |
+| Linux AppImage | `Arxiph-linux-<arch>.AppImage` | replaces the running AppImage (`$APPIMAGE`) |
+| Linux tarball | `Arxiph-linux-<arch>.tar.gz` | replaces `arxiph-app` / `arx` in place; distro/Flatpak/Snap installs are left to the package manager |
+| Windows | `Arxiph-windows-<arch>.zip` | at restart the running exe is renamed aside and the new one moved in |
+
+`SHA256SUMS` is signed the same way (`SHA256SUMS.minisig`, `SHA256SUMS.mldsa65.sig`); check
+the classical half with `minisign -Vm SHA256SUMS -P <key from crates/arxiph-update/keys/minisign.pub>`
+or both halves with `arxiph-release verify-release --dist <dir>`. **Windows and Linux builds are
+unsigned for now**, so Windows SmartScreen may warn on first launch. iOS builds ship through
+TestFlight. See [`packaging/PUBLISHING.md`](packaging/PUBLISHING.md) for the release process.
+
 ## Building
 
 Arxiph targets Rust edition 2024 (`rust-version = "1.94"`, with `anomalyco/rune` currently requiring Rust 1.99+ / `stable`).

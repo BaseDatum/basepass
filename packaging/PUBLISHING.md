@@ -19,6 +19,41 @@ zero legacy or mismatched identifiers.
 
 ---
 
+## 0. Release pipeline (GitHub Releases + TestFlight)
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) publishes desktop builds to
+[GitHub Releases on BaseDatum/arxiph](https://github.com/BaseDatum/arxiph/releases) and uploads
+iOS to TestFlight.
+
+- **Trigger:** bump `[workspace.package] version` in `Cargo.toml`, then push tag `vX.Y.Z` (or
+  `vX.Y.Z-rc.N` for a prerelease). The tag's `X.Y.Z` must equal the Cargo version or the run fails
+  in `prepare`. Manual runs (`workflow_dispatch`) take `tag`, `prerelease`, and `skip_testflight`;
+  a tag that does not exist yet is created at the dispatched commit.
+- **Assets** (stable names, so `https://github.com/BaseDatum/arxiph/releases/latest/download/<name>`
+  always points at the newest stable release):
+  - `Arxiph-macos-arm64.dmg` and `Arxiph-macos-arm64.app.tar.gz` (updater payload): Developer ID
+    signed, notarized, and stapled via `scripts/package-macos.sh --release-assets`.
+  - `Arxiph-linux-{x86_64,aarch64}.tar.gz` and `.AppImage` (`scripts/package-linux.sh`).
+  - `Arxiph-windows-{x86_64,aarch64}.zip` (`scripts/package-windows.ps1`).
+  - `latest.json`, `SHA256SUMS`, `SHA256SUMS.minisig`, `SHA256SUMS.mldsa65.sig`, written by
+    `arxiph-release sign-release`. The desktop app checks `latest.json` for updates and verifies
+    both `SHA256SUMS` signatures before installing one.
+- **Windows and Linux builds are unsigned for now.** Only macOS is code-signed and notarized.
+- **TestFlight:** the `testflight` job runs `platforms/apple/Scripts/testflight.sh` (automatic
+  cloud signing with the App Store Connect API key, app `6854627687`), then waits for App Store
+  Connect processing and adds the build to the internal TestFlight group
+  `88966719-3118-4f2a-bdc4-6482389a4907` (skipped when that group already has automatic
+  distribution). `apple.yml`'s manual `upload_testflight` run uses the same script.
+- **Caches:** `release-cache-warm.yml` runs the same release build
+  (`.github/actions/release-rust-build`) on pushes to `main` and saves the Rust caches; release
+  tag runs only restore them.
+- **Secrets:** `PRIVATEBASE_DEPLOY_KEY`, `APPLE_SIGNING_CERT_P12`, `APPLE_SIGNING_CERT_PASSWORD`,
+  `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID`, `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
+  `ARXIPH_UPDATE_MINISIGN_KEY`, `ARXIPH_UPDATE_MLDSA_KEY`. The macOS job warns when the
+  Developer ID certificate expires within 30 days and fails once it has expired.
+
+---
+
 ## 1. macOS (`com.arxiph.macos`, Team `8H548FVL95`)
 
 ### Done in repo
@@ -90,12 +125,11 @@ ARXIPH_SIGN_IDENTITY="Developer ID Application: <Name> (8H548FVL95)" \
   documentation.
 
 ### Release command
+Every release tag uploads to TestFlight automatically (see section 0). Locally:
 ```bash
-bash platforms/apple/Scripts/build-xcframework.sh --profile release-small
-bash platforms/apple/Scripts/generate-project.sh
-xcodebuild -project platforms/apple/Arxiph.xcodeproj \
-  -scheme ArxiphApp -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath target/ios/Arxiph.xcarchive archive
+ASC_KEY_ID=<KEY_ID> ASC_ISSUER_ID=<ISSUER_UUID> ASC_KEY_PATH=/path/to/AuthKey_<KEY_ID>.p8 \
+  bash platforms/apple/Scripts/testflight.sh --profile release \
+  --beta-group 88966719-3118-4f2a-bdc4-6482389a4907
 ```
 
 ---

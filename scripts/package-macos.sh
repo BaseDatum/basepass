@@ -26,8 +26,18 @@
 #   ARXIPH_MACOS_PROFILE= (empty) to sign without a profile.
 #   Without ARXIPH_MACOS_PROFILE only the network client/server and camera entitlements are signed.
 #
+# Release assets (used by .github/workflows/release.yml):
+#   --release-assets <dist-dir> writes the stable, version-free GitHub Release assets
+#     <dist-dir>/Arxiph-macos-arm64.dmg         signed DMG containing the stapled Arxiph.app
+#     <dist-dir>/Arxiph-macos-arm64.app.tar.gz  updater payload; single top-level Arxiph.app/
+#   With ARXIPH_NOTARIZE=1 the app is notarized and stapled BEFORE it is put into the DMG and
+#   the tarball, then the DMG itself is notarized and stapled (two notary submissions).
+#   The tarball is extracted and re-verified (codesign --verify --deep --strict, stapler validate).
+#   ARXIPH_BUILD_NUMBER sets CFBundleVersion (default 1). Cannot be combined with --dmg.
+#
 # Usage:
 #   scripts/package-macos.sh [--profile debug|release] [--output <dir>] [--skip-build] [--dmg]
+#                            [--release-assets <dist-dir>]
 
 set -euo pipefail
 
@@ -38,6 +48,7 @@ PROFILE="release"
 OUTPUT_DIR=""
 SKIP_BUILD=0
 BUILD_DMG=0
+RELEASE_ASSETS_DIR=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,8 +68,12 @@ while [ $# -gt 0 ]; do
       BUILD_DMG=1
       shift
       ;;
+    --release-assets)
+      RELEASE_ASSETS_DIR="${2:?missing value for --release-assets}"
+      shift 2
+      ;;
     -h|--help)
-      sed -n '2,25p' "$0"
+      sed -n '2,41p' "$0"
       exit 0
       ;;
     *)
@@ -75,6 +90,11 @@ case "${PROFILE}" in
     exit 2
     ;;
 esac
+
+if [ -n "${RELEASE_ASSETS_DIR}" ] && [ "${BUILD_DMG}" -eq 1 ]; then
+  printf 'package-macos.sh: --release-assets and --dmg are mutually exclusive\n' >&2
+  exit 2
+fi
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 if [ -z "${OUTPUT_DIR}" ]; then
@@ -346,6 +366,12 @@ PY
 
 SIGN_IDENTITY="${ARXIPH_SIGN_IDENTITY:-}"
 if [ -n "${SIGN_IDENTITY}" ]; then
+  # Helper executables next to the main binary are signed individually first (hardened
+  # runtime + secure timestamp, no entitlements) so notarization accepts every Mach-O.
+  for helper in "${MACOS_DIR}"/*; do
+    [ "${helper}" = "${MACOS_DIR}/arxiph-app" ] && continue
+    codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${helper}"
+  done
   printf 'Signing %s with identity from ARXIPH_SIGN_IDENTITY (team %s, bundle %s)...\n' \
     "${APP_BUNDLE}" "${APPLE_TEAM_ID}" "${MACOS_BUNDLE_ID}"
   codesign \
@@ -370,6 +396,100 @@ codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
 printf 'Bundle ready: %s (version %s, bundle id %s, app group %s, keychain group %s)\n' \
   "${APP_BUNDLE}" "${VERSION}" "${MACOS_BUNDLE_ID}" "${APPLE_APP_GROUP}" "${APPLE_KEYCHAIN_GROUP}"
 
+# notary_auth_args: populate NOTARY_AUTH with notarytool credentials from the environment.
+notary_auth_args() {
+  if [ -n "${ARXIPH_NOTARY_PROFILE:-}" ]; then
+    NOTARY_AUTH=(--keychain-profile "${ARXIPH_NOTARY_PROFILE}")
+  elif [ -n "${ARXIPH_NOTARY_KEY_PATH:-}" ] && [ -n "${ARXIPH_NOTARY_KEY_ID:-}" ] && [ -n "${ARXIPH_NOTARY_ISSUER_ID:-}" ]; then
+    NOTARY_AUTH=(
+      --key "${ARXIPH_NOTARY_KEY_PATH}"
+      --key-id "${ARXIPH_NOTARY_KEY_ID}"
+      --issuer "${ARXIPH_NOTARY_ISSUER_ID}"
+    )
+  else
+    printf 'package-macos.sh: ARXIPH_NOTARIZE=1 requires ARXIPH_NOTARY_PROFILE or ARXIPH_NOTARY_KEY_PATH + ARXIPH_NOTARY_KEY_ID + ARXIPH_NOTARY_ISSUER_ID\n' >&2
+    exit 1
+  fi
+}
+
+# notarize_and_check <file>: submit, wait, and fail (printing the notary log) unless Accepted.
+notarize_and_check() {
+  local file="$1" result status submission_id
+  printf 'Submitting %s to Apple notary service...\n' "${file}"
+  result="$(xcrun notarytool submit "${file}" --wait --output-format json "${NOTARY_AUTH[@]}")" || true
+  status="$(printf '%s' "${result}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || true)"
+  submission_id="$(printf '%s' "${result}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)"
+  printf 'Notary submission %s: %s\n' "${submission_id:-?}" "${status:-unknown}"
+  if [ "${status}" != "Accepted" ]; then
+    printf '%s\n' "${result}" >&2
+    if [ -n "${submission_id}" ]; then
+      xcrun notarytool log "${submission_id}" "${NOTARY_AUTH[@]}" >&2 || true
+    fi
+    printf 'package-macos.sh: notarization of %s failed (status: %s)\n' "${file}" "${status:-unknown}" >&2
+    exit 1
+  fi
+}
+
+if [ -n "${RELEASE_ASSETS_DIR}" ]; then
+  mkdir -p "${RELEASE_ASSETS_DIR}"
+  RELEASE_ASSETS_DIR="$(cd "${RELEASE_ASSETS_DIR}" && pwd)"
+  RELEASE_DMG="${RELEASE_ASSETS_DIR}/Arxiph-macos-arm64.dmg"
+  RELEASE_TARBALL="${RELEASE_ASSETS_DIR}/Arxiph-macos-arm64.app.tar.gz"
+  NOTARIZE="${ARXIPH_NOTARIZE:-0}"
+  if [ "${NOTARIZE}" = "1" ]; then
+    if [ -z "${SIGN_IDENTITY}" ]; then
+      printf 'package-macos.sh: ARXIPH_NOTARIZE=1 requires ARXIPH_SIGN_IDENTITY\n' >&2
+      exit 1
+    fi
+    notary_auth_args
+    APP_ZIP="${OUTPUT_DIR}/Arxiph-notarize.zip"
+    rm -f "${APP_ZIP}"
+    ditto -c -k --keepParent "${APP_BUNDLE}" "${APP_ZIP}"
+    notarize_and_check "${APP_ZIP}"
+    rm -f "${APP_ZIP}"
+    xcrun stapler staple "${APP_BUNDLE}"
+    xcrun stapler validate "${APP_BUNDLE}"
+  fi
+  codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+
+  # Updater payload: single top-level Arxiph.app/, no AppleDouble/xattr entries.
+  rm -f "${RELEASE_TARBALL}"
+  COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "${RELEASE_TARBALL}" -C "${OUTPUT_DIR}" Arxiph.app
+  VERIFY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/arxiph-app-verify.XXXXXX")"
+  tar -xzf "${RELEASE_TARBALL}" -C "${VERIFY_DIR}"
+  TOP_LEVEL="$(tar -tzf "${RELEASE_TARBALL}" | cut -d/ -f1 | sort -u)"
+  if [ "${TOP_LEVEL}" != "Arxiph.app" ]; then
+    printf 'package-macos.sh: %s must contain only Arxiph.app/ (found: %s)\n' "${RELEASE_TARBALL}" "${TOP_LEVEL}" >&2
+    exit 1
+  fi
+  codesign --verify --deep --strict --verbose=2 "${VERIFY_DIR}/Arxiph.app"
+  if [ "${NOTARIZE}" = "1" ]; then
+    xcrun stapler validate "${VERIFY_DIR}/Arxiph.app"
+    spctl --assess --type execute --verbose=2 "${VERIFY_DIR}/Arxiph.app" \
+      || printf 'package-macos.sh: warning: spctl assessment of the extracted app failed (Gatekeeper may be disabled on this host)\n' >&2
+  fi
+  rm -rf "${VERIFY_DIR}"
+  printf 'Updater payload ready: %s\n' "${RELEASE_TARBALL}"
+
+  # DMG from the stapled app, with an /Applications drop link.
+  DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/arxiph-dmg.XXXXXX")"
+  ditto "${APP_BUNDLE}" "${DMG_STAGE}/Arxiph.app"
+  ln -s /Applications "${DMG_STAGE}/Applications"
+  rm -f "${RELEASE_DMG}"
+  hdiutil create -volname "Arxiph" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${RELEASE_DMG}"
+  rm -rf "${DMG_STAGE}"
+  if [ -n "${SIGN_IDENTITY}" ]; then
+    codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${RELEASE_DMG}"
+  fi
+  if [ "${NOTARIZE}" = "1" ]; then
+    notarize_and_check "${RELEASE_DMG}"
+    xcrun stapler staple "${RELEASE_DMG}"
+    xcrun stapler validate "${RELEASE_DMG}"
+  fi
+  printf 'DMG ready: %s\n' "${RELEASE_DMG}"
+  exit 0
+fi
+
 ARCHIVE_PATH="${OUTPUT_DIR}/Arxiph-${VERSION}-macos.zip"
 if [ "${BUILD_DMG}" -eq 1 ]; then
   DMG_PATH="${OUTPUT_DIR}/Arxiph-${VERSION}-macos.dmg"
@@ -393,22 +513,8 @@ if [ "${ARXIPH_NOTARIZE:-0}" = "1" ]; then
     ditto -c -k --keepParent "${APP_BUNDLE}" "${ARCHIVE_PATH}"
   fi
 
-  NOTARY_ARGS=(notarytool submit "${ARCHIVE_PATH}" --wait)
-  if [ -n "${ARXIPH_NOTARY_PROFILE:-}" ]; then
-    NOTARY_ARGS+=(--keychain-profile "${ARXIPH_NOTARY_PROFILE}")
-  elif [ -n "${ARXIPH_NOTARY_KEY_PATH:-}" ] && [ -n "${ARXIPH_NOTARY_KEY_ID:-}" ] && [ -n "${ARXIPH_NOTARY_ISSUER_ID:-}" ]; then
-    NOTARY_ARGS+=(
-      --key "${ARXIPH_NOTARY_KEY_PATH}"
-      --key-id "${ARXIPH_NOTARY_KEY_ID}"
-      --issuer "${ARXIPH_NOTARY_ISSUER_ID}"
-    )
-  else
-    printf 'package-macos.sh: ARXIPH_NOTARIZE=1 requires ARXIPH_NOTARY_PROFILE or ARXIPH_NOTARY_KEY_PATH + ARXIPH_NOTARY_KEY_ID + ARXIPH_NOTARY_ISSUER_ID\n' >&2
-    exit 1
-  fi
-
-  printf 'Submitting %s to Apple notary service...\n' "${ARCHIVE_PATH}"
-  xcrun "${NOTARY_ARGS[@]}"
+  notary_auth_args
+  notarize_and_check "${ARCHIVE_PATH}"
   xcrun stapler staple "${APP_BUNDLE}"
   if [ "${BUILD_DMG}" -eq 1 ]; then
     xcrun stapler staple "${ARCHIVE_PATH}"

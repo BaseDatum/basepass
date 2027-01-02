@@ -187,15 +187,19 @@ jobs:
           printf '%s\n' "${ASC_KEY_P8}" > "${KEY_PATH}"
           chmod 600 "${KEY_PATH}"
           echo "ASC_KEY_PATH=${KEY_PATH}" >> "${GITHUB_ENV}"
-      - name: Build, archive, sign, and upload to TestFlight
+      # Same script as release.yml's `testflight` job (which runs on every release tag). The
+      # marketing version defaults to Cargo.toml's workspace version; the processed build is
+      # added to the internal TestFlight group unless that group already gets every build.
+      - name: Build, archive, sign, upload to TestFlight, and add to internal group
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_APP_ID: '6854627687'
           RUST_PROFILE: ${{ inputs.rust_profile || 'release' }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
-          ARGS=(--profile "${RUST_PROFILE}")
+          ARGS=(--profile "${RUST_PROFILE}" --beta-group 88966719-3118-4f2a-bdc4-6482389a4907)
           if [ -n "${INPUT_BUILD_NUMBER}" ]; then
             ARGS+=(--build-number "${INPUT_BUILD_NUMBER}")
           fi

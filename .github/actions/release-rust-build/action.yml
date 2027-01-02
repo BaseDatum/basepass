@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+name: Arxiph release Rust build
+description: >-
+  Shared by release.yml and release-cache-warm.yml so both run the exact same toolchain,
+  Cargo environment, Swatinem/rust-cache key, and release build command. Caches are saved only
+  from main (release-cache-warm.yml); release tags restore main's cache read-only.
+  Run ./.github/actions/setup-privatebase-git first.
+inputs:
+  shared-key:
+    description: Swatinem/rust-cache shared-key (desktop-macos-arm64, desktop-linux-x64, desktop-linux-arm64, desktop-windows-x64, desktop-windows-arm64, ios-testflight).
+    required: true
+  build:
+    description: "desktop: arxiph-app + arx release binaries; ios: iOS XCFrameworks (as testflight.sh builds them); none: toolchain + cache only."
+    required: false
+    default: desktop
+  target:
+    description: Explicit Rust target triple for the desktop build (binaries then land in target/<triple>/release). Empty = host.
+    required: false
+    default: ""
+  extra-targets:
+    description: Space-separated Rust targets to install in addition to the toolchain file's.
+    required: false
+    default: ""
+  release-tool:
+    description: Also build the arxiph-release publishing tool (desktop only).
+    required: false
+    default: "false"
+  release-version:
+    description: ARXIPH_RELEASE_VERSION compiled into the app (tag without leading v). Empty on cache-warm runs.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Cargo environment
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo "CARGO_TERM_COLOR=always"
+          echo "CARGO_INCREMENTAL=0"
+          echo "CARGO_PROFILE_RELEASE_DEBUG=0"
+        } >> "${GITHUB_ENV}"
+
+    - name: Install Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config \
+          libdbus-1-dev \
+          libudev-dev \
+          libxkbcommon-dev \
+          libwayland-dev \
+          libx11-dev \
+          libxcb1-dev \
+          libxcb-render0-dev \
+          libxcb-shape0-dev \
+          libxcb-xfixes0-dev \
+          desktop-file-utils \
+          file
+
+    - name: Windows native build tools (LLVM/clang, CMake, NASM)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        function Add-PathIfPresent([string]$Dir) {
+          if (Test-Path $Dir) {
+            $Dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "$Dir;$env:PATH"
+          }
+        }
+        Add-PathIfPresent 'C:\Program Files\LLVM\bin'
+        Add-PathIfPresent 'C:\Program Files\CMake\bin'
+        if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+          choco install llvm -y --no-progress
+          Add-PathIfPresent 'C:\Program Files\LLVM\bin'
+        }
+        if ($env:RUNNER_ARCH -eq 'X64' -and -not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+          choco install nasm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::NASM install failed" }
+          Add-PathIfPresent 'C:\Program Files\NASM'
+        }
+        $clang = Get-Command clang -ErrorAction SilentlyContinue
+        if ($clang) {
+          "LIBCLANG_PATH=$(Split-Path $clang.Source -Parent)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & clang --version | Select-Object -First 1
+        } else {
+          Write-Host "::warning::clang not found on PATH"
+        }
+        if (Get-Command cmake -ErrorAction SilentlyContinue) { & cmake --version | Select-Object -First 1 }
+        if (Get-Command nasm -ErrorAction SilentlyContinue) { & nasm -v }
+
+    - name: Install Rust toolchain from rust-toolchain.toml
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        EXTRA_TARGETS: ${{ inputs.extra-targets }}
+      run: |
+        set -euo pipefail
+        rustup --version
+        rustup toolchain install
+        targets="${TARGET} ${EXTRA_TARGETS}"
+        # shellcheck disable=SC2086 # word splitting intended
+        if [ -n "${targets// /}" ]; then rustup target add ${targets}; fi
+        rustc -vV
+
+    - name: Restore (and on main, save) Rust cache
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.shared-key }}
+        cache-targets: true
+        cache-all-crates: false
+        cache-on-failure: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: cargo build --release (arxiph-app, arx)
+      if: inputs.build == 'desktop'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RELEASE_VERSION: ${{ inputs.release-version }}
+      run: |
+        set -euo pipefail
+        if [ -n "${RELEASE_VERSION}" ]; then
+          export ARXIPH_RELEASE_VERSION="${RELEASE_VERSION}"
+        fi
+        args=(build --release --locked)
+        if [ -n "${TARGET}" ]; then
+          args+=(--target "${TARGET}")
+        fi
+        cargo "${args[@]}" -p arxiph-app --bin arxiph-app -p arxiph-cli --bin arx
+
+    - name: cargo build --release (arxiph-release)
+      if: inputs.build == 'desktop' && inputs.release-tool == 'true'
+      shell: bash
+      run: cargo build --release --locked -p arxiph-release --bin arxiph-release
+
+    - name: Build iOS XCFrameworks (release profile, as testflight.sh)
+      if: inputs.build == 'ios'
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash platforms/apple/Scripts/build-xcframework.sh --ios-only --profile release --skip-xcodegen
+        bash platforms/apple/Scripts/build-rune-xcframework.sh --profile release
