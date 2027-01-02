@@ -9,10 +9,9 @@
 //! (iOS native camera host, or the desktop camera panel on macOS / Windows / Linux when a camera
 //! is present); devices without a camera keep **Join with Clipboard Invite** / **Join with
 //! Clipboard Code**. Pressing a scan or clipboard-join button starts straight away with no file
-//! dialog, targeting the app's standard default vault path ([`crate::resolve_join_vault_path`],
-//! which picks the next non-colliding numbered sibling in the same directory when a vault already
-//! exists there) and handing every camera payload to the worker scan session (`InviteScanSubmit`)
-//! and `JoinVaultWithInvite` / LAN join.
+//! dialog, targeting this device's single default vault path ([`crate::resolve_mobile_vault_path`])
+//! and running the same onboarding join pipeline (`InviteScanSubmit`, 4-word SAS / 6-digit code,
+//! and device-invite / LAN join).
 
 use arxiph_store::invite_transfer::LinkState;
 use arxiph_theme::{ArxiphExt, Kit, icons};
@@ -84,7 +83,7 @@ pub fn clipboard_join_button(
                         );
                         return;
                     }
-                    s.join_settings_with_code(crate::resolve_join_vault_path(), code, tx);
+                    s.join_settings_with_code(crate::resolve_mobile_vault_path(), code, tx);
                 });
             }),
         !has_worker,
@@ -115,7 +114,7 @@ fn scan_button(
                 .icon(&icons::raw::CAMERA)
                 .press_on_return(true)
                 .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    s.begin_settings_invite_scan(crate::resolve_join_vault_path(), tx);
+                    s.begin_settings_invite_scan(crate::resolve_mobile_vault_path(), tx);
                 }),
             !has_worker || busy,
             ButtonVariant::Outline,

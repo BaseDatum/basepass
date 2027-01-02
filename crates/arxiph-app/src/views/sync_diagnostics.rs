@@ -722,7 +722,7 @@ fn build_device_linking_card(
                                         return;
                                     }
                                     s.join_settings_with_code(
-                                        crate::resolve_join_vault_path(),
+                                        crate::resolve_mobile_vault_path(),
                                         token,
                                         tx,
                                     );

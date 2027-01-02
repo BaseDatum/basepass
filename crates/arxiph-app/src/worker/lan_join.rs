@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 
 use super::{
     VaultOpenOptions, WorkerCommand, WorkerEvent, WorkerInbox, WorkerState, adopt_joined_vault,
-    failed_scan_status, local_vault_privatebase_options, release_first_run_placeholder,
+    failed_scan_status, local_vault_privatebase_options, prepare_join_target_path,
 };
 
 /// `true` when `payload` is an offline LAN pairing code rather than a device invite frame.
@@ -190,28 +190,21 @@ async fn open_joined(
     result: &LanPairingAcceptResult,
     inbox: &WorkerInbox,
 ) -> Result<(), String> {
-    let (path, completes_onboarding) = match join_path {
-        Some(path) => (crate::next_available_vault_path(&path), false),
-        None => {
-            let Some(path) = state.vault_path.clone() else {
-                return Err("No local vault path is configured.".to_owned());
-            };
-            if !release_first_run_placeholder(state, &path).await {
-                return Err(
-                    "This device already holds a vault, so joining another account here would replace it."
-                        .to_owned(),
-                );
-            }
-            (path, true)
-        }
+    let Some(path) = state.vault_path.clone().or(join_path) else {
+        return Err("No local vault path is configured.".to_owned());
     };
+    let incoming_account_id = result
+        .joined_credentials
+        .as_ref()
+        .map(|creds| creds.storage_id);
+    prepare_join_target_path(state, &path, incoming_account_id).await?;
     let open_opts = VaultOpenOptions::new(state.vault_name.clone())
         .with_profile(state.vault_profile)
         .with_privatebase_options(local_vault_privatebase_options(state));
     let joined = ArxiphVault::open_lan_joined(&path, result, open_opts)
         .await
         .map_err(|err| format!("Could not open the joined vault: {err}"))?;
-    adopt_joined_vault(state, path, joined, completes_onboarding, inbox)
+    adopt_joined_vault(state, path, joined, true, inbox)
         .map_err(|err| format!("Could not open the joined vault: {err}"))
 }
 

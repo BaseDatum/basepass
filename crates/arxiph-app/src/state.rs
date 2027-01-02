@@ -2377,10 +2377,10 @@ impl AppState {
     }
 
     /// Settings > Sync & Devices **Scan Device Invite** / **Scan LAN Pairing QR**: start a fresh
-    /// worker scan bound to `join_path` (resolved via [`crate::resolve_join_vault_path`] with no
-    /// file dialog), then open the camera scanner directly. Payloads go through the same
-    /// `InviteScanSubmit` validation, 4-word SAS / 6-digit code, and `JoinVaultWithInvite` / LAN
-    /// join as the other entry points.
+    /// worker scan targeting `join_path` (this device's single default vault path via
+    /// [`crate::resolve_mobile_vault_path`], with no file dialog), then open the camera scanner
+    /// directly. Payloads go through the same `InviteScanSubmit` validation, 4-word SAS / 6-digit
+    /// code, and join pipeline as onboarding.
     pub fn begin_settings_invite_scan(&mut self, join_path: std::path::PathBuf, tx: &mut Tx) {
         let Some(worker) = &self.worker else {
             return;
@@ -2411,10 +2411,11 @@ impl AppState {
         }
     }
 
-    /// **Join with Clipboard Invite** / **Join with Clipboard Code**: join at `join_path` from
-    /// pasted `code`. A device invite takes the existing `JoinVaultWithInvite` path unchanged; a
-    /// Wi-Fi (LAN) pairing code starts the LAN join, whose 6-digit code and result show in the
-    /// same card as a camera scan.
+    /// **Join with Clipboard Invite** / **Join with Clipboard Code**: join at `join_path` (this
+    /// device's single default vault path) from pasted `code` through the same `InviteScanSubmit`
+    /// pipeline as onboarding. Accepts either a device invite (`Copy Invite` token or
+    /// `privatebase-pair://` URI) or a Wi-Fi (LAN) pairing code (`privatebase-lan-pair://`),
+    /// showing progress, 6-digit confirmation code, or any refusal/error in the Settings scan card.
     pub fn join_settings_with_code(
         &mut self,
         join_path: std::path::PathBuf,
@@ -2424,21 +2425,11 @@ impl AppState {
         let Some(worker) = &self.worker else {
             return;
         };
-        if !code.starts_with(arxiph_core::contact_qr::LAN_PAIR_PREFIX) {
-            let _ = worker.send(WorkerCommand::JoinVaultWithInvite {
-                path: join_path,
-                invite_token: arxiph_crypto::secret::secret_string(code),
-            });
-            tx.announce(
-                "Joining Private Base account via invite",
-                LiveRegion::Polite,
-            );
-            return;
-        }
+        let is_lan = code.starts_with(arxiph_core::contact_qr::LAN_PAIR_PREFIX);
         let _ = worker.send(WorkerCommand::InviteScanBegin { join_path });
         let _ = worker.send(WorkerCommand::InviteScanSubmit {
             payload: arxiph_crypto::secret::secret_bytes(code.into_bytes()),
-            pasted: false,
+            pasted: true,
         });
         if let Some(unlocked) = self.unlocked_mut() {
             let mut view = crate::invite_scan_state::PhoneScanView::default();
@@ -2446,7 +2437,11 @@ impl AppState {
             unlocked.settings_invite_scan = Some(view);
         }
         tx.announce(
-            "Contacting your other device over Wi-Fi",
+            if is_lan {
+                "Contacting your other device over Wi-Fi"
+            } else {
+                "Joining Private Base account via invite"
+            },
             LiveRegion::Polite,
         );
     }
@@ -5051,6 +5046,9 @@ impl AppState {
                 );
             }
             WorkerEvent::InviteScanJoined => {
+                if self.session.is_unlocked() {
+                    self.lock(tx);
+                }
                 if let Some(ob) = self.onboarding_mut() {
                     ob.scan.phase = crate::invite_scan_state::PhoneScanPhase::Joined;
                     ob.scan.wipe();
