@@ -710,6 +710,7 @@ dependencies = [
  "privatebase-crdt-merge",
  "rcgen",
  "relay-server",
+ "reqwest",
  "rustls",
  "rustls-pki-types",
  "serde",

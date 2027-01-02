@@ -872,6 +872,10 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
     let cnsa_signer =
         VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x94; 32])
             .expect("CNSA 2.0 signer");
+    let cnsa_guardian_signer =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x95; 32])
+            .expect("CNSA 2.0 guardian signer");
+    let cnsa_guardian_vk = cnsa_guardian_signer.verifying_key();
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x99; 32]),
@@ -890,6 +894,7 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
         cnsa_mgr.confirm_guardian_and_seal(
             grant.grant_id,
             &xwing_sk.public_key(),
+            &cnsa_guardian_vk,
             &secret,
             &cnsa_signer,
             t0 + 100,
@@ -901,8 +906,21 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
         cnsa_mgr.confirm_guardian_and_seal(
             grant.grant_id,
             &cnsa_kem_sk.public_key(),
+            &cnsa_guardian_vk,
             &secret,
             &std_signer,
+            t0 + 100,
+        ),
+        Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
+    ));
+    // Refuse confirming with a Standard (0x01) guardian verifying key on CNSA 2.0 vault.
+    assert!(matches!(
+        cnsa_mgr.confirm_guardian_and_seal(
+            grant.grant_id,
+            &cnsa_kem_sk.public_key(),
+            &std_signer.verifying_key(),
+            &secret,
+            &cnsa_signer,
             t0 + 100,
         ),
         Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
@@ -918,6 +936,7 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
         .confirm_guardian_and_seal(
             grant.grant_id,
             &cnsa_kem_sk.public_key(),
+            &cnsa_guardian_vk,
             &secret,
             &cnsa_signer,
             t0 + 100,
@@ -933,7 +952,7 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
     )
     .expect("sign standard transition");
     assert!(matches!(
-        cnsa_mgr.submit_recovery_request(&std_req),
+        cnsa_mgr.submit_recovery_request(&std_req, t0 + 200),
         Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(0x01)))
     ));
     cnsa_vault.close().await;
@@ -975,6 +994,7 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
         .confirm_guardian_and_seal(
             std_grant.grant_id,
             &xwing_sk.public_key(),
+            &std_signer.verifying_key(),
             &std_secret,
             &std_signer,
             t0 + 100,
@@ -992,13 +1012,13 @@ async fn cnsa2_emergency_access_uses_mlkem1024_mldsa87_and_refuses_xwing_ed25519
     // Corrupting either ML-DSA-65 prefix or Ed25519 suffix fails closed (strict AND-gate).
     let mut bad_ml = std_req_valid.clone();
     bad_ml.signature.signature[0] ^= 0x01;
-    assert!(std_mgr.submit_recovery_request(&bad_ml).is_err());
+    assert!(std_mgr.submit_recovery_request(&bad_ml, t0 + 200).is_err());
     let mut bad_ed = std_req_valid.clone();
     bad_ed.signature.signature[ML_DSA_65_SIGNATURE_LEN] ^= 0x01;
-    assert!(std_mgr.submit_recovery_request(&bad_ed).is_err());
+    assert!(std_mgr.submit_recovery_request(&bad_ed, t0 + 200).is_err());
 
     std_mgr
-        .submit_recovery_request(&std_req_valid)
+        .submit_recovery_request(&std_req_valid, t0 + 200)
         .expect("submit std req");
     std_mgr
         .approve_recovery_request_early(std_grant.grant_id, t0 + 300)
@@ -1071,16 +1091,16 @@ async fn emergency_access_blocks_backdated_wait_bypass_and_unpinned_tofu() {
 
     let t0 = 1_767_052_800_000_u64;
     let wait_ms = MIN_EMERGENCY_WAIT_SECS * 1_000;
-    let grantor_sk =
-        signing_key_from_seeds_deterministic([0x91; 32], [0x92; 32]).expect("grantor sk");
-    let guardian_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x93; 32]);
+    let grantor_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x91; 32])
+        .expect("grantor sk");
+    let guardian_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x93; 32]);
     let guardian_sig_sk =
-        signing_key_from_seeds_deterministic([0x94; 32], [0x95; 32]).expect("guardian sk");
-    let guardian_sig_vk =
-        TaggedVerifyingKey::from_hybrid(guardian_sig_sk.verifying_key().clone())
-            .expect("guardian vk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x94; 32])
+            .expect("guardian sk");
+    let guardian_sig_vk = guardian_sig_sk.verifying_key();
     let attacker_sig_sk =
-        signing_key_from_seeds_deterministic([0x96; 32], [0x97; 32]).expect("attacker sk");
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x96; 32])
+            .expect("attacker sk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x9a; 32]),
@@ -1120,6 +1140,7 @@ async fn emergency_access_blocks_backdated_wait_bypass_and_unpinned_tofu() {
 
     let t_attack = t_confirm + wait_ms + 60_000;
     let backdated_attack = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "malicious-guardian@example.com",
@@ -1139,6 +1160,7 @@ async fn emergency_access_blocks_backdated_wait_bypass_and_unpinned_tofu() {
     // the owner's local receipt time `t_attack`, never from guardian-supplied `occurred_at_ms`.
     let skewed_ts = t_attack - 60_000;
     let skewed_req = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "malicious-guardian@example.com",
@@ -1192,6 +1214,7 @@ async fn emergency_access_blocks_backdated_wait_bypass_and_unpinned_tofu() {
         .expect("clear pinned key");
 
     let tofu_attack = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g2.grant_id,
         "request",
         "unpinned@example.com",

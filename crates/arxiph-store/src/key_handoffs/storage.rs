@@ -7,7 +7,6 @@ use arxiph_core::ids::VaultId;
 use arxiph_crypto::signature::VaultSigningKey;
 use arxiph_crypto::{SecurityLevel, VaultKey};
 use crdt_merge::TableMergeRules;
-use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{PrivateBase, QueryRowExt as _, SyncEngineError, SyncTableOptions, Tx, params};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -108,7 +107,7 @@ impl ArxiphVault {
             .map_err(StoreError::from_privatebase)?;
 
         if let Some(row) = res.rows.first() {
-            let raw = row.as_blob(0).ok_or_else(|| {
+            let raw = row.as_bytes(0).ok_or_else(|| {
                 StoreError::Schema("_arxiph_local_signing_keys.signing_seed is not BLOB".to_owned())
             })?;
             let seed: [u8; 32] = raw.try_into().map_err(|_| {

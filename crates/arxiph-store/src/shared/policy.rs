@@ -21,7 +21,6 @@ use privatebase::roles::{PermissionsChange, Role, Writers};
 use privatebase::shares::{
     AcceptShareDestination, ShareMode, ShareOptions, ShareTarget, ShareTargetExt as _,
 };
-use privatebase::sync_engine::EngineDatabaseAccess as _;
 
 use crate::shared::tenant::{is_personal_vault_name, is_personal_vault_path};
 use crate::util::{new_uuid_v7, system_now_ms};

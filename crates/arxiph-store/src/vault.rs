@@ -26,7 +26,7 @@ use arxiph_crypto::{
 use privatebase::{
     BiometricPromptOptions, BiometricProvider, DatabaseId, KdfProfile, KeyGate, LockConfig,
     LockController, LockScope, LockStateEvent, LockStateSubscription, LockedSyncMode, Options,
-    PrivateBase, QueryRowExt, SecretValue, Watch, WatchGuard,
+    PrivateBase, SecretValue, Watch, WatchGuard,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;

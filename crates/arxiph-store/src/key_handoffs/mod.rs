@@ -210,7 +210,7 @@ impl ArxiphVault {
                 StoreError::Schema(format!("unknown participant_kind '{kind_str}'"))
             })?;
             let label = row.as_str(2).unwrap_or(&id).to_owned();
-            let raw_pk = row.as_blob(3).unwrap_or(&[]);
+            let raw_pk = row.as_bytes(3).unwrap_or(&[]);
             let wrap_public_key = RecipientPublicKey::from_bytes(raw_pk).unwrap_or_else(|_| {
                 RecipientPublicKey {
                     alg_id: 0x00,
