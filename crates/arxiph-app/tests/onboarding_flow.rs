@@ -1534,6 +1534,16 @@ fn security_key_enrollment_prompts_for_master_password_and_sends_some_password()
         cmd_rx.try_recv().is_err(),
         "clicking Enroll Security Key must NOT send EnrollPasskeyPrf before master password confirmation"
     );
+    if !arxiph_app::desktop::ctap_prompt::is_passkey_prf_supported_on_platform() {
+        // On builds without Passkey PRF support (e.g., Windows or Linux without `--features fido2`),
+        // Settings intentionally disables `settings/prf-enroll-btn` with an unavailable explanation.
+        assert_eq!(
+            rt.state.unlocked().map(|u| u.security_prompt.kind),
+            Some(SecurityPromptKind::None),
+            "Enroll Security Key button must stay disabled when Passkey PRF is unsupported"
+        );
+        return;
+    }
     assert_eq!(
         rt.state.unlocked().map(|u| u.security_prompt.kind),
         Some(SecurityPromptKind::EnrollPasskeyPrf),
