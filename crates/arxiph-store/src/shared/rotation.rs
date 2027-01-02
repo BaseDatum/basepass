@@ -18,7 +18,8 @@ use arxiph_crypto::recipient::{
 };
 use arxiph_crypto::secret::ExposeSecret as _;
 use arxiph_crypto::signature::{
-    HybridSigningKey, TaggedSignature, TaggedVerifyingKey, sign_tagged, verify_tagged,
+    HybridSigningKey, SignatureAlgorithm, TaggedSignature, TaggedVerifyingKey, sign_tagged,
+    validate_hybrid_verifying_key, verify_tagged,
 };
 use arxiph_crypto::{
     CryptoError, VaultItemKey, VaultKey, derive_vault_item_key, wrap_item_key_with,
@@ -181,11 +182,15 @@ pub fn seal_vault_key_envelope(
     })
 }
 
-/// Verify the ML-DSA-65 + Ed25519 attestation and unwrap the X-Wing [`PqVaultKeyEnvelope`]
-/// for a remaining recipient.
+/// Verify the ML-DSA-65 + Ed25519 attestation against the pinned `expected_issuer_vk` and
+/// unwrap the X-Wing [`PqVaultKeyEnvelope`] for a remaining recipient.
+///
+/// Fails closed if the embedded verifying key does not match `expected_issuer_vk`, before any
+/// HPKE decapsulation occurs.
 pub fn open_vault_key_envelope(
     envelope: &PqVaultKeyEnvelope,
     recipient_sk: &RecipientSecretKey,
+    expected_issuer_vk: &TaggedVerifyingKey,
 ) -> Result<VaultItemKey, StoreError> {
     if envelope.alg_id != SHARED_VAULT_WRAP_ALG_XWING_V1 {
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
@@ -196,6 +201,17 @@ pub fn open_vault_key_envelope(
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
             envelope.wrapped_key.alg_id,
         )));
+    }
+    if expected_issuer_vk.algorithm()? != SignatureAlgorithm::MlDsa65Ed25519 {
+        return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
+            expected_issuer_vk.alg_id,
+        )));
+    }
+    validate_hybrid_verifying_key(&expected_issuer_vk.key)
+        .map_err(|_| StoreError::Crypto(CryptoError::InvalidEncoding))?;
+
+    if !envelope.issuer_verifying_key.ct_eq(expected_issuer_vk) {
+        return Err(StoreError::Crypto(CryptoError::Signature));
     }
 
     // Fail closed on signature verification before performing HPKE decapsulation.
@@ -208,7 +224,7 @@ pub fn open_vault_key_envelope(
         &envelope.issuer_verifying_key,
     )?;
     verify_tagged(
-        &envelope.issuer_verifying_key,
+        expected_issuer_vk,
         KEY_ROTATION_RECEIPT_DOMAIN.as_bytes(),
         &transcript,
         &envelope.attestation,
@@ -466,6 +482,8 @@ mod tests {
         let other_sk = RecipientSecretKey::from_seed_deterministic(&[0x22; 32]);
         let issuer_sk = signing_key_from_seeds_deterministic([0x33; 32], [0x44; 32])
             .expect("deterministic hybrid signing key");
+        let issuer_vk = TaggedVerifyingKey::from_hybrid(issuer_sk.verifying_key().clone())
+            .expect("issuer tagged verifying key");
 
         let envelope = seal_vault_key_envelope(
             vault_id,
@@ -478,31 +496,50 @@ mod tests {
         .expect("seal PQ vault key envelope");
         assert_eq!(envelope.alg_id, SHARED_VAULT_WRAP_ALG_XWING_V1);
 
-        let opened =
-            open_vault_key_envelope(&envelope, &recipient_sk).expect("open valid envelope");
+        let opened = open_vault_key_envelope(&envelope, &recipient_sk, &issuer_vk)
+            .expect("open valid envelope");
         assert_eq!(opened, vik);
 
+        // Self-signed envelope forged by an attacker key MUST fail closed against pinned issuer_vk.
+        let attacker_sk = signing_key_from_seeds_deterministic([0x99; 32], [0xaa; 32])
+            .expect("attacker hybrid signing key");
+        let attacker_vik =
+            derive_vault_item_key(&VaultKey::from_bytes([0xee; 32]), vault_id.as_uuid());
+        let forged_envelope = seal_vault_key_envelope(
+            vault_id,
+            2,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            &recipient_sk.public_key(),
+            &attacker_vik,
+            &attacker_sk,
+        )
+        .expect("seal forged envelope");
+        assert!(
+            open_vault_key_envelope(&forged_envelope, &recipient_sk, &issuer_vk).is_err(),
+            "self-signed envelope from unpinned attacker key must fail closed"
+        );
+
         // Wrong recipient X-Wing secret key fails closed.
-        assert!(open_vault_key_envelope(&envelope, &other_sk).is_err());
+        assert!(open_vault_key_envelope(&envelope, &other_sk, &issuer_vk).is_err());
 
         // Corrupted ML-DSA-65 signature component fails closed.
         let mut bad_mldsa = envelope.clone();
         bad_mldsa.attestation.signature.ml_dsa_65[0] ^= 0x01;
-        assert!(open_vault_key_envelope(&bad_mldsa, &recipient_sk).is_err());
+        assert!(open_vault_key_envelope(&bad_mldsa, &recipient_sk, &issuer_vk).is_err());
 
         // Corrupted Ed25519 signature component fails closed.
         let mut bad_ed = envelope.clone();
         bad_ed.attestation.signature.ed25519[0] ^= 0x01;
-        assert!(open_vault_key_envelope(&bad_ed, &recipient_sk).is_err());
+        assert!(open_vault_key_envelope(&bad_ed, &recipient_sk, &issuer_vk).is_err());
 
         // Tampered key_version fails closed.
         let mut bad_ver = envelope.clone();
         bad_ver.key_version = 3;
-        assert!(open_vault_key_envelope(&bad_ver, &recipient_sk).is_err());
+        assert!(open_vault_key_envelope(&bad_ver, &recipient_sk, &issuer_vk).is_err());
 
         // Unsupported alg_id fails closed.
         let mut bad_alg = envelope;
         bad_alg.alg_id = 0x99;
-        assert!(open_vault_key_envelope(&bad_alg, &recipient_sk).is_err());
+        assert!(open_vault_key_envelope(&bad_alg, &recipient_sk, &issuer_vk).is_err());
     }
 }

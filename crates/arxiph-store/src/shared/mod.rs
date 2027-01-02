@@ -13,7 +13,7 @@ pub mod vault_group;
 
 use arxiph_crypto::VaultItemKey;
 use arxiph_crypto::recipient::{RecipientPublicKey, RecipientSecretKey};
-use arxiph_crypto::signature::HybridSigningKey;
+use arxiph_crypto::signature::{HybridSigningKey, TaggedVerifyingKey};
 use privatebase::evidence::Period;
 use privatebase::roles::{Action, Permissions, PermissionsChange};
 use privatebase::shares::{AcceptShareDestination, ShareInfo, ShareOptions};
@@ -164,12 +164,14 @@ impl<'a> SharedVaultManager<'a> {
         .await
     }
 
-    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient (X-Wing + ML-DSA-65).
+    /// Verify against the pinned `expected_issuer_vk` and unwrap a [`PqVaultKeyEnvelope`] for a
+    /// remaining recipient (X-Wing + ML-DSA-65).
     pub fn open_vault_key_envelope(
         envelope: &PqVaultKeyEnvelope,
         recipient_sk: &RecipientSecretKey,
+        expected_issuer_vk: &TaggedVerifyingKey,
     ) -> Result<VaultItemKey, StoreError> {
-        rotation::open_vault_key_envelope(envelope, recipient_sk)
+        rotation::open_vault_key_envelope(envelope, recipient_sk, expected_issuer_vk)
     }
 
     /// Create an enterprise tenant (`pb.tenant().create`), refusing if `self.vault` is `personal.db`.

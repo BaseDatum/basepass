@@ -18,6 +18,7 @@ use ml_dsa::{
 };
 use sealed_envelope::error::EnvelopeError;
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq as _;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
@@ -137,6 +138,23 @@ impl TaggedVerifyingKey {
     /// Return the parsed [`SignatureAlgorithm`] or [`CryptoError::UnsupportedAlgorithm`].
     pub const fn algorithm(&self) -> Result<SignatureAlgorithm, CryptoError> {
         SignatureAlgorithm::from_u8(self.alg_id)
+    }
+
+    /// Constant-time comparison of algorithm identifier and key material against `other`.
+    #[must_use]
+    pub fn ct_eq(&self, other: &Self) -> bool {
+        let alg_eq = self.alg_id.ct_eq(&other.alg_id);
+        let ed_eq = self
+            .key
+            .ed25519
+            .as_slice()
+            .ct_eq(other.key.ed25519.as_slice());
+        let ml_eq = self
+            .key
+            .ml_dsa_65
+            .as_slice()
+            .ct_eq(other.key.ml_dsa_65.as_slice());
+        self.key.version == other.key.version && bool::from(alg_eq & ed_eq & ml_eq)
     }
 
     /// Encode in RFC 10073 §4 component order prefixed with `alg_id`:
@@ -469,6 +487,17 @@ impl VaultVerifyingKey {
             Ok(alg) => Ok(alg.security_level()),
             Err(err) => Err(err),
         }
+    }
+
+    /// Constant-time comparison of algorithm identifier and key bytes against `other`.
+    #[must_use]
+    pub fn ct_eq(&self, other: &Self) -> bool {
+        let alg_eq = self.alg_id.ct_eq(&other.alg_id);
+        let pk_eq = self
+            .public_key
+            .as_slice()
+            .ct_eq(other.public_key.as_slice());
+        bool::from(alg_eq & pk_eq)
     }
 
     /// Validate algorithm id, byte length, and mathematical key encoding.

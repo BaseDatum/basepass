@@ -862,16 +862,18 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
     assert_eq!(reloaded.metadata.key_version, 2);
 
     let env = &rot.recipient_envelopes[0];
+    let issuer_vk = TaggedVerifyingKey::from_hybrid(issuer_sk.verifying_key().clone())
+        .expect("issuer tagged verifying key");
     assert_eq!(env.alg_id, SHARED_VAULT_WRAP_ALG_XWING_V1);
     assert_eq!(
-        SharedVaultManager::open_vault_key_envelope(env, &bob_sk).expect("bob unwraps"),
+        SharedVaultManager::open_vault_key_envelope(env, &bob_sk, &issuer_vk).expect("bob unwraps"),
         new_vik
     );
-    assert!(SharedVaultManager::open_vault_key_envelope(env, &carol_sk).is_err());
+    assert!(SharedVaultManager::open_vault_key_envelope(env, &carol_sk, &issuer_vk).is_err());
 
     let mut bad_ml = env.clone();
     bad_ml.attestation.signature.ml_dsa_65[0] ^= 0xff;
-    assert!(SharedVaultManager::open_vault_key_envelope(&bad_ml, &bob_sk).is_err());
+    assert!(SharedVaultManager::open_vault_key_envelope(&bad_ml, &bob_sk, &issuer_vk).is_err());
 
     // 3c. Anchor shared vault to enterprise tenant and export offline-verified .pbevidence pack.
     let tenant = alice_mgr

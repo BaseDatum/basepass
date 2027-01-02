@@ -13,7 +13,7 @@ use arxiph_core::item::{ItemContent, ItemMetadata, ItemPayload, LoginItem, Vault
 use arxiph_crypto::VaultItemKey;
 use arxiph_crypto::recipient::RecipientSecretKey;
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
-use arxiph_crypto::signature::signing_key_from_seeds_deterministic;
+use arxiph_crypto::signature::{TaggedVerifyingKey, signing_key_from_seeds_deterministic};
 use arxiph_store::shared::{
     KEY_ROTATION_RECEIPT_DOMAIN, SHARED_VAULT_WRAP_ALG_XWING_V1, SharedVaultManager, VaultRole,
 };
@@ -255,21 +255,47 @@ async fn eviction_rotates_vault_item_key_rewraps_all_items_and_attests_pq_envelo
         "Arxiph 2026 shared-vault key-rotation v1"
     );
 
-    let unwrapped_vik = SharedVaultManager::open_vault_key_envelope(env, &remaining_sk)
-        .expect("remaining member unwraps rotated VaultItemKey");
+    let issuer_vk = TaggedVerifyingKey::from_hybrid(issuer_sk.verifying_key().clone())
+        .expect("issuer tagged verifying key");
+
+    let unwrapped_vik =
+        SharedVaultManager::open_vault_key_envelope(env, &remaining_sk, &issuer_vk)
+            .expect("remaining member unwraps rotated VaultItemKey");
     assert_eq!(unwrapped_vik, new_vik);
 
+    // Self-signed envelope from an unpinned attacker key fails closed.
+    let attacker_sk = signing_key_from_seeds_deterministic([0xaa; 32], [0xbb; 32])
+        .expect("attacker hybrid signing key");
+    let forged_env = arxiph_store::shared::seal_vault_key_envelope(
+        alice.vault_id(),
+        2,
+        &remaining_hex,
+        &remaining_sk.public_key(),
+        &old_vik,
+        &attacker_sk,
+    )
+    .expect("seal forged envelope");
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(&forged_env, &remaining_sk, &issuer_vk)
+            .is_err(),
+        "self-signed envelope from unpinned attacker must fail closed"
+    );
+
     // Evicted member cannot unwrap the envelope.
-    assert!(SharedVaultManager::open_vault_key_envelope(env, &evicted_sk).is_err());
+    assert!(SharedVaultManager::open_vault_key_envelope(env, &evicted_sk, &issuer_vk).is_err());
 
     // Tampering with ML-DSA-65 or Ed25519 signature fails closed.
     let mut bad_ml = env.clone();
     bad_ml.attestation.signature.ml_dsa_65[0] ^= 0xff;
-    assert!(SharedVaultManager::open_vault_key_envelope(&bad_ml, &remaining_sk).is_err());
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(&bad_ml, &remaining_sk, &issuer_vk).is_err()
+    );
 
     let mut bad_ed = env.clone();
     bad_ed.attestation.signature.ed25519[0] ^= 0xff;
-    assert!(SharedVaultManager::open_vault_key_envelope(&bad_ed, &remaining_sk).is_err());
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(&bad_ed, &remaining_sk, &issuer_vk).is_err()
+    );
 
     // Member count dropped from 3 to 2 on Alice.
     let members_after = alice_mgr
