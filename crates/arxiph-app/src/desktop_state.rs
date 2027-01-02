@@ -650,6 +650,9 @@ pub struct DesktopState {
     /// Post a native notification when an agent request arrives while the window is hidden or
     /// unfocused (Settings: "Notify on agent requests").
     pub notify_agent_requests: bool,
+    /// `(contact requests, inbox entries)` pending when the vault locked; the tray shows these
+    /// counts (never names) until the next unlock.
+    pub locked_pending_counts: (usize, usize),
     pub pending_connect_diff: Option<ConnectDiffPreviewModal>,
     pub ctap_prompt: Option<CtapPromptState>,
     pub tray_host_shown: Option<bool>,
@@ -689,6 +692,7 @@ impl Default for DesktopState {
             pending_ipc_approval: None,
             agent_requests: desktop::agent_requests::AgentRequestQueue::default(),
             notify_agent_requests: true,
+            locked_pending_counts: (0, 0),
             pending_connect_diff: None,
             ctap_prompt: None,
             tray_host_shown: None,
@@ -910,6 +914,16 @@ pub enum TrayActionKind {
     /// Locked-vault entry: open the window on the unlock flow for this request.
     UnlockToAnswer {
         request_id: Uuid,
+    },
+    /// Answer a contact request from its tray submenu (`token` from `tray_pending::tray_token`).
+    ContactRequest {
+        token: u64,
+        action: desktop::tray_pending::PendingTrayAction,
+    },
+    /// Act on an Inbox entry from its tray submenu.
+    InboxEntry {
+        token: u64,
+        action: desktop::tray_pending::PendingTrayAction,
     },
 }
 

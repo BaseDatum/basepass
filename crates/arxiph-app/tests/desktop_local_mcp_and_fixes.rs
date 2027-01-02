@@ -618,7 +618,7 @@ fn tray_show_hide_state_machine_and_labels_stay_in_sync() {
         false,
         "CmdOrCtrl+Shift+Space",
         "CmdOrCtrl+Shift+L",
-        &[],
+        &Default::default(),
     );
     assert!(format!("{:?}", shown_menu[0]).contains("Hide Arxiph"));
     let hidden_menu = build_tray_menu(
@@ -627,7 +627,7 @@ fn tray_show_hide_state_machine_and_labels_stay_in_sync() {
         false,
         "CmdOrCtrl+Shift+Space",
         "CmdOrCtrl+Shift+L",
-        &[],
+        &Default::default(),
     );
     assert!(format!("{:?}", hidden_menu[0]).contains("Show Arxiph"));
 
@@ -676,8 +676,8 @@ mod agent_tray {
         self, AgentRequest, AgentRequestChoice, AgentRequestKind, AgentRequestSource,
     };
     use arxiph_app::desktop::tray::{
-        self, TrayAgentEntry, agent_menu_id, build_tray_menu, map_tray_event, tray_agent_entries,
-        tray_title_for_count, tray_tooltip_for_count,
+        self, TrayAgentEntry, TrayPendingModel, agent_menu_id, build_tray_menu, map_tray_event,
+        tray_agent_entries, tray_title_for_count, tray_tooltip_for_count,
     };
     use arxiph_app::desktop_state::{
         AgentApprovalChoice, DesktopCommand, DesktopEvent, TrayActionKind, sample_agent_requests,
@@ -723,13 +723,23 @@ mod agent_tray {
     }
 
     fn dump(vault_unlocked: bool, entries: &[TrayAgentEntry]) -> String {
+        dump_model(
+            vault_unlocked,
+            &TrayPendingModel {
+                agents: entries.to_vec(),
+                ..TrayPendingModel::default()
+            },
+        )
+    }
+
+    fn dump_model(vault_unlocked: bool, model: &TrayPendingModel) -> String {
         let items = build_tray_menu(
             vault_unlocked,
             false,
             false,
             "CmdOrCtrl+Shift+Space",
             "CmdOrCtrl+Shift+L",
-            entries,
+            model,
         );
         let mut out = String::new();
         menu_text(&items, 0, &mut out);
@@ -874,7 +884,7 @@ mod agent_tray {
 
         // Count beside the icon and in the tooltip.
         assert_eq!(tray_tooltip_for_count(0), "Arxiph");
-        assert_eq!(tray_tooltip_for_count(2), "Arxiph: 2 agent requests");
+        assert_eq!(tray_tooltip_for_count(2), "Arxiph: 2 pending");
         if cfg!(target_os = "macos") {
             assert_eq!(tray_title_for_count(2), "2");
             assert_eq!(tray_title_for_count(0), "");
@@ -927,7 +937,7 @@ mod agent_tray {
         rt.frame(1.0 / 60.0);
         assert!(rt.find("desktop/agent-approval-dialog").is_some());
         assert_eq!(
-            tray::active_tray_agent_entries().len(),
+            tray::active_tray_pending_model().agents.len(),
             2,
             "tray model follows the queue"
         );
@@ -1125,7 +1135,7 @@ mod agent_tray {
         let posted = agent_requests::take_recorded_notifications();
         assert_eq!(posted.len(), 1);
         assert_eq!(posted[0].0, agent_requests::notification_id(second_id));
-        assert_eq!(posted[0].1, "Agent wants to save an item");
+        assert_eq!(posted[0].1, "Agent wants to save an item (2 pending)");
         assert_eq!(posted[0].2, "Codex wants to save Stripe API");
 
         rt.update(|s, _| s.desktop.notify_agent_requests = false);
@@ -1282,5 +1292,370 @@ mod agent_tray {
         );
         assert!(!surfaces.contains(SEAT_TOKEN));
         proxy.stop(&inbox);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Contact requests and Inbox entries in the menu bar / tray
+// ---------------------------------------------------------------------------
+
+mod pending_tray {
+    use arxiph_app::contacts_scenes::scene_contacts_list;
+    use arxiph_app::contacts_state::{ContactsCommand, ContactsEvent};
+    use arxiph_app::desktop::tray::{
+        TRAY_MENU_CONTACT_PREFIX, TRAY_MENU_INBOX_PREFIX, TrayPendingModel, build_tray_menu,
+        map_tray_event, pending_menu_id, tray_pending_model,
+    };
+    use arxiph_app::desktop::tray_pending::{PendingTrayAction, tray_token};
+    use arxiph_app::desktop_state::{DesktopEvent, TrayActionKind, sample_agent_requests};
+    use arxiph_app::state::{AppState, NavSection};
+    use arxiph_app::worker::{VaultWorkerHandle, WorkerCommand, WorkerInbox};
+    use arxiph_app::{DEFAULT_WINDOW_SIZE, build_app};
+    use arxiph_store::contacts::{InboxEntry, InboxEntryKind};
+    use rune::{Env, Runtime, TrayEvent, TrayItem};
+    use tokio::sync::mpsc;
+
+    const ERIN: &str = "51515151515151515151515151515105";
+    const PLAIN_SEND: &str = "env-send-05";
+    const LOCKED_SEND: &str = "env-send-pw-06";
+
+    fn menu_text(items: &[TrayItem], depth: usize, out: &mut String) {
+        for item in items {
+            let pad = "  ".repeat(depth);
+            match item {
+                TrayItem::Action { label, enabled, .. } => out.push_str(&format!(
+                    "{pad}{label}{}\n",
+                    if *enabled { "" } else { "  [disabled]" }
+                )),
+                TrayItem::Submenu { label, items, .. } => {
+                    out.push_str(&format!("{pad}{label} >\n"));
+                    menu_text(items, depth + 1, out);
+                }
+                TrayItem::Separator => out.push_str(&format!("{pad}---\n")),
+                TrayItem::KeyEquivalent { item, .. } => {
+                    menu_text(std::slice::from_ref(&**item), depth, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn dump(state: &AppState) -> String {
+        let model: TrayPendingModel = tray_pending_model(state);
+        let items = build_tray_menu(
+            state.session.is_unlocked(),
+            true,
+            false,
+            "CmdOrCtrl+Shift+Space",
+            "CmdOrCtrl+Shift+L",
+            &model,
+        );
+        let mut out = String::new();
+        menu_text(&items, 0, &mut out);
+        out
+    }
+
+    /// Unlocked contacts scene (one contact request from @erin, Inbox with a connect request,
+    /// an item, an agent Send and a vault invite and a data request) plus a plain Send and a
+    /// password-protected Send, with two agent requests pending.
+    fn runtime() -> (Runtime<AppState>, mpsc::UnboundedReceiver<WorkerCommand>) {
+        let mut state = AppState::default();
+        scene_contacts_list(&mut state);
+        let (tx, rx) = mpsc::unbounded_channel();
+        state.attach_worker(VaultWorkerHandle::with_command_channel(
+            tx,
+            WorkerInbox::new(),
+        ));
+        for r in sample_agent_requests() {
+            state.desktop.agent_requests.push(r);
+        }
+        let u = state.unlocked_mut().expect("unlocked scene");
+        let from = u.contacts.inbox[1].from.clone();
+        for (id, title) in [(PLAIN_SEND, "Wi-Fi password"), (LOCKED_SEND, "Bank PIN")] {
+            u.contacts.inbox.push(InboxEntry {
+                id: id.to_owned(),
+                kind: InboxEntryKind::Send,
+                from: from.clone(),
+                for_agent: false,
+                title: Some(title.to_owned()),
+                message: Some("hunter2-never-shown".to_owned()),
+                received_at_unix_secs: 1,
+            });
+        }
+        u.contacts.inbox_password_entry_id = Some(LOCKED_SEND.to_owned());
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+        (rt, rx)
+    }
+
+    fn pick(rt: &mut Runtime<AppState>, prefix: &str, id: &str, action: PendingTrayAction) {
+        let ev = map_tray_event(&TrayEvent::Menu(pending_menu_id(
+            prefix,
+            tray_token(id),
+            action,
+        )))
+        .expect("pending menu id maps");
+        rt.update(move |s, tx| arxiph_app::desktop::apply_desktop_event(s, ev, 0.0, tx));
+    }
+
+    fn commands(rx: &mut mpsc::UnboundedReceiver<WorkerCommand>) -> Vec<ContactsCommand> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = rx.try_recv() {
+            if let WorkerCommand::Contacts(c) = cmd {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn tray_lists_contact_requests_and_every_inbox_kind_after_agent_requests() {
+        let (rt, _rx) = runtime();
+        let menu = dump(&rt.state);
+        println!("--- tray menu, unlocked: agents + contacts + inbox ---\n{menu}");
+
+        let agents = menu.find("Agent requests (2)").expect("agent section");
+        let contacts = menu.find("Contact requests (1)").expect("contact section");
+        let inbox = menu.find("Inbox (6)").expect("inbox section");
+        let show = menu.find("Hide Arxiph").expect("window items");
+        assert!(agents < contacts && contacts < inbox && inbox < show);
+
+        assert!(menu.contains("@erin wants to connect >\n  Accept\n  Decline\n  Open in Arxiph\n"));
+        assert_eq!(
+            menu.matches("@erin wants to connect").count(),
+            1,
+            "a connect request is listed once (Contact requests, not again under Inbox)"
+        );
+        assert!(menu.contains(
+            "Alice Mercer (@alice) sent GitHub Enterprise >\n  Save to vault\n  Open in Arxiph\n  Dismiss\n"
+        ));
+        assert!(menu.contains(
+            "@bob sent CI Deploy Token for an agent >\n  Save and give to an agent…\n  Save to vault\n  Open in Arxiph\n  Dismiss\n"
+        ));
+        assert!(menu.contains(
+            "Alice Mercer (@alice) invited you to Engineering Ops >\n  Join vault\n  Open in Arxiph\n  Dismiss\n"
+        ));
+        assert!(
+            menu.contains(
+                "requests Vendor SSH Public Key >\n  Answer\n  Open in Arxiph\n  Dismiss\n"
+            )
+        );
+        assert!(
+            menu.contains("sent Wi-Fi password >\n  Save to vault\n  Open in Arxiph\n  Dismiss\n")
+        );
+        // A Send whose link asked for a password never prompts in the tray.
+        assert!(menu.contains("sent Bank PIN >\n  Open in Arxiph\n  Dismiss\n"));
+        assert!(!menu.to_lowercase().contains("password:"));
+        assert!(!menu.contains("hunter2"), "messages are never shown");
+
+        // Combined count beside the icon.
+        assert_eq!(tray_pending_model(&rt.state).total(), 2 + 1 + 6);
+    }
+
+    #[test]
+    fn contact_request_accept_and_decline_use_the_contacts_commands() {
+        let (mut rt, mut rx) = runtime();
+        pick(
+            &mut rt,
+            TRAY_MENU_CONTACT_PREFIX,
+            ERIN,
+            PendingTrayAction::Accept,
+        );
+        pick(
+            &mut rt,
+            TRAY_MENU_CONTACT_PREFIX,
+            ERIN,
+            PendingTrayAction::Decline,
+        );
+        let cmds = commands(&mut rx);
+        assert_eq!(cmds.len(), 2);
+        assert!(
+            matches!(&cmds[0], ContactsCommand::AcceptRequest { contact_id } if contact_id == ERIN)
+        );
+        assert!(
+            matches!(&cmds[1], ContactsCommand::DeclineRequest { contact_id } if contact_id == ERIN)
+        );
+
+        // Open in Arxiph selects the contact and never accepts.
+        pick(
+            &mut rt,
+            TRAY_MENU_CONTACT_PREFIX,
+            ERIN,
+            PendingTrayAction::OpenInArxiph,
+        );
+        assert!(
+            commands(&mut rx)
+                .iter()
+                .all(|c| !matches!(c, ContactsCommand::AcceptRequest { .. }))
+        );
+        let u = rt.state.unlocked().unwrap();
+        assert_eq!(u.contacts.selected_contact_id.as_deref(), Some(ERIN));
+        assert!(matches!(u.nav, NavSection::Contacts));
+    }
+
+    #[test]
+    fn inbox_actions_save_grant_join_answer_and_dismiss_use_the_inbox_commands() {
+        let (mut rt, mut rx) = runtime();
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            "env-item-01",
+            PendingTrayAction::SaveToVault,
+        );
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            "env-agent-02",
+            PendingTrayAction::SaveAndGrant,
+        );
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            "offer-vault-03",
+            PendingTrayAction::JoinVault,
+        );
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            "env-req-04",
+            PendingTrayAction::Answer,
+        );
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            PLAIN_SEND,
+            PendingTrayAction::Dismiss,
+        );
+        // Not offered for an item: ignored.
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            "env-item-01",
+            PendingTrayAction::JoinVault,
+        );
+        let cmds = commands(&mut rx);
+        assert_eq!(cmds.len(), 5, "{cmds:?}");
+        assert!(
+            matches!(&cmds[0], ContactsCommand::SaveInboxEntry { entry_id, password: None, grant_to_agent: false } if entry_id == "env-item-01")
+        );
+        assert!(
+            matches!(&cmds[1], ContactsCommand::SaveInboxEntry { entry_id, password: None, grant_to_agent: true } if entry_id == "env-agent-02")
+        );
+        assert!(
+            matches!(&cmds[2], ContactsCommand::JoinInboxVault { entry_id, local_name } if entry_id == "offer-vault-03" && local_name == "Engineering Ops")
+        );
+        assert!(
+            matches!(&cmds[3], ContactsCommand::AnswerInboxRequest { entry_id } if entry_id == "env-req-04")
+        );
+        assert!(
+            matches!(&cmds[4], ContactsCommand::DismissInboxEntry { entry_id } if entry_id == PLAIN_SEND)
+        );
+    }
+
+    #[test]
+    fn send_entries_save_and_password_protected_send_only_opens_arxiph() {
+        let (mut rt, mut rx) = runtime();
+
+        // Password-protected Send: Save is not offered; Open in Arxiph goes to the Inbox.
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            LOCKED_SEND,
+            PendingTrayAction::SaveToVault,
+        );
+        assert!(
+            commands(&mut rx).is_empty(),
+            "never saves without the password"
+        );
+        rt.update(|s, _| s.desktop.window_visible = false);
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            LOCKED_SEND,
+            PendingTrayAction::OpenInArxiph,
+        );
+        assert!(
+            commands(&mut rx)
+                .iter()
+                .all(|c| !matches!(c, ContactsCommand::SaveInboxEntry { .. })),
+            "opening only navigates (and refreshes the Inbox)"
+        );
+        assert!(rt.state.desktop.window_visible);
+        let u = rt.state.unlocked().unwrap();
+        assert!(matches!(u.nav, NavSection::ContactsInbox));
+        assert_eq!(u.contacts.selected_inbox_id.as_deref(), Some(LOCKED_SEND));
+
+        // Plain Send: Save goes out with no password; when Private Base answers E7804 the entry
+        // switches to "Open in Arxiph" in the tray.
+        pick(
+            &mut rt,
+            TRAY_MENU_INBOX_PREFIX,
+            PLAIN_SEND,
+            PendingTrayAction::SaveToVault,
+        );
+        let cmds = commands(&mut rx);
+        assert!(
+            matches!(&cmds[..], [ContactsCommand::SaveInboxEntry { entry_id, password: None, .. }] if entry_id == PLAIN_SEND)
+        );
+        rt.update(|s, tx| {
+            arxiph_app::contacts_dispatch::apply_contacts_event(
+                s,
+                ContactsEvent::Error {
+                    message: "E7804 password required".to_owned(),
+                    code: Some(7804),
+                },
+                0.0,
+                tx,
+            );
+        });
+        let menu = dump(&rt.state);
+        assert!(
+            menu.contains("sent Wi-Fi password >\n  Open in Arxiph\n  Dismiss\n"),
+            "{menu}"
+        );
+    }
+
+    #[test]
+    fn locked_vault_shows_counts_only_and_unlock_to_review() {
+        let (mut rt, mut rx) = runtime();
+        rt.update(|s, tx| s.lock(tx));
+        let _ = commands(&mut rx);
+        let menu = dump(&rt.state);
+        println!("--- tray menu, locked ---\n{menu}");
+        assert!(menu.contains("Contact requests (1)  [disabled]\nUnlock to review\n"));
+        assert!(menu.contains("Inbox (6)  [disabled]\nUnlock to review\n"));
+        for name in [
+            "erin",
+            "alice",
+            "bob",
+            "GitHub",
+            "Engineering",
+            "Wi-Fi",
+            "Bank",
+            "Codex",
+            "Stripe",
+        ] {
+            assert!(!menu.contains(name), "locked tray leaked {name}:\n{menu}");
+        }
+        assert_eq!(
+            tray_pending_model(&rt.state).total(),
+            1 + 1 + 6,
+            "proposal + counts"
+        );
+        assert!(matches!(
+            map_tray_event(&TrayEvent::Menu("arxiph.tray.unlock-review".to_owned())),
+            Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow))
+        ));
+
+        // A stale tray click while locked answers nothing and opens the unlock flow.
+        rt.update(|s, _| s.desktop.window_visible = false);
+        pick(
+            &mut rt,
+            TRAY_MENU_CONTACT_PREFIX,
+            ERIN,
+            PendingTrayAction::Accept,
+        );
+        assert!(commands(&mut rx).is_empty());
+        assert!(rt.state.desktop.window_visible);
     }
 }

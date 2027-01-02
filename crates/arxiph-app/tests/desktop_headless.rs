@@ -491,7 +491,7 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
         false,
         DEFAULT_QUICK_ACCESS_SHORTCUT,
         DEFAULT_LOCK_SHORTCUT,
-        &[],
+        &Default::default(),
     );
     assert_eq!(locked_menu.len(), 5);
     assert!(matches!(locked_menu[3], TrayItem::Separator));
@@ -502,7 +502,7 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
         false,
         DEFAULT_QUICK_ACCESS_SHORTCUT,
         DEFAULT_LOCK_SHORTCUT,
-        &[],
+        &Default::default(),
     );
     assert_eq!(unlocked_menu.len(), 5);
 

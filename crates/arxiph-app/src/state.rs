@@ -2943,6 +2943,10 @@ impl AppState {
         if let Some(worker) = &self.worker {
             let _ = worker.send(WorkerCommand::Lock);
         }
+        self.desktop.locked_pending_counts = self
+            .unlocked()
+            .map(|u| crate::desktop::tray_pending::pending_counts(&u.contacts))
+            .unwrap_or_default();
         let mut locked = LockedState::default();
         locked.biometric_available = self.biometric_available;
         locked.biometric_label = self.biometric_label.clone();

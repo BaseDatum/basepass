@@ -140,7 +140,7 @@ pub struct AgentRequest {
 /// Maximum characters of a seat label or subject shown in a menu label.
 const MAX_LABEL_PART_CHARS: usize = 48;
 
-fn clip(text: &str, fallback: &'static str) -> String {
+pub(crate) fn clip(text: &str, fallback: &'static str) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return fallback.to_owned();
@@ -506,7 +506,12 @@ fn notify_if_backgrounded(state: &AppState, id: Uuid) {
     let Some(request) = state.desktop.agent_requests.get(id) else {
         return;
     };
-    let (title, body) = notification_text(request);
+    let (mut title, body) = notification_text(request);
+    // One combined pending count (agent requests, contact requests, Inbox), as beside the icon.
+    let total = super::tray::tray_pending_model(state).total();
+    if total > 1 {
+        title.push_str(&format!(" ({total} pending)"));
+    }
     post_notification(id, title, body);
 }
 

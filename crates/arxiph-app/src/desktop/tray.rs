@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::desktop::agent_requests::{AgentRequestChoice, AgentRequestQueue};
 use crate::desktop::shortcuts::parse_accelerator;
+use crate::desktop::tray_pending::{self, PendingTrayAction, TrayPendingEntry};
 use crate::desktop_state::{DesktopEvent, TrayActionKind};
 use crate::state::AppState;
 use crate::worker::{WorkerEvent, WorkerInbox};
@@ -55,6 +56,108 @@ fn parse_agent_menu_id(menu_id: &str) -> Option<TrayActionKind> {
     }
     let choice = AgentRequestChoice::from_slug(action)?;
     Some(TrayActionKind::AgentRequest { request_id, choice })
+}
+
+/// Disabled "Contact requests (N)" section header.
+pub const TRAY_MENU_CONTACTS_HEADER: &str = "arxiph.tray.contacts-header";
+/// Disabled "Inbox (N)" section header.
+pub const TRAY_MENU_INBOX_HEADER: &str = "arxiph.tray.inbox-header";
+/// Prefix of contact request item ids: `arxiph.tray.contact.<token>.<action>`.
+pub const TRAY_MENU_CONTACT_PREFIX: &str = "arxiph.tray.contact.";
+/// Prefix of Inbox item ids: `arxiph.tray.inbox.<token>.<action>`.
+pub const TRAY_MENU_INBOX_PREFIX: &str = "arxiph.tray.inbox.";
+/// Locked-vault "Unlock to review" item.
+pub const TRAY_MENU_UNLOCK_REVIEW: &str = "arxiph.tray.unlock-review";
+
+/// Menu item id for `action` on the contact request or Inbox entry with `token`.
+#[must_use]
+pub fn pending_menu_id(prefix: &str, token: u64, action: PendingTrayAction) -> String {
+    format!("{prefix}{token:016x}.{}", action.slug())
+}
+
+fn parse_pending_menu_id(menu_id: &str) -> Option<TrayActionKind> {
+    let (is_contact, rest) = if let Some(rest) = menu_id.strip_prefix(TRAY_MENU_CONTACT_PREFIX) {
+        (true, rest)
+    } else {
+        (false, menu_id.strip_prefix(TRAY_MENU_INBOX_PREFIX)?)
+    };
+    let (raw_token, slug) = rest.split_once('.')?;
+    let token = u64::from_str_radix(raw_token, 16).ok()?;
+    let action = PendingTrayAction::from_slug(slug)?;
+    Some(if is_contact {
+        TrayActionKind::ContactRequest { token, action }
+    } else {
+        TrayActionKind::InboxEntry { token, action }
+    })
+}
+
+/// Everything the tray lists above the window items: agent requests, contact requests, Inbox.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrayPendingModel {
+    pub agents: Vec<TrayAgentEntry>,
+    /// Contact requests (empty while locked; see `locked_contact_requests`).
+    pub contacts: Vec<TrayPendingEntry>,
+    /// Inbox entries (empty while locked; see `locked_inbox`).
+    pub inbox: Vec<TrayPendingEntry>,
+    /// Counts shown while the vault is locked (names are never kept).
+    pub locked_contact_requests: usize,
+    pub locked_inbox: usize,
+}
+
+impl TrayPendingModel {
+    /// Combined pending count shown beside the icon.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.agents.len()
+            + self.contacts.len().max(self.locked_contact_requests)
+            + self.inbox.len().max(self.locked_inbox)
+    }
+
+    /// Names-free copy for a locked vault: kind-only agent entries and counts only.
+    #[must_use]
+    pub fn locked_view(&self) -> Self {
+        Self {
+            agents: self
+                .agents
+                .iter()
+                .map(|e| TrayAgentEntry {
+                    id: e.id,
+                    label: e.locked_label.to_owned(),
+                    locked_label: e.locked_label,
+                    choices: &[],
+                })
+                .collect(),
+            contacts: Vec::new(),
+            inbox: Vec::new(),
+            locked_contact_requests: self.contacts.len().max(self.locked_contact_requests),
+            locked_inbox: self.inbox.len().max(self.locked_inbox),
+        }
+    }
+}
+
+/// Build the tray model from `state` (names only while unlocked; counts only while locked).
+#[must_use]
+pub fn tray_pending_model(state: &AppState) -> TrayPendingModel {
+    let unlocked = state.unlocked();
+    TrayPendingModel {
+        agents: tray_agent_entries(&state.desktop.agent_requests, unlocked.is_some()),
+        contacts: unlocked
+            .map(|u| tray_pending::contact_request_entries(&u.contacts))
+            .unwrap_or_default(),
+        inbox: unlocked
+            .map(|u| tray_pending::inbox_entries(&u.contacts))
+            .unwrap_or_default(),
+        locked_contact_requests: if unlocked.is_some() {
+            0
+        } else {
+            state.desktop.locked_pending_counts.0
+        },
+        locked_inbox: if unlocked.is_some() {
+            0
+        } else {
+            state.desktop.locked_pending_counts.1
+        },
+    }
 }
 
 /// Menu-ready view of one pending agent request. Labels hold names only (seat, secret or item)
@@ -111,14 +214,49 @@ pub fn tray_title_for_count(pending: usize) -> String {
     }
 }
 
-/// Tray tooltip for `pending` requests.
+/// Tray tooltip for `pending` items (agent requests, contact requests and Inbox combined).
 #[must_use]
 pub fn tray_tooltip_for_count(pending: usize) -> String {
     match pending {
         0 => TRAY_TITLE.to_owned(),
-        1 => format!("{TRAY_TITLE}: 1 agent request"),
-        n => format!("{TRAY_TITLE}: {n} agent requests"),
+        n => format!("{TRAY_TITLE}: {n} pending"),
     }
+}
+
+fn push_pending_section(
+    items: &mut Vec<TrayItem>,
+    header_id: &str,
+    title: &str,
+    prefix: &str,
+    entries: &[TrayPendingEntry],
+    locked_count: usize,
+) {
+    let count = entries.len().max(locked_count);
+    if count == 0 {
+        return;
+    }
+    items.push(TrayItem::Action {
+        id: header_id.to_owned(),
+        label: format!("{title} ({count})"),
+        enabled: false,
+    });
+    if entries.is_empty() {
+        items.push(TrayItem::action(
+            TRAY_MENU_UNLOCK_REVIEW,
+            "Unlock to review",
+        ));
+    } else {
+        for entry in entries {
+            items.push(TrayItem::submenu(
+                entry.label.clone(),
+                entry
+                    .actions
+                    .iter()
+                    .map(|a| TrayItem::action(pending_menu_id(prefix, entry.token, *a), a.label())),
+            ));
+        }
+    }
+    items.push(TrayItem::Separator);
 }
 
 /// Decision produced by the pure tray show/hide visibility state machine.
@@ -164,8 +302,9 @@ pub fn build_tray_icon() -> TrayIcon {
         .template(true)
 }
 
-/// Build the native tray menu items reflecting pending agent requests, lock state, window
-/// visibility, and shortcuts.
+/// Build the native tray menu items: pending agent requests, contact requests and Inbox entries
+/// (in that order), then window visibility, Quick Access, Lock and Quit. A locked vault shows
+/// counts only (the model must come from [`TrayPendingModel::locked_view`] or a locked state).
 #[must_use]
 pub fn build_tray_menu(
     vault_unlocked: bool,
@@ -173,8 +312,16 @@ pub fn build_tray_menu(
     window_minimized: bool,
     quick_access_accel: &str,
     lock_accel: &str,
-    agent_requests: &[TrayAgentEntry],
+    pending: &TrayPendingModel,
 ) -> Vec<TrayItem> {
+    let locked_view;
+    let pending = if vault_unlocked {
+        pending
+    } else {
+        locked_view = pending.locked_view();
+        &locked_view
+    };
+    let agent_requests = &pending.agents;
     let mut quick_item =
         TrayItem::action(TRAY_MENU_QUICK_ACCESS, "Quick Access").enabled(vault_unlocked);
     if let Ok(sc) = parse_accelerator(quick_access_accel) {
@@ -188,7 +335,9 @@ pub fn build_tray_menu(
 
     let toggle_label = tray_toggle_label(window_visible, window_minimized);
 
-    let mut items = Vec::with_capacity(agent_requests.len() + 7);
+    let mut items = Vec::with_capacity(
+        agent_requests.len() + pending.contacts.len() + pending.inbox.len() + 12,
+    );
     if !agent_requests.is_empty() {
         items.push(TrayItem::Action {
             id: TRAY_MENU_AGENT_HEADER.to_owned(),
@@ -212,6 +361,22 @@ pub fn build_tray_menu(
         }
         items.push(TrayItem::Separator);
     }
+    push_pending_section(
+        &mut items,
+        TRAY_MENU_CONTACTS_HEADER,
+        "Contact requests",
+        TRAY_MENU_CONTACT_PREFIX,
+        &pending.contacts,
+        pending.locked_contact_requests,
+    );
+    push_pending_section(
+        &mut items,
+        TRAY_MENU_INBOX_HEADER,
+        "Inbox",
+        TRAY_MENU_INBOX_PREFIX,
+        &pending.inbox,
+        pending.locked_inbox,
+    );
     items.extend([
         TrayItem::action(TRAY_MENU_SHOW, toggle_label),
         quick_item,
@@ -234,7 +399,10 @@ pub fn map_tray_event(event: &TrayEvent) -> Option<DesktopEvent> {
             }
             TRAY_MENU_LOCK => Some(DesktopEvent::TrayAction(TrayActionKind::LockVault)),
             TRAY_MENU_QUIT => Some(DesktopEvent::TrayAction(TrayActionKind::Quit)),
-            other => parse_agent_menu_id(other).map(DesktopEvent::TrayAction),
+            TRAY_MENU_UNLOCK_REVIEW => Some(DesktopEvent::TrayAction(TrayActionKind::ShowWindow)),
+            other => parse_agent_menu_id(other)
+                .or_else(|| parse_pending_menu_id(other))
+                .map(DesktopEvent::TrayAction),
         },
         TrayEvent::HostChanged(shown) => Some(DesktopEvent::TrayHostChanged { shown: *shown }),
         _ => None,
@@ -380,7 +548,7 @@ impl DesktopTrayHandle {
             false,
             quick_access_accel,
             lock_accel,
-            &[],
+            &TrayPendingModel::default(),
         );
         let spec = TraySpec::new(TRAY_APP_ID, TRAY_TITLE, build_tray_icon())
             .tooltip(tray_tooltip_for_count(0))
@@ -418,7 +586,7 @@ impl DesktopTrayHandle {
         window_minimized: bool,
         quick_access_accel: &str,
         lock_accel: &str,
-        agent_requests: &[TrayAgentEntry],
+        pending: &TrayPendingModel,
     ) {
         self.tray.set_menu(build_tray_menu(
             vault_unlocked,
@@ -426,9 +594,9 @@ impl DesktopTrayHandle {
             window_minimized,
             quick_access_accel,
             lock_accel,
-            agent_requests,
+            pending,
         ));
-        let count = agent_requests.len();
+        let count = pending.total();
         if self.shown_count.replace(count) != count {
             self.tray.set_title(tray_title_for_count(count));
             self.tray.set_tooltip(tray_tooltip_for_count(count));
@@ -445,15 +613,15 @@ thread_local! {
     /// actions can reliably un-hide (`Cmd+H`), un-minimize, recreate, hide, and wake the app.
     static ACTIVE_APP_HANDLE: RefCell<Option<AppHandle<AppState>>> = const { RefCell::new(None) };
 
-    /// Agent request entries last built from `AppState`, reused by callers that sync the menu
-    /// without state access (lock-state and shortcut changes).
-    static AGENT_ENTRIES: RefCell<Vec<TrayAgentEntry>> = const { RefCell::new(Vec::new()) };
+    /// Pending model last built from `AppState`, reused by callers that sync the menu without
+    /// state access (lock-state and shortcut changes).
+    static PENDING_MODEL: RefCell<TrayPendingModel> = RefCell::new(TrayPendingModel::default());
 }
 
-/// Agent request entries currently shown in the live tray menu.
+/// Pending model currently shown by the live tray menu.
 #[must_use]
-pub fn active_tray_agent_entries() -> Vec<TrayAgentEntry> {
-    AGENT_ENTRIES.with(|e| e.borrow().clone())
+pub fn active_tray_pending_model() -> TrayPendingModel {
+    PENDING_MODEL.with(|m| m.borrow().clone())
 }
 
 /// Register the live [`DesktopTrayHandle`] on the UI thread for the lifetime of the app.
@@ -474,10 +642,8 @@ pub fn install_app_handle(handle: AppHandle<AppState>) {
 /// Synchronize the live tray context menu from [`AppState`] (vault lock state, real window
 /// visibility, and configured shortcuts).
 pub fn sync_active_tray_menu_for_state(state: &AppState) {
-    let unlocked = state.session.is_unlocked();
-    AGENT_ENTRIES.with(|e| {
-        *e.borrow_mut() = tray_agent_entries(&state.desktop.agent_requests, unlocked);
-    });
+    let model = tray_pending_model(state);
+    PENDING_MODEL.with(|m| *m.borrow_mut() = model);
     sync_active_tray_menu_with_visibility(
         state.session.is_unlocked(),
         state.desktop.window_visible,
@@ -497,31 +663,14 @@ pub fn sync_active_tray_menu_with_visibility(
 ) {
     ACTIVE_TRAY.with(|slot| {
         if let Some(handle) = slot.borrow().as_ref() {
-            AGENT_ENTRIES.with(|entries| {
-                let entries = entries.borrow();
-                // A locked vault never shows names, even from entries built while unlocked.
-                let locked_view;
-                let shown: &[TrayAgentEntry] = if vault_unlocked {
-                    &entries
-                } else {
-                    locked_view = entries
-                        .iter()
-                        .map(|e| TrayAgentEntry {
-                            id: e.id,
-                            label: e.locked_label.to_owned(),
-                            locked_label: e.locked_label,
-                            choices: &[],
-                        })
-                        .collect::<Vec<_>>();
-                    &locked_view
-                };
+            PENDING_MODEL.with(|model| {
                 handle.sync_menu(
                     vault_unlocked,
                     window_visible,
                     window_minimized,
                     quick_access_accel,
                     lock_accel,
-                    shown,
+                    &model.borrow(),
                 );
             });
         }
@@ -554,7 +703,7 @@ pub fn clear_active_tray() {
     ACTIVE_APP_HANDLE.with(|slot| {
         *slot.borrow_mut() = None;
     });
-    AGENT_ENTRIES.with(|e| e.borrow_mut().clear());
+    PENDING_MODEL.with(|m| *m.borrow_mut() = TrayPendingModel::default());
 }
 
 /// Rasterize Arxiph's monochrome P2 Diamond Ring (`MARK_XS_MONO`) into a `px x px`
@@ -622,7 +771,7 @@ mod tests {
             false,
             "CmdOrCtrl+Shift+Space",
             "CmdOrCtrl+Shift+L",
-            &[],
+            &TrayPendingModel::default(),
         );
         let first_shown = format!("{:?}", shown_menu[0]);
         assert!(
@@ -636,7 +785,7 @@ mod tests {
             false,
             "CmdOrCtrl+Shift+Space",
             "CmdOrCtrl+Shift+L",
-            &[],
+            &TrayPendingModel::default(),
         );
         let first_hidden = format!("{:?}", hidden_menu[0]);
         assert!(

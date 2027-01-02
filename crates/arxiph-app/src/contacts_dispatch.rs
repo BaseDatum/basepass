@@ -166,6 +166,12 @@ fn set_pending_busy_flags(state: &mut AppState, cmd: &ContactsCommand) {
 /// Dispatch a [`ContactsCommand`] to the background worker when attached, or execute a
 /// deterministic in-memory transition in standalone / headless mode.
 pub fn dispatch_contacts_command(state: &mut AppState, cmd: ContactsCommand, tx: &mut Tx) {
+    dispatch_contacts_command_inner(state, cmd, tx);
+    // Contact requests and Inbox entries are listed in the menu bar / tray.
+    crate::desktop::tray::sync_active_tray_menu_for_state(state);
+}
+
+fn dispatch_contacts_command_inner(state: &mut AppState, cmd: ContactsCommand, tx: &mut Tx) {
     set_pending_busy_flags(state, &cmd);
 
     if let Some(worker) = &state.worker {
@@ -1054,6 +1060,11 @@ fn apply_snapshot_to_view(c: &mut ContactsViewState, snapshot: ContactsSnapshot)
 
 /// Apply an off-UI-thread [`ContactsEvent`] delivered by the worker onto [`AppState`].
 pub fn apply_contacts_event(state: &mut AppState, ev: ContactsEvent, now: f64, tx: &mut Tx) {
+    apply_contacts_event_inner(state, ev, now, tx);
+    crate::desktop::tray::sync_active_tray_menu_for_state(state);
+}
+
+fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64, tx: &mut Tx) {
     if state.session.is_onboarding() {
         apply_contacts_event_onboarding(state, ev);
         return;

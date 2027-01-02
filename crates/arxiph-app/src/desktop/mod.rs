@@ -27,6 +27,7 @@ pub mod shortcuts;
 #[cfg(not(target_os = "ios"))]
 pub mod ssh_agent;
 pub mod tray;
+pub mod tray_pending;
 
 #[cfg(target_os = "ios")]
 pub use ios_stubs::{agent_proxy, ipc_server, mcp_server, ssh_agent};
@@ -379,6 +380,12 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
             }
             TrayActionKind::UnlockToAnswer { request_id } => {
                 agent_requests::review_request(state, request_id, tx);
+            }
+            TrayActionKind::ContactRequest { token, action } => {
+                tray_pending::respond_contact_request(state, token, action, tx);
+            }
+            TrayActionKind::InboxEntry { token, action } => {
+                tray_pending::respond_inbox_entry(state, token, action, tx);
             }
             TrayActionKind::Quit => {
                 if state.session.is_unlocked() {
