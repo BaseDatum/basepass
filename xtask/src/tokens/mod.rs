@@ -118,7 +118,7 @@ pub fn check(root: &Path) -> Result<()> {
     for out in &outputs {
         let path = root.join(out.rel_path);
         match std::fs::read_to_string(&path) {
-            Ok(existing) if existing == out.contents => {}
+            Ok(existing) if existing.replace("\r\n", "\n") == out.contents => {}
             Ok(_) => drifted.push(format!(
                 "{} (out of date; run `cargo xtask tokens`)",
                 out.rel_path
