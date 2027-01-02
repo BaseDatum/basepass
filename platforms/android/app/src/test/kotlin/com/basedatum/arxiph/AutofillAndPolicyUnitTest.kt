@@ -8,9 +8,11 @@ import com.basedatum.arxiph.vault.BackupExclusionPolicy
 import com.basedatum.arxiph.vault.ArxiphVaultGateway
 import com.basedatum.arxiph.vault.CredentialCandidate
 import com.basedatum.arxiph.vault.GeneratedTotp
+import com.basedatum.arxiph.vault.PasskeyAssertionAndroidNativeInput
 import com.basedatum.arxiph.vault.PasskeyAssertionInput
 import com.basedatum.arxiph.vault.PasskeyAssertionOutput
 import com.basedatum.arxiph.vault.PasskeyAssertionWithHashInput
+import com.basedatum.arxiph.vault.PasskeyCreateAndroidNativeInput
 import com.basedatum.arxiph.vault.PasskeyCreateInput
 import com.basedatum.arxiph.vault.PasskeyCreateOutput
 import com.basedatum.arxiph.vault.PasskeyCreateWithHashInput
@@ -514,6 +516,46 @@ class AutofillAndPolicyUnitTest {
             )
         }
 
+        override suspend fun passkeyMakeCredentialAndroidNative(
+            req: PasskeyCreateAndroidNativeInput,
+            nowMs: Long,
+        ): PasskeyCreateOutput {
+            val origin = com.basedatum.arxiph.credman.WebAuthnJsonCodec.resolveNativeAndroidOrigin(
+                req.assetLinkProof.signingCertSha256,
+            )
+            return passkeyMakeCredential(
+                PasskeyCreateInput(
+                    origin = origin,
+                    rpId = req.rpId,
+                    rpName = req.rpName,
+                    userId = req.userId,
+                    userName = req.userName,
+                    userDisplayName = req.userDisplayName,
+                    challenge = req.challenge,
+                    pubKeyCredParams = req.pubKeyCredParams,
+                    userVerificationRequired = req.userVerificationRequired,
+                ),
+                nowMs,
+            )
+        }
+
+        override suspend fun passkeyGetAssertionAndroidNative(
+            req: PasskeyAssertionAndroidNativeInput,
+        ): PasskeyAssertionOutput {
+            val origin = com.basedatum.arxiph.credman.WebAuthnJsonCodec.resolveNativeAndroidOrigin(
+                req.assetLinkProof.signingCertSha256,
+            )
+            return passkeyGetAssertion(
+                PasskeyAssertionInput(
+                    origin = origin,
+                    rpId = req.rpId,
+                    challenge = req.challenge,
+                    allowCredentialIds = req.allowCredentialIds,
+                    userVerificationRequired = req.userVerificationRequired,
+                ),
+            )
+        }
+
         override suspend fun shutdown() {
             locked = true
             closed = true
@@ -568,17 +610,30 @@ class AutofillAndPolicyUnitTest {
             assertTrue("Expected resolveNativeAndroidOrigin to reject size $badSize", nativeOriginFailed)
         }
 
-        // Cross-origin spoofing between browser origin and rpId must fail closed.
-        var originMismatchFailed = false
-        try {
-            com.basedatum.arxiph.credman.WebAuthnJsonCodec.resolveCanonicalOrigin(
-                rpId = "bank.example",
-                verifiedBrowserOrigin = "https://evil-bank.example",
+        // Cross-origin spoofing, null/blank origin, non-HTTPS, and unverified android:apk-key-hash
+        // origins MUST all fail closed in resolveCanonicalOrigin.
+        for (rejectedOrigin in listOf(
+            null,
+            "",
+            "   ",
+            "https://evil-bank.example",
+            "http://bank.example",
+            androidOrigin,
+        )) {
+            var rejected = false
+            try {
+                com.basedatum.arxiph.credman.WebAuthnJsonCodec.resolveCanonicalOrigin(
+                    rpId = "bank.example",
+                    verifiedBrowserOrigin = rejectedOrigin,
+                )
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(
+                "Expected resolveCanonicalOrigin to fail closed for origin=$rejectedOrigin",
+                rejected,
             )
-        } catch (_: IllegalArgumentException) {
-            originMismatchFailed = true
         }
-        assertTrue("Expected origin mismatch to throw IllegalArgumentException", originMismatchFailed)
 
         // Gateway pre-hashed clientDataHash path prefers PQ ML-DSA-65 (-49) even when ES256 (-7)
         // appears first, prefers ML-DSA-44 (-48) over -7, and rejects non-32-byte hashes.

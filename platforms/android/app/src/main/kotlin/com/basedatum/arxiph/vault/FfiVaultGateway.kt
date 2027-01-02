@@ -5,14 +5,17 @@ package com.basedatum.arxiph.vault
 
 import android.content.Context
 import com.basedatum.arxiph.ffi.AndroidKeystoreInit
+import com.basedatum.arxiph.ffi.FfiAndroidAssetLinkProof
 import com.basedatum.arxiph.ffi.FfiBiometricProvider
 import com.basedatum.arxiph.ffi.FfiClientConfig
 import com.basedatum.arxiph.ffi.FfiException
 import com.basedatum.arxiph.ffi.FfiItemDraft
 import com.basedatum.arxiph.ffi.FfiItemSummary
+import com.basedatum.arxiph.ffi.FfiPasskeyAssertionAndroidNativeRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyAssertionRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyAssertionWithHashRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyAuthenticator
+import com.basedatum.arxiph.ffi.FfiPasskeyCreateAndroidNativeRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyCreateRequest
 import com.basedatum.arxiph.ffi.FfiPasskeyCreateWithHashRequest
 import com.basedatum.arxiph.ffi.FfiVaultHandle
@@ -373,6 +376,58 @@ class FfiVaultGateway(
             userVerificationRequired = req.userVerificationRequired,
         )
         val response = handle.passkeyGetAssertionWithClientDataHash(ffiRequest)
+        PasskeyAssertionOutput(
+            credentialId = response.credentialId,
+            authenticatorData = response.authenticatorData,
+            clientDataJson = response.clientDataJson,
+            signature = response.signature,
+            userHandle = response.userHandle,
+        )
+    }
+
+    override suspend fun passkeyMakeCredentialAndroidNative(
+        req: PasskeyCreateAndroidNativeInput,
+        nowMs: Long,
+    ): PasskeyCreateOutput = withContext(Dispatchers.IO) {
+        val ffiRequest = FfiPasskeyCreateAndroidNativeRequest(
+            rpId = req.rpId,
+            rpName = req.rpName,
+            userId = req.userId,
+            userName = req.userName,
+            userDisplayName = req.userDisplayName,
+            challenge = req.challenge,
+            pubKeyCredParams = req.pubKeyCredParams,
+            userVerificationRequired = req.userVerificationRequired,
+            assetLinkProof = FfiAndroidAssetLinkProof(
+                packageName = req.assetLinkProof.packageName,
+                signingCertSha256 = req.assetLinkProof.signingCertSha256,
+                assetLinksJson = req.assetLinkProof.assetLinksJson,
+            ),
+        )
+        val response = handle.passkeyMakeCredentialAndroidNative(ffiRequest, nowMs)
+        PasskeyCreateOutput(
+            credentialId = response.credentialId,
+            attestationObject = response.attestationObject,
+            clientDataJson = response.clientDataJson,
+            algorithm = response.algorithm,
+        )
+    }
+
+    override suspend fun passkeyGetAssertionAndroidNative(
+        req: PasskeyAssertionAndroidNativeInput,
+    ): PasskeyAssertionOutput = withContext(Dispatchers.IO) {
+        val ffiRequest = FfiPasskeyAssertionAndroidNativeRequest(
+            rpId = req.rpId,
+            challenge = req.challenge,
+            allowCredentialIds = req.allowCredentialIds,
+            userVerificationRequired = req.userVerificationRequired,
+            assetLinkProof = FfiAndroidAssetLinkProof(
+                packageName = req.assetLinkProof.packageName,
+                signingCertSha256 = req.assetLinkProof.signingCertSha256,
+                assetLinksJson = req.assetLinkProof.assetLinksJson,
+            ),
+        )
+        val response = handle.passkeyGetAssertionAndroidNative(ffiRequest)
         PasskeyAssertionOutput(
             credentialId = response.credentialId,
             authenticatorData = response.authenticatorData,

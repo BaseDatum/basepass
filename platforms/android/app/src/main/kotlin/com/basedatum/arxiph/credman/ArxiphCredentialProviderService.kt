@@ -132,22 +132,50 @@ class ArxiphCredentialProviderService : CredentialProviderService() {
         val icon = Icon.createWithResource(this, R.drawable.ic_arxiph_mark)
         val accountName = getString(R.string.credman_create_account)
 
-        val response = when (request) {
+        when (request) {
             is BeginCreatePublicKeyCredentialRequest -> {
-                val intent = CredentialProviderActivity.createMakePasskeyIntent(this)
-                val pendingIntent = PendingIntent.getActivity(
-                    this,
-                    requestCodeCounter.incrementAndGet(),
-                    intent,
-                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-                val entry = CreateEntry.Builder(accountName, pendingIntent)
-                    .setDescription(getString(R.string.credman_create_passkey_desc))
-                    .setIcon(icon)
-                    .build()
-                BeginCreateCredentialResponse.Builder()
-                    .setCreateEntries(listOf(entry))
-                    .build()
+                val job = serviceScope.launch {
+                    try {
+                        val rpId = WebAuthnJsonCodec.extractRpId(request.requestJson)
+                        val authorized = if (rpId != null) {
+                            isPasskeyCallerAuthorized(
+                                rpId = rpId,
+                                callingAppInfo = request.callingAppInfo,
+                                verifiedBrowserOrigin = extractVerifiedOriginOrNull(request.callingAppInfo),
+                            )
+                        } else {
+                            false
+                        }
+                        val response = if (authorized) {
+                            val intent = CredentialProviderActivity.createMakePasskeyIntent(
+                                this@ArxiphCredentialProviderService,
+                            )
+                            val pendingIntent = PendingIntent.getActivity(
+                                this@ArxiphCredentialProviderService,
+                                requestCodeCounter.incrementAndGet(),
+                                intent,
+                                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                            )
+                            val entry = CreateEntry.Builder(accountName, pendingIntent)
+                                .setDescription(getString(R.string.credman_create_passkey_desc))
+                                .setIcon(icon)
+                                .build()
+                            BeginCreateCredentialResponse.Builder()
+                                .setCreateEntries(listOf(entry))
+                                .build()
+                        } else {
+                            BeginCreateCredentialResponse.Builder().build()
+                        }
+                        if (!cancellationSignal.isCanceled) {
+                            callback.onResult(response)
+                        }
+                    } catch (_: Throwable) {
+                        if (!cancellationSignal.isCanceled) {
+                            callback.onResult(BeginCreateCredentialResponse.Builder().build())
+                        }
+                    }
+                }
+                cancellationSignal.setOnCancelListener { job.cancel() }
             }
 
             is BeginCreatePasswordCredentialRequest -> {
@@ -162,16 +190,19 @@ class ArxiphCredentialProviderService : CredentialProviderService() {
                     .setDescription(getString(R.string.credman_create_password_desc))
                     .setIcon(icon)
                     .build()
-                BeginCreateCredentialResponse.Builder()
+                val response = BeginCreateCredentialResponse.Builder()
                     .setCreateEntries(listOf(entry))
                     .build()
+                if (!cancellationSignal.isCanceled) {
+                    callback.onResult(response)
+                }
             }
 
-            else -> BeginCreateCredentialResponse.Builder().build()
-        }
-
-        if (!cancellationSignal.isCanceled) {
-            callback.onResult(response)
+            else -> {
+                if (!cancellationSignal.isCanceled) {
+                    callback.onResult(BeginCreateCredentialResponse.Builder().build())
+                }
+            }
         }
     }
 
@@ -242,6 +273,32 @@ class ArxiphCredentialProviderService : CredentialProviderService() {
         }
 
         /**
+         * Authorize a passkey caller against [rpId]:
+         * - Privileged browsers in [PRIVILEGED_BROWSER_ALLOWLIST_JSON] must supply a verified
+         *   web origin matching [rpId].
+         * - Non-browser native Android apps must pass Digital Asset Links verification against
+         *   `https://<rpId>/.well-known/assetlinks.json`.
+         * - Anything else fails closed (`false`).
+         */
+        suspend fun isPasskeyCallerAuthorized(
+            rpId: String,
+            callingAppInfo: CallingAppInfo?,
+            verifiedBrowserOrigin: String?,
+            dalFetcher: AssetLinksFetcher = DigitalAssetLinksVerifier.defaultFetcher,
+        ): Boolean {
+            if (!verifiedBrowserOrigin.isNullOrBlank()) {
+                return runCatching {
+                    WebAuthnJsonCodec.resolveCanonicalOrigin(rpId, verifiedBrowserOrigin)
+                }.isSuccess
+            }
+            return DigitalAssetLinksVerifier.verifyCallingApp(
+                rpId = rpId,
+                callingAppInfo = callingAppInfo,
+                fetcher = dalFetcher,
+            ) != null
+        }
+
+        /**
          * Populate unlocked [BeginGetCredentialResponse] entries for password & passkey options.
          * Shared by [ArxiphCredentialProviderService] and [CredentialProviderActivity] after unlock.
          */
@@ -250,6 +307,7 @@ class ArxiphCredentialProviderService : CredentialProviderService() {
             gateway: FfiVaultGateway,
             request: BeginGetCredentialRequest,
             nextRequestCode: () -> Int,
+            dalFetcher: AssetLinksFetcher = DigitalAssetLinksVerifier.defaultFetcher,
         ): BeginGetCredentialResponse {
             val entries = mutableListOf<CredentialEntry>()
             val callingAppInfo = request.callingAppInfo
@@ -295,6 +353,15 @@ class ArxiphCredentialProviderService : CredentialProviderService() {
 
                     is BeginGetPublicKeyCredentialOption -> {
                         val rpId = WebAuthnJsonCodec.extractRpId(option.requestJson) ?: continue
+                        val authorized = isPasskeyCallerAuthorized(
+                            rpId = rpId,
+                            callingAppInfo = callingAppInfo,
+                            verifiedBrowserOrigin = verifiedBrowserOrigin,
+                            dalFetcher = dalFetcher,
+                        )
+                        if (!authorized) {
+                            continue
+                        }
                         val lookupUri = "https://$rpId"
                         val matches = gateway.lookupForUri(lookupUri).filter { it.hasPasskey }
                         for (candidate in matches) {

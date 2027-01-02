@@ -141,7 +141,7 @@ pub struct FfiPasskeyAssertionRequest {
 /// into a 32-byte SHA-256 `client_data_hash` (Apple AutoFill, Android CredMan privileged browsers).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPasskeyCreateWithHashRequest {
-    /// Full requesting origin URL (e.g., `"https://login.example.com"` or `"android:apk-key-hash:..."`).
+    /// Full requesting web origin URL (e.g., `"https://login.example.com"`).
     pub origin: String,
     /// Relying Party ID (validated against `origin` and the Public Suffix List).
     pub rp_id: String,
@@ -165,7 +165,7 @@ pub struct FfiPasskeyCreateWithHashRequest {
 /// into a 32-byte SHA-256 `client_data_hash` (Apple AutoFill, Android CredMan privileged browsers).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiPasskeyAssertionWithHashRequest {
-    /// Full requesting origin URL (e.g., `"https://login.example.com"` or `"android:apk-key-hash:..."`).
+    /// Full requesting web origin URL (e.g., `"https://login.example.com"`).
     pub origin: String,
     /// Relying Party ID (validated against `origin` and the Public Suffix List).
     pub rp_id: String,
@@ -175,6 +175,56 @@ pub struct FfiPasskeyAssertionWithHashRequest {
     pub allow_credential_ids: Vec<Vec<u8>>,
     /// Whether the Relying Party requires user verification (`UV = 1`).
     pub user_verification_required: bool,
+}
+
+/// Digital Asset Links proof binding a native Android app (`package_name` + signing certificate
+/// SHA-256 digest) to `https://<rp_id>/.well-known/assetlinks.json`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAndroidAssetLinkProof {
+    /// Calling Android application package name (e.g., `"com.example.app"`).
+    pub package_name: String,
+    /// Exact 32-byte SHA-256 digest of the calling APK's signing certificate.
+    pub signing_cert_sha256: Vec<u8>,
+    /// Raw JSON document fetched directly over HTTPS from `https://<rp_id>/.well-known/assetlinks.json`.
+    pub asset_links_json: String,
+}
+
+/// WebAuthn credential creation request for a native Android app authorized via Digital Asset Links.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPasskeyCreateAndroidNativeRequest {
+    /// Relying Party ID (validated against PSL and [`Self::asset_link_proof`]).
+    pub rp_id: String,
+    /// Optional human-readable Relying Party display name.
+    pub rp_name: Option<String>,
+    /// Opaque RP user handle (`1..=64` bytes).
+    pub user_id: Vec<u8>,
+    /// Human-readable account identifier (`user.name`).
+    pub user_name: String,
+    /// Human-friendly display name (`user.displayName`).
+    pub user_display_name: String,
+    /// Raw WebAuthn challenge bytes supplied by the Relying Party.
+    pub challenge: Vec<u8>,
+    /// Preferred COSE algorithm IDs in RP preference order (e.g., `-49` ML-DSA-65, `-7` ES256, `-8` EdDSA).
+    pub pub_key_cred_params: Vec<i32>,
+    /// Whether the Relying Party requires user verification (`UV = 1`).
+    pub user_verification_required: bool,
+    /// Digital Asset Links proof authorizing the calling Android app for `rp_id`.
+    pub asset_link_proof: FfiAndroidAssetLinkProof,
+}
+
+/// WebAuthn assertion request for a native Android app authorized via Digital Asset Links.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPasskeyAssertionAndroidNativeRequest {
+    /// Relying Party ID (validated against PSL and [`Self::asset_link_proof`]).
+    pub rp_id: String,
+    /// Raw WebAuthn challenge bytes supplied by the Relying Party.
+    pub challenge: Vec<u8>,
+    /// Optional allow-list of acceptable credential IDs (empty means discoverable lookup).
+    pub allow_credential_ids: Vec<Vec<u8>>,
+    /// Whether the Relying Party requires user verification (`UV = 1`).
+    pub user_verification_required: bool,
+    /// Digital Asset Links proof authorizing the calling Android app for `rp_id`.
+    pub asset_link_proof: FfiAndroidAssetLinkProof,
 }
 
 /// WebAuthn assertion response returned by [`crate::FfiVaultHandle::passkey_get_assertion`].

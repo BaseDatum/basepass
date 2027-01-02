@@ -273,6 +273,110 @@ data class PasskeyAssertionWithHashInput(
 }
 
 /**
+ * Digital Asset Links proof binding a native Android caller to an RP's `assetlinks.json`.
+ */
+data class AndroidAssetLinkProof(
+    val packageName: String,
+    val signingCertSha256: ByteArray,
+    val assetLinksJson: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AndroidAssetLinkProof) return false
+        return packageName == other.packageName &&
+            signingCertSha256.contentEquals(other.signingCertSha256) &&
+            assetLinksJson == other.assetLinksJson
+    }
+
+    override fun hashCode(): Int {
+        var result = packageName.hashCode()
+        result = 31 * result + signingCertSha256.contentHashCode()
+        result = 31 * result + assetLinksJson.hashCode()
+        return result
+    }
+}
+
+/**
+ * WebAuthn credential creation parameters for a DAL-verified native Android caller.
+ */
+data class PasskeyCreateAndroidNativeInput(
+    val rpId: String,
+    val rpName: String? = null,
+    val userId: ByteArray,
+    val userName: String,
+    val userDisplayName: String,
+    val challenge: ByteArray,
+    val pubKeyCredParams: List<Int> = emptyList(),
+    val userVerificationRequired: Boolean = true,
+    val assetLinkProof: AndroidAssetLinkProof,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PasskeyCreateAndroidNativeInput) return false
+        return rpId == other.rpId &&
+            rpName == other.rpName &&
+            userId.contentEquals(other.userId) &&
+            userName == other.userName &&
+            userDisplayName == other.userDisplayName &&
+            challenge.contentEquals(other.challenge) &&
+            pubKeyCredParams == other.pubKeyCredParams &&
+            userVerificationRequired == other.userVerificationRequired &&
+            assetLinkProof == other.assetLinkProof
+    }
+
+    override fun hashCode(): Int {
+        var result = rpId.hashCode()
+        result = 31 * result + (rpName?.hashCode() ?: 0)
+        result = 31 * result + userId.contentHashCode()
+        result = 31 * result + userName.hashCode()
+        result = 31 * result + userDisplayName.hashCode()
+        result = 31 * result + challenge.contentHashCode()
+        result = 31 * result + pubKeyCredParams.hashCode()
+        result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + assetLinkProof.hashCode()
+        return result
+    }
+}
+
+/**
+ * WebAuthn assertion parameters for a DAL-verified native Android caller.
+ */
+data class PasskeyAssertionAndroidNativeInput(
+    val rpId: String,
+    val challenge: ByteArray,
+    val allowCredentialIds: List<ByteArray> = emptyList(),
+    val userVerificationRequired: Boolean = true,
+    val assetLinkProof: AndroidAssetLinkProof,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PasskeyAssertionAndroidNativeInput) return false
+        if (rpId != other.rpId ||
+            !challenge.contentEquals(other.challenge) ||
+            userVerificationRequired != other.userVerificationRequired ||
+            assetLinkProof != other.assetLinkProof ||
+            allowCredentialIds.size != other.allowCredentialIds.size
+        ) {
+            return false
+        }
+        return allowCredentialIds.indices.all { i ->
+            allowCredentialIds[i].contentEquals(other.allowCredentialIds[i])
+        }
+    }
+
+    override fun hashCode(): Int {
+        var result = rpId.hashCode()
+        result = 31 * result + challenge.contentHashCode()
+        result = 31 * result + allowCredentialIds.fold(1) { acc, bytes ->
+            31 * acc + bytes.contentHashCode()
+        }
+        result = 31 * result + userVerificationRequired.hashCode()
+        result = 31 * result + assetLinkProof.hashCode()
+        return result
+    }
+}
+
+/**
  * Non-secret vault item list/search summary returned by `listItems` and `searchItems` (Seam §4.7).
  */
 data class VaultItemSummary(
@@ -371,6 +475,13 @@ interface ArxiphVaultGateway {
     ): PasskeyCreateOutput
     suspend fun passkeyGetAssertionWithClientDataHash(
         req: PasskeyAssertionWithHashInput,
+    ): PasskeyAssertionOutput
+    suspend fun passkeyMakeCredentialAndroidNative(
+        req: PasskeyCreateAndroidNativeInput,
+        nowMs: Long,
+    ): PasskeyCreateOutput
+    suspend fun passkeyGetAssertionAndroidNative(
+        req: PasskeyAssertionAndroidNativeInput,
     ): PasskeyAssertionOutput
     suspend fun shutdown()
 }

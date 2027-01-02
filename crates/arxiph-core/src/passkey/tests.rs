@@ -24,7 +24,8 @@ use url::Url;
 use super::{
     ArxiphCredentialStore, BackupFlags, InMemoryPasskeyStorage, PasskeyAlgorithm,
     PasskeyAuthenticator, PasskeyAuthenticatorConfig, PasskeyError, PrfSeeds, StaticUserValidation,
-    StoredPasskey, hash_prf_salt, prf_inputs_from_raw_salts, validate_rp_id,
+    StoredPasskey, VerifiedAndroidAssetLink, hash_prf_salt, prf_inputs_from_raw_salts,
+    validate_rp_id,
 };
 
 /// Zero-dependency, runtime-agnostic future driver for synchronous in-memory futures.
@@ -759,6 +760,14 @@ fn rp_id_validation_enforces_origin_and_psl_rules() {
         Err(PasskeyError::InvalidRpId { .. })
     ));
 
+    // Unverified native Android origins MUST be rejected by `validate_rp_id`.
+    let android_origin =
+        origin("android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    assert!(matches!(
+        validate_rp_id("example.com", &android_origin),
+        Err(PasskeyError::InvalidRpId { .. })
+    ));
+
     // Authenticator rejects invalid RP ID before persisting any credential.
     let mut auth = make_authenticator();
     let req = sample_make_request("evil.com", b"u1", &[iana::Algorithm::ES256], None);
@@ -766,6 +775,109 @@ fn rp_id_validation_enforces_origin_and_psl_rules() {
         .expect_err("mismatched RP ID must fail");
     assert!(matches!(err, PasskeyError::InvalidRpId { .. }));
     assert!(auth.store().backend().is_empty());
+
+    // Unverified android:apk-key-hash origin MUST be rejected by make_credential too.
+    let android_req = sample_make_request("example.com", b"u2", &[iana::Algorithm::ES256], None);
+    let err = block_on(auth.make_credential(&android_origin, android_req, 1_000))
+        .expect_err("unverified Android origin must fail");
+    assert!(matches!(err, PasskeyError::InvalidRpId { .. }));
+    assert!(auth.store().backend().is_empty());
+}
+
+#[test]
+fn verified_android_asset_links_enforces_package_cert_relation_and_rp_id() {
+    let cert_digest = [0xABu8; 32];
+    let matching_fp = (0..32).map(|_| "AB").collect::<Vec<_>>().join(":");
+    let wrong_fp = (0..32).map(|_| "CD").collect::<Vec<_>>().join(":");
+    let valid_dal = format!(
+        r#"[{{
+            "relation": ["delegate_permission/common.get_login_creds"],
+            "target": {{
+                "namespace": "android_app",
+                "package_name": "com.example.mobile",
+                "sha256_cert_fingerprints": ["{matching_fp}"]
+            }}
+        }}]"#
+    );
+
+    let verified = VerifiedAndroidAssetLink::verify(
+        "Example.COM",
+        "com.example.mobile",
+        &cert_digest,
+        &valid_dal,
+    )
+    .expect("matching DAL statement must verify");
+    assert_eq!(verified.rp_id(), "example.com");
+    assert_eq!(verified.package_name(), "com.example.mobile");
+    assert!(
+        verified
+            .origin()
+            .as_str()
+            .starts_with("android:apk-key-hash:")
+    );
+
+    // Wrong package name, wrong cert fingerprint, wrong relation, localhost, and public suffix fail closed.
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify("example.com", "com.evil.app", &cert_digest, &valid_dal),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+    let wrong_cert_dal = valid_dal.replace(&matching_fp, &wrong_fp);
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify(
+            "example.com",
+            "com.example.mobile",
+            &cert_digest,
+            &wrong_cert_dal
+        ),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+    let wrong_rel_dal = valid_dal.replace("common.get_login_creds", "common.handle_all_urls");
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify(
+            "example.com",
+            "com.example.mobile",
+            &cert_digest,
+            &wrong_rel_dal
+        ),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify("localhost", "com.example.mobile", &cert_digest, &valid_dal),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify("co.uk", "com.example.mobile", &cert_digest, &valid_dal),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+    assert!(matches!(
+        VerifiedAndroidAssetLink::verify("example.com", "com.example.mobile", &[0xAB; 16], &valid_dal),
+        Err(PasskeyError::AndroidAssetLinkFailed(_))
+    ));
+
+    // Verified Android link works for matching rp_id and rejects mismatched rp_id.
+    let mut auth = make_authenticator();
+    let bad_rp_req = sample_make_request("other.com", b"u3", &[iana::Algorithm::ES256], None);
+    assert!(matches!(
+        block_on(auth.make_credential_for_verified_android_app(&verified, bad_rp_req, 1_000)),
+        Err(PasskeyError::InvalidRpId { .. })
+    ));
+
+    let ok_req = sample_make_request("example.com", b"u3", &[iana::Algorithm::ES256], None);
+    let created =
+        block_on(auth.make_credential_for_verified_android_app(&verified, ok_req, 1_000))
+            .expect("DAL-verified make_credential must succeed");
+    assert!(created.auth_data.attested_credential_data.is_some());
+
+    let bad_get = sample_get_request("other.com", None, None, true);
+    assert!(matches!(
+        block_on(auth.get_assertion_for_verified_android_app(&verified, bad_get)),
+        Err(PasskeyError::InvalidRpId { .. })
+    ));
+
+    let ok_get = sample_get_request("example.com", None, None, true);
+    let asserted = block_on(auth.get_assertion_for_verified_android_app(&verified, ok_get))
+        .expect("DAL-verified get_assertion must succeed");
+    assert!(!asserted.signature.is_empty());
 }
 
 #[test]

@@ -46,7 +46,6 @@ import com.basedatum.arxiph.vault.FfiVaultGateway
 import com.basedatum.arxiph.vault.VaultItemDraft
 import com.basedatum.arxiph.vault.VaultSessionManager
 import com.basedatum.arxiph.tokens.ArxiphTokens
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -401,27 +400,46 @@ class CredentialProviderActivity : AppCompatActivity() {
         val verifiedBrowserOrigin = ArxiphCredentialProviderService.extractVerifiedOriginOrNull(
             providerRequest.callingAppInfo,
         )
-        val nativeOrigin = verifiedBrowserOrigin ?: extractNativeAppOrigin(providerRequest.callingAppInfo)
         val preHashedClientData = publicKeyOption.clientDataHash
 
         uiScope.launch {
             val outcome = runCatching {
                 val rpId = WebAuthnJsonCodec.extractRpId(publicKeyOption.requestJson)
                     ?: error("Missing or invalid rpId in passkey assertion request")
-                val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(rpId, nativeOrigin)
-                val assertionOutput = if (preHashedClientData != null) {
-                    val withHashInput = WebAuthnJsonCodec.parseAssertionWithHashRequest(
-                        requestJson = publicKeyOption.requestJson,
-                        resolvedOrigin = canonicalOrigin,
-                        clientDataHash = preHashedClientData,
+                val assertionOutput = if (verifiedBrowserOrigin != null) {
+                    val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(
+                        rpId = rpId,
+                        verifiedBrowserOrigin = verifiedBrowserOrigin,
                     )
-                    gateway.passkeyGetAssertionWithClientDataHash(withHashInput)
+                    if (preHashedClientData != null) {
+                        val withHashInput = WebAuthnJsonCodec.parseAssertionWithHashRequest(
+                            requestJson = publicKeyOption.requestJson,
+                            resolvedOrigin = canonicalOrigin,
+                            clientDataHash = preHashedClientData,
+                        )
+                        gateway.passkeyGetAssertionWithClientDataHash(withHashInput)
+                    } else {
+                        val assertionInput = WebAuthnJsonCodec.parseAssertionRequest(
+                            requestJson = publicKeyOption.requestJson,
+                            resolvedOrigin = canonicalOrigin,
+                        )
+                        gateway.passkeyGetAssertion(assertionInput)
+                    }
                 } else {
-                    val assertionInput = WebAuthnJsonCodec.parseAssertionRequest(
+                    require(preHashedClientData == null) {
+                        "Pre-hashed clientDataHash is only permitted for verified privileged browsers"
+                    }
+                    val verifiedDal = withContext(Dispatchers.IO) {
+                        DigitalAssetLinksVerifier.verifyCallingApp(
+                            rpId = rpId,
+                            callingAppInfo = providerRequest.callingAppInfo,
+                        )
+                    } ?: error("Calling app failed Digital Asset Links verification for $rpId")
+                    val nativeInput = WebAuthnJsonCodec.parseAssertionAndroidNativeRequest(
                         requestJson = publicKeyOption.requestJson,
-                        resolvedOrigin = canonicalOrigin,
+                        dal = verifiedDal,
                     )
-                    gateway.passkeyGetAssertion(assertionInput)
+                    gateway.passkeyGetAssertionAndroidNative(nativeInput)
                 }
                 WebAuthnJsonCodec.encodeAssertionResponse(assertionOutput)
             }
@@ -451,31 +469,53 @@ class CredentialProviderActivity : AppCompatActivity() {
         val verifiedBrowserOrigin = ArxiphCredentialProviderService.extractVerifiedOriginOrNull(
             providerRequest.callingAppInfo,
         )
-        val nativeOrigin = verifiedBrowserOrigin ?: extractNativeAppOrigin(providerRequest.callingAppInfo)
         val preHashedClientData = createRequest.clientDataHash
 
         uiScope.launch {
             val outcome = runCatching {
                 val rpId = WebAuthnJsonCodec.extractRpId(createRequest.requestJson)
                     ?: error("Missing or invalid rp.id in passkey creation request")
-                val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(rpId, nativeOrigin)
-                val createOutput = if (preHashedClientData != null) {
-                    val withHashInput = WebAuthnJsonCodec.parseCreateWithHashRequest(
-                        requestJson = createRequest.requestJson,
-                        resolvedOrigin = canonicalOrigin,
-                        clientDataHash = preHashedClientData,
+                val createOutput = if (verifiedBrowserOrigin != null) {
+                    val canonicalOrigin = WebAuthnJsonCodec.resolveCanonicalOrigin(
+                        rpId = rpId,
+                        verifiedBrowserOrigin = verifiedBrowserOrigin,
                     )
-                    gateway.passkeyMakeCredentialWithClientDataHash(
-                        req = withHashInput,
-                        nowMs = System.currentTimeMillis(),
-                    )
+                    if (preHashedClientData != null) {
+                        val withHashInput = WebAuthnJsonCodec.parseCreateWithHashRequest(
+                            requestJson = createRequest.requestJson,
+                            resolvedOrigin = canonicalOrigin,
+                            clientDataHash = preHashedClientData,
+                        )
+                        gateway.passkeyMakeCredentialWithClientDataHash(
+                            req = withHashInput,
+                            nowMs = System.currentTimeMillis(),
+                        )
+                    } else {
+                        val createInput = WebAuthnJsonCodec.parseCreateRequest(
+                            requestJson = createRequest.requestJson,
+                            resolvedOrigin = canonicalOrigin,
+                        )
+                        gateway.passkeyMakeCredential(
+                            req = createInput,
+                            nowMs = System.currentTimeMillis(),
+                        )
+                    }
                 } else {
-                    val createInput = WebAuthnJsonCodec.parseCreateRequest(
+                    require(preHashedClientData == null) {
+                        "Pre-hashed clientDataHash is only permitted for verified privileged browsers"
+                    }
+                    val verifiedDal = withContext(Dispatchers.IO) {
+                        DigitalAssetLinksVerifier.verifyCallingApp(
+                            rpId = rpId,
+                            callingAppInfo = providerRequest.callingAppInfo,
+                        )
+                    } ?: error("Calling app failed Digital Asset Links verification for $rpId")
+                    val nativeInput = WebAuthnJsonCodec.parseCreateAndroidNativeRequest(
                         requestJson = createRequest.requestJson,
-                        resolvedOrigin = canonicalOrigin,
+                        dal = verifiedDal,
                     )
-                    gateway.passkeyMakeCredential(
-                        req = createInput,
+                    gateway.passkeyMakeCredentialAndroidNative(
+                        req = nativeInput,
                         nowMs = System.currentTimeMillis(),
                     )
                 }
@@ -493,18 +533,6 @@ class CredentialProviderActivity : AppCompatActivity() {
                 )
             }
         }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun extractNativeAppOrigin(
-        callingAppInfo: androidx.credentials.provider.CallingAppInfo,
-    ): String? {
-        val signingInfo = callingAppInfo.signingInfo
-        val certBytes = signingInfo.apkContentsSigners?.firstOrNull()?.toByteArray()
-            ?: signingInfo.signingCertificateHistory?.firstOrNull()?.toByteArray()
-            ?: return null
-        val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
-        return WebAuthnJsonCodec.resolveNativeAndroidOrigin(digest)
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)

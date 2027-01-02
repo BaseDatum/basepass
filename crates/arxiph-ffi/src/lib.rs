@@ -59,10 +59,11 @@ pub use keychain::{
     current_apple_keychain_sharing, register_platform_key_store,
 };
 pub use types::{
-    FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft, FfiItemSummary,
-    FfiPasskeyAssertionRequest, FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
-    FfiPasskeyCreateRequest, FfiPasskeyCreateResponse, FfiPasskeyCreateWithHashRequest,
-    FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus, FfiSyncWindowReport, FfiTotpCode,
-    FfiWakeConfig,
+    FfiAndroidAssetLinkProof, FfiCredentialMatch, FfiCredentialSecret, FfiItemDraft,
+    FfiItemSummary, FfiPasskeyAssertionAndroidNativeRequest, FfiPasskeyAssertionRequest,
+    FfiPasskeyAssertionResponse, FfiPasskeyAssertionWithHashRequest,
+    FfiPasskeyCreateAndroidNativeRequest, FfiPasskeyCreateRequest, FfiPasskeyCreateResponse,
+    FfiPasskeyCreateWithHashRequest, FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus,
+    FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
 };
 pub use vault::FfiVaultHandle;
