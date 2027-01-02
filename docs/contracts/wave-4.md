@@ -785,7 +785,8 @@ impl<'a> TravelModeManager<'a> {
 ```rust
 use basepass_core::ids::VaultId;
 use basepass_crypto::recipient::{RecipientPublicKey, RecipientSecretKey, RecipientWrappedKey};
-use basepass_crypto::signature::{HybridSigningKey, TaggedSignature, TaggedVerifyingKey};
+use basepass_crypto::signature::{VaultSignature, VaultSigningKey, VaultVerifyingKey};
+use basepass_crypto::SecurityLevel;
 use basepass_crypto::{SecretBytes, SecretString, VaultItemKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -884,15 +885,17 @@ pub struct EmergencyGrantRecord {
     pub has_sealed_envelope: bool,
 }
 
-/// Signed request/decision receipt verified via ML-DSA-65 + Ed25519 composite keys.
+/// Signed request/decision receipt verified under the vault's level-bound suite
+/// (`ML-DSA-87` on CNSA 2.0, `ML-DSA-65 + Ed25519` on Standard).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignedEmergencyTransition {
+    pub security_level: SecurityLevel,
     pub grant_id: Uuid,
     pub action: String, // "request" | "approve" | "reject" | "revoke"
     pub actor_id: String,
     pub occurred_at_ms: u64,
-    pub signer_verifying_key: TaggedVerifyingKey,
-    pub signature: TaggedSignature,
+    pub signer_verifying_key: VaultVerifyingKey,
+    pub signature: VaultSignature,
 }
 
 /// Manager for post-quantum Emergency Access & guardian recovery (`T40`).
@@ -918,25 +921,33 @@ impl<'a> EmergencyAccessManager<'a> {
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError>;
 
-    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) and
-    /// [`TaggedVerifyingKey`] (ML-DSA-65 + Ed25519) are verified, pinning `guardian_vk`,
-    /// sealing [`EmergencyRecoverySecret`] via X-Wing, and signing the manifest with
-    /// `grantor_signing_key`.
+    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] and level-bound
+    /// [`VaultVerifyingKey`] are verified, pinning `guardian_vk` (its suite must meet the vault's
+    /// `SecurityLevel`), sealing [`EmergencyRecoverySecret`] and signing the manifest with
+    /// `grantor_signing_key` (`ML-KEM-1024 + ML-DSA-87` on CNSA 2.0, `X-Wing + ML-DSA-65/Ed25519`
+    /// on Standard).
     pub fn confirm_guardian_and_seal(
         &self,
         grant_id: Uuid,
         guardian_pk: &RecipientPublicKey,
-        guardian_vk: &TaggedVerifyingKey,
+        guardian_vk: &VaultVerifyingKey,
         recovery_secret: &EmergencyRecoverySecret,
-        grantor_signing_key: &HybridSigningKey,
+        grantor_signing_key: &VaultSigningKey,
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError>;
+
+    /// Pin or rotate a guardian's level-bound verifying key; later requests must be signed by it.
+    pub fn pin_guardian_verifying_key(
+        &self,
+        grant_id: Uuid,
+        guardian_vk: &VaultVerifyingKey,
+    ) -> Result<(), StoreError>;
 
     /// List all Emergency Access grants for this vault (strictly metadata-only).
     pub fn list_grants(&self) -> Result<Vec<EmergencyGrantRecord>, StoreError>;
 
     /// Record a signed guardian emergency access request (`Confirmed -> RecoveryRequested`),
-    /// requiring a pinned guardian verifying key, verifying `transition` with ML-DSA-65 + Ed25519,
+    /// requiring a pinned guardian verifying key, verifying `transition` under the vault's suite,
     /// and starting `wait_period_secs` from the owner's local receipt time `now_ms`.
     pub fn submit_recovery_request(
         &self,
@@ -980,23 +991,26 @@ impl<'a> EmergencyAccessManager<'a> {
     ) -> Result<PqEmergencyEnvelope, StoreError>;
 
     /// Offline guardian-side verification & decryption:
-    /// 1. Verifies ML-DSA-65 + Ed25519 composite signature against `expected_grantor_vk`.
-    /// 2. Unwraps X-Wing envelope with `guardian_sk` checking domain AAD.
-    /// 3. Zeroizes intermediate buffers on drop.
+    /// 1. Enforces `envelope.security_level.meets(expected_min_level)`.
+    /// 2. Verifies the level-bound signature against the pinned `expected_grantor_vk`.
+    /// 3. Unwraps the HPKE envelope with `guardian_sk` checking domain AAD.
+    /// 4. Zeroizes intermediate buffers on drop.
     pub fn open_emergency_envelope(
         envelope: &PqEmergencyEnvelope,
         guardian_sk: &RecipientSecretKey,
-        expected_grantor_vk: &TaggedVerifyingKey,
+        expected_grantor_vk: &VaultVerifyingKey,
+        expected_min_level: SecurityLevel,
     ) -> Result<EmergencyRecoverySecret, StoreError>;
 }
 
-/// Helper for guardians/owners to create an ML-DSA-65 + Ed25519 [`SignedEmergencyTransition`].
+/// Helper for guardians/owners to create a level-bound [`SignedEmergencyTransition`].
 pub fn sign_emergency_transition(
+    security_level: SecurityLevel,
     grant_id: Uuid,
     action: &str,
     actor_id: &str,
     occurred_at_ms: u64,
-    signing_key: &HybridSigningKey,
+    signing_key: &VaultSigningKey,
 ) -> Result<SignedEmergencyTransition, StoreError>;
 ```
 

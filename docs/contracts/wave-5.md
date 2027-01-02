@@ -210,6 +210,8 @@ Verified directly against `crates/basepass-ffi/{uniffi.toml, src/{lib,vault,type
   - `FfiPasskeyCreateRequest { origin, rp_id, rp_name, user_id, user_name, user_display_name, challenge, pub_key_cred_params, user_verification_required, user_verified }`
   - `FfiPasskeyCreateResponse { credential_id, attestation_object, client_data_json, algorithm }`
   - `FfiPasskeyAssertionRequest { origin, rp_id, challenge, allow_credential_ids, user_verification_required, user_verified }`
+  - `FfiAndroidAssetLinkProof { package_name, signing_cert_sha256, asset_links_json }`
+  - `FfiPasskeyCreateAndroidNativeRequest { rp_id, rp_name, user_id, user_name, user_display_name, challenge, pub_key_cred_params, user_verification_required, user_verified, asset_link_proof }` and `FfiPasskeyAssertionAndroidNativeRequest { rp_id, challenge, allow_credential_ids, user_verification_required, user_verified, asset_link_proof }` (native Android callers; Digital Asset Links verified in Rust before any ceremony). `user_verified` is `true` only after a fresh biometric or master-password unlock in the host; `false` yields `UV = 0` and fails closed when UV is required.
   - `FfiPasskeyAssertionResponse { credential_id, authenticator_data, client_data_json, signature, user_handle }`
   - `FfiError::{Locked, InvalidCredentials { detail }, NotFound { detail }, Platform { detail }, Passkey { detail }, Internal { detail }}`
 - **Android JNI symbols (`crates/basepass-ffi/src/android_jni.rs`):**

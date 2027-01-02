@@ -359,25 +359,29 @@ impl<'a> SharedVaultManager<'a> {
         change: PermissionsChange,
     ) -> Result<Permissions, StoreError>;
 
-    /// Evict `member_id_hex` via `pb.remove_member`, immediately rotate `vault_meta.vault_item_key`
-    /// (incrementing `key_version`), re-wrap every `vault_items.wrapped_item_key` under the new
-    /// `VaultItemKey`, and produce X-Wing `PqVaultKeyEnvelope`s for remaining `recipient_keys`
-    /// signed with `issuer_signing_key` (ML-DSA-65 + Ed25519).
+    /// Evict `member_id_hex` via `pb.remove_member`, rotate `vault_meta.vault_item_key`
+    /// (incrementing `key_version`), mint a fresh `ItemKey` per item and a fresh file key per
+    /// attachment (re-encrypting payloads and blobs) in ONE SQLite transaction, and produce
+    /// level-bound `PqVaultKeyEnvelope`s for `remaining_recipients` (ML-KEM-1024 + ML-DSA-87 on
+    /// CNSA 2.0, X-Wing + ML-DSA-65/Ed25519 on Standard) persisted in `vault_key_handoffs`.
     pub async fn evict_member_and_rotate_keys(
         &self,
         share_id: &str,
         member_id_hex: &str,
         remaining_recipients: &[(String, RecipientPublicKey)],
-        issuer_signing_key: &HybridSigningKey,
+        issuer_signing_key: &VaultSigningKey,
         now_ms: u64,
     ) -> Result<EvictionRotationReport, StoreError>;
 
-    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient (X-Wing + ML-DSA-65)
-    /// against the caller's pinned `expected_issuer_vk`.
+    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient: refuses envelopes
+    /// below `expected_min_level`, compares the embedded issuer key against the pinned
+    /// `expected_issuer_vk` in constant time, and verifies the attestation before any KEM
+    /// decapsulation.
     pub fn open_vault_key_envelope(
         envelope: &PqVaultKeyEnvelope,
         recipient_sk: &RecipientSecretKey,
-        expected_issuer_vk: &TaggedVerifyingKey,
+        expected_min_level: SecurityLevel,
+        expected_issuer_vk: &VaultVerifyingKey,
     ) -> Result<VaultItemKey, StoreError>;
 
     /// Create an enterprise tenant (`pb.tenant().create`), refusing if `self.vault` is `personal.db`.
