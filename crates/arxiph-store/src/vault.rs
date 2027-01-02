@@ -399,6 +399,7 @@ pub struct ArxiphVault {
     setup_required: AtomicBool,
     /// `true` when the handle opened sealed and sync started before the first unlock (the blob
     /// fetch scheduler cannot start while sealed and needs a sync restart after unlock).
+    #[cfg(feature = "sync")]
     sync_started_sealed: AtomicBool,
     search_index: Arc<RwLock<InMemorySearchIndex>>,
     changes_tx: broadcast::Sender<ItemChangeEvent>,
@@ -575,8 +576,6 @@ impl ArxiphVault {
         let opened_sealed = pb.is_locked();
         #[cfg(feature = "sync")]
         let sync_started_sealed = opened_sealed && pb.is_sync_running();
-        #[cfg(not(feature = "sync"))]
-        let sync_started_sealed = false;
 
         let mut vault = Self {
             pb,
@@ -589,6 +588,7 @@ impl ArxiphVault {
             #[cfg(feature = "insecure-unprotected-vaults")]
             allow_loopback_links: AtomicBool::new(false),
             setup_required: AtomicBool::new(false),
+            #[cfg(feature = "sync")]
             sync_started_sealed: AtomicBool::new(sync_started_sealed),
             search_index,
             changes_tx,
