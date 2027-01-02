@@ -299,4 +299,106 @@ final class ArxiphCredentialProviderTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testSavePasswordSelectorsMatchAppleIOS262ObjCABI() {
+        XCTAssertEqual(
+            SavePasswordSelectors.prepareInterface,
+            "prepareInterfaceForSavePasswordRequest:"
+        )
+        XCTAssertEqual(
+            SavePasswordSelectors.performWithoutUserInteraction,
+            "performWithoutUserInteractionIfPossibleWithSavePasswordRequest:"
+        )
+        XCTAssertEqual(
+            SavePasswordSelectors.completeRequest,
+            "completeSavePasswordRequestWithCompletionHandler:"
+        )
+    }
+
+    func testPendingSaveSidecarsAreExcludedFromBackup() {
+        XCTAssertTrue(ArxiphAppGroupConfig.backupExcludedSidecarSuffixes.contains(".arxiph-save-pk"))
+        XCTAssertTrue(ArxiphAppGroupConfig.backupExcludedSidecarSuffixes.contains(".arxiph-pending-saves"))
+    }
+
+    #if canImport(AuthenticationServices)
+    func testSavePasswordRequestPayloadExtractionAndMissingOptionalKeysDoNotCrash() throws {
+        final class MockSaveRequestWithTitle: NSObject {
+            @objc let serviceIdentifier: ASCredentialServiceIdentifier
+            @objc let credential: ASPasswordCredential
+            @objc let title: String?
+
+            init(service: ASCredentialServiceIdentifier, credential: ASPasswordCredential, title: String?) {
+                self.serviceIdentifier = service
+                self.credential = credential
+                self.title = title
+            }
+        }
+
+        final class MockSaveRequestWithoutTitle: NSObject {
+            @objc let serviceIdentifier: ASCredentialServiceIdentifier
+            @objc let credential: ASPasswordCredential
+
+            init(service: ASCredentialServiceIdentifier, credential: ASPasswordCredential) {
+                self.serviceIdentifier = service
+                self.credential = credential
+            }
+        }
+
+        let service = ASCredentialServiceIdentifier(identifier: "example.com", type: .domain)
+        let credential = ASPasswordCredential(user: "owner@example.com", password: "secret-save-password!")
+
+        let withTitle = MockSaveRequestWithTitle(
+            service: service,
+            credential: credential,
+            title: "  Example Account  "
+        )
+        let parsedWithTitle = try XCTUnwrap(SavePasswordRequestPayload(request: withTitle))
+        XCTAssertEqual(parsedWithTitle.serviceIdentifier, "example.com")
+        XCTAssertEqual(parsedWithTitle.uri, "https://example.com")
+        XCTAssertEqual(parsedWithTitle.username, "owner@example.com")
+        XCTAssertEqual(parsedWithTitle.password, "secret-save-password!")
+        XCTAssertEqual(parsedWithTitle.title, "Example Account")
+        XCTAssertFalse(parsedWithTitle.debugDescription.contains("secret-save-password!"))
+        XCTAssertTrue(parsedWithTitle.debugDescription.contains(arxiphRedactedPlaceholder))
+
+        // Must NOT throw NSUndefinedKeyException when `title` selector is absent.
+        let withoutTitle = MockSaveRequestWithoutTitle(service: service, credential: credential)
+        let parsedWithoutTitle = try XCTUnwrap(SavePasswordRequestPayload(request: withoutTitle))
+        XCTAssertNil(parsedWithoutTitle.title)
+        XCTAssertEqual(parsedWithoutTitle.uri, "https://example.com")
+
+        // Empty password or unrelated NSObject fails closed returning nil.
+        let emptyPassword = MockSaveRequestWithoutTitle(
+            service: service,
+            credential: ASPasswordCredential(user: "owner@example.com", password: "")
+        )
+        XCTAssertNil(SavePasswordRequestPayload(request: emptyPassword))
+        XCTAssertNil(SavePasswordRequestPayload(request: NSObject()))
+    }
+
+    func testSavePasswordCompletionInvokesVoidSelectorSafely() {
+        final class MockSaveExtensionContext: NSObject {
+            var completedCount = 0
+
+            @objc(completeSavePasswordRequestWithCompletionHandler:)
+            func completeSavePasswordRequest(completionHandler: ((Bool) -> Void)?) {
+                completedCount += 1
+                completionHandler?(false)
+            }
+        }
+
+        let context = MockSaveExtensionContext()
+        var handlerCalled = false
+        let invoked = SavePasswordRequestPayload.completeSavePasswordRequest(on: context) { expired in
+            XCTAssertFalse(expired)
+            handlerCalled = true
+        }
+        XCTAssertTrue(invoked)
+        XCTAssertEqual(context.completedCount, 1)
+        XCTAssertTrue(handlerCalled)
+
+        // Unsupported context returns false instead of crashing.
+        XCTAssertFalse(SavePasswordRequestPayload.completeSavePasswordRequest(on: NSObject()))
+    }
+    #endif
 }

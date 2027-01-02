@@ -18,8 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arxiph_core::generator::{PasswordConfig, generate_password};
 use arxiph_core::ids::ItemId;
 use arxiph_core::item::{
-    ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, PasswordHistoryEntry,
-    SecureNoteItem, VaultItem,
+    ItemContent, ItemMetadata, ItemPayload, LoginItem, LoginUri, NoteFormat, SecureNoteItem,
+    VaultItem,
 };
 use arxiph_core::totp::{DEFAULT_DIGITS, DEFAULT_PERIOD_SECS, TotpAlgorithm, TotpSecret};
 use arxiph_core::uri::{MatchMode, extract_primary_domain};
@@ -27,8 +27,9 @@ use arxiph_crypto::ItemType;
 use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use arxiph_platform::unlock::{KdfTargetProfile, UnlockController};
 use arxiph_store::{
-    ArxiphVault, ItemFilter, SearchQuery, VaultOpenOptions, VaultPasskeyStorage, VaultProfile,
-    VaultStore, default_lock_config,
+    ArxiphVault, ItemFilter, SaveLoginAction, SearchQuery, VaultOpenOptions, VaultPasskeyStorage,
+    VaultProfile, VaultStore, default_lock_config, has_pending_save_public_key,
+    queue_sealed_login_save as store_queue_sealed_login_save,
 };
 use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{BiometricPromptOptions, Options, PasskeyPrfKeyGate};
@@ -390,40 +391,89 @@ fn new_item_id(now_ms: u64) -> Result<ItemId, FfiError> {
     Ok(ItemId::new_v7(now_ms, rand))
 }
 
-/// Make `password` the login's current password, moving a different previous password into its
-/// password history (Private Base also keeps its own secret-column history on `put_item`).
-fn replace_login_password(
-    login: &mut LoginItem,
-    password: SecretString,
-    now_ms: u64,
-) -> FfiSaveLoginAction {
-    match login.password.take() {
-        Some(old) if old.expose_secret() == password.expose_secret() => {
-            login.password = Some(old);
-            FfiSaveLoginAction::Unchanged
-        }
-        old => {
-            if let Some(old) = old.filter(|pw| !pw.expose_secret().is_empty()) {
-                login
-                    .password_history
-                    .push(PasswordHistoryEntry::new(old, now_ms));
-            }
-            login.password = Some(password);
-            FfiSaveLoginAction::Updated
-        }
+fn map_save_login_action(action: SaveLoginAction) -> FfiSaveLoginAction {
+    match action {
+        SaveLoginAction::Created => FfiSaveLoginAction::Created,
+        SaveLoginAction::Updated => FfiSaveLoginAction::Updated,
+        SaveLoginAction::Unchanged => FfiSaveLoginAction::Unchanged,
     }
 }
 
-/// Usernames captured by a save-password prompt match stored logins trimmed and
-/// ASCII-case-insensitively (`Alice@Example.com` and `alice@example.com` are one account);
-/// an absent username only matches a login without one.
-fn save_usernames_match(stored: Option<&str>, saved: Option<&str>) -> bool {
-    let stored = stored.map(str::trim).filter(|s| !s.is_empty());
-    match (stored, saved) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
+/// Seal a login captured while the vault is locked and enqueue it durably beside `db_path`
+/// (`<db_path>.arxiph-pending-saves/<entry_id>.sealed`) without opening SQLite, touching the OS
+/// keychain, or running Argon2id.
+///
+/// Offloads post-quantum HPKE encapsulation (`ML-KEM-1024` / X-Wing) off Swift's 512 KiB
+/// cooperative stack. Returns [`FfiError::Locked`] if `<db_path>.arxiph-save-pk` has not been
+/// published yet (a vault that has never been unlocked since upgrading must unlock once first).
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn queue_sealed_login_save(
+    db_path: String,
+    uri: String,
+    username: String,
+    password: String,
+    title: Option<String>,
+    now_ms: u64,
+) -> Result<FfiSaveLoginResult, FfiError> {
+    let trimmed_path = db_path.trim().to_owned();
+    if trimmed_path.is_empty() {
+        return Err(FfiError::Platform {
+            detail: "vault database path must not be empty".to_owned(),
+        });
     }
+    let trimmed_uri = uri.trim().to_owned();
+    if trimmed_uri.is_empty() {
+        return Err(FfiError::Platform {
+            detail: "save_login requires a website or app URI".to_owned(),
+        });
+    }
+    let secret_password = SecretString::from(password);
+    if secret_password.expose_secret().is_empty() {
+        return Err(FfiError::InvalidCredentials {
+            detail: "saved password must not be empty".to_owned(),
+        });
+    }
+    let effective_now = if now_ms == 0 {
+        current_unix_ms()
+    } else {
+        now_ms
+    };
+    let queued = run_on_pq_stack(async move {
+        let path = std::path::PathBuf::from(trimmed_path);
+        store_queue_sealed_login_save(
+            &path,
+            &trimmed_uri,
+            &username,
+            &secret_password,
+            title.as_deref(),
+            effective_now,
+        )
+        .map_err(|err| match err {
+            arxiph_store::StoreError::NotFound {
+                kind: "pending_save_key",
+                ..
+            } => FfiError::Locked,
+            other => map_store_error(other),
+        })
+    })
+    .await?;
+    release_apple_malloc_pressure();
+    Ok(FfiSaveLoginResult {
+        item_id: queued.entry_id.to_string(),
+        action: FfiSaveLoginAction::Queued,
+        title: queued.title,
+        username: queued.username,
+        primary_domain: queued.primary_domain,
+    })
+}
+
+/// Fast existence check for `<db_path>.arxiph-save-pk`, indicating whether locked AutoFill saves
+/// can be sealed to the vault without unlocking first.
+#[uniffi::export]
+#[must_use]
+pub fn has_pending_save_sealing_key(db_path: String) -> bool {
+    let trimmed = db_path.trim();
+    !trimmed.is_empty() && has_pending_save_public_key(std::path::Path::new(trimmed))
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -1429,105 +1479,89 @@ impl FfiVaultHandle {
                 detail: "saved password must not be empty".to_owned(),
             });
         }
-        let username = clean_opt(Some(username));
         let effective_now = if now_ms == 0 {
             current_unix_ms()
         } else {
             now_ms
         };
 
-        let candidates = vault
-            .match_uri(&uri, MatchMode::Domain)
+        let saved = vault
+            .save_login(&uri, &username, &password, title.as_deref(), effective_now)
             .await
             .map_err(map_store_error)?;
-        let mut existing = None;
-        for meta in candidates {
-            if meta.is_deleted() || meta.item_type != ItemType::Login {
-                continue;
-            }
-            let item = vault.get_item(meta.id).await.map_err(map_store_error)?;
-            if let ItemContent::Login(login) = &item.payload.content
-                && save_usernames_match(login.username.as_deref(), username.as_deref())
-            {
-                existing = Some(item);
-                break;
-            }
+
+        // Ensure `<db_path>.arxiph-save-pk` exists after an unlocked save so future locked
+        // AutoFill saves can seal durably without prompting for unlock.
+        if let Some(db_path) = vault.db_path()
+            && !has_pending_save_public_key(db_path)
+        {
+            let pk_vault = Arc::clone(&vault);
+            let _ = run_on_pq_stack(async move {
+                let _ = pk_vault.ensure_pending_save_public_key();
+                Ok(())
+            })
+            .await;
         }
 
-        let (mut item, action) = match existing {
-            Some(mut item) => {
-                let action = match &mut item.payload.content {
-                    ItemContent::Login(login) => {
-                        replace_login_password(login, password, effective_now)
-                    }
-                    _ => {
-                        return Err(FfiError::Internal {
-                            detail: "save_login matched a non-login item".to_owned(),
-                        });
-                    }
-                };
-                (item, action)
-            }
-            None => {
-                let primary_domain = extract_primary_domain(&uri);
-                let title = clean_opt(title)
-                    .or_else(|| primary_domain.clone())
-                    .unwrap_or_else(|| uri.clone());
-                let uris = vec![LoginUri::new(uri, None)];
-                let login = LoginItem {
-                    username: username.clone(),
-                    password: Some(password),
-                    uris: uris.clone(),
-                    totp: None,
-                    passkeys: Vec::new(),
-                    password_history: Vec::new(),
-                };
-                let mut meta = ItemMetadata::new(
-                    new_item_id(effective_now)?,
-                    vault.vault_id(),
-                    ItemType::Login,
-                    title,
-                    effective_now,
-                );
-                meta.subtitle = username;
-                meta.uris = uris;
-                meta.primary_domain = primary_domain;
-                let item = VaultItem {
-                    metadata: meta,
-                    payload: ItemPayload::new(ItemContent::Login(Box::new(login))),
-                };
-                (item, FfiSaveLoginAction::Created)
-            }
-        };
-
-        let saved = if action == FfiSaveLoginAction::Unchanged {
-            item.metadata
-        } else {
-            item.metadata.updated_at_ms = effective_now;
-            vault
-                .put_item(&item, effective_now)
-                .await
-                .map_err(map_store_error)?
-        };
         shrink_mobile_sqlite_memory(&vault);
         release_apple_malloc_pressure();
 
-        let primary_domain = saved.primary_domain.clone().or_else(|| {
-            saved
-                .uris
-                .iter()
-                .find_map(|u| extract_primary_domain(&u.uri))
-        });
         Ok(FfiSaveLoginResult {
-            item_id: saved.id.to_string(),
-            action,
+            item_id: saved.item_id.to_string(),
+            action: map_save_login_action(saved.action),
             title: saved.title,
-            username: match &item.payload.content {
-                ItemContent::Login(login) => login.username.clone(),
-                _ => None,
-            },
-            primary_domain,
+            username: saved.username,
+            primary_domain: saved.primary_domain,
         })
+    }
+
+    /// Save a login immediately when unlocked, or seal and enqueue it durably under the vault's
+    /// post-quantum public key when locked (`FfiSaveLoginAction::Queued`).
+    pub async fn save_login_or_queue(
+        &self,
+        uri: String,
+        username: String,
+        password: String,
+        title: Option<String>,
+        now_ms: u64,
+    ) -> Result<FfiSaveLoginResult, FfiError> {
+        let vault = self.vault_arc()?;
+        if !vault.is_locked() {
+            return self
+                .save_login(uri, username, password, title, now_ms)
+                .await;
+        }
+        let db_path = vault
+            .db_path()
+            .ok_or(FfiError::Locked)?
+            .to_string_lossy()
+            .into_owned();
+        drop(vault);
+        queue_sealed_login_save(db_path, uri, username, password, title, now_ms).await
+    }
+
+    /// Publish the vault's post-quantum pending-save sealing key (once) and ingest any logins
+    /// queued while locked. Intended to be called from a background task *after* unlock returns
+    /// so unlock latency is never affected.
+    ///
+    /// Returns the number of queued logins ingested into the vault.
+    pub async fn drain_pending_saves(&self) -> Result<u32, FfiError> {
+        let vault = self.vault_arc()?;
+        if vault.is_locked() {
+            return Err(FfiError::Locked);
+        }
+        let vault_for_drain = Arc::clone(&vault);
+        let report = run_on_pq_stack(async move {
+            let _ = vault_for_drain.ensure_pending_save_public_key();
+            vault_for_drain
+                .drain_pending_saves()
+                .await
+                .map_err(map_store_error)
+        })
+        .await?;
+        shrink_mobile_sqlite_memory(&vault);
+        release_apple_malloc_pressure();
+        Ok(u32::try_from(report.ingested).unwrap_or(u32::MAX))
     }
 
     /// Soft-delete (`permanent == false`) or permanently purge (`permanent == true`) an item
@@ -2045,6 +2079,255 @@ mod tests {
                 .is_empty(),
             "rejected saves must not create items"
         );
+        handle.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ffi_extension_unlocked_save_opens_same_app_vault_with_sync_capture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("Personal.sqlite3");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        // 1. Main app creates the vault with `LOCAL_VAULT_DATABASE_NAME` ("main") and sets the
+        //    master password, then locks and closes (as on iOS background suspension).
+        let app_vault = ArxiphVault::open(
+            &db_path,
+            VaultOpenOptions {
+                profile: VaultProfile::Mobile,
+                vault_name: "Personal".to_owned(),
+                lock_config: default_lock_config(),
+                privatebase_options: Options {
+                    database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
+                    keystore: QuickstartKeystore::InMemoryTest,
+                    lan_discovery: false,
+                    network_enabled: false,
+                    relay_presence_discovery: false,
+                    ..Options::default()
+                },
+                ..VaultOpenOptions::default()
+            },
+        )
+        .await
+        .expect("app opens vault");
+        app_vault
+            .configure_master_password(
+                &SecretString::from(SAVE_MASTER_PASSWORD),
+                KdfTargetProfile::MobileLowMemory.to_privatebase(),
+            )
+            .expect("set master password");
+        assert!(app_vault.close().await);
+
+        // 2. AutoFill extension opens the exact same file via FFI, unlocks, saves a password,
+        //    and closes.
+        let ext = open_mobile_with_keystore(
+            path_str.clone(),
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .expect("extension opens shared vault");
+        assert!(ext.is_locked());
+        ext.unlock_with_password(SAVE_MASTER_PASSWORD.to_owned())
+            .expect("extension unlocks");
+        let saved = ext
+            .save_login(
+                "https://app.example.io/signin".to_owned(),
+                "owner@example.io".to_owned(),
+                "ext-unlocked-secret-1!".to_owned(),
+                Some("Example IO".to_owned()),
+                1_767_052_800_000,
+            )
+            .await
+            .expect("extension saves login");
+        assert_eq!(saved.action, FfiSaveLoginAction::Created);
+        assert!(
+            has_pending_save_sealing_key(path_str.clone()),
+            "unlocked extension save must ensure the sealing public key exists for future locked saves"
+        );
+        ext.close().await;
+
+        // 3. Main app reopens the same vault, unlocks, sees the item, and confirms Private Base
+        //    SQLite CRDT change capture recorded the write for sync.
+        let app_reopened = ArxiphVault::open(
+            &db_path,
+            VaultOpenOptions {
+                profile: VaultProfile::Mobile,
+                vault_name: "Personal".to_owned(),
+                lock_config: default_lock_config(),
+                privatebase_options: Options {
+                    database_name: arxiph_store::LOCAL_VAULT_DATABASE_NAME.to_owned(),
+                    keystore: QuickstartKeystore::InMemoryTest,
+                    lan_discovery: false,
+                    network_enabled: false,
+                    relay_presence_discovery: false,
+                    ..Options::default()
+                },
+                ..VaultOpenOptions::default()
+            },
+        )
+        .await
+        .expect("app reopens shared vault");
+        app_reopened
+            .unlock_with_password(&SecretString::from(SAVE_MASTER_PASSWORD))
+            .expect("app unlocks");
+        let item_id = ItemId::parse_str(&saved.item_id).expect("valid item id");
+        let loaded = app_reopened
+            .get_item(item_id)
+            .await
+            .expect("item saved by extension must appear in app vault");
+        assert_eq!(loaded.metadata.title, "Example IO");
+        match &loaded.payload.content {
+            ItemContent::Login(login) => {
+                assert_eq!(login.username.as_deref(), Some("owner@example.io"));
+                assert_eq!(
+                    login.password.as_ref().map(ExposeSecret::expose_secret),
+                    Some("ext-unlocked-secret-1!")
+                );
+            }
+            other => panic!("expected login item, got {other:?}"),
+        }
+
+        // Confirm Private Base change-capture triggers recorded the item rows for sync.
+        let db = app_reopened.privatebase().database().expect("db");
+        let captured_rows = db
+            .with_connection(|conn| {
+                let count: i64 = conn.query_row(
+                    "SELECT COUNT(*) \
+                     FROM _privatebase_clock AS c \
+                     JOIN _privatebase_tables AS t ON t.tbl_id = c.tbl_id \
+                     WHERE t.table_name = 'vault_items' AND c.row_hlc > 0",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(count)
+            })
+            .expect("query _privatebase_clock");
+        assert!(
+            captured_rows > 0,
+            "extension write must be captured in _privatebase_clock for sync"
+        );
+        app_reopened.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ffi_locked_extension_save_queues_sealed_and_ingests_after_unlock_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("Personal.sqlite3");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let handle = open_mobile_with_keystore(
+            path_str.clone(),
+            "Personal".to_owned(),
+            QuickstartKeystore::InMemoryTest,
+        )
+        .await
+        .expect("open vault");
+        handle
+            .configure_master_password_mobile(SAVE_MASTER_PASSWORD.to_owned())
+            .expect("configure password");
+        // Post-unlock background drain on first unlock publishes the PQ sealing public key.
+        assert_eq!(
+            handle.drain_pending_saves().await.expect("initial drain"),
+            0
+        );
+        assert!(has_pending_save_sealing_key(path_str.clone()));
+        handle.lock().expect("lock vault");
+
+        // 1. Save via `save_login_or_queue` on a locked handle -> durably queued sealed.
+        let queued1 = handle
+            .save_login_or_queue(
+                "https://shop.example.com/register".to_owned(),
+                "buyer@example.com".to_owned(),
+                "Locked-First-Password-1!".to_owned(),
+                Some("Example Shop".to_owned()),
+                1_767_052_800_000,
+            )
+            .await
+            .expect("locked save_login_or_queue succeeds");
+        assert_eq!(queued1.action, FfiSaveLoginAction::Queued);
+        assert_eq!(queued1.title, "Example Shop");
+
+        // 2. Save via top-level `queue_sealed_login_save` (no SQLite handle opened at all!)
+        //    updating the password for the same site/username.
+        let queued2 = queue_sealed_login_save(
+            path_str.clone(),
+            "https://account.example.com/change".to_owned(),
+            "Buyer@Example.com".to_owned(),
+            "Locked-Second-Password-2!".to_owned(),
+            None,
+            1_767_052_801_000,
+        )
+        .await
+        .expect("top-level queue_sealed_login_save succeeds");
+        assert_eq!(queued2.action, FfiSaveLoginAction::Queued);
+
+        // Verify zero plaintext on disk in the pending-saves queue directory.
+        let queue_dir = arxiph_store::pending_saves_dir(&db_path);
+        for entry in std::fs::read_dir(&queue_dir).expect("read queue dir") {
+            let raw = std::fs::read(entry.expect("entry").path()).expect("read sealed");
+            let text = String::from_utf8_lossy(&raw);
+            assert!(!text.contains("Locked-First-Password-1!"));
+            assert!(!text.contains("Locked-Second-Password-2!"));
+            assert!(!text.contains("buyer@example.com"));
+            assert!(!text.contains("Example Shop"));
+        }
+
+        // 3. Unlock returns immediately without synchronously draining the queue.
+        handle
+            .unlock_with_password(SAVE_MASTER_PASSWORD.to_owned())
+            .expect("unlock");
+        assert!(
+            handle
+                .list_items(false)
+                .await
+                .expect("list immediately after unlock")
+                .is_empty(),
+            "unlock must not synchronously block to drain queued saves"
+        );
+
+        // 4. Background drain after unlock ingests both saves in order and captures sync changes.
+        let ingested = handle
+            .drain_pending_saves()
+            .await
+            .expect("post-unlock drain");
+        assert_eq!(ingested, 2);
+
+        let items = handle.list_items(false).await.expect("list after drain");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Example Shop");
+
+        let login = stored_login(&handle, &items[0].item_id).await;
+        assert_eq!(
+            login.password.as_ref().map(ExposeSecret::expose_secret),
+            Some("Locked-Second-Password-2!")
+        );
+        assert_eq!(login.password_history.len(), 1);
+        assert_eq!(
+            login.password_history[0].password.expose_secret(),
+            "Locked-First-Password-1!"
+        );
+
+        // Verify Private Base CRDT change capture recorded the ingested item.
+        let vault = handle.vault_arc().expect("vault");
+        let db = vault.privatebase().database().expect("db");
+        let captured_rows = db
+            .with_connection(|conn| {
+                let count: i64 = conn.query_row(
+                    "SELECT COUNT(*) \
+                     FROM _privatebase_clock AS c \
+                     JOIN _privatebase_tables AS t ON t.tbl_id = c.tbl_id \
+                     WHERE t.table_name = 'vault_items' AND c.row_hlc > 0",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(count)
+            })
+            .expect("query _privatebase_clock");
+        assert!(
+            captured_rows > 0,
+            "ingested queued login must be captured in _privatebase_clock for sync"
+        );
+        drop(vault);
         handle.close().await;
     }
 }

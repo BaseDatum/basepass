@@ -4811,6 +4811,8 @@ const VAULT_SIDECAR_SUFFIXES: &[&str] = &[
     ".privatebase-messages",
     ".arxiph-onboarding",
     ".arxiph-joined",
+    arxiph_store::PENDING_SAVE_PK_SUFFIX,
+    arxiph_store::PENDING_SAVES_DIR_SUFFIX,
 ];
 
 fn append_path_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -6369,7 +6371,49 @@ async fn attach_contacts(state: &mut WorkerState, inbox: &WorkerInbox) {
         },
     };
     crate::contacts_worker::on_vault_unlocked(&vault, setup, &mut state.contacts, inbox).await;
+    spawn_pending_saves_ingest(Arc::clone(&vault));
     spawn_virtual_device_connect(vault, inbox.clone());
+}
+
+/// Publish the vault's post-quantum pending-save sealing public key (once) and ingest any logins
+/// queued while locked by the AutoFill extension, strictly in a background task after unlock has
+/// already completed so unlock latency is unaffected.
+fn spawn_pending_saves_ingest(vault: Arc<ArxiphVault>) {
+    let weak = Arc::downgrade(&vault);
+    drop(vault);
+    tokio::spawn(async move {
+        let Some(vault) = weak.upgrade() else {
+            return;
+        };
+        if vault.is_locked() {
+            return;
+        }
+        let pk_vault = Arc::clone(&vault);
+        match tokio::task::spawn_blocking(move || pk_vault.ensure_pending_save_public_key()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(arxiph_store::StoreError::Locked)) => return,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "failed to publish pending-save sealing key");
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "pending-save sealing key task failed");
+            }
+        }
+        match vault.drain_pending_saves().await {
+            Ok(report) if report.ingested > 0 => {
+                tracing::info!(
+                    ingested = report.ingested,
+                    failed = report.failed,
+                    remaining = report.remaining,
+                    "ingested queued sealed logins after unlock"
+                );
+            }
+            Ok(_) | Err(arxiph_store::StoreError::Locked) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to ingest queued sealed logins");
+            }
+        }
+    });
 }
 
 /// Connect the hosted Private Base Virtual Device off the worker loop, then push a fresh sync

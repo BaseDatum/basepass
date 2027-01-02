@@ -356,6 +356,35 @@ public final class LiveFfiVaultClient: ArxiphVaultClient, @unchecked Sendable {
         }
     }
 
+    public func saveLoginOrQueue(
+        uri: String,
+        username: String,
+        password: String,
+        title: String?,
+        nowMs: UInt64
+    ) async throws -> SavedLogin {
+        do {
+            let saved = try await handle.saveLoginOrQueue(
+                uri: uri,
+                username: username,
+                password: password,
+                title: title,
+                nowMs: nowMs
+            )
+            return SavedLogin(ffi: saved)
+        } catch {
+            throw ArxiphError.map(error)
+        }
+    }
+
+    public func drainPendingSaves() async throws -> UInt32 {
+        do {
+            return try await handle.drainPendingSaves()
+        } catch {
+            throw ArxiphError.map(error)
+        }
+    }
+
     public func deleteItem(itemId: String, permanent: Bool, nowMs: UInt64) async throws {
         do {
             try await handle.deleteItem(itemId: itemId, permanent: permanent, nowMs: nowMs)
@@ -721,6 +750,85 @@ public actor VaultCoordinator: ArxiphVaultClient {
             title: title,
             nowMs: nowMs
         )
+    }
+
+    /// Save a login immediately when unlocked, or seal and queue it durably when locked.
+    public func saveLoginOrQueue(
+        uri: String,
+        username: String,
+        password: String,
+        title: String?,
+        nowMs: UInt64 = UInt64(max(0, Int64(Date().timeIntervalSince1970 * 1_000)))
+    ) async throws -> SavedLogin {
+        guard let liveClient else {
+            throw ArxiphError.platform("saveLoginOrQueue requires a live FfiVaultHandle")
+        }
+        return try await liveClient.saveLoginOrQueue(
+            uri: uri,
+            username: username,
+            password: password,
+            title: title,
+            nowMs: nowMs
+        )
+    }
+
+    /// Publish the vault's pending-save public key (once) and ingest any sealed logins queued while
+    /// locked. Call from a background task *after* unlock returns.
+    @discardableResult
+    public func drainPendingSaves() async throws -> UInt32 {
+        guard let liveClient else {
+            throw ArxiphError.platform("drainPendingSaves requires a live FfiVaultHandle")
+        }
+        return try await liveClient.drainPendingSaves()
+    }
+
+    /// Fast check for whether the shared App Group vault has published its post-quantum public
+    /// sealing key (`<db_path>.arxiph-save-pk`) so locked saves can be queued without unlocking.
+    public static func canQueueSealedLoginSaveToSharedVault(
+        vaultName: String = ArxiphAppGroupConfig.defaultVaultName,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard let dbPath = ArxiphAppGroupConfig.vaultDatabasePath(
+            name: vaultName,
+            fileManager: fileManager
+        ) else {
+            return false
+        }
+        return hasPendingSaveSealingKey(dbPath: dbPath)
+    }
+
+    /// Seal a login captured while locked and enqueue it durably in the shared App Group container
+    /// without opening SQLite, touching Keychain, or running Argon2id.
+    public static func queueSealedLoginSaveToSharedVault(
+        uri: String,
+        username: String,
+        password: String,
+        title: String?,
+        vaultName: String = ArxiphAppGroupConfig.defaultVaultName,
+        nowMs: UInt64 = UInt64(max(0, Int64(Date().timeIntervalSince1970 * 1_000))),
+        fileManager: FileManager = .default
+    ) async throws -> SavedLogin {
+        let dbURL = try ArxiphAppGroupConfig.ensureVaultDatabaseURL(
+            vaultName: vaultName,
+            fileManager: fileManager
+        )
+        do {
+            let queued = try await queueSealedLoginSave(
+                dbPath: dbURL.path,
+                uri: uri,
+                username: username,
+                password: password,
+                title: title,
+                nowMs: nowMs
+            )
+            ArxiphAppGroupConfig.excludeSensitiveSidecarsFromBackup(
+                vaultURL: dbURL,
+                fileManager: fileManager
+            )
+            return SavedLogin(ffi: queued)
+        } catch {
+            throw ArxiphError.map(error)
+        }
     }
 
     public func deleteItem(

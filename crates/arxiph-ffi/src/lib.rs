@@ -66,4 +66,4 @@ pub use types::{
     FfiPasskeyCreateWithHashRequest, FfiSaveLoginAction, FfiSaveLoginResult, FfiSyncStatus,
     FfiSyncWindowReport, FfiTotpCode, FfiWakeConfig,
 };
-pub use vault::FfiVaultHandle;
+pub use vault::{FfiVaultHandle, has_pending_save_sealing_key, queue_sealed_login_save};

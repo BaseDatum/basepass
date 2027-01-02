@@ -890,6 +890,7 @@ async fn open_lan_joined_inner(
         options.insecure_allow_unprotected,
         false,
     )?;
+    vault.set_db_path(path.to_path_buf());
     vault.set_link_relay_ws_url(relay_ws_url);
     Ok(vault)
 }
@@ -926,6 +927,7 @@ async fn join_with_invite_inner(
         options.insecure_allow_unprotected,
         false,
     )?;
+    vault.set_db_path(path.to_path_buf());
     vault.set_link_relay_ws_url(relay_ws_url);
     Ok(vault)
 }

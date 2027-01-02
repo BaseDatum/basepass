@@ -39,6 +39,8 @@ public struct ArxiphAppGroupConfig: Sendable, Equatable {
         ".privatebase-lock",
         ".privatebase-auth",
         ".privatebase-auth-seen",
+        ".arxiph-save-pk",
+        ".arxiph-pending-saves",
     ]
 
     public let appGroupIdentifier: String

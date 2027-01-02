@@ -5,7 +5,7 @@
 //! implementation, and [`VaultPasskeyStorage`] adapter over [`privatebase::PrivateBase`].
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -406,6 +406,9 @@ pub struct ArxiphVault {
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
     blob_bridge_active: Arc<AtomicBool>,
+    /// Filesystem path of the encrypted SQLite database when opened from disk (`None` for
+    /// in-memory or `from_privatebase` handles).
+    db_path: std::sync::OnceLock<PathBuf>,
     /// Browser relay WebSocket URL for link relay hints, derived from the sync relay endpoint
     /// at open (`None` when no hosted relay is configured).
     link_relay_ws_url: std::sync::OnceLock<Option<String>>,
@@ -459,8 +462,9 @@ impl ArxiphVault {
         let install_items_watch =
             options.profile != VaultProfile::Mobile || options.privatebase_options.network_enabled;
         let relay_ws_url = link_relay_ws_url_for(&options.privatebase_options);
+        let db_path = path.as_ref().to_path_buf();
         let pb = Arc::new(
-            PrivateBase::open_with(path, options.privatebase_options)
+            PrivateBase::open_with(&db_path, options.privatebase_options)
                 .await
                 .map_err(StoreError::from_privatebase)?,
         );
@@ -474,8 +478,20 @@ impl ArxiphVault {
             !is_join,
             install_items_watch,
         )?;
+        vault.set_db_path(db_path);
         vault.set_link_relay_ws_url(relay_ws_url);
         Ok(vault)
+    }
+
+    /// Record the filesystem path of this vault's SQLite database file.
+    pub(crate) fn set_db_path(&self, path: PathBuf) {
+        let _ = self.db_path.set(path);
+    }
+
+    /// Return the filesystem path of this vault's SQLite database file, when opened from disk.
+    #[must_use]
+    pub fn db_path(&self) -> Option<&Path> {
+        self.db_path.get().map(PathBuf::as_path)
     }
 
     /// Record the browser relay WebSocket URL used for Send/Request link relay hints and apply
@@ -606,6 +622,7 @@ impl ArxiphVault {
             changes_tx,
             revision,
             blob_bridge_active: Arc::new(AtomicBool::new(false)),
+            db_path: std::sync::OnceLock::new(),
             link_relay_ws_url: std::sync::OnceLock::new(),
             #[cfg(feature = "full")]
             contacts_setup: std::sync::OnceLock::new(),

@@ -38,7 +38,7 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     private var pendingCredentialRequest: (any ASCredentialRequest)?
     private var pendingRegistrationRequest: ASPasskeyCredentialRequest?
     /// Login captured by an iOS 26.2+ save-password request, held until the user confirms.
-    private var pendingSave: PendingSavePassword?
+    private var pendingSave: SavePasswordRequestPayload?
 
     #if os(iOS)
     private var hostingController: UIHostingController<CredentialProviderSheetView>?
@@ -229,11 +229,12 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     /// Registers the iOS 26.2 save-password entry points on this class.
     ///
-    /// `prepareInterfaceForSavePasswordRequest:` and
-    /// `performSavePasswordRequestWithoutUserInteractionIfPossible:` (`ASSavePasswordRequest`)
-    /// only exist in the iOS 26.2+ SDK. They are added through the Objective-C runtime so the
-    /// extension builds with older SDKs, and so a newer SDK's typed superclass declarations never
-    /// clash with a Swift method carrying the same selector. Older systems never send them.
+    /// `prepareInterfaceForSavePasswordRequest:` (`prepareInterface(for:)`) and
+    /// `performWithoutUserInteractionIfPossibleWithSavePasswordRequest:`
+    /// (`performWithoutUserInteractionIfPossible(savePasswordRequest:)`) only exist in the
+    /// iOS 26.2+ SDK. They are added through the Objective-C runtime so the extension builds
+    /// with older SDKs, and so a newer SDK's typed superclass declarations never clash with a
+    /// Swift method carrying the same selector. Older systems never send them.
     private static func installSavePasswordHandlers() {
         #if os(iOS)
         _ = savePasswordHandlersInstalled
@@ -243,34 +244,101 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     #if os(iOS)
     private static let savePasswordHandlersInstalled: Void = {
         let prepare: @convention(block) (CredentialProviderViewController, NSObject) -> Void = { controller, request in
-            MainActor.assumeIsolated {
+            Task { @MainActor in
                 controller.prepareInterfaceForSavePassword(request)
             }
         }
-        let performSilently: @convention(block) (CredentialProviderViewController, NSObject) -> Void = { controller, _ in
-            MainActor.assumeIsolated {
-                // Saving always shows the confirmation sheet (and the unlock it may need).
-                controller.cancelWithExtensionError(.userInteractionRequired)
+        let performSilently: @convention(block) (CredentialProviderViewController, NSObject) -> Void = { controller, request in
+            Task { @MainActor in
+                controller.performSavePasswordWithoutUserInteraction(request)
             }
         }
         class_addMethod(
             CredentialProviderViewController.self,
-            NSSelectorFromString("prepareInterfaceForSavePasswordRequest:"),
+            NSSelectorFromString(SavePasswordSelectors.prepareInterface),
             imp_implementationWithBlock(unsafeBitCast(prepare, to: AnyObject.self)),
             "v@:@"
         )
         class_addMethod(
             CredentialProviderViewController.self,
-            NSSelectorFromString("performSavePasswordRequestWithoutUserInteractionIfPossible:"),
+            NSSelectorFromString(SavePasswordSelectors.performWithoutUserInteraction),
             imp_implementationWithBlock(unsafeBitCast(performSilently, to: AnyObject.self)),
             "v@:@"
         )
     }()
     #endif
 
+    /// Handle iOS's non-interactive save-password callback (`performWithoutUserInteractionIfPossible`).
+    ///
+    /// - If this extension process is already unlocked, saves directly into the shared vault.
+    /// - If locked (the common case when iOS launches the extension for a background save), seals
+    ///   the login under the vault's post-quantum public key (`<db_path>.arxiph-save-pk`) and
+    ///   enqueues it durably in the App Group container for background ingestion after the next
+    ///   unlock — without opening SQLite, touching Keychain, or running Argon2id.
+    /// - Only if the vault has never published a sealing key yet (first save after upgrading)
+    ///   escalates with `.userInteractionRequired` so iOS presents the interactive unlock sheet,
+    ///   which both saves the login and publishes the sealing key for all future locked saves.
+    private func performSavePasswordWithoutUserInteraction(_ request: NSObject) {
+        ensureExtensionBootstrapped()
+        guard let save = SavePasswordRequestPayload(request: request) else {
+            Self.logger.error("Silent save-password request missing service identifier, credential, or URI")
+            cancelWithExtensionError(.failed)
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if Self.unlockState.isUnlockedInThisProcess {
+                do {
+                    let vault = try await self.ensureVaultOpen()
+                    if !(await vault.isLocked()) {
+                        let saved = try await vault.saveLogin(
+                            uri: save.uri,
+                            username: save.username,
+                            password: save.password,
+                            title: save.title
+                        )
+                        if saved.action != .unchanged {
+                            try? await CredentialIdentitySync.saveIdentities(passwords: [saved.candidate])
+                        }
+                        await self.closeVaultHandle()
+                        self.completeSavePasswordRequest()
+                        return
+                    }
+                    Self.unlockState.reset()
+                } catch {
+                    Self.unlockState.reset()
+                    await self.closeVaultHandle()
+                }
+            }
+
+            do {
+                _ = try await VaultCoordinator.queueSealedLoginSaveToSharedVault(
+                    uri: save.uri,
+                    username: save.username,
+                    password: save.password,
+                    title: save.title
+                )
+                await self.closeVaultHandle()
+                self.completeSavePasswordRequest()
+            } catch ArxiphError.locked {
+                // Sealing key not published yet (vault hasn't unlocked once since upgrade):
+                // escalate to interactive UI so the user unlocks, saves, and publishes the key.
+                await self.closeVaultHandle()
+                self.cancelWithExtensionError(.userInteractionRequired)
+            } catch {
+                Self.logger.error(
+                    "Sealed pending-save enqueue failed; escalating to interactive save UI: \(error.localizedDescription, privacy: .public)"
+                )
+                await self.closeVaultHandle()
+                self.cancelWithExtensionError(.userInteractionRequired)
+            }
+        }
+    }
+
     private func prepareInterfaceForSavePassword(_ request: NSObject) {
         ensureExtensionBootstrapped()
-        guard let save = PendingSavePassword(request: request) else {
+        guard let save = SavePasswordRequestPayload(request: request) else {
             Self.logger.error("Save-password request missing service identifier, credential, or URI")
             cancelWithExtensionError(.failed)
             return
@@ -285,7 +353,36 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
         viewModel.mode = .savePassword(service: save.serviceIdentifier, userName: save.username)
         viewModel.serviceSummary = save.title ?? save.serviceIdentifier
+        viewModel.canQueueLockedSave = VaultCoordinator.canQueueSealedLoginSaveToSharedVault()
         beginInteractiveUnlockAndLoad()
+    }
+
+    private func handleQueueLockedSavePassword() {
+        guard let save = pendingSave else {
+            cancelAndClose(.failed)
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.viewModel.isBusy = true
+            self.viewModel.errorMessage = nil
+            defer { self.viewModel.isBusy = false }
+
+            do {
+                _ = try await VaultCoordinator.queueSealedLoginSaveToSharedVault(
+                    uri: save.uri,
+                    username: save.username,
+                    password: save.password,
+                    title: save.title
+                )
+                self.pendingSave = nil
+                await self.closeVaultHandle()
+                self.completeSavePasswordRequest()
+            } catch {
+                self.viewModel.errorMessage = ArxiphError.map(error).localizedDescription
+            }
+        }
     }
 
     private func handleConfirmSavePassword() {
@@ -322,14 +419,11 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
     }
 
     /// `ASCredentialProviderExtensionContext.completeSavePasswordRequest(completionHandler:)`
-    /// (iOS 26.2+), sent by selector for the same SDK reason as `installSavePasswordHandlers`.
+    /// (iOS 26.2+), invoked via an ABI-safe `void`-returning C function pointer.
     private func completeSavePasswordRequest() {
-        let selector = NSSelectorFromString("completeSavePasswordRequestWithCompletionHandler:")
-        guard extensionContext.responds(to: selector) else {
+        if !SavePasswordRequestPayload.completeSavePasswordRequest(on: extensionContext) {
             cancelWithExtensionError(.failed)
-            return
         }
-        _ = extensionContext.perform(selector, with: nil)
     }
 
     public override func prepareInterfaceForExtensionConfiguration() {
@@ -374,6 +468,9 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
             },
             onConfirmSavePassword: { [weak self] in
                 self?.handleConfirmSavePassword()
+            },
+            onQueueLockedSavePassword: { [weak self] in
+                self?.handleQueueLockedSavePassword()
             },
             onCompleteConfiguration: { [weak self] in
                 self?.completeConfiguration()
@@ -759,33 +856,6 @@ public final class CredentialProviderViewController: ASCredentialProviderViewCon
 
     private func copyConcealedTotpToPasteboard(_ code: String) {
         ArxiphPasteboardHelper.copyConcealed(code)
-    }
-}
-
-/// Fields of an iOS 26.2 `ASSavePasswordRequest`, read through Objective-C key-value coding
-/// (`serviceIdentifier`, `credential`, `title`) because the installed SDK may predate the class.
-private struct PendingSavePassword {
-    let serviceIdentifier: String
-    let uri: String
-    let username: String
-    let password: String
-    let title: String?
-
-    init?(request: NSObject) {
-        guard let service = request.value(forKey: "serviceIdentifier") as? ASCredentialServiceIdentifier,
-              let credential = request.value(forKey: "credential") as? ASPasswordCredential,
-              !credential.password.isEmpty,
-              let uri = CredentialServiceMapper.uri(for: service)
-        else {
-            return nil
-        }
-        serviceIdentifier = service.identifier
-        self.uri = uri
-        username = credential.user
-        password = credential.password
-        let rawTitle = (request.value(forKey: "title") as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        title = rawTitle?.isEmpty == false ? rawTitle : nil
     }
 }
 

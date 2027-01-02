@@ -30,6 +30,7 @@ pub mod key_handoffs;
 pub mod lan_status;
 #[cfg(feature = "full")]
 pub mod link_fetch;
+pub mod pending_saves;
 #[cfg(feature = "full")]
 pub mod requests;
 pub mod schema;
@@ -77,6 +78,11 @@ pub use key_handoffs::{
 pub use lan_status::{
     IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
     lan_discovery_for_os,
+};
+pub use pending_saves::{
+    PENDING_SAVE_PK_SUFFIX, PENDING_SAVES_DIR_SUFFIX, PendingSaveDrainReport, QueuedLoginSave,
+    SaveLoginAction, SavedLogin, has_pending_save_public_key, pending_save_public_key_path,
+    pending_saves_count, pending_saves_dir, queue_sealed_login_save,
 };
 pub use privatebase;
 pub use schema::VAULT_META_SINGLETON_KEY;

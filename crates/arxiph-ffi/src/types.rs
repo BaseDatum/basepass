@@ -349,6 +349,9 @@ pub enum FfiSaveLoginAction {
     Updated,
     /// An existing login for this site and username already stored this exact password.
     Unchanged,
+    /// The vault was locked; the login was encrypted under the vault's post-quantum public key
+    /// and queued durably for background ingestion after the next unlock.
+    Queued,
 }
 
 /// Non-secret result of [`crate::FfiVaultHandle::save_login`].

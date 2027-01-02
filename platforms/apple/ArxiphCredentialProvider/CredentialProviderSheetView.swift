@@ -20,6 +20,7 @@ final class CredentialProviderViewModel: ObservableObject {
     @Published var isLocked = true
     @Published var isBusy = false
     @Published var isBiometricAvailable = false
+    @Published var canQueueLockedSave = false
     @Published var candidates: [CredentialCandidate] = []
     @Published var errorMessage: String?
 }
@@ -35,6 +36,7 @@ struct CredentialProviderSheetView: View {
     let onSelectCandidate: (CredentialCandidate) -> Void
     let onConfirmPasskeyRegistration: () -> Void
     let onConfirmSavePassword: () -> Void
+    let onQueueLockedSavePassword: () -> Void
     let onCompleteConfiguration: () -> Void
     let onCancel: () -> Void
 
@@ -153,6 +155,22 @@ struct CredentialProviderSheetView: View {
             if viewModel.isBiometricAvailable {
                 Button(action: onUnlockWithBiometric) {
                     Label("Use Face ID / Touch ID", systemImage: "faceid")
+                        .frame(maxWidth: .infinity, minHeight: ArxiphTokens.Metrics.touchTargetMin)
+                        .background(palette.surfaceMuted.color)
+                        .foregroundStyle(palette.text.color)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: ArxiphTokens.Metrics.radiusMd)
+                                .stroke(palette.border.color, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: ArxiphTokens.Metrics.radiusMd))
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isBusy)
+            }
+
+            if case .savePassword = viewModel.mode, viewModel.canQueueLockedSave {
+                Button(action: onQueueLockedSavePassword) {
+                    Label("Save Encrypted Without Unlocking", systemImage: "lock.shield.fill")
                         .frame(maxWidth: .infinity, minHeight: ArxiphTokens.Metrics.touchTargetMin)
                         .background(palette.surfaceMuted.color)
                         .foregroundStyle(palette.text.color)

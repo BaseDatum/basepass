@@ -107,6 +107,7 @@ public final class AppSessionModel: ObservableObject {
             await refreshSyncStatus()
             if !isLocked {
                 await loadAllItems()
+                scheduleBackgroundPendingSaveDrain()
             }
         } catch {
             let mapped = ArxiphError.map(error)
@@ -184,6 +185,7 @@ public final class AppSessionModel: ObservableObject {
             if !isLocked {
                 await loadAllItems()
                 await refreshSyncStatus()
+                scheduleBackgroundPendingSaveDrain()
             }
         } catch {
             errorMessage = ArxiphError.map(error).localizedDescription
@@ -247,6 +249,7 @@ public final class AppSessionModel: ObservableObject {
             if !isLocked {
                 await loadAllItems()
                 await refreshSyncStatus()
+                scheduleBackgroundPendingSaveDrain()
             }
         } catch {
             errorMessage = ArxiphError.map(error).localizedDescription
@@ -297,9 +300,32 @@ public final class AppSessionModel: ObservableObject {
             if !isLocked {
                 await loadAllItems()
                 await refreshSyncStatus()
+                scheduleBackgroundPendingSaveDrain()
             }
         } catch {
             errorMessage = ArxiphError.map(error).localizedDescription
+        }
+    }
+
+    /// Ingest any post-quantum sealed logins queued by the AutoFill extension while locked,
+    /// strictly on a background task after unlock has returned so unlock latency is unaffected.
+    private func scheduleBackgroundPendingSaveDrain() {
+        guard let activeCoordinator = coordinator else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                let ingested = try await activeCoordinator.drainPendingSaves()
+                if ingested > 0 {
+                    await MainActor.run { [weak self] in
+                        guard let self, !self.isLocked else { return }
+                        Task { @MainActor [weak self] in
+                            await self?.loadAllItems()
+                            await self?.syncAutoFillIdentities()
+                        }
+                    }
+                }
+            } catch {
+                Self.logger.notice("Background pending-save drain skipped: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -578,6 +604,7 @@ public final class AppSessionModel: ObservableObject {
             await refreshSyncStatus()
             if !isLocked {
                 await loadAllItems()
+                scheduleBackgroundPendingSaveDrain()
             }
             statusMessage = "Device linked to existing Arxiph vault."
         } catch {

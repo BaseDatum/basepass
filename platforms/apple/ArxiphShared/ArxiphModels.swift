@@ -369,6 +369,9 @@ public struct SavedLogin: Equatable, Hashable, Sendable {
         case updated
         /// An existing login for the same site and username already had this password.
         case unchanged
+        /// The vault was locked; the login was sealed under the vault's post-quantum public key
+        /// and queued for background ingestion after the next unlock.
+        case queued
     }
 
     public let action: Action
@@ -380,6 +383,7 @@ public struct SavedLogin: Equatable, Hashable, Sendable {
         case .created: self.action = .created
         case .updated: self.action = .updated
         case .unchanged: self.action = .unchanged
+        case .queued: self.action = .queued
         }
         self.candidate = CredentialCandidate(
             itemId: ffi.itemId,

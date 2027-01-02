@@ -164,3 +164,104 @@ public enum CredentialServiceMapper {
         return true
     }
 }
+
+/// Canonical Objective-C selectors for iOS 26.2+ `ASCredentialProviderViewController` /
+/// `ASCredentialProviderExtensionContext` save-password entry points (`ASSavePasswordRequest`).
+public enum SavePasswordSelectors {
+    /// `- (void)prepareInterfaceForSavePasswordRequest:(ASSavePasswordRequest *)request`
+    /// (`NS_SWIFT_NAME(prepareInterface(for:))`).
+    public static let prepareInterface = "prepareInterfaceForSavePasswordRequest:"
+
+    /// `- (void)performWithoutUserInteractionIfPossibleWithSavePasswordRequest:(ASSavePasswordRequest *)request`
+    /// (`NS_SWIFT_NAME(performWithoutUserInteractionIfPossible(savePasswordRequest:))`).
+    public static let performWithoutUserInteraction =
+        "performWithoutUserInteractionIfPossibleWithSavePasswordRequest:"
+
+    /// `- (void)completeSavePasswordRequestWithCompletionHandler:(void (^ _Nullable)(BOOL expired))completionHandler`
+    /// (`NS_SWIFT_NAME(completeSavePasswordRequest(completionHandler:))`).
+    public static let completeRequest = "completeSavePasswordRequestWithCompletionHandler:"
+}
+
+/// Fields extracted safely from an iOS 26.2+ `ASSavePasswordRequest` without assuming SDK headers
+/// at compile time. Checks `responds(to:)` before every Objective-C KVC access so missing optional
+/// properties never throw `NSUndefinedKeyException`.
+public struct SavePasswordRequestPayload: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let serviceIdentifier: String
+    public let uri: String
+    public let username: String
+    public let password: String
+    public let title: String?
+
+    public init(
+        serviceIdentifier: String,
+        uri: String,
+        username: String,
+        password: String,
+        title: String?
+    ) {
+        self.serviceIdentifier = serviceIdentifier
+        self.uri = uri
+        self.username = username
+        self.password = password
+        self.title = title
+    }
+
+    #if canImport(AuthenticationServices)
+    public init?(request: NSObject) {
+        let serviceSelector = NSSelectorFromString("serviceIdentifier")
+        let credentialSelector = NSSelectorFromString("credential")
+        guard request.responds(to: serviceSelector),
+              request.responds(to: credentialSelector),
+              let service = request.value(forKey: "serviceIdentifier") as? ASCredentialServiceIdentifier,
+              let credential = request.value(forKey: "credential") as? ASPasswordCredential,
+              !credential.password.isEmpty,
+              let uri = CredentialServiceMapper.uri(for: service)
+        else {
+            return nil
+        }
+        serviceIdentifier = service.identifier
+        self.uri = uri
+        username = credential.user
+        password = credential.password
+        let titleSelector = NSSelectorFromString("title")
+        if request.responds(to: titleSelector),
+           let rawTitle = (request.value(forKey: "title") as? String)?
+               .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTitle.isEmpty {
+            title = rawTitle
+        } else {
+            title = nil
+        }
+    }
+
+    /// Invoke `-[ASCredentialProviderExtensionContext completeSavePasswordRequestWithCompletionHandler:]`
+    /// with an ABI-correct `void`-returning C function pointer (avoiding `NSObject.perform(_:with:)`,
+    /// which expects an `id` return value).
+    @discardableResult
+    public static func completeSavePasswordRequest(
+        on extensionContext: NSObject,
+        completionHandler: (@convention(block) (Bool) -> Void)? = nil
+    ) -> Bool {
+        let selector = NSSelectorFromString(SavePasswordSelectors.completeRequest)
+        guard extensionContext.responds(to: selector),
+              let imp = extensionContext.method(for: selector)
+        else {
+            return false
+        }
+        typealias CompleteFn = @convention(c) (
+            AnyObject,
+            Selector,
+            (@convention(block) (Bool) -> Void)?
+        ) -> Void
+        let fn = unsafeBitCast(imp, to: CompleteFn.self)
+        fn(extensionContext, selector, completionHandler)
+        return true
+    }
+    #endif
+
+    public var description: String { debugDescription }
+
+    public var debugDescription: String {
+        "SavePasswordRequestPayload(serviceIdentifier: \(serviceIdentifier), uri: \(uri), username: \(username), password: \(arxiphRedactedPlaceholder), title: \(title ?? "nil"))"
+    }
+}
