@@ -297,20 +297,30 @@ function bootstrapContentScript(): void {
     return false;
   });
 
-  // Relay non-secret WebAuthn passkey requests from MAIN-world `passkey_hook.ts` to background.
-  window.addEventListener("message", (event: MessageEvent) => {
-    if (event.source !== window || event.origin !== window.location.origin) {
-      return;
-    }
-    void relayPasskeyBridgeMessage(
-      event.data as PasskeyBridgeInboundMessage | null,
-      window.location.origin,
-      ext.runtime,
-      (envelope, targetOrigin) => {
-        window.postMessage(envelope, targetOrigin);
-      },
-    );
-  });
+  // Relay non-secret WebAuthn passkey requests from MAIN-world `passkey_hook.ts` to background
+  // strictly in the top-level frame (matching `passkey_hook.js`'s `"all_frames": false` so
+  // iframes cannot bypass WebAuthn Permissions-Policy or forge `crossOrigin: false`).
+  if (isTopFrameContext()) {
+    window.addEventListener("message", (event: MessageEvent) => {
+      if (
+        !isTopFrameContext() ||
+        event.source !== window ||
+        event.origin !== window.location.origin
+      ) {
+        return;
+      }
+      void relayPasskeyBridgeMessage(
+        event.data as PasskeyBridgeInboundMessage | null,
+        window.location.origin,
+        ext.runtime,
+        (envelope, targetOrigin) => {
+          window.postMessage(envelope, targetOrigin);
+        },
+        undefined,
+        true,
+      );
+    });
+  }
 }
 
 bootstrapContentScript();

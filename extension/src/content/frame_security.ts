@@ -157,6 +157,9 @@ export function evaluatePopupFillFrameSecurity(
 /**
  * Relay a single validated MAIN-world passkey bridge message to the background worker using
  * live `navigator.userActivation?.isActive` (never hardcoding `userGesture: true`).
+ *
+ * Refuses any non-top-frame context (`isTopFrame === false` or browser subframe) so iframes
+ * cannot bypass WebAuthn `Permissions-Policy` or forge `crossOrigin: false` assertions.
  */
 export async function relayPasskeyBridgeMessage(
   data: PasskeyBridgeInboundMessage | null | undefined,
@@ -164,7 +167,18 @@ export async function relayPasskeyBridgeMessage(
   runtime: PasskeyRelayRuntime,
   postResponse: (envelope: Record<string, unknown>, targetOrigin: string) => void,
   nav?: NavigatorActivationLike | null,
+  isTopFrame?: boolean,
 ): Promise<boolean> {
+  const effectiveIsTopFrame =
+    isTopFrame !== undefined
+      ? isTopFrame
+      : typeof window !== "undefined"
+        ? isTopFrameContext()
+        : true;
+  if (!effectiveIsTopFrame) {
+    return false;
+  }
+
   if (
     data === null ||
     data === undefined ||

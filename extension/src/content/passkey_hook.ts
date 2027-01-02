@@ -573,6 +573,13 @@ function installPasskeyHook(): void {
   if (typeof navigator === "undefined" || !navigator.credentials) {
     return;
   }
+  try {
+    if (typeof window === "undefined" || window.top !== window) {
+      return;
+    }
+  } catch {
+    return;
+  }
   const container = navigator.credentials as CredentialsContainer & {
     __arxiphHooked?: boolean;
   };

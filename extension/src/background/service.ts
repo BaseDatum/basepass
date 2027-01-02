@@ -47,6 +47,7 @@ import { NativeHostClient, NativeHostError } from "./native_host.ts";
 import {
   isPopupSenderAuthorized,
   resolveVerifiedFrameContext,
+  resolveVerifiedPasskeyOrigin,
 } from "./sender_policy.ts";
 import { StandaloneVaultController } from "./standalone.ts";
 
@@ -165,9 +166,9 @@ export class BackgroundService {
       case "REQUEST_FILL":
         return await this.handleRequestFill(message, sender);
       case "PASSKEY_CREATE_REQUEST":
-        return await this.handlePasskeyCreate(message);
+        return await this.handlePasskeyCreate(message, sender);
       case "PASSKEY_GET_REQUEST":
-        return await this.handlePasskeyGet(message);
+        return await this.handlePasskeyGet(message, sender);
       case "POPUP_GET_STATE":
         return await this.handlePopupGetState(message.activeTabUrl);
       case "POPUP_PAIR_START":
@@ -688,6 +689,7 @@ export class BackgroundService {
 
   private async handlePasskeyCreate(
     msg: Extract<ExtensionMessage, { readonly type: "PASSKEY_CREATE_REQUEST" }>,
+    sender?: MessageSenderLike,
   ): Promise<PasskeyCreateReply> {
     if (!msg.userGesture) {
       return {
@@ -697,11 +699,25 @@ export class BackgroundService {
       };
     }
 
-    if (!this.wasm.isValidRpId(msg.options.rpId, msg.origin)) {
+    const originRes = resolveVerifiedPasskeyOrigin(
+      sender,
+      msg.origin,
+      this.requireVerifiedSender,
+    );
+    if (!originRes.ok) {
       return {
         ok: false,
         fallbackToBrowser: false,
-        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${msg.origin}".`,
+        error: originRes.error,
+      };
+    }
+    const verifiedOrigin = originRes.origin;
+
+    if (!this.wasm.isValidRpId(msg.options.rpId, verifiedOrigin)) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${verifiedOrigin}".`,
       };
     }
 
@@ -720,7 +736,7 @@ export class BackgroundService {
         discoverable?: boolean;
         prfEvalFirstB64?: string;
       } = {
-        origin: msg.origin,
+        origin: verifiedOrigin,
         rpId: msg.options.rpId,
         userIdB64: msg.options.userIdB64,
         userName: msg.options.userName,
@@ -785,6 +801,7 @@ export class BackgroundService {
 
   private async handlePasskeyGet(
     msg: Extract<ExtensionMessage, { readonly type: "PASSKEY_GET_REQUEST" }>,
+    sender?: MessageSenderLike,
   ): Promise<PasskeyGetReply> {
     if (!msg.userGesture) {
       return {
@@ -794,11 +811,25 @@ export class BackgroundService {
       };
     }
 
-    if (!this.wasm.isValidRpId(msg.options.rpId, msg.origin)) {
+    const originRes = resolveVerifiedPasskeyOrigin(
+      sender,
+      msg.origin,
+      this.requireVerifiedSender,
+    );
+    if (!originRes.ok) {
       return {
         ok: false,
         fallbackToBrowser: false,
-        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${msg.origin}".`,
+        error: originRes.error,
+      };
+    }
+    const verifiedOrigin = originRes.origin;
+
+    if (!this.wasm.isValidRpId(msg.options.rpId, verifiedOrigin)) {
+      return {
+        ok: false,
+        fallbackToBrowser: false,
+        error: `Invalid WebAuthn RP ID "${msg.options.rpId}" for origin "${verifiedOrigin}".`,
       };
     }
 
@@ -812,7 +843,7 @@ export class BackgroundService {
         prfEvalFirstB64?: string;
         prfEvalSecondB64?: string;
       } = {
-        origin: msg.origin,
+        origin: verifiedOrigin,
         rpId: msg.options.rpId,
         challengeB64: msg.options.challengeB64,
       };
