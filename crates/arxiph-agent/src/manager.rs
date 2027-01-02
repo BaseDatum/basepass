@@ -471,6 +471,10 @@ impl<'a> ArxiphAgentManager<'a> {
 
     /// Merge selected operations of `proposal_id` with explicit staleness policy, returning the
     /// full Private Base [`MergeReport`].
+    ///
+    /// Fails closed if any selected operation targets a table outside `vault_items`, uses a
+    /// non-`Set` operation (such as `Insert`/`Delete`), or touches a column outside
+    /// [`crate::ALLOWED_PROPOSAL_COLUMNS`].
     pub async fn merge_proposal_with(
         &self,
         proposal_id: &str,
@@ -478,6 +482,13 @@ impl<'a> ArxiphAgentManager<'a> {
         on_stale: OnStale,
     ) -> Result<MergeReport, AgentError> {
         let id = parse_hex_id16(proposal_id, "proposal_id")?;
+        let detail = self
+            .vault
+            .privatebase()
+            .agents()
+            .proposal(id)
+            .map_err(AgentError::from_privatebase)?;
+        crate::proposal_policy::validate_proposal_for_merge(&detail, &selection)?;
         self.vault
             .privatebase()
             .agents()
@@ -781,9 +792,17 @@ fn proposal_prompt_meta(detail: &ProposalDetail) -> ProposalPromptMeta {
         proposed_title: None,
         field_names: Vec::new(),
     };
-    let push_field = |name: &str, fields: &mut Vec<String>| {
-        if !matches!(name, "id" | "item_id") && !fields.iter().any(|f| f == name) {
-            fields.push(name.to_owned());
+    let push_field = |table: &str, name: &str, fields: &mut Vec<String>| {
+        if matches!(name, "id" | "item_id") {
+            return;
+        }
+        let label = if table == crate::scope::VAULT_ITEMS_TABLE {
+            name.to_owned()
+        } else {
+            format!("{table}.{name}")
+        };
+        if !fields.iter().any(|f| f == &label) {
+            fields.push(label);
         }
     };
     for op in &detail.ops {
@@ -800,12 +819,12 @@ fn proposal_prompt_meta(detail: &ProposalDetail) -> ProposalPromptMeta {
                     {
                         meta.proposed_title = Some(title.clone());
                     }
-                    push_field(column, &mut meta.field_names);
+                    push_field(&op.table, column, &mut meta.field_names);
                 }
             }
             _ => {
                 if let Some(column) = &op.column {
-                    push_field(column, &mut meta.field_names);
+                    push_field(&op.table, column, &mut meta.field_names);
                 }
                 if is_items
                     && let Some(pk) = &op.pk

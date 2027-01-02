@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use agent_seat::mcp::{
     MAX_PROPOSAL_SUMMARY_BYTES, ProposeInput, ProposeOpInput, ReadRowsInput, RowWithBase,
-    SeatBackend, SeatGrantSnapshot, SeatToolError, SeatToolRouter, ToolReceiptRecord,
+    SeatBackend, SeatGrantSnapshot, SeatToolError, SeatToolRouter, TOOL_PROPOSE, ToolReceiptRecord,
 };
 use arxiph_agent::disclosure::{
     cloud_model_warning_for_mode, is_cloud_model, use_only_refusal_message,
@@ -53,7 +53,7 @@ use crate::tools::{
     ProposeItemUpdateOutput, RequestSecretInput, RequestSecretResponse, ScopedItemSummary,
     TOOL_ARXIPH_AUDIT_SUMMARY, TOOL_ARXIPH_LIST_SCOPED_ITEMS, TOOL_ARXIPH_PROPOSE_ITEM_UPDATE,
     TOOL_ARXIPH_REQUEST_SECRET, TOOL_ARXIPH_SEAT_STATUS, arxiph_tool_required_capability,
-    get_visible_arxiph_tool, visible_arxiph_tools,
+    get_visible_arxiph_tool, is_allowed_pb_passthrough_tool, visible_arxiph_tools,
 };
 
 /// Disclosure & display metadata attached to a [`ArxiphMcpHandler`].
@@ -300,14 +300,50 @@ impl ArxiphMcpHandler {
         }
 
         let snapshot = self.inner.backend.grant_snapshot();
+        let grant_id_hex = hex::encode(snapshot.grant_id);
         let meta = self.resolve_disclosure(&snapshot);
+
+        // Enforce strict passthrough allowlist: raw Private Base `propose` (and any unknown tool)
+        // MUST NEVER bypass `arxiph_propose_item_update` and `ALLOWED_PROPOSAL_COLUMNS`.
+        if !is_allowed_pb_passthrough_tool(tool_name) {
+            if tool_name == TOOL_PROPOSE {
+                let err = SeatToolError::new(
+                    8507,
+                    "AGENT_PROPOSAL_OUT_OF_SCOPE",
+                    format!(
+                        "Raw '{TOOL_PROPOSE}' tool is disabled in Arxiph MCP; use '{TOOL_ARXIPH_PROPOSE_ITEM_UPDATE}' instead."
+                    ),
+                );
+                self.record_audit(
+                    &grant_id_hex,
+                    &meta.seat_label,
+                    tool_name,
+                    None,
+                    None,
+                    "denied",
+                    Some(err.detail.clone()),
+                );
+                return Ok(err.into_call_tool_result());
+            }
+            self.record_audit(
+                &grant_id_hex,
+                &meta.seat_label,
+                tool_name,
+                None,
+                None,
+                "denied",
+                Some("tool not found".to_owned()),
+            );
+            return Err(ErrorData::invalid_params("tool not found", None));
+        }
+
         let result =
             SeatToolRouter::dispatch(self.inner.backend.as_ref(), tool_name, arguments).await?;
 
         let (outcome, reason) = classify_tool_result(&result);
         let event = McpAuditEvent {
             occurred_at_ms: now_unix_ms(),
-            grant_id: hex::encode(snapshot.grant_id),
+            grant_id: grant_id_hex,
             seat_label: meta.seat_label,
             tool_name: tool_name.to_owned(),
             item_id: None,
@@ -1290,15 +1326,22 @@ impl ServerHandler for ArxiphMcpHandler {
         }
 
         let mut tools = visible_arxiph_tools(snapshot.capabilities);
-        tools.extend(SeatToolRouter::visible_tools(snapshot.capabilities));
+        tools.extend(
+            SeatToolRouter::visible_tools(snapshot.capabilities)
+                .into_iter()
+                .filter(|tool| is_allowed_pb_passthrough_tool(tool.name.as_ref())),
+        );
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         let snapshot = self.inner.backend.grant_snapshot();
         SeatToolRouter::check_grant_active(&snapshot).ok()?;
-        get_visible_arxiph_tool(snapshot.capabilities, name)
-            .or_else(|| SeatToolRouter::get_visible_tool(snapshot.capabilities, name))
+        get_visible_arxiph_tool(snapshot.capabilities, name).or_else(|| {
+            is_allowed_pb_passthrough_tool(name)
+                .then(|| SeatToolRouter::get_visible_tool(snapshot.capabilities, name))
+                .flatten()
+        })
     }
 
     async fn call_tool(

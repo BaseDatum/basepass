@@ -18,6 +18,7 @@ pub mod agent_handle;
 pub mod audit;
 pub mod disclosure;
 pub mod manager;
+pub mod proposal_policy;
 pub mod runtime;
 pub mod scope;
 
@@ -44,6 +45,10 @@ pub use disclosure::{
 };
 pub use manager::{
     ArxiphAgentManager, GrantSeatRequest, GrantedSeatInvite, ProposalPromptMeta, SeatGrantSummary,
+};
+pub use proposal_policy::{
+    ALLOWED_PROPOSAL_COLUMNS, is_allowed_proposal_column, validate_proposal_for_merge,
+    validate_proposal_ops,
 };
 pub use runtime::ArxiphAgentRuntime;
 pub use scope::ArxiphSeatScope;

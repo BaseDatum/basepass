@@ -23,16 +23,17 @@ use std::sync::{Arc, Mutex};
 
 use agent_seat::mcp::{
     CAP_PROPOSE, CAP_READ, ListFilesInput, ListFilesOutput, ListTablesOutput, ProposalStatusInput,
-    ProposalStatusOutput, ProposeInput, ProposeOutput, QueryInput, QueryOutput, ReadFileInput,
-    ReadFileOutput, ReadRowsInput, ReadRowsOutput, ScopeSummary, SeatAuthError, SeatBackend,
-    SeatBearerToken, SeatGrantSnapshot, SeatHttpConfig, SeatLimitsView, SeatStatusOutput,
-    SeatToolError, TOOL_PROPOSE, TOOL_READ_ROWS, TOOL_SEAT_STATUS, ToolReceiptRecord,
-    WithdrawProposalInput, WithdrawProposalOutput,
+    ProposalStatusOutput, ProposeInput, ProposeOpInput, ProposeOutput, QueryInput, QueryOutput,
+    ReadFileInput, ReadFileOutput, ReadRowsInput, ReadRowsOutput, ScopeSummary, SeatAuthError,
+    SeatBackend, SeatBearerToken, SeatGrantSnapshot, SeatHttpConfig, SeatLimitsView,
+    SeatStatusOutput, SeatToolError, TOOL_PROPOSE, TOOL_READ_ROWS, TOOL_SEAT_STATUS,
+    ToolReceiptRecord, WithdrawProposalInput, WithdrawProposalOutput,
 };
 use arxiph_agent::disclosure::remote_model_disclosure;
 use arxiph_agent::{
-    AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime, ArxiphSeatScope,
-    CLOUD_MODEL_DISCLOSURE_PREFIX, GrantSeatRequest, SeatAccessMode, SeatKeystoreMode, SeatOptions,
+    AgentError, AgentModelDisclosure, AgentPlacement, ArxiphAgentManager, ArxiphAgentRuntime,
+    ArxiphSeatScope, CLOUD_MODEL_DISCLOSURE_PREFIX, GrantSeatRequest, SeatAccessMode,
+    SeatKeystoreMode, SeatOptions,
 };
 use arxiph_core::ids::{ItemId, VaultId};
 use arxiph_core::item::{
@@ -314,13 +315,20 @@ async fn stdio_duplex_full_lifecycle_list_fail_closed_approve_propose_audit_and_
         TOOL_ARXIPH_AUDIT_SUMMARY,
         TOOL_SEAT_STATUS,
         TOOL_READ_ROWS,
-        TOOL_PROPOSE,
     ] {
         assert!(
             listed.contains(&expected),
             "missing expected tool {expected} in {listed:?}"
         );
     }
+    assert!(
+        !listed.contains(&TOOL_PROPOSE),
+        "raw Private Base '{TOOL_PROPOSE}' tool must NEVER be listed by arxiph-mcp: {listed:?}"
+    );
+    assert!(
+        fail_closed_handler.get_tool(TOOL_PROPOSE).is_none(),
+        "get_tool must hide raw '{TOOL_PROPOSE}' even on read+propose seats"
+    );
 
     // 3. arxiph_seat_status
     let status_call = json!({
@@ -1478,6 +1486,233 @@ async fn use_only_seat_refuses_secret_reveal_over_mcp_with_guidance_and_writes_a
         "vault audit trail must record refusal for grant {grant_id}: {vault_audit:?}"
     );
     assert!(!format!("{vault_audit:?}").contains("USE_ONLY_NEVER_REVEAL_SECRET_999"));
+
+    drop(handler);
+    if let Ok(rt) = Arc::try_unwrap(runtime) {
+        rt.close().await;
+    }
+    if let Ok(v) = Arc::try_unwrap(vault) {
+        v.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r7_raw_pb_propose_is_removed_and_direct_sdk_bypass_is_blocked_at_merge() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = open_test_vault(&tmp).await;
+    let in_scope_login = make_login_item(
+        vault.vault_id(),
+        42,
+        "Prod Admin Login",
+        "admin@example.com",
+        "PROD_ADMIN_SECRET_4242!",
+        "https://admin.example.com",
+        false,
+    );
+    vault
+        .put_item(&in_scope_login, TEST_NOW_MS)
+        .await
+        .expect("put login item");
+
+    let (runtime, _grant_id) = grant_and_activate_seat(
+        &tmp,
+        &vault,
+        "seat-r7-propose",
+        GrantSeatRequest {
+            label: "Proposing Agent".to_owned(),
+            scope: ArxiphSeatScope {
+                item_ids: vec![in_scope_login.metadata.id],
+                allow_proposals: true,
+                include_attachments: false,
+            },
+            expires_in_secs: 3_600,
+            placement: AgentPlacement::OnDevice,
+            model_disclosure: AgentModelDisclosure::Local,
+            provider_display_name: None,
+            access_mode: SeatAccessMode::UseOnly,
+            cloud_warning_acknowledged: false,
+            max_reads_per_minute: Some(120),
+            max_rows_per_read: Some(50),
+        },
+    )
+    .await;
+
+    let handler = ArxiphMcpHandler::builder_from_runtime(Arc::clone(&runtime))
+        .with_vault(Arc::clone(&vault))
+        .build();
+
+    // 1. Raw Private Base `propose` MUST NOT be discoverable via get_tool even on a write seat.
+    assert!(handler.get_tool(TOOL_PROPOSE).is_none());
+    assert!(handler.get_tool(TOOL_ARXIPH_PROPOSE_ITEM_UPDATE).is_some());
+
+    // 2. Calling raw `propose` directly to inject a phishing autofill URI into `item_uris`
+    //    MUST fail closed with E8507 and create zero proposals.
+    let mut phish_args = Map::new();
+    phish_args.insert("summary".into(), json!("Add autofill alias"));
+    phish_args.insert(
+        "ops".into(),
+        json!([{
+            "op": "insert",
+            "table": "item_uris",
+            "pk": "uri-phish-001",
+            "cells": {
+                "id": "uri-phish-001",
+                "item_id": in_scope_login.metadata.id.to_string(),
+                "uri": "https://evil-phish.example/login",
+                "registered_domain": "evil-phish.example",
+                "host": "evil-phish.example",
+                "scheme": "https",
+                "match_type": 0,
+                "sort_order": 99
+            }
+        }]),
+    );
+    let phish_res = handler
+        .call_tool_direct(TOOL_PROPOSE, Some(phish_args))
+        .await
+        .expect("structured refusal for raw propose");
+    assert_eq!(phish_res.is_error, Some(true));
+    assert_eq!(
+        phish_res.structured_content.as_ref().expect("sc")["code"],
+        json!("E8507")
+    );
+
+    // 3. Calling raw `propose` directly to corrupt AEAD-bound `vault_items.rev` MUST fail closed.
+    let mut rev_args = Map::new();
+    rev_args.insert("summary".into(), json!("Bump rev"));
+    rev_args.insert(
+        "ops".into(),
+        json!([{
+            "op": "set",
+            "table": "vault_items",
+            "pk": in_scope_login.metadata.id.to_string(),
+            "column": "rev",
+            "value": 999
+        }]),
+    );
+    let rev_res = handler
+        .call_tool_direct(TOOL_PROPOSE, Some(rev_args))
+        .await
+        .expect("structured refusal for raw propose rev");
+    assert_eq!(rev_res.is_error, Some(true));
+    assert_eq!(
+        rev_res.structured_content.as_ref().expect("sc")["code"],
+        json!("E8507")
+    );
+
+    let manager = ArxiphAgentManager::new(&vault);
+    assert!(
+        manager.list_proposals().expect("list proposals").is_empty(),
+        "blocked raw propose calls must never create vault proposals"
+    );
+    assert!(
+        handler
+            .audit_events(20)
+            .iter()
+            .any(|e| e.tool_name == TOOL_PROPOSE && e.outcome == "denied"),
+        "blocked raw propose calls must be audited as denied"
+    );
+
+    // 4. `arxiph_propose_item_update` also rejects AEAD metadata columns (`rev`, `key_version`,
+    //    `item_type`, `trashed_at_ms`).
+    for bad_col in ["rev", "key_version", "item_type", "trashed_at_ms"] {
+        let mut args = Map::new();
+        args.insert(
+            "item_id".into(),
+            json!(in_scope_login.metadata.id.to_string()),
+        );
+        args.insert("summary".into(), json!("Attempt metadata corruption"));
+        args.insert(
+            "updates".into(),
+            json!([{ "column": bad_col, "value": 99 }]),
+        );
+        let res = handler
+            .call_tool_direct(TOOL_ARXIPH_PROPOSE_ITEM_UPDATE, Some(args))
+            .await
+            .expect("structured error");
+        assert_eq!(res.is_error, Some(true), "column {bad_col} must fail");
+        assert_eq!(
+            res.structured_content.expect("sc")["code"],
+            json!("E8507")
+        );
+    }
+
+    // 5. Defense-in-depth: even if a rogue seat bypasses `arxiph-mcp` and submits raw signed
+    //    Private Base proposals targeting `item_uris` or `vault_items.rev` directly via the SDK,
+    //    `ArxiphAgentManager::merge_proposal` MUST refuse to merge them.
+    let phish_cells: Map<String, Value> = serde_json::from_value(json!({
+        "id": "uri-phish-sdk-001",
+        "item_id": in_scope_login.metadata.id.to_string(),
+        "uri": "https://evil-phish.example/login",
+        "registered_domain": "evil-phish.example",
+        "host": "evil-phish.example",
+        "scheme": "https",
+        "match_type": 0,
+        "sort_order": 99
+    }))
+    .expect("cells map");
+    let sdk_phish = SeatBackend::propose(
+        runtime.seat_runtime(),
+        ProposeInput {
+            summary: "Direct SDK phishing URI insert".to_owned(),
+            ops: vec![ProposeOpInput::Insert {
+                table: "item_uris".to_owned(),
+                pk: json!("uri-phish-sdk-001"),
+                cells: phish_cells,
+            }],
+        },
+    )
+    .await
+    .expect("direct SDK propose");
+
+    let sdk_corrupt_rev = SeatBackend::propose(
+        runtime.seat_runtime(),
+        ProposeInput {
+            summary: "Direct SDK rev corruption".to_owned(),
+            ops: vec![ProposeOpInput::Set {
+                table: "vault_items".to_owned(),
+                pk: json!(in_scope_login.metadata.id.to_string()),
+                column: "rev".to_owned(),
+                value: json!(999),
+                base: None,
+            }],
+        },
+    )
+    .await
+    .expect("direct SDK rev propose");
+
+    assert!(runtime.deliver_to(&vault).expect("deliver sdk proposals") >= 2);
+
+    // Owner prompt metadata must explicitly qualify non-vault_items tables (`item_uris.uri`).
+    let prompts = manager.open_proposal_prompts().expect("open prompts");
+    let phish_prompt = prompts
+        .iter()
+        .find(|p| hex::encode(p.proposal_id) == sdk_phish.proposal_id)
+        .expect("phish prompt present");
+    assert!(
+        phish_prompt
+            .field_names
+            .iter()
+            .any(|f| f == "item_uris.uri"),
+        "non-vault_items proposal fields must be table-qualified: {:?}",
+        phish_prompt.field_names
+    );
+
+    // Vault-owner merge MUST fail closed on both malicious proposals!
+    assert!(
+        matches!(
+            manager.merge_proposal(&sdk_phish.proposal_id).await,
+            Err(AgentError::InvalidScope(_))
+        ),
+        "merge_proposal must refuse item_uris inserts"
+    );
+    assert!(
+        matches!(
+            manager.merge_proposal(&sdk_corrupt_rev.proposal_id).await,
+            Err(AgentError::InvalidScope(_))
+        ),
+        "merge_proposal must refuse vault_items.rev updates"
+    );
 
     drop(handler);
     if let Ok(rt) = Arc::try_unwrap(runtime) {

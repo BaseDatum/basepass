@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 
 use arxiph_agent::ArxiphAgentManager;
 use arxiph_proxy::env_hook::{
-    EnvCheckRow, EnvRefKind, HOOK_TRACKING_VAR, HookShell, eval_hook_for_dir, render_shell_hook,
+    ARXIPH_PROJECT_FILE, EnvCheckRow, EnvRefKind, HOOK_TRACKING_VAR, HookShell, HookTrustStatus,
+    HookTrustStore, eval_hook_for_dir, find_arxiph_file, render_shell_hook,
 };
 use arxiph_store::ArxiphVault;
 use clap::{Args, Subcommand};
@@ -70,7 +71,23 @@ pub enum HookCommand {
     /// Print the PowerShell hook (`arx hook powershell | Out-String | Invoke-Expression`).
     #[command(visible_alias = "pwsh")]
     Powershell,
-    /// Evaluate the nearest `.arxiph` file for the current directory and emit shell export/unset statements.
+    /// Explicitly approve a `.arxiph` file by recording its canonical path and BLAKE3 hash.
+    Allow {
+        /// Directory or `.arxiph` file to approve (defaults to current working directory).
+        path: Option<PathBuf>,
+    },
+    /// Revoke trust approval for a `.arxiph` file.
+    #[command(visible_alias = "revoke")]
+    Deny {
+        /// Directory or `.arxiph` file to revoke (defaults to current working directory).
+        path: Option<PathBuf>,
+    },
+    /// Show trust approval status for the nearest `.arxiph` file.
+    Status {
+        /// Directory or `.arxiph` file to inspect (defaults to current working directory).
+        path: Option<PathBuf>,
+    },
+    /// Evaluate the nearest approved `.arxiph` file for the current directory and emit shell export/unset statements.
     Eval {
         /// Target shell syntax (`zsh`, `bash`, `fish`, `powershell`).
         #[arg(long, default_value = "zsh")]
@@ -221,15 +238,96 @@ pub async fn execute_env_check(
     Ok(CommandOutput::stdout(out.trim_end_matches('\n')))
 }
 
-/// Execute `arx hook <shell | eval>`.
+/// Resolve the default per-user [`HookTrustStore`] inside the Arxiph local data directory.
+pub fn default_hook_trust_store() -> Result<HookTrustStore, CliError> {
+    let base_dir = dirs::data_local_dir().ok_or_else(|| {
+        CliError::general("could not determine local data directory for hook trust store")
+    })?;
+    Ok(HookTrustStore::in_data_dir(
+        &base_dir.join(arxiph_platform::ARXIPH_DATA_DIR),
+    ))
+}
+
+/// Execute `arx hook <shell | allow | deny | status | eval>`.
 pub fn run_hook_command(args: HookArgs) -> Result<CommandOutput, CliError> {
+    if let Some(shell) = shell_init_for_command(&args.command) {
+        return Ok(CommandOutput::stdout(render_shell_hook(shell)));
+    }
+    let trust_store = default_hook_trust_store()?;
+    run_hook_command_with_store(args, &trust_store)
+}
+
+fn shell_init_for_command(cmd: &HookCommand) -> Option<HookShell> {
+    match cmd {
+        HookCommand::Zsh => Some(HookShell::Zsh),
+        HookCommand::Bash => Some(HookShell::Bash),
+        HookCommand::Fish => Some(HookShell::Fish),
+        HookCommand::Powershell => Some(HookShell::PowerShell),
+        HookCommand::Allow { .. }
+        | HookCommand::Deny { .. }
+        | HookCommand::Status { .. }
+        | HookCommand::Eval { .. } => None,
+    }
+}
+
+/// Execute `arx hook <subcommand>` against an explicit [`HookTrustStore`] (used by tests and CLI).
+pub fn run_hook_command_with_store(
+    args: HookArgs,
+    trust_store: &HookTrustStore,
+) -> Result<CommandOutput, CliError> {
+    if let Some(shell) = shell_init_for_command(&args.command) {
+        return Ok(CommandOutput::stdout(render_shell_hook(shell)));
+    }
     match args.command {
-        HookCommand::Zsh => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Zsh))),
-        HookCommand::Bash => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Bash))),
-        HookCommand::Fish => Ok(CommandOutput::stdout(render_shell_hook(HookShell::Fish))),
-        HookCommand::Powershell => Ok(CommandOutput::stdout(render_shell_hook(
-            HookShell::PowerShell,
-        ))),
+        HookCommand::Zsh | HookCommand::Bash | HookCommand::Fish | HookCommand::Powershell => {
+            unreachable!("handled above")
+        }
+        HookCommand::Allow { path } => {
+            let manifest_path = resolve_target_manifest(path)?;
+            let (canonical, hash) = trust_store
+                .allow_manifest(&manifest_path)
+                .map_err(CliError::usage)?;
+            Ok(CommandOutput::stdout(format!(
+                "Approved {} (blake3:{})",
+                canonical.display(),
+                &hash[..16]
+            )))
+        }
+        HookCommand::Deny { path } => {
+            let manifest_path = resolve_target_manifest(path)?;
+            let removed = trust_store
+                .deny_manifest(&manifest_path)
+                .map_err(CliError::general)?;
+            if removed {
+                Ok(CommandOutput::stdout(format!(
+                    "Revoked approval for {}",
+                    manifest_path.display()
+                )))
+            } else {
+                Ok(CommandOutput::stdout(format!(
+                    "No existing approval found for {}",
+                    manifest_path.display()
+                )))
+            }
+        }
+        HookCommand::Status { path } => {
+            let manifest_path = resolve_target_manifest(path)?;
+            let (canonical, status, hash) = trust_store
+                .check_manifest(&manifest_path)
+                .map_err(CliError::general)?;
+            let label = match status {
+                HookTrustStatus::Approved => "approved",
+                HookTrustStatus::Untrusted => "untrusted",
+                HookTrustStatus::Modified => "modified (re-approval required)",
+                HookTrustStatus::NoManifest => "not found",
+            };
+            Ok(CommandOutput::stdout(format!(
+                "{}: {} (blake3:{})",
+                canonical.display(),
+                label,
+                &hash[..16]
+            )))
+        }
         HookCommand::Eval { shell, dir } => {
             let parsed_shell = HookShell::parse(&shell).map_err(CliError::usage)?;
             let cwd = match dir {
@@ -248,11 +346,48 @@ pub fn run_hook_command(args: HookArgs) -> Result<CommandOutput, CliError> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let result =
-                eval_hook_for_dir(&cwd, None, &prev, parsed_shell).map_err(CliError::general)?;
-            Ok(CommandOutput::stdout(result.shell_script))
+            let result = eval_hook_for_dir(&cwd, None, &prev, parsed_shell, trust_store)
+                .map_err(CliError::general)?;
+            match result.notice {
+                Some(notice) => Ok(CommandOutput::with_notice(result.shell_script, notice)),
+                None => Ok(CommandOutput::stdout(result.shell_script)),
+            }
         }
     }
+}
+
+fn resolve_target_manifest(path: Option<PathBuf>) -> Result<PathBuf, CliError> {
+    let target = match path {
+        Some(p) => p,
+        None => std::env::current_dir().map_err(|e| {
+            CliError::general(format!("failed determining current directory: {e}"))
+        })?,
+    };
+    if target.is_dir() {
+        return find_arxiph_file(&target, None).ok_or_else(|| {
+            CliError::usage(format!(
+                "no {ARXIPH_PROJECT_FILE} file found in '{}' or any parent directory",
+                target.display()
+            ))
+        });
+    }
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if name != ARXIPH_PROJECT_FILE {
+        return Err(CliError::usage(format!(
+            "expected a directory or '{ARXIPH_PROJECT_FILE}' file, got '{}'",
+            target.display()
+        )));
+    }
+    if !target.exists() {
+        return Err(CliError::usage(format!(
+            "manifest '{}' does not exist",
+            target.display()
+        )));
+    }
+    Ok(target)
 }
 
 fn strip_quotes(val: &str) -> String {
