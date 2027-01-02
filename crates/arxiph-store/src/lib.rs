@@ -67,6 +67,8 @@ pub use lan_status::{
     IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
     lan_discovery_for_os,
 };
+#[cfg(feature = "full")]
+pub use evidence_verify;
 pub use privatebase;
 pub use search::{SearchHit, SearchQuery};
 pub use security_level::{
