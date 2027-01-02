@@ -494,6 +494,7 @@ fn load_wrap_key_from_fd_env(fd_raw: &str) -> Result<Zeroizing<[u8; 32]>, IpcTra
 
 /// Parse 32 raw bytes or 64 ASCII hex characters (with optional trailing newline/whitespace)
 /// into a 256-bit wrap key.
+#[cfg(unix)]
 fn decode_wrap_key_material(raw: &[u8]) -> Result<Zeroizing<[u8; 32]>, IpcTransportError> {
     if raw.len() == 32 {
         let mut key = Zeroizing::new([0u8; 32]);
@@ -524,6 +525,7 @@ fn decode_wrap_key_material(raw: &[u8]) -> Result<Zeroizing<[u8; 32]>, IpcTransp
     Ok(key)
 }
 
+#[cfg(unix)]
 fn decode_hex_nibble(byte: u8) -> Result<u8, IpcTransportError> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
