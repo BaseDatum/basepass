@@ -25,9 +25,11 @@ on:
 permissions:
   contents: read
 
+# Never cancel a running warm: main moves faster than a cold build (~40 min), so cancelling
+# meant no cache was ever saved. A newer push waits, and replaces any older pending run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   desktop:
