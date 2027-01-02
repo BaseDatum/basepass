@@ -377,6 +377,7 @@ fn map_storage_error(err: PasskeyError) -> StatusCode {
         | PasskeyError::InvalidClientDataHash(_) => Ctap2Error::InvalidParameter.into(),
         PasskeyError::Ctap2(code) => code,
         PasskeyError::InvalidRpId { .. }
+        | PasskeyError::AndroidAssetLinkFailed(_)
         | PasskeyError::PrfNotSupported
         | PasskeyError::PrfUserVerificationRequired
         | PasskeyError::SignatureVerificationFailed

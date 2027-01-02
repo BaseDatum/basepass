@@ -44,7 +44,7 @@ const RECORD_MAC_DOMAIN: &str = "arxiph.v1.pin-attempts.mac";
 static SHARED_MEMORY_PIN_KEYSTORE: OnceLock<Arc<InMemoryKeystore>> = OnceLock::new();
 
 fn shared_memory_keystore() -> Arc<dyn Keystore> {
-    let ks: Arc<dyn Keystore> =
+    let ks: Arc<InMemoryKeystore> =
         Arc::clone(SHARED_MEMORY_PIN_KEYSTORE.get_or_init(|| Arc::new(InMemoryKeystore::new())));
     ks
 }

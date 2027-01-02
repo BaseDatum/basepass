@@ -5,9 +5,7 @@
 //! helpers.
 
 use passkey_authenticator::extensions::HmacSecretConfig;
-use passkey_authenticator::{
-    Authenticator, CredentialIdLength, CredentialStore, UserValidationMethod,
-};
+use passkey_authenticator::{Authenticator, CredentialIdLength, UserValidationMethod};
 use passkey_crypto::hash::Sha256Backend;
 use passkey_crypto::iana;
 use passkey_crypto::rust_crypto::{RustCryptoBackend, RustCryptoSha2};
