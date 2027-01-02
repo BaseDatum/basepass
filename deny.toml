@@ -41,6 +41,13 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
+# rune-text-fonts (anomalyco/rune) declares "MIT AND OFL-1.1" because its optional bundled
+# Inter / IBM Plex Mono assets are OFL-1.1. Arxiph disables that crate's embedded-fonts feature
+# (only `woff2` is on), so no OFL-1.1 bytes from it ship; Arxiph's own OFL-1.1 fonts live in
+# crates/arxiph-theme/fonts with their licence texts. Scoped to this one crate on purpose.
+exceptions = [
+    { crate = "rune-text-fonts", allow = ["OFL-1.1"] },
+]
 
 [bans]
 multiple-versions = "warn"
