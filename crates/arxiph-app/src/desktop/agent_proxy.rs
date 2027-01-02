@@ -18,10 +18,6 @@ use std::time::Duration;
 use arxiph_core::item::{ItemContent, VaultItem};
 use arxiph_crypto::secret::{SecretString, secret_string};
 use arxiph_proxy::ca::LocalCa;
-use arxiph_proxy::connect::{
-    AgentTool, ConnectConfig, ConnectPaths, ToolConnectStatus, apply_connect, disconnect,
-    inspect_status, plan_connect,
-};
 use arxiph_proxy::endpoints::{
     EndpointRuntimeState, EndpointTlsOverrides, ProtocolEndpointConfig, ProtocolEndpointManager,
     ProtocolEndpointStore,
@@ -38,10 +34,14 @@ use privatebase::sync_engine::{InMemoryKeystore, Keystore};
 use uuid::Uuid;
 
 use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
-use crate::desktop_state::{
-    AgentApprovalChoice, DesktopEvent, ProtocolEndpointUiRow, ToolConnectUiRow, ToolConnectUiStatus,
-};
+use crate::desktop_state::{AgentApprovalChoice, DesktopEvent, ProtocolEndpointUiRow};
 use crate::worker::{WorkerEvent, WorkerInbox};
+
+pub use crate::desktop::agent_connect::{
+    build_connect_plan, execute_connect, execute_disconnect, inspect_all_tool_rows,
+    load_or_create_seat_proxy_token, load_or_create_seat_proxy_token_in,
+    proxy_token_keystore_slot, resolve_connect_paths, tool_from_slug,
+};
 
 /// How long a host-bound injection waits for the owner before it is denied.
 pub const AGENT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -156,106 +156,6 @@ pub fn app_data_dir() -> PathBuf {
     base.parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Resolve injectable `ConnectPaths` for tool Connect/Disconnect actions.
-///
-/// Honors `ARXIPH_CONNECT_HOME` (used by automated tests) before falling back to `HOME`.
-pub fn resolve_connect_paths(data_dir: &Path) -> Result<ConnectPaths, String> {
-    let home = if let Ok(override_home) = std::env::var("ARXIPH_CONNECT_HOME")
-        && !override_home.trim().is_empty()
-    {
-        PathBuf::from(override_home)
-    } else if let Ok(env_home) = std::env::var("HOME")
-        && !env_home.trim().is_empty()
-    {
-        PathBuf::from(env_home)
-    } else {
-        return Err("Unable to determine home directory for tool configuration.".to_owned());
-    };
-    Ok(ConnectPaths::new(home, data_dir.join("agent-connect")))
-}
-
-/// Parse an [`AgentTool`] from its canonical slug (`claude-code`, `codex`, etc.).
-#[must_use]
-pub fn tool_from_slug(slug: &str) -> Option<AgentTool> {
-    AgentTool::ALL.into_iter().find(|t| t.slug() == slug)
-}
-
-/// Inspect live connection status for all 6 AI tools under `paths`.
-#[must_use]
-pub fn inspect_all_tool_rows(paths: &ConnectPaths) -> Vec<ToolConnectUiRow> {
-    AgentTool::ALL
-        .into_iter()
-        .map(|tool| {
-            let target = paths.config_path(tool).to_string_lossy().into_owned();
-            let (status, seat_label) = match inspect_status(tool, paths) {
-                ToolConnectStatus::NotConnected => (ToolConnectUiStatus::NotConnected, None),
-                ToolConnectStatus::Connected { seat_label, .. } => {
-                    (ToolConnectUiStatus::Connected, Some(seat_label))
-                }
-                ToolConnectStatus::ConfigChangedExternally { seat_label, .. } => (
-                    ToolConnectUiStatus::ConfigChangedExternally,
-                    Some(seat_label),
-                ),
-            };
-            ToolConnectUiRow {
-                slug: tool.slug().to_owned(),
-                display_name: tool.display_name().to_owned(),
-                target_path: target,
-                cert_note: tool.cert_note().to_owned(),
-                status,
-                seat_label,
-            }
-        })
-        .collect()
-}
-
-/// Plan a Connect diff preview without touching disk.
-pub fn build_connect_plan(
-    tool: AgentTool,
-    paths: &ConnectPaths,
-    mcp_url: &str,
-    mcp_bearer: &SecretString,
-    proxy_addr: &str,
-    ca_pem_path: &Path,
-) -> Result<arxiph_proxy::connect::ConnectPlan, String> {
-    let seat_id = format!("seat-{}", tool.slug());
-    let cfg = ConnectConfig {
-        seat_id,
-        seat_label: tool.display_name().to_owned(),
-        mcp_url: mcp_url.to_owned(),
-        mcp_bearer_token: mcp_bearer.clone(),
-        proxy_url: secret_string(format!("http://seat:arxiph-local@{proxy_addr}")),
-        ca_pem_path: ca_pem_path.to_path_buf(),
-    };
-    plan_connect(tool, paths, &cfg)
-}
-
-/// Apply a Connect plan with automatic byte-for-byte backup.
-pub fn execute_connect(
-    tool: AgentTool,
-    paths: &ConnectPaths,
-    mcp_url: &str,
-    mcp_bearer: &SecretString,
-    proxy_addr: &str,
-    ca_pem_path: &Path,
-) -> Result<arxiph_proxy::connect::ConnectPlan, String> {
-    let seat_id = format!("seat-{}", tool.slug());
-    let cfg = ConnectConfig {
-        seat_id,
-        seat_label: tool.display_name().to_owned(),
-        mcp_url: mcp_url.to_owned(),
-        mcp_bearer_token: mcp_bearer.clone(),
-        proxy_url: secret_string(format!("http://seat:arxiph-local@{proxy_addr}")),
-        ca_pem_path: ca_pem_path.to_path_buf(),
-    };
-    apply_connect(tool, paths, &cfg)
-}
-
-/// Disconnect and restore a tool's original configuration byte-for-byte.
-pub fn execute_disconnect(tool: AgentTool, paths: &ConnectPaths) -> Result<(), String> {
-    disconnect(tool, paths)
 }
 
 /// Vault-backed [`SecretResolver`] resolving `cx://<vault>/<item>/<field>` references against an

@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 mod atomic_file;
+mod connect_render;
 mod endpoints_config;
 mod endpoints_mtls;
 mod endpoints_pg;
