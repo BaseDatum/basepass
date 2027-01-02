@@ -25,6 +25,7 @@ mod contacts_worker_share;
 pub mod desktop;
 pub mod desktop_scanner;
 pub mod desktop_state;
+pub mod desktop_updater;
 pub mod feature_views_state;
 pub mod feature_views_worker;
 pub mod folders_state;
@@ -72,12 +73,14 @@ fn take_pending_or_default() -> AppState {
 fn setup_app(state: &mut AppState, waker: Waker) {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     desktop_scanner::set_waker(waker.clone());
+    desktop_updater::set_waker(waker.clone());
     state.attach_waker(waker);
 }
 
 fn poll_app(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let changed = state.poll(now, tx);
-    desktop_scanner::poll(state) || changed
+    let updated = desktop_updater::poll(state, tx);
+    desktop_scanner::poll(state) || changed || updated
 }
 
 /// Global capture-phase keymap (Rune step 2, before focused `TextEdit` consumes keys).

@@ -707,6 +707,8 @@ pub struct DesktopState {
     pub connect_tools: Vec<ToolConnectUiRow>,
     /// Desktop camera scanner panel (device-invite join).
     pub camera_scan: crate::desktop_scanner::CameraScanSheet,
+    /// Self-update status and the automatic-check preference.
+    pub update: crate::desktop_updater::UpdateUiState,
 }
 
 impl Default for DesktopState {
@@ -736,6 +738,7 @@ impl Default for DesktopState {
             protocol_endpoints: Vec::new(),
             connect_tools: ToolConnectUiRow::default_tool_rows(),
             camera_scan: crate::desktop_scanner::CameraScanSheet::default(),
+            update: crate::desktop_updater::UpdateUiState::default(),
         }
     }
 }

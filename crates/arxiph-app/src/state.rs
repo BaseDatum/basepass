@@ -5386,6 +5386,14 @@ pub const SCENES: &[SceneEntry] = &[
         "settings-sync-scan-no-camera",
         crate::desktop_scanner::scene_settings_sync_scan_no_camera,
     ),
+    (
+        "settings-about-update-downloading",
+        crate::desktop_updater::scene_settings_about_update_downloading,
+    ),
+    (
+        "settings-about-update-ready",
+        crate::desktop_updater::scene_settings_about_update_ready,
+    ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),
     ("workspace-contrast", scene_workspace_contrast),

@@ -2862,7 +2862,7 @@ fn about_section(
 
     let version_pill = status_pill(
         "settings/about-version",
-        format!("v{}", env!("CARGO_PKG_VERSION")),
+        format!("v{}", crate::desktop_updater::app_version()),
         None,
         PillTone::Muted,
         k,
@@ -3013,7 +3013,134 @@ fn about_section(
         ))
         .build(k, ext);
 
-    vec![about_card, pq_card]
+    vec![
+        about_card,
+        software_update_card(state, label_w, compact, k, ext),
+        pq_card,
+    ]
+}
+
+/// Settings > About "Software Update": status, automatic-check switch, "Check for Updates" and
+/// (once an update is staged) "Restart to Update".
+fn software_update_card(
+    state: &AppState,
+    label_w: f32,
+    compact: bool,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    use crate::desktop_updater::{self, UpdateUiPhase};
+
+    let update = &state.desktop.update;
+    let available = !matches!(update.phase, UpdateUiPhase::Unavailable);
+    let status_color = match update.phase {
+        UpdateUiPhase::Failed { .. } => k.c.danger.fg,
+        UpdateUiPhase::Ready { .. } | UpdateUiPhase::ManualUpdate { .. } => k.c.text_accent,
+        _ => k.c.text_muted,
+    };
+
+    let mut status = col().key("settings/update-status").w_full().gap(6.0).child(
+        text(update.summary())
+            .key("settings/update-status-text")
+            .role("status")
+            .font(k.ty.ui_compact)
+            .color(status_color)
+            .wrap()
+            .w_full(),
+    );
+    if let Some(fraction) = update.progress() {
+        status = status.child(
+            el().key("settings/update-progress")
+                .role("progressbar")
+                .label("Update download progress")
+                .a11y_value(format!("{:.0}%", fraction * 100.0))
+                .w_full()
+                .h(4.0)
+                .radius(2.0)
+                .fill(k.c.layer_03)
+                .child(
+                    el().key("settings/update-progress-fill")
+                        .w_frac(fraction.clamp(0.0, 1.0))
+                        .h_full()
+                        .radius(2.0)
+                        .fill(k.c.icon_accent),
+                ),
+        );
+    }
+
+    let auto = switch_row(
+        "settings/update-auto-row",
+        "settings/update-auto-switch",
+        "Check for updates automatically",
+        update.auto_check,
+        !available,
+        compact,
+        k,
+        |s: &mut AppState| {
+            let enabled = !s.desktop.update.auto_check;
+            s.desktop.update.auto_check = enabled;
+            desktop_updater::set_auto_check(enabled);
+            persist_app_settings_async(s);
+        },
+    );
+
+    let mut actions = row()
+        .key("settings/update-actions")
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .items_center();
+    if update.ready_version().is_some() {
+        actions = actions.child(
+            Button::new("Restart to Update")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::DOWNLOAD)
+                .press_on_return(true)
+                .on_press(|_: &mut AppState, tx: &mut Tx| {
+                    tx.announce(
+                        "Installing the update and restarting Arxiph",
+                        LiveRegion::Polite,
+                    );
+                    desktop_updater::restart_to_update();
+                })
+                .build(k)
+                .key("settings/update-restart-btn"),
+        );
+    }
+    let check_disabled = !available || update.busy();
+    actions = actions.child(
+        scroll_safe_disabled(
+            Button::new("Check for Updates")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .icon(&icons::raw::REFRESH_CW)
+                .press_on_return(true)
+                .on_press(|_: &mut AppState, tx: &mut Tx| {
+                    tx.announce("Checking for updates", LiveRegion::Polite);
+                    desktop_updater::check_now();
+                }),
+            check_disabled,
+            ButtonVariant::Outline,
+            k,
+        )
+        .build(k)
+        .key("settings/update-check-btn"),
+    );
+
+    field_card("settings/update-card")
+        .title("Software Update")
+        .gap(10.0)
+        .child(
+            field_row("settings/update-row", "Status", status)
+                .label_width(label_w)
+                .stacked(compact)
+                .build(k),
+        )
+        .child(row_hairline("settings/update-div", k))
+        .child(auto)
+        .child(actions)
+        .build(k, ext)
 }
 
 fn pq_row(

@@ -69,6 +69,8 @@ pub struct PersistedAppSettings {
     pub vault_proxy_configs: BTreeMap<String, McpServerPersistedConfig>,
     /// Opt-in for the synchronizable platform recovery key store (default off).
     pub recovery_platform_key_opt_in: bool,
+    /// Check GitHub Releases for app updates on launch and every 6 h (default on).
+    pub auto_update_check: bool,
 }
 
 impl Default for PersistedAppSettings {
@@ -91,6 +93,7 @@ impl Default for PersistedAppSettings {
             vault_mcp_configs: BTreeMap::new(),
             vault_proxy_configs: BTreeMap::new(),
             recovery_platform_key_opt_in: false,
+            auto_update_check: true,
         }
     }
 }
@@ -186,6 +189,7 @@ impl PersistedAppSettings {
             vault_mcp_configs: existing,
             vault_proxy_configs: existing_proxy,
             recovery_platform_key_opt_in: state.desktop.security.recovery_platform_key_opt_in,
+            auto_update_check: state.desktop.update.auto_check,
         }
     }
 
@@ -207,6 +211,7 @@ impl PersistedAppSettings {
         state.desktop.security.lock_on_screen_lock = self.lock_on_screen_lock;
         state.desktop.security.recovery_platform_key_opt_in = self.recovery_platform_key_opt_in;
         state.desktop.keep_running_in_tray = self.keep_running_in_tray;
+        state.desktop.update.auto_check = self.auto_update_check;
         if state.desktop.security.capture_support == CaptureProtectionSupport::Supported {
             state.desktop.security.exclude_from_capture = self.exclude_from_capture;
         } else {
@@ -504,6 +509,7 @@ mod tests {
             virtual_device_endpoint: Some("vd.example.invalid:443".to_owned()),
             keep_running_in_tray: true,
             recovery_platform_key_opt_in: true,
+            auto_update_check: false,
             vault_mcp_configs: BTreeMap::from([(
                 "/tmp/personal.db".to_owned(),
                 McpServerPersistedConfig {

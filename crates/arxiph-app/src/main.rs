@@ -49,6 +49,7 @@ fn main() {
         let db_path = default_personal_vault_path();
         state = state.with_client_config(PrivateBaseClientConfig::from_env());
         persisted.apply_to_app_state_for_vault(&mut state, Some(&db_path));
+        arxiph_app::desktop_updater::start(&mut state);
 
         let initial_exclude = state.desktop.security.exclude_from_capture;
         let qa_accel = state.desktop.shortcuts.quick_access_accelerator.clone();

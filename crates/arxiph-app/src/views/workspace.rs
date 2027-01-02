@@ -78,9 +78,9 @@ pub fn view(
     let is_compact = class == LayoutClass::Compact;
 
     let sidebar_el = if is_expanded {
-        sidebar::view(unlocked, 0.0, k, ext)
+        sidebar::view(unlocked, state.desktop.update.ready_version(), 0.0, k, ext)
     } else {
-        sidebar::compact_drawer_view(unlocked, k, ext)
+        sidebar::compact_drawer_view(unlocked, state.desktop.update.ready_version(), k, ext)
     };
 
     let main_pane = match &unlocked.nav {

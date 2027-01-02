@@ -89,8 +89,14 @@ pub fn icon_for_item_type(kind: ItemType) -> &'static Icon {
 /// Clears `titlebar_inset` (pass `cx.titlebar_inset()`) inside a `38 pt` window-drag strip at the
 /// top edge before mounting the P2 Diamond Ring + `"Arxiph"` lockup.
 #[must_use]
-pub fn view(unlocked: &ZeroizingVaultState, titlebar_inset: f32, k: &Kit, ext: &ArxiphExt) -> El {
-    build_sidebar(unlocked, titlebar_inset, k, ext, false)
+pub fn view(
+    unlocked: &ZeroizingVaultState,
+    update_ready: Option<&str>,
+    titlebar_inset: f32,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    build_sidebar(unlocked, update_ready, titlebar_inset, k, ext, false)
 }
 
 /// Build the touch-friendly vault sidebar for Compact phone and Medium tablet slide-over `Drawer`
@@ -100,12 +106,18 @@ pub fn view(unlocked: &ZeroizingVaultState, titlebar_inset: f32, k: &Kit, ext: &
 /// chip, and footer button (`sidebar/settings-btn`, `sidebar/lock-btn`), and omits desktop
 /// shortcut symbols.
 #[must_use]
-pub fn compact_drawer_view(unlocked: &ZeroizingVaultState, k: &Kit, ext: &ArxiphExt) -> El {
-    build_sidebar(unlocked, 0.0, k, ext, true)
+pub fn compact_drawer_view(
+    unlocked: &ZeroizingVaultState,
+    update_ready: Option<&str>,
+    k: &Kit,
+    ext: &ArxiphExt,
+) -> El {
+    build_sidebar(unlocked, update_ready, 0.0, k, ext, true)
 }
 
 fn build_sidebar(
     unlocked: &ZeroizingVaultState,
+    update_ready: Option<&str>,
     titlebar_inset: f32,
     k: &Kit,
     ext: &ArxiphExt,
@@ -685,7 +697,73 @@ fn build_sidebar(
         ));
     }
 
-    root.child(brand_header).child(scroll_body).child(footer)
+    let root = root.child(brand_header).child(scroll_body);
+    match update_ready {
+        Some(version) => root
+            .child(update_ready_row(version, compact, k))
+            .child(footer),
+        None => root.child(footer),
+    }
+}
+
+/// Quiet "Update available · Restart to update" row above the footer once an update is staged.
+fn update_ready_row(version: &str, compact: bool, k: &Kit) -> El {
+    let button = row()
+        .key("sidebar/update-ready")
+        .role("button")
+        .label(format!("Arxiph {version} is ready. Restart to update"))
+        .help(format!(
+            "Arxiph {version} was downloaded and verified. Restart to install it."
+        ))
+        .focusable(true)
+        .press_on_return()
+        .w_full()
+        .min_h(if compact { MOBILE_TOUCH_TARGET_PT } else { 0.0 })
+        .px(8.0)
+        .py(6.0)
+        .gap(8.0)
+        .radius(k.radius.sm)
+        .border(1.0, k.c.border_muted)
+        .hover_fill(k.c.hover)
+        .press_fill(k.c.pressed)
+        .items_center()
+        .on_press(|_: &mut AppState, tx: &mut Tx| {
+            tx.announce(
+                "Installing the update and restarting Arxiph",
+                LiveRegion::Polite,
+            );
+            crate::desktop_updater::restart_to_update();
+        })
+        .child(
+            icons::render(&icons::raw::DOWNLOAD, 14.0, k.c.icon_accent)
+                .key("sidebar/update-ready-icon")
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .key("sidebar/update-ready-copy")
+                .grow(1.0)
+                .min_w(0.0)
+                .child(
+                    text("Update available")
+                        .key("sidebar/update-ready-title")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_strong)
+                        .truncate(),
+                )
+                .child(
+                    text("Restart to update")
+                        .key("sidebar/update-ready-action")
+                        .font(k.ty.text_xsmall)
+                        .color(k.c.text_accent)
+                        .truncate(),
+                ),
+        );
+    el().key("sidebar/update-ready-wrap")
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(button)
 }
 
 fn section_header(
