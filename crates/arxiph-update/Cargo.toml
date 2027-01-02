@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Arxiph desktop self-updater: hybrid Ed25519 (minisign) + ML-DSA-65 signed GitHub Releases manifest, streamed verified download, atomic install"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes = "1.12.2"
+flate2 = "1.2.0"
+minisign-verify = "0.3.2"
+ml-dsa.workspace = true
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls", "http2"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+semver = "1.0.28"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+tar = "0.4.47"
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+webpki-roots = "1.0.12"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+minisign = "0.11.0"
+tempfile = "3.27.0"

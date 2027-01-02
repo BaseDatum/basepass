@@ -15,6 +15,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod fs_swap;
 pub mod hardening;
 #[cfg(feature = "ipc")]
 pub mod ipc;

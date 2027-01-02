@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 BaseDatum
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "arxiph-release"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Release signing tool: hybrid minisign (Ed25519) + ML-DSA-65 signatures, SHA256SUMS and the signed latest.json update manifest"
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "arxiph-release"
+path = "src/main.rs"
+
+[dependencies]
+arxiph-update.workspace = true
+base64.workspace = true
+clap.workspace = true
+minisign = "0.11.0"
+ml-dsa.workspace = true
+semver = "1.0.28"
+serde_json.workspace = true
+sha2 = "0.11.3"
+zeroize.workspace = true

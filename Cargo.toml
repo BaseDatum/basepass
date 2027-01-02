@@ -42,6 +42,7 @@ arxiph-import = { path = "crates/arxiph-import" }
 arxiph-ssh = { path = "crates/arxiph-ssh" }
 arxiph-proxy = { path = "crates/arxiph-proxy" }
 arxiph-camera = { path = "crates/arxiph-camera" }
+arxiph-update = { path = "crates/arxiph-update" }
 
 # Pinned Private Base crates (single exact rev from BaseDatum/privatebase main)
 privatebase = { git = "https://github.com/BaseDatum/privatebase.git", rev = "e5b45b4626f3a729c976cad405a4e18be76ead78", default-features = false }
