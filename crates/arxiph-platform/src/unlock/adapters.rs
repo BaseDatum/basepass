@@ -589,9 +589,11 @@ mod file_throwaway_store {
         out
     }
 
+    type EntryMap = BTreeMap<(String, String), Zeroizing<Vec<u8>>>;
+
     fn decode_hex(s: &str) -> Result<Vec<u8>, EncryptedSqliteError> {
-        let bytes = s.as_bytes();
-        if !bytes.len().is_multiple_of(2) {
+        let (pairs, remainder) = s.as_bytes().as_chunks::<2>();
+        if !remainder.is_empty() {
             return Err(EncryptedSqliteError::Keystore(
                 "throwaway keystore entry has odd hex length".to_owned(),
             ));
@@ -606,16 +608,14 @@ mod file_throwaway_store {
                 )),
             }
         };
-        let mut out = Vec::with_capacity(bytes.len() / 2);
-        for pair in bytes.chunks_exact(2) {
-            out.push((nibble(pair[0])? << 4) | nibble(pair[1])?);
+        let mut out = Vec::with_capacity(pairs.len());
+        for &[hi, lo] in pairs {
+            out.push((nibble(hi)? << 4) | nibble(lo)?);
         }
         Ok(out)
     }
 
-    fn load_entries(
-        path: &Path,
-    ) -> Result<BTreeMap<(String, String), Zeroizing<Vec<u8>>>, EncryptedSqliteError> {
+    fn load_entries(path: &Path) -> Result<EntryMap, EncryptedSqliteError> {
         let raw = match fs::read_to_string(path) {
             Ok(text) => Zeroizing::new(text),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
@@ -647,10 +647,7 @@ mod file_throwaway_store {
         Ok(entries)
     }
 
-    fn save_entries(
-        path: &Path,
-        entries: &BTreeMap<(String, String), Zeroizing<Vec<u8>>>,
-    ) -> Result<(), EncryptedSqliteError> {
+    fn save_entries(path: &Path, entries: &EntryMap) -> Result<(), EncryptedSqliteError> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
