@@ -44,6 +44,43 @@ const HEADER_LEN: usize = 1 + 4 * 3 + SALT_LEN + NONCE_LEN;
 const ENVELOPE_LEN: usize = HEADER_LEN + CHECK_KEY_LEN + TAG_LEN;
 const AAD_CONTEXT: &[u8] = b"arxiph.v1.account-password-envelope";
 
+/// Minimum accepted Argon2id memory cost in KiB (19 MiB; matches `KdfProfile::MobileLowMemory`
+/// and OWASP floor, rejecting KDF downgrade).
+pub const MIN_ACCOUNT_KDF_MEMORY_KIB: u32 = 19_456;
+/// Maximum accepted Argon2id memory cost in KiB (256 MiB; prevents remote OOM DoS).
+pub const MAX_ACCOUNT_KDF_MEMORY_KIB: u32 = 262_144;
+/// Minimum accepted Argon2id time cost (iterations).
+pub const MIN_ACCOUNT_KDF_TIME_COST: u32 = 2;
+/// Maximum accepted Argon2id time cost (iterations; prevents remote CPU hang DoS).
+pub const MAX_ACCOUNT_KDF_TIME_COST: u32 = 10;
+/// Minimum accepted Argon2id parallelism (lanes).
+pub const MIN_ACCOUNT_KDF_PARALLELISM: u32 = 1;
+/// Maximum accepted Argon2id parallelism (lanes).
+pub const MAX_ACCOUNT_KDF_PARALLELISM: u32 = 8;
+
+/// Validate synced Argon2id KDF parameters before allocating or executing Argon2id.
+pub fn validate_kdf_params(m_kib: u32, t: u32, p: u32) -> Result<(), StoreError> {
+    if !(MIN_ACCOUNT_KDF_MEMORY_KIB..=MAX_ACCOUNT_KDF_MEMORY_KIB).contains(&m_kib) {
+        return Err(StoreError::Validation(format!(
+            "account password KDF memory_kib ({m_kib}) out of allowed range \
+             {MIN_ACCOUNT_KDF_MEMORY_KIB}..={MAX_ACCOUNT_KDF_MEMORY_KIB}"
+        )));
+    }
+    if !(MIN_ACCOUNT_KDF_TIME_COST..=MAX_ACCOUNT_KDF_TIME_COST).contains(&t) {
+        return Err(StoreError::Validation(format!(
+            "account password KDF time_cost ({t}) out of allowed range \
+             {MIN_ACCOUNT_KDF_TIME_COST}..={MAX_ACCOUNT_KDF_TIME_COST}"
+        )));
+    }
+    if !(MIN_ACCOUNT_KDF_PARALLELISM..=MAX_ACCOUNT_KDF_PARALLELISM).contains(&p) {
+        return Err(StoreError::Validation(format!(
+            "account password KDF parallelism ({p}) out of allowed range \
+             {MIN_ACCOUNT_KDF_PARALLELISM}..={MAX_ACCOUNT_KDF_PARALLELISM}"
+        )));
+    }
+    Ok(())
+}
+
 fn kdf_key(
     password: &SecretString,
     m_kib: u32,
@@ -51,6 +88,13 @@ fn kdf_key(
     p: u32,
     salt: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, StoreError> {
+    validate_kdf_params(m_kib, t, p)?;
+    if salt.len() != SALT_LEN {
+        return Err(StoreError::Validation(format!(
+            "invalid password KDF salt length {} (expected {SALT_LEN})",
+            salt.len()
+        )));
+    }
     let params = Params::new(m_kib, t, p, Some(32))
         .map_err(|e| StoreError::Validation(format!("invalid password KDF parameters: {e}")))?;
     let mut key = Zeroizing::new([0u8; 32]);
@@ -199,5 +243,46 @@ mod tests {
         assert!(!env.windows(needle.len()).any(|w| w == needle));
         let again = seal_envelope(&pw, KdfProfile::MobileLowMemory).expect("seal");
         assert_ne!(env, again, "fresh salt, nonce, and check key per envelope");
+    }
+
+    #[test]
+    fn verify_envelope_rejects_oom_cpu_dos_and_downgraded_argon2_params() {
+        let pw = SecretString::from("Account-Master-Pass!2026");
+        let base = seal_envelope(&pw, KdfProfile::MobileLowMemory).expect("seal");
+
+        let make_crafted = |m_kib: u32, t: u32, p: u32| -> Vec<u8> {
+            let mut crafted = base.clone();
+            crafted[1..5].copy_from_slice(&m_kib.to_le_bytes());
+            crafted[5..9].copy_from_slice(&t.to_le_bytes());
+            crafted[9..13].copy_from_slice(&p.to_le_bytes());
+            crafted
+        };
+
+        // OOM DoS (u32::MAX memory KiB ~4 TiB) and above-ceiling memory rejected immediately.
+        for (m, t, p) in [
+            (u32::MAX, 3, 1),
+            (MAX_ACCOUNT_KDF_MEMORY_KIB + 1, 3, 1),
+            // CPU hang DoS (huge time cost or parallelism).
+            (MIN_ACCOUNT_KDF_MEMORY_KIB, u32::MAX, 1),
+            (MIN_ACCOUNT_KDF_MEMORY_KIB, MAX_ACCOUNT_KDF_TIME_COST + 1, 1),
+            (MIN_ACCOUNT_KDF_MEMORY_KIB, 3, MAX_ACCOUNT_KDF_PARALLELISM + 1),
+            // KDF work-factor downgrade below OWASP floor.
+            (8, 1, 1),
+            (MIN_ACCOUNT_KDF_MEMORY_KIB - 1, 3, 1),
+            (MIN_ACCOUNT_KDF_MEMORY_KIB, MIN_ACCOUNT_KDF_TIME_COST - 1, 1),
+            (MIN_ACCOUNT_KDF_MEMORY_KIB, 3, 0),
+        ] {
+            let crafted = make_crafted(m, t, p);
+            let err = verify_envelope(&crafted, &pw)
+                .expect_err("out-of-bounds KDF params must fail closed");
+            assert!(
+                matches!(err, StoreError::Validation(_)),
+                "expected Validation error for ({m}, {t}, {p}), got {err:?}"
+            );
+        }
+
+        // Standard profile (64 MiB, t=3, p=1) stays within bounds.
+        let std_env = seal_envelope(&pw, KdfProfile::Standard).expect("seal standard");
+        assert!(verify_envelope(&std_env, &pw).expect("verify standard"));
     }
 }

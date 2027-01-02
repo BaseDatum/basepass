@@ -32,6 +32,9 @@ pub const MAX_SCOPED_ITEMS: usize = 64;
 /// Tables strictly forbidden from every Arxiph agent seat scope.
 pub const FORBIDDEN_TABLES: &[&str] = &[
     "vault_meta",
+    "account_password_envelope",
+    "emergency_access_grants",
+    "travel_mode_policies",
     "send_payloads",
     "sends",
     "data_requests",
@@ -427,6 +430,9 @@ mod tests {
         for forbidden in [
             "vault_meta",
             "VAULT_META",
+            "account_password_envelope",
+            "emergency_access_grants",
+            "travel_mode_policies",
             "send_payloads",
             "sends",
             "data_requests",
