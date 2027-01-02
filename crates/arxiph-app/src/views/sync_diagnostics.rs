@@ -208,8 +208,12 @@ fn build_sync_status_card(
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .press_on_return(true)
-                .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                    let next_running = is_paused;
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    let currently_paused = s
+                        .unlocked()
+                        .and_then(|u| u.sync_summary.as_ref())
+                        .map_or(s.sync_paused, |sum| sum.is_sync_paused);
+                    let next_running = currently_paused;
                     s.sync_paused = !next_running;
                     security::persist_app_settings_async(s);
                     if let Some(worker) = &s.worker {

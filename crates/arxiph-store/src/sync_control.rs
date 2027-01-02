@@ -331,49 +331,68 @@ impl SyncDeviceRow {
 }
 
 #[cfg(feature = "sync")]
+fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+#[cfg(feature = "sync")]
+const FATAL_PEER_ERROR_PATTERNS: &[&[u8]] = &[
+    b"revoked",
+    b"unauthorized",
+    b"not an authorized",
+    b"account_mismatch",
+    b"account mismatch",
+    b"unsupported protocol",
+    b"unsupported_version",
+    b"protocol mismatch",
+    b"membership log fork",
+    b"conflicting fork",
+    b"invalid peer session signature",
+    b"forged author",
+    b"stale key generation",
+    b"unknown data key generation",
+    b"quarantined",
+];
+
+#[cfg(feature = "sync")]
+const TRANSIENT_PEER_ERROR_PATTERNS: &[&[u8]] = &[
+    b"database locked",
+    b"database is locked",
+    b"sealed",
+    b"relay balance",
+    b"timeout",
+    b"timed out",
+    b"closed",
+    b"eof",
+    b"broken pipe",
+    b"connection reset",
+    b"connect failed",
+    b"stream",
+    b"tls",
+    b"shutting down",
+    b"not open",
+];
+
+#[cfg(feature = "sync")]
 fn is_fatal_peer_error(err: Option<&str>) -> bool {
-    let Some(raw) = err else {
-        return false;
-    };
-    let lower = raw.to_ascii_lowercase();
-    lower.contains("revoked")
-        || lower.contains("unauthorized")
-        || lower.contains("not an authorized")
-        || lower.contains("account_mismatch")
-        || lower.contains("account mismatch")
-        || lower.contains("unsupported protocol")
-        || lower.contains("unsupported_version")
-        || lower.contains("protocol mismatch")
-        || lower.contains("membership log fork")
-        || lower.contains("conflicting fork")
-        || lower.contains("invalid peer session signature")
-        || lower.contains("forged author")
-        || lower.contains("stale key generation")
-        || lower.contains("unknown data key generation")
-        || lower.contains("quarantined")
+    err.is_some_and(|raw| {
+        FATAL_PEER_ERROR_PATTERNS
+            .iter()
+            .any(|needle| contains_ascii_ci(raw, needle))
+    })
 }
 
 #[cfg(feature = "sync")]
 fn is_transient_peer_error(err: Option<&str>) -> bool {
-    let Some(raw) = err else {
-        return false;
-    };
-    let lower = raw.to_ascii_lowercase();
-    lower.contains("database locked")
-        || lower.contains("database is locked")
-        || lower.contains("sealed")
-        || lower.contains("relay balance")
-        || lower.contains("timeout")
-        || lower.contains("timed out")
-        || lower.contains("closed")
-        || lower.contains("eof")
-        || lower.contains("broken pipe")
-        || lower.contains("connection reset")
-        || lower.contains("connect failed")
-        || lower.contains("stream")
-        || lower.contains("tls")
-        || lower.contains("shutting down")
-        || lower.contains("not open")
+    err.is_some_and(|raw| {
+        TRANSIENT_PEER_ERROR_PATTERNS
+            .iter()
+            .any(|needle| contains_ascii_ci(raw, needle))
+    })
 }
 
 /// Derive one peer's display health deterministically from its observed facts, identically on
