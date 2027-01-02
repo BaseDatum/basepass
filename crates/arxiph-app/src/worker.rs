@@ -1432,7 +1432,14 @@ impl VaultWorkerHandle {
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 ON_VAULT_WORKER_THREAD.set(true);
-                let rt = match tokio::runtime::Builder::new_current_thread()
+                // Use a small multi-threaded Tokio runtime so synchronous SQLite/Argon2id work in
+                // `run_worker_loop` (still serialized on this `arxiph-vault-worker` thread via
+                // `rt.block_on`) never starves spawned iroh QUIC handshakes, mDNS LAN discovery,
+                // or Private Base background sync tasks.
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_name("arxiph-vault-worker-io")
+                    .thread_stack_size(8 * 1024 * 1024)
                     .enable_all()
                     .build()
                 {
