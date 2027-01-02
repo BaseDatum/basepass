@@ -6,9 +6,7 @@
 //! PRF authenticator, and real D-Bus Linux Secret Service (`org.freedesktop.secrets`) probing.
 
 use std::fmt;
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use privatebase::{
@@ -21,7 +19,7 @@ use privatebase_native::{
     default_biometric_provider, default_platform_key_store,
 };
 
-#[cfg(all(target_os = "macos", not(feature = "native-adapters")))]
+#[cfg(not(feature = "native-adapters"))]
 const DEFAULT_BIOMETRIC_SERVICE: &str = "com.basedatum.privatebase.biometric";
 
 /// Environment variable selecting an isolated keystore for tests, headless runs, or macOS
@@ -92,9 +90,8 @@ pub fn is_throwaway_keychain_configured() -> bool {
 /// Resolve the [`QuickstartKeystore`] matching the current [`ENV_ARXIPH_KEYSTORE`] setting.
 ///
 /// - `memory` -> [`QuickstartKeystore::InMemoryTest`] (zero OS keychain access)
-/// - `throwaway:<path>` on macOS -> [`QuickstartKeystore::Custom`] backed by
-///   [`ThrowawayFileKeystore`] pointing solely at `<path>`
-/// - `throwaway:<path>` on non-macOS -> [`QuickstartKeystore::InMemoryTest`]
+/// - `throwaway:<path>` -> [`QuickstartKeystore::Custom`] backed by [`ThrowawayFileKeystore`]
+///   pointing solely at `<path>` (macOS file keychain or cross-platform throwaway file store)
 /// - unset / `os` -> [`QuickstartKeystore::OsDefault`]
 #[must_use]
 pub fn resolve_quickstart_keystore(service: &str) -> QuickstartKeystore {
@@ -111,15 +108,7 @@ pub fn resolve_quickstart_keystore_for(
         KeystoreSelection::OsDefault => QuickstartKeystore::OsDefault,
         KeystoreSelection::Memory => QuickstartKeystore::InMemoryTest,
         KeystoreSelection::ThrowawayFile(path) => {
-            #[cfg(target_os = "macos")]
-            {
-                QuickstartKeystore::Custom(Arc::new(ThrowawayFileKeystore::new(service, path)))
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (service, path);
-                QuickstartKeystore::InMemoryTest
-            }
+            QuickstartKeystore::Custom(Arc::new(ThrowawayFileKeystore::new(service, path)))
         }
     }
 }
@@ -128,24 +117,13 @@ pub fn resolve_quickstart_keystore_for(
 ///
 /// Returns `Ok(None)` when [`KeystoreSelection::OsDefault`] is active so callers can select
 /// their platform `OsKeystore`, `Ok(Some(InMemoryKeystore))` for `memory`, and
-/// `Ok(Some(ThrowawayFileKeystore))` for `throwaway:<path>` on macOS.
+/// `Ok(Some(ThrowawayFileKeystore))` for `throwaway:<path>`.
 pub fn resolve_override_keystore(service: &str) -> Result<Option<Arc<dyn Keystore>>, String> {
     match keystore_selection_from_env() {
         KeystoreSelection::OsDefault => Ok(None),
         KeystoreSelection::Memory => Ok(Some(Arc::new(InMemoryKeystore::new()))),
         KeystoreSelection::ThrowawayFile(path) => {
-            #[cfg(target_os = "macos")]
-            {
-                Ok(Some(Arc::new(ThrowawayFileKeystore::new(service, path))))
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (service, path);
-                Err(
-                    "ARXIPH_KEYSTORE=throwaway:<path> is only supported on macOS; use ARXIPH_KEYSTORE=memory on this platform"
-                        .to_owned(),
-                )
-            }
+            Ok(Some(Arc::new(ThrowawayFileKeystore::new(service, path))))
         }
     }
 }
@@ -298,19 +276,17 @@ pub fn desktop_adapters_for_selection(
     }
 }
 
-/// macOS file-based throwaway keychain [`Keystore`] for `ARXIPH_KEYSTORE=throwaway:<path>`.
+/// Isolated file-based throwaway [`Keystore`] for `ARXIPH_KEYSTORE=throwaway:<path>`.
 ///
-/// Opens ONLY the explicit file keychain at `path` via `SecKeychainOpen` and passes that
-/// `SecKeychainRef` to `SecKeychainFindGenericPassword` / `SecKeychainAddGenericPassword`,
-/// guaranteeing that the user's login and iCloud Keychains are never read or mutated.
-#[cfg(target_os = "macos")]
+/// On macOS, opens ONLY the explicit file keychain at `path` via `SecKeychainOpen`. On other
+/// platforms, persists slot secrets in an isolated throwaway file at `path` so multi-process
+/// tests share `.unlock-bind` and `CX_SESSION` keys without touching any host OS keystore.
 #[derive(Clone)]
 pub struct ThrowawayFileKeystore {
     service: String,
     keychain_path: PathBuf,
 }
 
-#[cfg(target_os = "macos")]
 impl fmt::Debug for ThrowawayFileKeystore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ThrowawayFileKeystore")
@@ -320,7 +296,6 @@ impl fmt::Debug for ThrowawayFileKeystore {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl ThrowawayFileKeystore {
     /// Create a throwaway file-keychain [`Keystore`] scoped to `service` and `keychain_path`.
     #[must_use]
@@ -374,9 +349,13 @@ impl ThrowawayFileKeystore {
                 "keystore slot must not be empty".to_owned(),
             ));
         }
-        let Some(raw) =
-            macos_file_keychain::find_generic_password(&self.keychain_path, &self.service, slot)?
-        else {
+        #[cfg(target_os = "macos")]
+        let found =
+            macos_file_keychain::find_generic_password(&self.keychain_path, &self.service, slot)?;
+        #[cfg(not(target_os = "macos"))]
+        let found =
+            file_throwaway_store::find_generic_password(&self.keychain_path, &self.service, slot)?;
+        let Some(raw) = found else {
             return Ok(None);
         };
         let mut bytes = [0u8; 32];
@@ -404,16 +383,38 @@ impl ThrowawayFileKeystore {
                 "keystore slot must not be empty".to_owned(),
             ));
         }
-        macos_file_keychain::add_generic_password(
-            &self.keychain_path,
-            &self.service,
-            slot,
-            key.as_bytes(),
-        )
+        #[cfg(target_os = "macos")]
+        {
+            macos_file_keychain::add_generic_password(
+                &self.keychain_path,
+                &self.service,
+                slot,
+                key.as_bytes(),
+            )
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            file_throwaway_store::add_generic_password(
+                &self.keychain_path,
+                &self.service,
+                slot,
+                key.as_bytes(),
+            )
+        }
+    }
+
+    fn throwaway_backend_kind() -> privatebase::sync_engine::KeystoreBackendKind {
+        #[cfg(target_os = "macos")]
+        {
+            privatebase::sync_engine::KeystoreBackendKind::MacOsKeychain
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            privatebase::sync_engine::KeystoreBackendKind::InMemoryTest
+        }
     }
 }
 
-#[cfg(target_os = "macos")]
 impl Keystore for ThrowawayFileKeystore {
     fn wrap_key(
         &self,
@@ -424,9 +425,7 @@ impl Keystore for ThrowawayFileKeystore {
         privatebase::sync_engine::EncryptedSqliteError,
     > {
         use arxiph_crypto::{ItemKey, VaultKey, wrap_item_key};
-        use privatebase::sync_engine::{
-            EncryptedSqliteError, KeystoreBackendKind, WrappedLocalKey,
-        };
+        use privatebase::sync_engine::{EncryptedSqliteError, WrappedLocalKey};
 
         let kek = self.get_or_create_key(slot)?;
         let (vault_id, item_id) = Self::slot_uuids(slot);
@@ -443,7 +442,7 @@ impl Keystore for ThrowawayFileKeystore {
 
         Ok(WrappedLocalKey {
             version: 1,
-            backend: KeystoreBackendKind::MacOsKeychain,
+            backend: Self::throwaway_backend_kind(),
             key_slot: slot.to_owned(),
             wrapped_bytes: blob,
         })
@@ -455,7 +454,7 @@ impl Keystore for ThrowawayFileKeystore {
     ) -> Result<privatebase::sync_engine::LocalDbKey, privatebase::sync_engine::EncryptedSqliteError>
     {
         use arxiph_crypto::{VaultKey, WrappedItemKey, XCHACHA20_NONCE_LEN, unwrap_item_key};
-        use privatebase::sync_engine::{EncryptedSqliteError, KeystoreBackendKind, LocalDbKey};
+        use privatebase::sync_engine::{EncryptedSqliteError, LocalDbKey};
 
         if wrapped.version != 1 {
             return Err(EncryptedSqliteError::Keystore(format!(
@@ -463,7 +462,7 @@ impl Keystore for ThrowawayFileKeystore {
                 wrapped.version
             )));
         }
-        if wrapped.backend != KeystoreBackendKind::MacOsKeychain {
+        if wrapped.backend != Self::throwaway_backend_kind() {
             return Err(EncryptedSqliteError::Keystore(format!(
                 "throwaway keystore backend mismatch: got {:?}",
                 wrapped.backend
@@ -533,11 +532,18 @@ impl Keystore for ThrowawayFileKeystore {
                 "keystore slot must not be empty".to_owned(),
             ));
         }
-        macos_file_keychain::delete_generic_password(&self.keychain_path, &self.service, slot)
+        #[cfg(target_os = "macos")]
+        {
+            macos_file_keychain::delete_generic_password(&self.keychain_path, &self.service, slot)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            file_throwaway_store::delete_generic_password(&self.keychain_path, &self.service, slot)
+        }
     }
 
     fn backend_kind(&self) -> privatebase::sync_engine::KeystoreBackendKind {
-        privatebase::sync_engine::KeystoreBackendKind::MacOsKeychain
+        Self::throwaway_backend_kind()
     }
 
     fn is_non_migrating(&self) -> bool {
@@ -560,6 +566,178 @@ impl Keystore for ThrowawayFileKeystore {
         privatebase::sync_engine::EncryptedSqliteError,
     > {
         self.find_secret(&format!("device-bound.{slot}"))
+    }
+}
+
+/// Pure-Rust throwaway file store for non-macOS `ARXIPH_KEYSTORE=throwaway:<path>`.
+#[cfg(not(target_os = "macos"))]
+mod file_throwaway_store {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+
+    use privatebase::sync_engine::EncryptedSqliteError;
+    use zeroize::Zeroizing;
+
+    fn encode_hex(bytes: &[u8]) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for &b in bytes {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+        out
+    }
+
+    fn decode_hex(s: &str) -> Result<Vec<u8>, EncryptedSqliteError> {
+        let bytes = s.as_bytes();
+        if !bytes.len().is_multiple_of(2) {
+            return Err(EncryptedSqliteError::Keystore(
+                "throwaway keystore entry has odd hex length".to_owned(),
+            ));
+        }
+        let nibble = |b: u8| -> Result<u8, EncryptedSqliteError> {
+            match b {
+                b'0'..=b'9' => Ok(b - b'0'),
+                b'a'..=b'f' => Ok(b - b'a' + 10),
+                b'A'..=b'F' => Ok(b - b'A' + 10),
+                _ => Err(EncryptedSqliteError::Keystore(
+                    "throwaway keystore entry has invalid hex character".to_owned(),
+                )),
+            }
+        };
+        let mut out = Vec::with_capacity(bytes.len() / 2);
+        for pair in bytes.chunks_exact(2) {
+            out.push((nibble(pair[0])? << 4) | nibble(pair[1])?);
+        }
+        Ok(out)
+    }
+
+    fn load_entries(
+        path: &Path,
+    ) -> Result<BTreeMap<(String, String), Zeroizing<Vec<u8>>>, EncryptedSqliteError> {
+        let raw = match fs::read_to_string(path) {
+            Ok(text) => Zeroizing::new(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(err) => {
+                return Err(EncryptedSqliteError::Keystore(format!(
+                    "failed to read throwaway keystore '{}': {err}",
+                    path.display()
+                )));
+            }
+        };
+        let mut entries = BTreeMap::new();
+        for line in raw.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut parts = line.splitn(3, '\t');
+            let (Some(service), Some(account), Some(hex_secret)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(EncryptedSqliteError::Keystore(
+                    "corrupted throwaway keystore entry".to_owned(),
+                ));
+            };
+            entries.insert(
+                (service.to_owned(), account.to_owned()),
+                Zeroizing::new(decode_hex(hex_secret.trim())?),
+            );
+        }
+        Ok(entries)
+    }
+
+    fn save_entries(
+        path: &Path,
+        entries: &BTreeMap<(String, String), Zeroizing<Vec<u8>>>,
+    ) -> Result<(), EncryptedSqliteError> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| {
+                EncryptedSqliteError::Keystore(format!(
+                    "failed to create throwaway keystore dir '{}': {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let mut body = Zeroizing::new(String::new());
+        for ((service, account), secret) in entries {
+            body.push_str(service);
+            body.push('\t');
+            body.push_str(account);
+            body.push('\t');
+            body.push_str(&encode_hex(secret));
+            body.push('\n');
+        }
+        let mut rand_suffix = [0u8; 8];
+        let _ = getrandom::fill(&mut rand_suffix);
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(format!(
+            ".tmp-{}-{}",
+            std::process::id(),
+            encode_hex(&rand_suffix)
+        ));
+        let tmp_path = std::path::PathBuf::from(tmp_os);
+        fs::write(&tmp_path, body.as_bytes()).map_err(|err| {
+            EncryptedSqliteError::Keystore(format!(
+                "failed to write throwaway keystore temp file '{}': {err}",
+                tmp_path.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(path);
+        }
+        fs::rename(&tmp_path, path).map_err(|err| {
+            let _ = fs::remove_file(&tmp_path);
+            EncryptedSqliteError::Keystore(format!(
+                "failed to replace throwaway keystore '{}': {err}",
+                path.display()
+            ))
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn find_generic_password(
+        path: &Path,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, EncryptedSqliteError> {
+        let mut entries = load_entries(path)?;
+        Ok(entries.remove(&(service.to_owned(), account.to_owned())))
+    }
+
+    pub(super) fn add_generic_password(
+        path: &Path,
+        service: &str,
+        account: &str,
+        secret: &[u8],
+    ) -> Result<(), EncryptedSqliteError> {
+        let mut entries = load_entries(path)?;
+        let key = (service.to_owned(), account.to_owned());
+        if entries.contains_key(&key) {
+            return Err(EncryptedSqliteError::Keystore(
+                "throwaway keystore item already exists (errSecDuplicateItem)".to_owned(),
+            ));
+        }
+        entries.insert(key, Zeroizing::new(secret.to_vec()));
+        save_entries(path, &entries)
+    }
+
+    pub(super) fn delete_generic_password(
+        path: &Path,
+        service: &str,
+        account: &str,
+    ) -> Result<(), EncryptedSqliteError> {
+        let mut entries = load_entries(path)?;
+        entries.remove(&(service.to_owned(), account.to_owned()));
+        save_entries(path, &entries)
     }
 }
 

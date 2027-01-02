@@ -1403,10 +1403,15 @@ async fn cx_binary_never_blocks_on_null_or_piped_stdin_and_respects_env_and_flag
         (guard, ks, env_val)
     };
     #[cfg(not(target_os = "macos"))]
-    let (seed_keystore, kc_env_val) = (
-        privatebase::QuickstartKeystore::InMemoryTest,
-        "memory".to_owned(),
-    );
+    let (seed_keystore, kc_env_val) = {
+        let kc_path = dir.path().join("cli-session-test.keystore");
+        let ks = arxiph_platform::unlock::resolve_quickstart_keystore_for(
+            arxiph_cli::session::CX_SESSION_KEYSTORE_SERVICE,
+            arxiph_platform::unlock::KeystoreSelection::ThrowawayFile(kc_path.clone()),
+        );
+        let env_val = format!("throwaway:{}", kc_path.display());
+        (ks, env_val)
+    };
 
     // Create a real password-locked vault on disk using the fast mobile-low-memory KDF profile.
     {

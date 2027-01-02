@@ -10,7 +10,6 @@ mod error;
 mod pin;
 mod pin_tracker;
 
-#[cfg(target_os = "macos")]
 pub use adapters::ThrowawayFileKeystore;
 #[cfg(all(feature = "fido2", any(target_os = "linux", target_os = "macos")))]
 pub use adapters::fido2_prf_authenticator;
