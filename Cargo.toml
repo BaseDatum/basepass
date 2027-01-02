@@ -191,6 +191,10 @@ openmls = { opt-level = 1 }
 # Linux Secret Service session (dbus-secret-service: DH key exchange, AES-CBC)
 num-bigint = { opt-level = 2 }
 cbc = { opt-level = 2 }
+# Encrypted SQLite VFS page decrypt/encrypt and CRDT capture run on every page miss under tight mobile caches
+encrypted-sqlite = { opt-level = 2 }
+libsqlite3-sys = { opt-level = 2 }
+sqlite-change-capture = { opt-level = 2 }
 
 # Opt-in size-optimised release profile for mobile AutoFill extensions and WASM.
 # Uses `panic = "abort"` to drop `.eh_frame`/`.gcc_except_tab` unwind tables while staying
