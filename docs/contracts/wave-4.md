@@ -769,6 +769,7 @@ impl<'a> TravelModeManager<'a> {
     ) -> Result<TravelPurgeReport, StoreError>;
     pub async fn disable_travel_mode<F>(
         &self,
+        purged_vaults: &[PurgedVaultRecord],
         now_ms: u64,
         mut open_for_resync: F,
     ) -> Result<TravelRestoreReport, StoreError>

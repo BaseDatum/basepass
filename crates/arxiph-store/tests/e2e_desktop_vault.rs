@@ -1777,18 +1777,11 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     assert!(!work_b_path.exists());
 
     // State manifest must never contain vault secrets and must be 0o600 on Unix.
-    let raw_manifest = fs::read_to_string(&state_path).expect("read state manifest");
-    assert!(!raw_manifest.contains(prod_pw));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&state_path)
-            .expect("meta")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
-    }
+    // Plaintext travel-mode state manifest MUST NOT exist on disk (border-inspection deniability).
+    assert!(
+        !state_path.exists(),
+        "travel mode must not persist a plaintext purged-vault inventory on disk"
+    );
 
     // Sign & verify ML-DSA-65 + Ed25519 Travel Mode audit manifest (strict AND-gate).
     let audit_sk = signing_key_from_seeds_deterministic([0x12; 32], [0x34; 32]).expect("sk");
@@ -1818,7 +1811,7 @@ async fn e2e_travel_mode_zero_tombstone_purge_pq_audit_manifest_and_resync() {
     // Disable Travel Mode and re-sync work.db cleanly from Device A.
     let invite_2 = work_a.privatebase().invite().expect("invite 2");
     let (restore, mut reopened) = mgr_b
-        .disable_travel_mode_open(TEST_NOW_MS + 10_000, |rec| {
+        .disable_travel_mode_open(&purge.purged_vaults, TEST_NOW_MS + 10_000, |rec| {
             let pb_opts = p2p_pb_options("w5-e2e-trv-b2", addr_b).invite(invite_2.clone());
             VaultOpenOptions::new(&rec.vault_name)
                 .with_profile(VaultProfile::Desktop)
