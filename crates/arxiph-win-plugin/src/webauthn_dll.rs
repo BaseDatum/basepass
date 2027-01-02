@@ -799,12 +799,24 @@ impl CngP256SignatureVerifier {
         // SAFETY: Export names and calling conventions match Microsoft CNG `bcrypt.h`.
         let (open_alg, close_alg, hash_fn, import_key, destroy_key, verify_sig) = unsafe {
             (
-                core::mem::transmute::<_, BCryptOpenAlgorithmProviderFn>(p_open),
-                core::mem::transmute::<_, BCryptCloseAlgorithmProviderFn>(p_close),
-                core::mem::transmute::<_, BCryptHashFn>(p_hash),
-                core::mem::transmute::<_, BCryptImportKeyPairFn>(p_import),
-                core::mem::transmute::<_, BCryptDestroyKeyFn>(p_destroy),
-                core::mem::transmute::<_, BCryptVerifySignatureFn>(p_verify),
+                core::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    BCryptOpenAlgorithmProviderFn,
+                >(p_open),
+                core::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    BCryptCloseAlgorithmProviderFn,
+                >(p_close),
+                core::mem::transmute::<unsafe extern "system" fn() -> isize, BCryptHashFn>(p_hash),
+                core::mem::transmute::<unsafe extern "system" fn() -> isize, BCryptImportKeyPairFn>(
+                    p_import,
+                ),
+                core::mem::transmute::<unsafe extern "system" fn() -> isize, BCryptDestroyKeyFn>(
+                    p_destroy,
+                ),
+                core::mem::transmute::<unsafe extern "system" fn() -> isize, BCryptVerifySignatureFn>(
+                    p_verify,
+                ),
             )
         };
 

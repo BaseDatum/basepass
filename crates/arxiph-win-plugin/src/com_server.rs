@@ -584,11 +584,18 @@ impl<B: DesktopPasskeyBridge + 'static> ComClassFactory<B> {
         if flock.as_bool() {
             me.server_locks.fetch_add(1, Ordering::Relaxed);
         } else {
-            let _ = me
-                .server_locks
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                    Some(count.saturating_sub(1))
-                });
+            let mut current = me.server_locks.load(Ordering::Relaxed);
+            while current > 0 {
+                match me.server_locks.compare_exchange_weak(
+                    current,
+                    current - 1,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => current = actual,
+                }
+            }
         }
         S_OK
     }
@@ -712,7 +719,6 @@ unsafe fn write_operation_response(
 }
 
 /// Map a [`WinPluginError`] to the corresponding COM [`HRESULT`].
-#[must_use]
 pub fn error_to_hresult(err: &WinPluginError) -> HRESULT {
     match err {
         WinPluginError::UnsupportedPlatform | WinPluginError::UnsupportedWindowsBuild => E_NOTIMPL,
