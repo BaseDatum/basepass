@@ -30,7 +30,7 @@ use arxiph_win_plugin::{
     decode_ctap_make_credential_to_ipc, encode_authenticator_get_info_cbor,
     encode_ipc_passkey_assertion_to_ctap, encode_ipc_passkey_created_to_ctap,
     extract_origin_from_ctap_get_assertion, extract_origin_from_ctap_make_credential,
-    is_supported_target, map_ipc_error_code,
+    is_supported_target, map_ipc_error_code, validate_uv_hwnd_non_null,
 };
 #[cfg(not(windows))]
 use arxiph_win_plugin::{
@@ -1112,10 +1112,110 @@ async fn handler_enforces_fail_closed_lock_status_signature_check_and_cancellati
 
     entered.notified().await;
     assert_eq!(handler.active_operation_count(), 1);
-    assert!(handler.cancel_operation(tx_id));
+
+    // Unauthenticated CancelOperation (empty signature) MUST be rejected and leave the ceremony active.
+    assert!(matches!(
+        handler.cancel_operation(tx_id, &[]),
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
+    assert_eq!(handler.active_operation_count(), 1);
+
+    // Authenticated CancelOperation interrupts the in-flight MakeCredential cleanly.
+    assert!(handler.cancel_operation(tx_id, &[0xCA, 0xFE]).unwrap());
     let outcome = task.await.unwrap();
     assert!(matches!(outcome, Err(WinPluginError::UserCancelled)));
     assert_eq!(handler.active_operation_count(), 0);
+}
+
+#[tokio::test]
+async fn handler_rejects_null_hwnd_default_unverified_and_replayed_requests() {
+    // 1. Null h_wnd must fail closed instead of skipping Windows Hello UV.
+    assert!(matches!(
+        validate_uv_hwnd_non_null(true),
+        Err(WinPluginError::UserVerificationFailed(_))
+    ));
+
+    let bridge = Arc::new(MockDesktopBridge {
+        unlocked: AtomicBool::new(true),
+        fail_status: AtomicBool::new(false),
+        block_gate: None,
+        entered: None,
+    });
+
+    // 2. Default PluginAuthenticatorHandler::new fails closed until a verifier is attached.
+    let fail_closed = PluginAuthenticatorHandler::new(Arc::clone(&bridge));
+    assert!(matches!(
+        fail_closed
+            .get_assertion(PluginOperationRequest {
+                transaction_id: Uuid::now_v7(),
+                origin: "https://example.com".into(),
+                encoded_request: sample_get_assertion_cbor(false),
+                request_signature: vec![0xAA; 64],
+            })
+            .await,
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
+    assert!(matches!(
+        fail_closed.cancel_operation(Uuid::now_v7(), &[0xAA; 64]),
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
+
+    // 3. Replaying either transaction_id or captured encoded_request payload MUST fail closed.
+    let handler = PluginAuthenticatorHandler::new(Arc::clone(&bridge))
+        .with_signature_verifier(Arc::new(RequireNonEmptySignatureVerifier));
+    let first_tx = Uuid::now_v7();
+    let captured_cbor = sample_get_assertion_cbor(false);
+    let captured_sig = vec![0x11; 64];
+
+    // Nil transaction_id rejected.
+    assert!(matches!(
+        handler
+            .get_assertion(PluginOperationRequest {
+                transaction_id: Uuid::nil(),
+                origin: "https://example.com".into(),
+                encoded_request: captured_cbor.clone(),
+                request_signature: captured_sig.clone(),
+            })
+            .await,
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
+
+    // First legitimate request succeeds.
+    handler
+        .get_assertion(PluginOperationRequest {
+            transaction_id: first_tx,
+            origin: "https://example.com".into(),
+            encoded_request: captured_cbor.clone(),
+            request_signature: captured_sig.clone(),
+        })
+        .await
+        .expect("initial signed assertion succeeds");
+
+    // Replaying exact same transaction_id with a different payload fails closed.
+    assert!(matches!(
+        handler
+            .get_assertion(PluginOperationRequest {
+                transaction_id: first_tx,
+                origin: "https://example.com".into(),
+                encoded_request: sample_get_assertion_cbor(true),
+                request_signature: captured_sig.clone(),
+            })
+            .await,
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
+
+    // Replaying captured encoded_request with a fresh attacker-chosen transaction_id fails closed.
+    assert!(matches!(
+        handler
+            .get_assertion(PluginOperationRequest {
+                transaction_id: Uuid::now_v7(),
+                origin: "https://example.com".into(),
+                encoded_request: captured_cbor,
+                request_signature: captured_sig,
+            })
+            .await,
+        Err(WinPluginError::InvalidRequestSignature(_))
+    ));
 }
 
 #[cfg(unix)]
@@ -1248,7 +1348,8 @@ async fn ipc_bridge_end_to_end_xwing_pairing_and_passkey_ceremonies() {
     assert!(bridge.is_paired().unwrap());
     assert_eq!(creds.label, "Arxiph Windows Passkey Plugin");
 
-    let handler = PluginAuthenticatorHandler::new(Arc::clone(&bridge));
+    let handler = PluginAuthenticatorHandler::new(Arc::clone(&bridge))
+        .with_signature_verifier(Arc::new(RequireNonEmptySignatureVerifier));
     assert_eq!(handler.get_lock_status().await, PluginLockStatus::Unlocked);
 
     let create_out = handler
@@ -1256,7 +1357,7 @@ async fn ipc_bridge_end_to_end_xwing_pairing_and_passkey_ceremonies() {
             transaction_id: Uuid::now_v7(),
             origin: "https://example.com".into(),
             encoded_request: sample_make_credential_cbor(&[-7, -49], true),
-            request_signature: Vec::new(),
+            request_signature: vec![0xDE, 0xAD, 0xBE, 0xEF],
         })
         .await
         .unwrap();
@@ -1271,7 +1372,7 @@ async fn ipc_bridge_end_to_end_xwing_pairing_and_passkey_ceremonies() {
             transaction_id: Uuid::now_v7(),
             origin: "https://example.com".into(),
             encoded_request: sample_get_assertion_cbor(false),
-            request_signature: Vec::new(),
+            request_signature: vec![0xCA, 0xFE, 0xBA, 0xBE],
         })
         .await
         .unwrap();

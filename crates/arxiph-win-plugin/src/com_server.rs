@@ -73,14 +73,12 @@ fn rp_id_from_origin(origin: &str) -> &str {
     }
 }
 
-fn perform_windows_hello_uv_if_hwnd(
+fn perform_windows_hello_uv(
     hwnd: windows::Win32::Foundation::HWND,
     transaction_id: uuid::Uuid,
     origin: &str,
 ) -> Result<(), WinPluginError> {
-    if hwnd.0.is_null() {
-        return Ok(());
-    }
+    crate::handler::validate_uv_hwnd_non_null(hwnd.0.is_null())?;
     let lib = WebAuthnPluginLibrary::load()?;
     let rp_id = rp_id_from_origin(origin);
     let _uv_response = lib.perform_user_verification(hwnd, transaction_id, rp_id, "")?;
@@ -344,7 +342,7 @@ impl<B: DesktopPasskeyBridge + 'static> ComPluginAuthenticator<B> {
                 (me, raw_req.h_wnd, op_req)
             };
             me.handler.verify_signature(&op_req)?;
-            perform_windows_hello_uv_if_hwnd(hwnd, op_req.transaction_id, &op_req.origin)?;
+            perform_windows_hello_uv(hwnd, op_req.transaction_id, &op_req.origin)?;
             let op_resp = me.runtime.block_on(me.handler.make_credential(op_req))?;
             // SAFETY: `response` was checked non-null above and is writable per COM contract.
             unsafe { write_operation_response(&op_resp.encoded_response, response) }
@@ -384,7 +382,7 @@ impl<B: DesktopPasskeyBridge + 'static> ComPluginAuthenticator<B> {
                 (me, raw_req.h_wnd, op_req)
             };
             me.handler.verify_signature(&op_req)?;
-            perform_windows_hello_uv_if_hwnd(hwnd, op_req.transaction_id, &op_req.origin)?;
+            perform_windows_hello_uv(hwnd, op_req.transaction_id, &op_req.origin)?;
             let op_resp = me.runtime.block_on(me.handler.get_assertion(op_req))?;
             // SAFETY: `response` was checked non-null above and is writable per COM contract.
             unsafe { write_operation_response(&op_resp.encoded_response, response) }
@@ -405,17 +403,20 @@ impl<B: DesktopPasskeyBridge + 'static> ComPluginAuthenticator<B> {
         if this.is_null() || request.is_null() {
             return E_POINTER;
         }
-        let res = catch_unwind(AssertUnwindSafe(|| {
+        let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), WinPluginError> {
             // SAFETY: `this` and `request` are valid non-null pointers for this synchronous call.
-            let (me, tx_id) = unsafe {
+            let (me, tx_id, signature) = unsafe {
                 let me = &*this.cast::<Self>();
-                let tx_id = guid_to_uuid((*request).transaction_id);
-                (me, tx_id)
+                let raw_req = &*request;
+                let (tx_id, sig) = decode_cancel_request(raw_req)?;
+                (me, tx_id, sig)
             };
-            let _ = me.handler.cancel_operation(tx_id);
+            let _ = me.handler.cancel_operation(tx_id, &signature)?;
+            Ok(())
         }));
         match res {
-            Ok(()) => S_OK,
+            Ok(Ok(())) => S_OK,
+            Ok(Err(err)) => error_to_hresult(&err),
             Err(_) => E_FAIL,
         }
     }
@@ -643,6 +644,29 @@ unsafe fn decode_operation_request(
     })
 }
 
+/// Copy and validate a Windows `WEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST` into `(transaction_id, signature)`.
+///
+/// # Safety
+/// `req.pb_request_signature` must be valid for `req.cb_request_signature` bytes when non-null.
+#[allow(unsafe_code)]
+unsafe fn decode_cancel_request(
+    req: &WebAuthnPluginCancelOperationRequest,
+) -> Result<(uuid::Uuid, Vec<u8>), WinPluginError> {
+    let sig_len = usize::try_from(req.cb_request_signature).map_err(|_| {
+        WinPluginError::InvalidRequestSignature("cb_request_signature overflows usize".to_owned())
+    })?;
+    if sig_len == 0 || req.pb_request_signature.is_null() || sig_len > MAX_CTAP_CBOR_BYTES {
+        return Err(WinPluginError::InvalidRequestSignature(
+            "WEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST.pbRequestSignature is missing, null, or oversized"
+                .to_owned(),
+        ));
+    }
+    // SAFETY: Caller guarantees `pb_request_signature` is valid for `sig_len` bytes.
+    let signature =
+        unsafe { core::slice::from_raw_parts(req.pb_request_signature, sig_len) }.to_vec();
+    Ok((guid_to_uuid(req.transaction_id), signature))
+}
+
 /// Allocate a COM task-memory buffer (`CoTaskMemAlloc`) and copy `encoded_response` into it.
 ///
 /// # Safety
@@ -694,9 +718,9 @@ pub fn error_to_hresult(err: &WinPluginError) -> HRESULT {
         WinPluginError::UnsupportedPlatform | WinPluginError::UnsupportedWindowsBuild => E_NOTIMPL,
         WinPluginError::Win32 { hresult, .. } => HRESULT(*hresult as i32),
         WinPluginError::InvalidCbor(_) => E_INVALIDARG,
-        WinPluginError::InvalidRequestSignature(_) | WinPluginError::VaultUnavailable(_) => {
-            E_ACCESSDENIED
-        }
+        WinPluginError::InvalidRequestSignature(_)
+        | WinPluginError::UserVerificationFailed(_)
+        | WinPluginError::VaultUnavailable(_) => E_ACCESSDENIED,
         WinPluginError::UserCancelled => HRESULT::from_win32(ERROR_CANCELLED.0),
         WinPluginError::Ipc(_) => E_FAIL,
     }
@@ -710,7 +734,9 @@ mod tests {
     };
     use windows_core::{GUID, HRESULT};
 
-    use super::{CLSID_ARXIPH_PLUGIN, IID_IPLUGIN_AUTHENTICATOR, error_to_hresult};
+    use super::{
+        CLSID_ARXIPH_PLUGIN, IID_IPLUGIN_AUTHENTICATOR, error_to_hresult, perform_windows_hello_uv,
+    };
     use crate::webauthn_dll::{guid_to_uuid, uuid_to_guid};
     use crate::{ARXIPH_PLUGIN_CLSID_STR, IID_IPLUGIN_AUTHENTICATOR_STR, WinPluginError};
 
@@ -762,6 +788,12 @@ mod tests {
             E_ACCESSDENIED
         );
         assert_eq!(
+            error_to_hresult(&WinPluginError::UserVerificationFailed(
+                "null hwnd".to_owned()
+            )),
+            E_ACCESSDENIED
+        );
+        assert_eq!(
             error_to_hresult(&WinPluginError::VaultUnavailable("locked".to_owned())),
             E_ACCESSDENIED
         );
@@ -780,5 +812,16 @@ mod tests {
             }),
             E_INVALIDARG
         );
+    }
+
+    #[test]
+    fn null_hwnd_fails_closed_for_windows_hello_uv() {
+        let err = perform_windows_hello_uv(
+            windows::Win32::Foundation::HWND(std::ptr::null_mut()),
+            Uuid::now_v7(),
+            "https://example.com",
+        )
+        .expect_err("null hWnd must fail closed");
+        assert!(matches!(err, WinPluginError::UserVerificationFailed(_)));
     }
 }

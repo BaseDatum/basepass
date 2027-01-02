@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 BaseDatum
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Cross-platform plugin authenticator ceremony orchestration, request signature
-//! verification seam, and in-flight transaction cancellation.
+//! Cross-platform plugin authenticator ceremony orchestration, bounded replay protection,
+//! request signature verification seam, and authenticated in-flight transaction cancellation.
 //!
 //! Pure Rust with zero `unsafe` code so the entire ceremony state machine can be
 //! verified exhaustively on macOS, Linux, and Windows via any [`DesktopPasskeyBridge`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,17 @@ use crate::{
     ARXIPH_PLUGIN_DISPLAY_NAME, ARXIPH_PLUGIN_RP_ID, DesktopPasskeyBridge, PluginLockStatus,
     WinPluginError,
 };
+
+pub use crate::signature::{
+    FailClosedSignatureVerifier, RequestSignatureVerifier, RequireNonEmptySignatureVerifier,
+    normalize_ecdsa_p256_signature, parse_spki_p256_uncompressed, validate_uv_hwnd_non_null,
+};
+
+/// Maximum number of recent transaction IDs and request digests tracked in the replay cache.
+const MAX_REPLAY_CACHE_ENTRIES: usize = 4096;
+
+/// Domain separation label for BLAKE3 request-payload replay digests.
+const REQUEST_REPLAY_DIGEST_DOMAIN: &str = "arxiph.v1.win-plugin.request-replay";
 
 /// Configuration passed to Windows 11 `WebAuthNPluginAddAuthenticator`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +84,7 @@ pub struct PluginOperationRequest {
     pub origin: String,
     /// Raw CTAP2 CBOR request map bytes (`pbEncodedRequest`).
     pub encoded_request: Vec<u8>,
-    /// Optional Windows operation-request signature (`pbRequestSignature`).
+    /// Windows operation-request signature (`pbRequestSignature`).
     pub request_signature: Vec<u8>,
 }
 
@@ -84,191 +95,66 @@ pub struct PluginOperationResponse {
     pub encoded_response: Vec<u8>,
 }
 
-/// Verifies the Windows `webauthn.dll` operation-request signature (`pbRequestSignature`)
-/// before a plugin ceremony is forwarded to Arxiph desktop IPC.
-pub trait RequestSignatureVerifier: Send + Sync {
-    fn verify(
-        &self,
-        transaction_id: Uuid,
-        encoded_request: &[u8],
-        signature: &[u8],
-    ) -> Result<(), WinPluginError>;
+#[derive(Default)]
+struct TransactionState {
+    active: HashMap<Uuid, watch::Sender<bool>>,
+    seen_tx_set: HashSet<Uuid>,
+    seen_tx_order: VecDeque<Uuid>,
+    seen_req_set: HashSet<[u8; 32]>,
+    seen_req_order: VecDeque<[u8; 32]>,
 }
 
-/// Structural fail-closed verifier requiring a non-empty request signature byte slice.
-///
-/// Use this as a minimum guard when full CNG ECDSA P-256 verification against the
-/// `pbOpSigningPubKey` returned by `WebAuthNPluginAddAuthenticator` is wired externally.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RequireNonEmptySignatureVerifier;
-
-impl RequestSignatureVerifier for RequireNonEmptySignatureVerifier {
-    fn verify(
-        &self,
-        _transaction_id: Uuid,
-        encoded_request: &[u8],
-        signature: &[u8],
-    ) -> Result<(), WinPluginError> {
-        if encoded_request.is_empty() {
+impl TransactionState {
+    fn check_not_replayed(&self, tx_id: Uuid, request_digest: [u8; 32]) -> Result<(), WinPluginError> {
+        if tx_id.is_nil() {
             return Err(WinPluginError::InvalidRequestSignature(
-                "cannot verify signature over empty request".to_owned(),
+                "nil transaction_id is not permitted".to_owned(),
             ));
         }
-        if signature.is_empty() {
+        if self.active.contains_key(&tx_id) || self.seen_tx_set.contains(&tx_id) {
+            return Err(WinPluginError::InvalidRequestSignature(format!(
+                "replayed transaction_id {tx_id}"
+            )));
+        }
+        if self.seen_req_set.contains(&request_digest) {
             return Err(WinPluginError::InvalidRequestSignature(
-                "missing Windows plugin operation request signature".to_owned(),
+                "replayed Windows plugin operation request payload".to_owned(),
             ));
         }
         Ok(())
     }
-}
 
-/// Fail-closed verifier that rejects every operation when no `pbOpSigningPubKey` is registered.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct FailClosedSignatureVerifier;
-
-impl RequestSignatureVerifier for FailClosedSignatureVerifier {
-    fn verify(
-        &self,
-        _transaction_id: Uuid,
-        _encoded_request: &[u8],
-        _signature: &[u8],
-    ) -> Result<(), WinPluginError> {
-        Err(WinPluginError::InvalidRequestSignature(
-            "Windows plugin operation-signing public key is not registered; run --register first"
-                .to_owned(),
-        ))
+    fn record_seen(&mut self, tx_id: Uuid, request_digest: [u8; 32]) {
+        if self.seen_tx_set.insert(tx_id) {
+            self.seen_tx_order.push_back(tx_id);
+            while self.seen_tx_order.len() > MAX_REPLAY_CACHE_ENTRIES {
+                if let Some(oldest) = self.seen_tx_order.pop_front() {
+                    self.seen_tx_set.remove(&oldest);
+                }
+            }
+        }
+        if self.seen_req_set.insert(request_digest) {
+            self.seen_req_order.push_back(request_digest);
+            while self.seen_req_order.len() > MAX_REPLAY_CACHE_ENTRIES {
+                if let Some(oldest) = self.seen_req_order.pop_front() {
+                    self.seen_req_set.remove(&oldest);
+                }
+            }
+        }
     }
 }
 
-/// Canonical DER SubjectPublicKeyInfo (SPKI) prefix for an uncompressed NIST P-256 EC public key:
-/// `SEQUENCE { SEQUENCE { OID ecPublicKey, OID prime256v1 }, BIT STRING (65 bytes, 0 unused bits) }`.
-const DER_SPKI_P256_UNCOMPRESSED_PREFIX: &[u8; 27] = &[
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
-    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
-];
-
-/// Windows CNG `BCRYPT_ECDSA_PUBLIC_P256_MAGIC` (`"ECS1"` = `0x31534345` LE).
-const BCRYPT_ECDSA_PUBLIC_P256_MAGIC_LE: [u8; 4] = *b"ECS1";
-
-/// Parse an ECDSA P-256 operation-signing public key returned by `WebAuthNPluginAddAuthenticator`
-/// into its 32-byte affine `(x, y)` coordinates.
-///
-/// Accepts:
-/// - Standard 91-byte DER SPKI (`SubjectPublicKeyInfo`) with uncompressed P-256 point (`0x04 || x || y`)
-/// - Raw 65-byte uncompressed SEC1 point (`0x04 || x || y`)
-/// - 72-byte Windows CNG `BCRYPT_ECCPUBLIC_BLOB` (`"ECS1" || u32_le(32) || x || y`)
-pub fn parse_spki_p256_uncompressed(
-    key_bytes: &[u8],
-) -> Result<([u8; 32], [u8; 32]), WinPluginError> {
-    let xy: &[u8] = if key_bytes.len() == DER_SPKI_P256_UNCOMPRESSED_PREFIX.len() + 64
-        && key_bytes.starts_with(DER_SPKI_P256_UNCOMPRESSED_PREFIX)
-    {
-        &key_bytes[DER_SPKI_P256_UNCOMPRESSED_PREFIX.len()..]
-    } else if key_bytes.len() == 65 && key_bytes[0] == 0x04 {
-        &key_bytes[1..]
-    } else if key_bytes.len() == 72
-        && key_bytes[0..4] == BCRYPT_ECDSA_PUBLIC_P256_MAGIC_LE
-        && u32::from_le_bytes([key_bytes[4], key_bytes[5], key_bytes[6], key_bytes[7]]) == 32
-    {
-        &key_bytes[8..]
-    } else {
-        return Err(WinPluginError::InvalidRequestSignature(format!(
-            "unsupported pbOpSigningPubKey format ({} bytes; expected 91-byte DER P-256 SPKI, 65-byte SEC1, or 72-byte CNG ECCPUBLICBLOB)",
-            key_bytes.len()
-        )));
-    };
-
-    let mut x = [0u8; 32];
-    let mut y = [0u8; 32];
-    x.copy_from_slice(&xy[..32]);
-    y.copy_from_slice(&xy[32..64]);
-    if x.iter().all(|&b| b == 0) && y.iter().all(|&b| b == 0) {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "pbOpSigningPubKey point is all-zero".to_owned(),
-        ));
-    }
-    Ok((x, y))
-}
-
-/// Normalize an ECDSA P-256 signature from either raw IEEE P1363 64-byte `(r || s)` or ASN.1 DER
-/// `SEQUENCE { INTEGER r, INTEGER s }` into the fixed 64-byte `(r || s)` layout required by
-/// Windows CNG `BCryptVerifySignature`.
-pub fn normalize_ecdsa_p256_signature(signature: &[u8]) -> Result<[u8; 64], WinPluginError> {
-    if signature.len() == 64 {
-        let mut out = [0u8; 64];
-        out.copy_from_slice(signature);
-        return Ok(out);
-    }
-
-    if signature.len() < 8 || signature[0] != 0x30 {
-        return Err(WinPluginError::InvalidRequestSignature(format!(
-            "invalid ECDSA P-256 signature length or DER header ({} bytes)",
-            signature.len()
-        )));
-    }
-    let seq_len = usize::from(signature[1]);
-    if seq_len & 0x80 != 0 || 2 + seq_len != signature.len() {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "malformed ASN.1 DER SEQUENCE length in ECDSA signature".to_owned(),
-        ));
-    }
-
-    let (r, rest) = parse_der_p256_integer(&signature[2..])?;
-    let (s, trailing) = parse_der_p256_integer(rest)?;
-    if !trailing.is_empty() {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "unexpected trailing bytes in DER ECDSA signature".to_owned(),
-        ));
-    }
-
-    let mut out = [0u8; 64];
-    out[..32].copy_from_slice(&r);
-    out[32..64].copy_from_slice(&s);
-    Ok(out)
-}
-
-fn parse_der_p256_integer(input: &[u8]) -> Result<([u8; 32], &[u8]), WinPluginError> {
-    if input.len() < 3 || input[0] != 0x02 {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "expected ASN.1 DER INTEGER tag in ECDSA signature".to_owned(),
-        ));
-    }
-    let len = usize::from(input[1]);
-    if len == 0 || (len & 0x80) != 0 || 2 + len > input.len() {
-        return Err(WinPluginError::InvalidRequestSignature(
-            "invalid ASN.1 DER INTEGER length in ECDSA signature".to_owned(),
-        ));
-    }
-    let raw = &input[2..2 + len];
-    // Strip a single canonical leading 0x00 sign-padding byte if present.
-    let trimmed = if raw.len() == 33 && raw[0] == 0x00 {
-        &raw[1..]
-    } else {
-        raw
-    };
-    if trimmed.is_empty() || trimmed.len() > 32 {
-        return Err(WinPluginError::InvalidRequestSignature(format!(
-            "DER ECDSA integer scalar length {} out of P-256 range",
-            trimmed.len()
-        )));
-    }
-    let mut fixed = [0u8; 32];
-    fixed[32 - trimmed.len()..].copy_from_slice(trimmed);
-    Ok((fixed, &input[2 + len..]))
-}
-
-/// Active transaction registry guard that ensures cancelled or completed transaction IDs
-/// are always removed from the in-flight map, even on early return or panic.
+/// Active transaction registry guard that removes the transaction from `active` on drop while
+/// preserving its replay-cache entries so completed/cancelled ceremonies cannot be replayed.
 struct ActiveTransactionGuard {
     tx_id: Uuid,
-    active: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>>,
+    state: Arc<Mutex<TransactionState>>,
 }
 
 impl Drop for ActiveTransactionGuard {
     fn drop(&mut self) {
-        if let Ok(mut map) = self.active.lock() {
-            map.remove(&self.tx_id);
+        if let Ok(mut guard) = self.state.lock() {
+            guard.active.remove(&self.tx_id);
         }
     }
 }
@@ -276,19 +162,18 @@ impl Drop for ActiveTransactionGuard {
 /// Platform-agnostic `IPluginAuthenticator` request handler backed by a [`DesktopPasskeyBridge`].
 pub struct PluginAuthenticatorHandler<B: DesktopPasskeyBridge> {
     bridge: Arc<B>,
-    signature_verifier: Option<Arc<dyn RequestSignatureVerifier>>,
-    active_transactions: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>>,
+    signature_verifier: Arc<dyn RequestSignatureVerifier>,
+    transactions: Arc<Mutex<TransactionState>>,
 }
 
 impl<B: DesktopPasskeyBridge> PluginAuthenticatorHandler<B> {
-    /// Construct a new handler delegating passkey operations to `bridge`.
+    /// Construct a new fail-closed handler delegating passkey operations to `bridge`.
+    ///
+    /// Rejects all operations and cancellations until a cryptographic
+    /// [`RequestSignatureVerifier`] is attached via [`Self::with_signature_verifier`].
     #[must_use]
     pub fn new(bridge: Arc<B>) -> Self {
-        Self {
-            bridge,
-            signature_verifier: None,
-            active_transactions: Arc::new(Mutex::new(HashMap::new())),
-        }
+        Self::new_fail_closed(bridge)
     }
 
     /// Construct a fail-closed handler that rejects all operations until a cryptographic
@@ -297,15 +182,15 @@ impl<B: DesktopPasskeyBridge> PluginAuthenticatorHandler<B> {
     pub fn new_fail_closed(bridge: Arc<B>) -> Self {
         Self {
             bridge,
-            signature_verifier: Some(Arc::new(FailClosedSignatureVerifier)),
-            active_transactions: Arc::new(Mutex::new(HashMap::new())),
+            signature_verifier: Arc::new(FailClosedSignatureVerifier),
+            transactions: Arc::new(Mutex::new(TransactionState::default())),
         }
     }
 
-    /// Attach a [`RequestSignatureVerifier`] enforced before any CTAP2 operation runs.
+    /// Attach a [`RequestSignatureVerifier`] enforced before any CTAP2 operation or cancellation runs.
     #[must_use]
     pub fn with_signature_verifier(mut self, verifier: Arc<dyn RequestSignatureVerifier>) -> Self {
-        self.signature_verifier = Some(verifier);
+        self.signature_verifier = verifier;
         self
     }
 
@@ -328,7 +213,8 @@ impl<B: DesktopPasskeyBridge> PluginAuthenticatorHandler<B> {
         self.verify_signature(&req)?;
         let ipc_req = decode_ctap_make_credential_to_ipc(&req.origin, &req.encoded_request)?;
 
-        let (_guard, mut cancel_rx) = self.register_transaction(req.transaction_id)?;
+        let (_guard, mut cancel_rx) =
+            self.register_transaction(req.transaction_id, &req.encoded_request)?;
         let ipc_resp = tokio::select! {
             res = self.bridge.make_credential(ipc_req) => res?,
             cancelled = wait_for_cancel(&mut cancel_rx) => {
@@ -351,7 +237,8 @@ impl<B: DesktopPasskeyBridge> PluginAuthenticatorHandler<B> {
         self.verify_signature(&req)?;
         let ipc_req = decode_ctap_get_assertion_to_ipc(&req.origin, &req.encoded_request)?;
 
-        let (_guard, mut cancel_rx) = self.register_transaction(req.transaction_id)?;
+        let (_guard, mut cancel_rx) =
+            self.register_transaction(req.transaction_id, &req.encoded_request)?;
         let ipc_resp = tokio::select! {
             res = self.bridge.get_assertion(ipc_req) => res?,
             cancelled = wait_for_cancel(&mut cancel_rx) => {
@@ -366,68 +253,95 @@ impl<B: DesktopPasskeyBridge> PluginAuthenticatorHandler<B> {
         Ok(PluginOperationResponse { encoded_response })
     }
 
-    /// Signal cancellation for an in-flight ceremony (`IPluginAuthenticator::CancelOperation`).
+    /// Verify `request_signature` and signal cancellation for an in-flight ceremony
+    /// (`IPluginAuthenticator::CancelOperation`).
     ///
-    /// Returns `true` if a matching active transaction was found and signalled.
-    #[must_use]
-    pub fn cancel_operation(&self, transaction_id: Uuid) -> bool {
-        let Ok(map) = self.active_transactions.lock() else {
-            return false;
-        };
-        if let Some(tx) = map.get(&transaction_id) {
+    /// Fails closed with [`WinPluginError::InvalidRequestSignature`] when `transaction_id` is nil
+    /// or `request_signature` does not verify against the configured [`RequestSignatureVerifier`].
+    pub fn cancel_operation(
+        &self,
+        transaction_id: Uuid,
+        request_signature: &[u8],
+    ) -> Result<bool, WinPluginError> {
+        if transaction_id.is_nil() {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "nil transaction_id is not permitted in CancelOperation".to_owned(),
+            ));
+        }
+        self.signature_verifier
+            .verify_cancel(transaction_id, request_signature)?;
+
+        let guard = self
+            .transactions
+            .lock()
+            .map_err(|_| WinPluginError::Ipc("active transaction lock poisoned".to_owned()))?;
+        if let Some(tx) = guard.active.get(&transaction_id) {
             let _ = tx.send(true);
-            true
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
     }
 
     /// Return the number of currently in-flight passkey ceremonies.
     #[must_use]
     pub fn active_operation_count(&self) -> usize {
-        self.active_transactions
+        self.transactions
             .lock()
-            .map(|map| map.len())
+            .map(|guard| guard.active.len())
             .unwrap_or(0)
     }
 
+    /// Verify request authenticity and ensure neither `transaction_id` nor `encoded_request` has
+    /// already been observed (read-only replay check; consumed atomically in `register_transaction`).
     pub(crate) fn verify_signature(
         &self,
         req: &PluginOperationRequest,
     ) -> Result<(), WinPluginError> {
-        if let Some(verifier) = &self.signature_verifier {
-            verifier.verify(
-                req.transaction_id,
-                &req.encoded_request,
-                &req.request_signature,
-            )?;
+        if req.transaction_id.is_nil() {
+            return Err(WinPluginError::InvalidRequestSignature(
+                "nil transaction_id is not permitted".to_owned(),
+            ));
         }
-        Ok(())
+        self.signature_verifier.verify(
+            req.transaction_id,
+            &req.encoded_request,
+            &req.request_signature,
+        )?;
+        let digest = request_replay_digest(&req.encoded_request);
+        let guard = self
+            .transactions
+            .lock()
+            .map_err(|_| WinPluginError::Ipc("active transaction lock poisoned".to_owned()))?;
+        guard.check_not_replayed(req.transaction_id, digest)
     }
 
     fn register_transaction(
         &self,
         tx_id: Uuid,
+        encoded_request: &[u8],
     ) -> Result<(ActiveTransactionGuard, watch::Receiver<bool>), WinPluginError> {
-        let mut map = self
-            .active_transactions
+        let digest = request_replay_digest(encoded_request);
+        let mut guard = self
+            .transactions
             .lock()
             .map_err(|_| WinPluginError::Ipc("active transaction lock poisoned".to_owned()))?;
-        if map.contains_key(&tx_id) {
-            return Err(WinPluginError::InvalidCbor(format!(
-                "duplicate active transaction_id {tx_id}"
-            )));
-        }
+        guard.check_not_replayed(tx_id, digest)?;
+        guard.record_seen(tx_id, digest);
         let (tx, rx) = watch::channel(false);
-        map.insert(tx_id, tx);
+        guard.active.insert(tx_id, tx);
         Ok((
             ActiveTransactionGuard {
                 tx_id,
-                active: Arc::clone(&self.active_transactions),
+                state: Arc::clone(&self.transactions),
             },
             rx,
         ))
     }
+}
+
+fn request_replay_digest(encoded_request: &[u8]) -> [u8; 32] {
+    arxiph_crypto::keyed_domain_digest(REQUEST_REPLAY_DIGEST_DOMAIN, encoded_request)
 }
 
 async fn wait_for_cancel(rx: &mut watch::Receiver<bool>) -> bool {
@@ -445,6 +359,7 @@ async fn wait_for_cancel(rx: &mut watch::Receiver<bool>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signature::DER_SPKI_P256_UNCOMPRESSED_PREFIX;
 
     #[test]
     fn default_config_uses_distinct_light_and_dark_theme_logos() {
@@ -501,11 +416,28 @@ mod tests {
     }
 
     #[test]
-    fn fail_closed_verifier_always_rejects() {
+    fn fail_closed_verifier_always_rejects_operations_and_cancels() {
         let verifier = FailClosedSignatureVerifier;
         let err = verifier
-            .verify(Uuid::nil(), b"request", &[0xAB; 64])
-            .expect_err("fail-closed verifier must reject");
+            .verify(Uuid::now_v7(), b"request", &[0xAB; 64])
+            .expect_err("fail-closed verifier must reject operation");
         assert!(matches!(err, WinPluginError::InvalidRequestSignature(_)));
+
+        let cancel_err = verifier
+            .verify_cancel(Uuid::now_v7(), &[0xAB; 64])
+            .expect_err("fail-closed verifier must reject cancel");
+        assert!(matches!(
+            cancel_err,
+            WinPluginError::InvalidRequestSignature(_)
+        ));
+    }
+
+    #[test]
+    fn validate_uv_hwnd_non_null_fails_closed_on_null() {
+        assert!(matches!(
+            validate_uv_hwnd_non_null(true),
+            Err(WinPluginError::UserVerificationFailed(_))
+        ));
+        assert!(validate_uv_hwnd_non_null(false).is_ok());
     }
 }
