@@ -213,6 +213,8 @@ pub struct ArxiphExt {
     pub secret_symbol: Color,
     /// Urgent TOTP countdown color (`< 5 s` remaining).
     pub totp_urgent: Color,
+    /// Favorited-item star tint (`favorite` token): gold stroke and fill of the filled Lucide star.
+    pub favorite: Color,
     /// Hover emphasis for primary Faience CTA surfaces.
     pub primary_hover: Color,
     /// Translucent Faience wash for selected rows and badges (`primary-soft`).
@@ -303,6 +305,8 @@ impl KitExt for ArxiphExt {
             secret_digit: kit.c.text_accent,
             secret_symbol,
             totp_urgent: kit.c.danger.fg,
+            favorite: tokens::section_color(section, "favorite", kit.blend_over)
+                .unwrap_or(kit.c.warning.fg),
             primary_hover: kit.c.bg_accent,
             primary_soft: kit.alpha(kit.c.bg_accent, 0.14),
             primary_glow: kit.alpha(kit.c.bg_accent, 0.15),
@@ -531,6 +535,7 @@ fn build_kit(env: &KitEnv) -> Kit {
         secret_digit: tok("secret-digit", primary),
         secret_symbol: tok("secret-symbol", info_fg),
         totp_urgent: tok("totp-urgent", danger_fg),
+        favorite: tok("favorite", warning_fg),
         primary_hover,
         primary_soft,
         primary_glow,

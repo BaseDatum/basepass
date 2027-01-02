@@ -245,6 +245,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "settings-sync-scan-no-camera",
         "workspace-dark",
         "workspace-light",
+        "workspace-unstarred-dark",
+        "workspace-unstarred-light",
         "workspace-contrast",
         "workspace-10k",
         "workspace-seats",
@@ -363,8 +365,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(
         actual_names.len(),
-        138,
-        "must preserve all 138 named scenes"
+        140,
+        "must preserve all 140 named scenes"
     );
     assert_eq!(actual_names, expected_scene_names);
 

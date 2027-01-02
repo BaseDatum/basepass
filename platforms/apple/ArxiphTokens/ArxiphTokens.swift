@@ -46,6 +46,7 @@ public struct ArxiphPalette: Sendable, Equatable {
     public let danger: ArxiphRgba
     public let dangerBg: ArxiphRgba
     public let dangerFg: ArxiphRgba
+    public let favorite: ArxiphRgba
     public let hover: ArxiphRgba
     public let info: ArxiphRgba
     public let infoBg: ArxiphRgba
@@ -92,6 +93,7 @@ public enum ArxiphTokens: Sendable {
         danger: ArxiphRgba(red: 0.639216, green: 0.141176, blue: 0.156863, alpha: 1.000000, hex: "#a32428"),
         dangerBg: ArxiphRgba(red: 0.639216, green: 0.141176, blue: 0.156863, alpha: 0.109804, hex: "#a324281c"),
         dangerFg: ArxiphRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        favorite: ArxiphRgba(red: 0.658824, green: 0.450980, blue: 0.000000, alpha: 1.000000, hex: "#a87300"),
         hover: ArxiphRgba(red: 0.101961, green: 0.086275, blue: 0.070588, alpha: 0.050980, hex: "#1a16120d"),
         info: ArxiphRgba(red: 0.262745, green: 0.325490, blue: 0.400000, alpha: 1.000000, hex: "#435366"),
         infoBg: ArxiphRgba(red: 0.262745, green: 0.325490, blue: 0.400000, alpha: 0.109804, hex: "#4353661c"),
@@ -136,6 +138,7 @@ public enum ArxiphTokens: Sendable {
         danger: ArxiphRgba(red: 0.921569, green: 0.368627, blue: 0.388235, alpha: 1.000000, hex: "#eb5e63"),
         dangerBg: ArxiphRgba(red: 0.921569, green: 0.368627, blue: 0.388235, alpha: 0.149020, hex: "#eb5e6326"),
         dangerFg: ArxiphRgba(red: 0.070588, green: 0.062745, blue: 0.054902, alpha: 1.000000, hex: "#12100e"),
+        favorite: ArxiphRgba(red: 0.898039, green: 0.647059, blue: 0.039216, alpha: 1.000000, hex: "#e5a50a"),
         hover: ArxiphRgba(red: 0.909804, green: 0.862745, blue: 0.784314, alpha: 0.058824, hex: "#e8dcc80f"),
         info: ArxiphRgba(red: 0.560784, green: 0.658824, blue: 0.760784, alpha: 1.000000, hex: "#8fa8c2"),
         infoBg: ArxiphRgba(red: 0.560784, green: 0.658824, blue: 0.760784, alpha: 0.141176, hex: "#8fa8c224"),
@@ -180,6 +183,7 @@ public enum ArxiphTokens: Sendable {
         danger: ArxiphRgba(red: 0.490196, green: 0.090196, blue: 0.101961, alpha: 1.000000, hex: "#7d171a"),
         dangerBg: ArxiphRgba(red: 0.490196, green: 0.090196, blue: 0.101961, alpha: 0.141176, hex: "#7d171a24"),
         dangerFg: ArxiphRgba(red: 0.949020, green: 0.917647, blue: 0.858824, alpha: 1.000000, hex: "#f2eadb"),
+        favorite: ArxiphRgba(red: 0.541176, green: 0.368627, blue: 0.000000, alpha: 1.000000, hex: "#8a5e00"),
         hover: ArxiphRgba(red: 0.101961, green: 0.086275, blue: 0.070588, alpha: 0.078431, hex: "#1a161214"),
         info: ArxiphRgba(red: 0.172549, green: 0.227451, blue: 0.290196, alpha: 1.000000, hex: "#2c3a4a"),
         infoBg: ArxiphRgba(red: 0.172549, green: 0.227451, blue: 0.290196, alpha: 0.141176, hex: "#2c3a4a24"),
@@ -224,6 +228,7 @@ public enum ArxiphTokens: Sendable {
         danger: ArxiphRgba(red: 0.972549, green: 0.552941, blue: 0.568627, alpha: 1.000000, hex: "#f88d91"),
         dangerBg: ArxiphRgba(red: 0.972549, green: 0.552941, blue: 0.568627, alpha: 0.180392, hex: "#f88d912e"),
         dangerFg: ArxiphRgba(red: 0.070588, green: 0.062745, blue: 0.054902, alpha: 1.000000, hex: "#12100e"),
+        favorite: ArxiphRgba(red: 0.941176, green: 0.705882, blue: 0.160784, alpha: 1.000000, hex: "#f0b429"),
         hover: ArxiphRgba(red: 0.909804, green: 0.862745, blue: 0.784314, alpha: 0.090196, hex: "#e8dcc817"),
         info: ArxiphRgba(red: 0.643137, green: 0.741176, blue: 0.839216, alpha: 1.000000, hex: "#a4bdd6"),
         infoBg: ArxiphRgba(red: 0.643137, green: 0.741176, blue: 0.839216, alpha: 0.180392, hex: "#a4bdd62e"),

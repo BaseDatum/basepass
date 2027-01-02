@@ -446,21 +446,36 @@ fn detail_header(
                     .radius(8.0),
             );
     } else {
+        let favorite = item.metadata.favorite;
+        let fav_label = if favorite {
+            "Remove from Favorites"
+        } else {
+            "Add to Favorites"
+        };
+        let mut fav_btn = IconButton::new(if favorite {
+            &icons::raw::STAR_FILLED
+        } else {
+            &icons::raw::STAR
+        })
+        .variant(IconButtonVariant::GhostMuted)
+        .pressed(favorite);
+        if favorite {
+            // Keep the toggle's pressed a11y state but drop the active wash: the favorited
+            // state reads from the gold filled star alone.
+            let gold = ext.favorite;
+            fav_btn = fav_btn.skin_with(move |mut s| {
+                s.fill = Color::TRANSPARENT;
+                s.icon = gold;
+                s.icon_hover = Some(gold);
+                s.icon_pressed = Some(gold);
+                s
+            });
+        }
         actions = actions
             .child(
-                IconButton::new(&icons::raw::STAR)
-                    .variant(IconButtonVariant::GhostMuted)
-                    .pressed(item.metadata.favorite)
-                    .label(if item.metadata.favorite {
-                        "Remove from Favorites"
-                    } else {
-                        "Add to Favorites"
-                    })
-                    .help(if item.metadata.favorite {
-                        "Remove from Favorites"
-                    } else {
-                        "Add to Favorites"
-                    })
+                fav_btn
+                    .label(fav_label)
+                    .help(fav_label)
                     .press_on_return(true)
                     .on_press(|s: &mut AppState, tx: &mut Tx| s.toggle_selected_favorite(tx))
                     .build(k)

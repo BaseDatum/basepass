@@ -906,7 +906,11 @@ fn build_row_trailing_indicator(
     }
 
     if entry.metadata.favorite {
-        return Some(icons::star(13.0, k.c.icon_accent).key("fav").a11y_hidden());
+        return Some(
+            icons::star_filled(13.0, ext.favorite)
+                .key("fav")
+                .a11y_hidden(),
+        );
     }
 
     None

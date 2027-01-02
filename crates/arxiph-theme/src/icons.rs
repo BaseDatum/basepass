@@ -73,6 +73,7 @@ pub mod raw {
     pub static SMARTPHONE: Icon = Icon { name: "lucide-smartphone", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></g>"# };
     pub static SPARKLES: Icon = Icon { name: "lucide-sparkles", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></g>"# };
     pub static STAR: Icon = Icon { name: "lucide-star", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></g>"# };
+    pub static STAR_FILLED: Icon = Icon { name: "lucide-star-filled", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></g>"# };
     pub static TAG: Icon = Icon { name: "lucide-tag", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></g>"# };
     pub static TERMINAL: Icon = Icon { name: "lucide-terminal", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19h8"/><path d="m4 17 6-6-6-6"/></g>"# };
     pub static TRASH: Icon = Icon { name: "lucide-trash", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g>"# };
@@ -161,6 +162,7 @@ pub const ALL: &[&Icon] = &[
     &raw::SMARTPHONE,
     &raw::SPARKLES,
     &raw::STAR,
+    &raw::STAR_FILLED,
     &raw::TAG,
     &raw::TERMINAL,
     &raw::TRASH,
@@ -177,6 +179,7 @@ pub const ALL: &[&Icon] = &[
 pub fn named(slug: &str) -> Option<&'static Icon> {
     match slug {
         "bot" => Some(&raw::BOT),
+        "camera" => Some(&raw::CAMERA),
         "check" => Some(&raw::CHECK),
         "chevron-down" => Some(&raw::CHEVRON_DOWN),
         "chevron-left" => Some(&raw::CHEVRON_LEFT),
@@ -216,7 +219,6 @@ pub fn named(slug: &str) -> Option<&'static Icon> {
         "pencil" => Some(&raw::PENCIL),
         "plus" => Some(&raw::PLUS),
         "qr-code" => Some(&raw::QR_CODE),
-        "camera" => Some(&raw::CAMERA),
         "refresh-cw" => Some(&raw::REFRESH_CW),
         "search" => Some(&raw::SEARCH),
         "send" => Some(&raw::SEND),
@@ -227,6 +229,7 @@ pub fn named(slug: &str) -> Option<&'static Icon> {
         "smartphone" => Some(&raw::SMARTPHONE),
         "sparkles" => Some(&raw::SPARKLES),
         "star" => Some(&raw::STAR),
+        "star-filled" => Some(&raw::STAR_FILLED),
         "tag" => Some(&raw::TAG),
         "terminal" => Some(&raw::TERMINAL),
         "trash" => Some(&raw::TRASH),
@@ -249,6 +252,12 @@ pub fn named(slug: &str) -> Option<&'static Icon> {
 #[inline]
 pub fn bot(size: f32, color: Color) -> El {
     render(&raw::BOT, size, color)
+}
+
+/// Lucide `camera`.
+#[inline]
+pub fn camera(size: f32, color: Color) -> El {
+    render(&raw::CAMERA, size, color)
 }
 
 /// Lucide `check`.
@@ -543,6 +552,12 @@ pub fn sparkles(size: f32, color: Color) -> El {
 #[inline]
 pub fn star(size: f32, color: Color) -> El {
     render(&raw::STAR, size, color)
+}
+
+/// Lucide `star-filled`.
+#[inline]
+pub fn star_filled(size: f32, color: Color) -> El {
+    render(&raw::STAR_FILLED, size, color)
 }
 
 /// Lucide `tag`.

@@ -5480,6 +5480,8 @@ pub const SCENES: &[SceneEntry] = &[
     ),
     ("workspace-dark", scene_workspace_dark),
     ("workspace-light", scene_workspace_light),
+    ("workspace-unstarred-dark", scene_workspace_unstarred_dark),
+    ("workspace-unstarred-light", scene_workspace_unstarred_light),
     ("workspace-contrast", scene_workspace_contrast),
     ("workspace-10k", scene_workspace_10k),
     ("workspace-seats", scene_workspace_seats),
@@ -6135,6 +6137,36 @@ pub fn scene_workspace_light(state: &mut AppState) {
         increased_contrast: false,
     }));
     state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+}
+
+/// Scene `workspace-unstarred-dark`: `workspace-dark` with the selected item not favorited.
+pub fn scene_workspace_unstarred_dark(state: &mut AppState) {
+    scene_workspace_dark(state);
+    unstar_selected_scene_item(state);
+}
+
+/// Scene `workspace-unstarred-light`: `workspace-light` with the selected item not favorited.
+pub fn scene_workspace_unstarred_light(state: &mut AppState) {
+    scene_workspace_light(state);
+    unstar_selected_scene_item(state);
+}
+
+fn unstar_selected_scene_item(state: &mut AppState) {
+    let Some(unlocked) = state.unlocked_mut() else {
+        return;
+    };
+    let Some(item) = unlocked.selected_item.as_mut() else {
+        return;
+    };
+    item.metadata.favorite = false;
+    let id = item.metadata.id;
+    if let Some(entry) = unlocked.items.iter_mut().find(|e| e.metadata.id == id) {
+        entry.metadata.favorite = false;
+    }
+    if let Some(cached) = unlocked.item_cache.get_mut(&id) {
+        cached.metadata.favorite = false;
+    }
+    unlocked.recompute_filtered();
 }
 
 /// Scene `workspace-contrast`: 3-pane unlocked vault workspace in Increased Contrast mode.

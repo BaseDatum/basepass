@@ -1109,7 +1109,7 @@ fn build_compact_item_row_content(
         ));
     }
     if entry.metadata.favorite {
-        row_el = row_el.child(icons::star(14.0, k.c.icon_accent).key("fav"));
+        row_el = row_el.child(icons::star_filled(14.0, ext.favorite).key("fav"));
     }
 
     row_el.child(icons::chevron_right(16.0, k.c.icon_faint).key("chevron"))
@@ -3015,10 +3015,10 @@ fn tablet_detail_view(
             );
     };
 
-    let fav_icon_color = if item.metadata.favorite {
-        k.c.icon_accent
+    let (fav_glyph, fav_icon_color) = if item.metadata.favorite {
+        (&icons::raw::STAR_FILLED, ext.favorite)
     } else {
-        k.c.icon_muted
+        (&icons::raw::STAR, k.c.icon_muted)
     };
 
     let mut actions = row()
@@ -3032,7 +3032,7 @@ fn tablet_detail_view(
         ))
         .child(touch_icon_button(
             "detail/fav-btn",
-            &icons::raw::STAR,
+            fav_glyph,
             if item.metadata.favorite {
                 "Remove from Favorites"
             } else {
