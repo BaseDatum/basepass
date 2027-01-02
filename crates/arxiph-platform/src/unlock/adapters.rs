@@ -6,7 +6,7 @@
 //! PRF authenticator, and real D-Bus Linux Secret Service (`org.freedesktop.secrets`) probing.
 
 use std::fmt;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
