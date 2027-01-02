@@ -137,6 +137,7 @@ fn all_desktop_scenes_render_cleanly_in_light_dark_and_increased_contrast() {
             "desktop-security",
             "desktop-ctap-prompt",
             "desktop-ipc-approval",
+            "desktop-agent-requests",
             "settings-local-mcp",
             "settings-local-mcp-error",
             "settings-agents-proxy",
@@ -490,6 +491,7 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
         false,
         DEFAULT_QUICK_ACCESS_SHORTCUT,
         DEFAULT_LOCK_SHORTCUT,
+        &[],
     );
     assert_eq!(locked_menu.len(), 5);
     assert!(matches!(locked_menu[3], TrayItem::Separator));
@@ -500,6 +502,7 @@ fn tray_icon_menu_event_mapping_and_linux_close_request_guard() {
         false,
         DEFAULT_QUICK_ACCESS_SHORTCUT,
         DEFAULT_LOCK_SHORTCUT,
+        &[],
     );
     assert_eq!(unlocked_menu.len(), 5);
 
@@ -673,6 +676,26 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             panic!("timed out waiting for IpcApprovalRequested");
+        }
+    };
+
+    // Helper to wait for the next agent request queued by the IPC server.
+    let wait_for_agent_request = |inbox: &WorkerInbox| {
+        let inbox = inbox.clone();
+        async move {
+            let mut events = Vec::new();
+            for _ in 0..200 {
+                events.clear();
+                if inbox.drain_into(&mut events) {
+                    for ev in events.drain(..) {
+                        if let WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(req)) = ev {
+                            return req;
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("timed out waiting for AgentRequestArrived");
         }
     };
 
@@ -893,20 +916,16 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         let seen_cloud_warning = Arc::new(std::sync::Mutex::new(None::<String>));
         let seen_clone = Arc::clone(&seen_cloud_warning);
         let resolver = tokio::spawn(async move {
-            loop {
-                let mut evs = Vec::new();
-                if inbox_deny.drain_into(&mut evs)
-                    && let Some(prompt) = evs.into_iter().find_map(|e| match e {
-                        WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(p)) => Some(p),
-                        _ => None,
-                    })
-                {
-                    *seen_clone.lock().expect("lock") = prompt.cloud_warning.clone();
-                    approvals_deny.resolve(prompt.request_id, false);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+            let req = wait_for_agent_request(&inbox_deny).await;
+            assert_eq!(req.seat_label, "Claude Cloud Agent");
+            if let arxiph_app::desktop::agent_requests::AgentRequestSource::IpcDisclosure {
+                cloud_warning,
+                ..
+            } = &req.source
+            {
+                *seen_clone.lock().expect("lock") = cloud_warning.clone();
             }
+            approvals_deny.resolve(req.id, false);
         });
         let deny_agent = client
             .request(
@@ -944,21 +963,8 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         let approvals_allow = Arc::clone(&approvals);
         let inbox_allow = inbox.clone();
         let resolver = tokio::spawn(async move {
-            loop {
-                let mut evs = Vec::new();
-                if inbox_allow.drain_into(&mut evs)
-                    && let Some(id) = evs.into_iter().find_map(|e| match e {
-                        WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(p)) => {
-                            Some(p.request_id)
-                        }
-                        _ => None,
-                    })
-                {
-                    approvals_allow.resolve(id, true);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            let req = wait_for_agent_request(&inbox_allow).await;
+            approvals_allow.resolve(req.id, true);
         });
         let allow_agent = client
             .request(
@@ -1110,7 +1116,9 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         assert!(
             !after_refusals.iter().any(|e| matches!(
                 e,
-                WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(_))
+                WorkerEvent::Desktop(
+                    DesktopEvent::IpcApprovalRequested(_) | DesktopEvent::AgentRequestArrived(_)
+                )
             )),
             "UseOnly IPC refusals must never prompt owner"
         );
@@ -1139,8 +1147,9 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         let inbox_rev = inbox.clone();
         let approvals_rev = Arc::clone(&approvals);
         let resolver = tokio::spawn(async move {
-            let prompt = wait_for_prompt(&inbox_rev).await;
-            assert!(approvals_rev.resolve(prompt.request_id, true));
+            let req = wait_for_agent_request(&inbox_rev).await;
+            assert_eq!(req.seat_label, "IPC Reveal Bot");
+            assert!(approvals_rev.resolve(req.id, true));
         });
         let reveal_resp = client
             .request(

@@ -115,6 +115,10 @@ fn main() {
             }
         }
 
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        arxiph_app::desktop::agent_requests::install_notification_click_handler(
+            state.inbox.clone(),
+        );
         if let Ok(tray) =
             DesktopTrayHandle::spawn(state.inbox.clone(), false, true, &qa_accel, &lock_accel)
         {

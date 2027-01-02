@@ -30,18 +30,108 @@ use arxiph_proxy::http_proxy::{
     OutboundProxyConfig, OutboundProxyHandle, validate_proxy_bind_input,
 };
 use arxiph_proxy::policy::{
-    ApprovalDecision, InteractiveApprovalBridge, PolicyEngine, ProxyAuditAction, ProxyAuditEntry,
-    ProxyAuditLog, SecretResolver,
+    ApprovalDecision, ApprovalHandler, ApprovalMode, ApprovalRequest, InteractiveApprovalBridge,
+    PolicyEngine, ProxyAuditAction, ProxyAuditEntry, ProxyAuditLog, SecretResolver,
 };
 use arxiph_store::{ArxiphVault, ItemFilter, VaultStore as _};
 use privatebase::sync_engine::{InMemoryKeystore, Keystore};
 use uuid::Uuid;
 
+use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
 use crate::desktop_state::{
-    AgentApprovalChoice, AgentSecretApprovalPrompt, DesktopEvent, ProtocolEndpointUiRow,
-    ToolConnectUiRow, ToolConnectUiStatus,
+    AgentApprovalChoice, DesktopEvent, ProtocolEndpointUiRow, ToolConnectUiRow, ToolConnectUiStatus,
 };
 use crate::worker::{WorkerEvent, WorkerInbox};
+
+/// How long a host-bound injection waits for the owner before it is denied.
+pub const AGENT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Map a proxy [`ApprovalRequest`] onto the shared agent request queue entry (names only).
+#[must_use]
+pub fn agent_request_from_proxy(req: ApprovalRequest) -> AgentRequest {
+    AgentRequest {
+        id: req.request_id,
+        seat_label: req.seat_label,
+        kind: AgentRequestKind::UseSecret,
+        subject: req.secret_name,
+        source: AgentRequestSource::Proxy {
+            seat_id: req.seat_id,
+            destination_host: req.destination_host,
+            method: req.method,
+            path: req.path,
+            approval_mode_label: match req.approval_mode {
+                ApprovalMode::Always => "Always",
+                ApprovalMode::AskEachTime => "Ask each time",
+                ApprovalMode::AskOncePerSession => "Ask once per session",
+            }
+            .to_owned(),
+        },
+    }
+}
+
+/// [`ApprovalHandler`] around the interactive bridge that tells the UI when a request leaves the
+/// bridge (answered, timed out or cancelled), so the dialog and tray drop it.
+struct QueueClearingApprovalHandler {
+    bridge: Arc<InteractiveApprovalBridge>,
+    inbox: WorkerInbox,
+}
+
+impl ApprovalHandler for QueueClearingApprovalHandler {
+    fn request_approval(
+        &self,
+        request: ApprovalRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ApprovalDecision> + Send + '_>> {
+        let request_id = request.request_id;
+        let decision = self.bridge.request_approval(request);
+        Box::pin(async move {
+            let decision = decision.await;
+            self.inbox
+                .push(WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared {
+                    request_id,
+                }));
+            decision
+        })
+    }
+}
+
+/// Build the owner-approval pipeline used by the outbound proxy and protocol endpoints: prompts
+/// go to `inbox` as [`DesktopEvent::AgentRequestArrived`], and every request that leaves the
+/// bridge posts [`DesktopEvent::AgentRequestCleared`]. Returns the bridge (to resolve answers)
+/// and the handler to give the [`PolicyEngine`].
+#[must_use]
+pub fn approval_pipeline(
+    inbox: WorkerInbox,
+    timeout: Duration,
+) -> (Arc<InteractiveApprovalBridge>, Arc<dyn ApprovalHandler>) {
+    let inbox_prompt = inbox.clone();
+    let bridge = Arc::new(InteractiveApprovalBridge::new(
+        Arc::new(move |req| {
+            inbox_prompt.push(WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(
+                agent_request_from_proxy(req),
+            )));
+        }),
+        timeout,
+    ));
+    let handler = Arc::new(QueueClearingApprovalHandler {
+        bridge: Arc::clone(&bridge),
+        inbox,
+    });
+    (bridge, handler)
+}
+
+/// Deliver an owner answer to the bridge. Returns `true` if a waiting request took it.
+pub fn resolve_bridge_approval(
+    bridge: &InteractiveApprovalBridge,
+    request_id: Uuid,
+    choice: AgentApprovalChoice,
+) -> bool {
+    let decision = match choice {
+        AgentApprovalChoice::ApproveOnce => ApprovalDecision::ApproveOnce,
+        AgentApprovalChoice::ApproveSession => ApprovalDecision::ApproveSession,
+        AgentApprovalChoice::Deny => ApprovalDecision::Deny,
+    };
+    bridge.resolve(request_id, decision)
+}
 
 /// Default loopback bind host for the local outbound HTTP(S) proxy.
 pub const DEFAULT_PROXY_HOST: &str = arxiph_proxy::DEFAULT_PROXY_HOST;
@@ -300,32 +390,8 @@ impl DesktopAgentProxyRuntime {
                 .map_err(|e| format!("Failed initializing local proxy CA: {e}"))?,
         );
 
-        let inbox_prompt = inbox.clone();
-        let approval_bridge = Arc::new(InteractiveApprovalBridge::new(
-            Arc::new(move |req| {
-                inbox_prompt.push(WorkerEvent::Desktop(DesktopEvent::AgentApprovalRequested(
-                    AgentSecretApprovalPrompt {
-                        request_id: req.request_id,
-                        seat_id: req.seat_id,
-                        seat_label: req.seat_label,
-                        secret_name: req.secret_name,
-                        destination_host: req.destination_host,
-                        method: req.method,
-                        path: req.path,
-                        approval_mode_label: match req.approval_mode {
-                            arxiph_proxy::policy::ApprovalMode::Always => "Always".to_owned(),
-                            arxiph_proxy::policy::ApprovalMode::AskEachTime => {
-                                "Ask each time".to_owned()
-                            }
-                            arxiph_proxy::policy::ApprovalMode::AskOncePerSession => {
-                                "Ask once per session".to_owned()
-                            }
-                        },
-                    },
-                )));
-            }),
-            Duration::from_secs(120),
-        ));
+        let (approval_bridge, approval_handler) =
+            approval_pipeline(inbox.clone(), AGENT_APPROVAL_TIMEOUT);
 
         let inbox_audit = inbox.clone();
         let audit_log = Arc::new(ProxyAuditLog::with_sink(
@@ -358,7 +424,7 @@ impl DesktopAgentProxyRuntime {
         let security_level = vault
             .security_level()
             .unwrap_or(arxiph_crypto::SecurityLevel::Standard);
-        let policy = Arc::new(PolicyEngine::new(approval_bridge.clone(), audit_log));
+        let policy = Arc::new(PolicyEngine::new(approval_handler, audit_log));
         let resolver = Arc::new(VaultSecretResolver::new(
             vault,
             tokio::runtime::Handle::current(),
@@ -410,13 +476,17 @@ impl DesktopAgentProxyRuntime {
         })
     }
 
-    pub fn resolve_approval(&self, request_id: Uuid, choice: AgentApprovalChoice) {
-        let decision = match choice {
-            AgentApprovalChoice::ApproveOnce => ApprovalDecision::ApproveOnce,
-            AgentApprovalChoice::ApproveSession => ApprovalDecision::ApproveSession,
-            AgentApprovalChoice::Deny => ApprovalDecision::Deny,
-        };
-        let _ = self.approval_bridge.resolve(request_id, decision);
+    /// Deliver the owner's answer for `request_id`. Returns `true` if a waiting request took
+    /// it (a second answer for the same request returns `false`).
+    pub fn resolve_approval(&self, request_id: Uuid, choice: AgentApprovalChoice) -> bool {
+        resolve_bridge_approval(&self.approval_bridge, request_id, choice)
+    }
+
+    /// The live policy engine (seat grants and secret rules).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn policy(&self) -> &Arc<PolicyEngine> {
+        &self.policy
     }
 
     #[must_use]

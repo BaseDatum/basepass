@@ -42,7 +42,9 @@ pub use disclosure::{
     CLOUD_MODEL_DISCLOSURE_PREFIX, SeatAccessMode, USE_ONLY_CALM_NOTE, cloud_model_warning,
     cloud_model_warning_for_mode, requires_cloud_disclosure, use_only_refusal_message,
 };
-pub use manager::{ArxiphAgentManager, GrantSeatRequest, GrantedSeatInvite, SeatGrantSummary};
+pub use manager::{
+    ArxiphAgentManager, GrantSeatRequest, GrantedSeatInvite, ProposalPromptMeta, SeatGrantSummary,
+};
 pub use runtime::ArxiphAgentRuntime;
 pub use scope::ArxiphSeatScope;
 

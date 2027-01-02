@@ -277,8 +277,6 @@ pub struct IpcApprovalPrompt {
     pub action_summary: String,
     /// 6-digit SAS code (`"NNN-NNN"`) during X-Wing pairing.
     pub sas_code: Option<String>,
-    /// Prominent cloud-model warning banner when an AI agent backed by a remote/cloud LLM requests disclosure.
-    pub cloud_warning: Option<String>,
 }
 
 impl IpcApprovalPrompt {
@@ -295,7 +293,6 @@ impl IpcApprovalPrompt {
             action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
                 .to_owned(),
             sas_code: Some(code.formatted()),
-            cloud_warning: None,
         }
     }
 
@@ -311,25 +308,6 @@ impl IpcApprovalPrompt {
             client_label: client_label.into(),
             action_summary: action_summary.into(),
             sas_code: None,
-            cloud_warning: None,
-        }
-    }
-
-    /// Construct a single-field AI agent disclosure approval prompt carrying seat, reason, and
-    /// optional cloud-model warning banner.
-    #[must_use]
-    pub fn for_agent_disclosure(
-        request_id: Uuid,
-        client_label: impl Into<String>,
-        action_summary: impl Into<String>,
-        cloud_warning: Option<String>,
-    ) -> Self {
-        Self {
-            request_id,
-            client_label: client_label.into(),
-            action_summary: action_summary.into(),
-            sas_code: None,
-            cloud_warning,
         }
     }
 }
@@ -660,20 +638,6 @@ pub enum AgentApprovalChoice {
     Deny,
 }
 
-/// Desktop approval prompt surfaced when a seat requests host-bound secret injection under
-/// `AskEachTime` or `AskOncePerSession`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentSecretApprovalPrompt {
-    pub request_id: Uuid,
-    pub seat_id: String,
-    pub seat_label: String,
-    pub secret_name: String,
-    pub destination_host: String,
-    pub method: String,
-    pub path: String,
-    pub approval_mode_label: String,
-}
-
 /// Aggregated desktop shell, security, tray, shortcut, Quick Access, IPC, MCP, and CTAP state on `AppState`.
 pub struct DesktopState {
     pub security: DesktopSecurityState,
@@ -681,7 +645,11 @@ pub struct DesktopState {
     pub shortcuts: ShortcutConfigState,
     pub quick_access: QuickAccessState,
     pub pending_ipc_approval: Option<IpcApprovalPrompt>,
-    pub pending_agent_approval: Option<AgentSecretApprovalPrompt>,
+    /// Pending AI-agent requests shared by the in-window dialog, tray menu and notifications.
+    pub agent_requests: desktop::agent_requests::AgentRequestQueue,
+    /// Post a native notification when an agent request arrives while the window is hidden or
+    /// unfocused (Settings: "Notify on agent requests").
+    pub notify_agent_requests: bool,
     pub pending_connect_diff: Option<ConnectDiffPreviewModal>,
     pub ctap_prompt: Option<CtapPromptState>,
     pub tray_host_shown: Option<bool>,
@@ -719,7 +687,8 @@ impl Default for DesktopState {
             shortcuts: ShortcutConfigState::default(),
             quick_access: QuickAccessState::default(),
             pending_ipc_approval: None,
-            pending_agent_approval: None,
+            agent_requests: desktop::agent_requests::AgentRequestQueue::default(),
+            notify_agent_requests: true,
             pending_connect_diff: None,
             ctap_prompt: None,
             tray_host_shown: None,
@@ -753,7 +722,7 @@ impl DesktopState {
         self.clipboard_countdown = None;
         self.mcp_server.on_vault_locked();
         self.outbound_proxy.on_vault_locked();
-        self.pending_agent_approval = None;
+        self.agent_requests.on_vault_locked();
         self.pending_connect_diff = None;
         for ep in &mut self.protocol_endpoints {
             ep.listening = false;
@@ -799,7 +768,8 @@ impl fmt::Debug for DesktopState {
             .field("outbound_proxy", &self.outbound_proxy)
             .field("protocol_endpoints", &self.protocol_endpoints.len())
             .field("connect_tools", &self.connect_tools.len())
-            .field("pending_agent_approval", &self.pending_agent_approval)
+            .field("agent_requests", &self.agent_requests.len())
+            .field("notify_agent_requests", &self.notify_agent_requests)
             .finish()
     }
 }
@@ -932,6 +902,15 @@ pub enum TrayActionKind {
     OpenQuickAccess,
     LockVault,
     Quit,
+    /// Answer (or review) a pending agent request from its tray submenu.
+    AgentRequest {
+        request_id: Uuid,
+        choice: desktop::agent_requests::AgentRequestChoice,
+    },
+    /// Locked-vault entry: open the window on the unlock flow for this request.
+    UnlockToAnswer {
+        request_id: Uuid,
+    },
 }
 
 /// Events emitted by the IPC server, Local MCP server, tray, or CTAP worker to the UI thread.
@@ -975,7 +954,16 @@ pub enum DesktopEvent {
     ProtocolEndpointsUpdated(Vec<ProtocolEndpointUiRow>),
     ConnectToolsUpdated(Vec<ToolConnectUiRow>),
     ConnectDiffReady(ConnectDiffPreviewModal),
-    AgentApprovalRequested(AgentSecretApprovalPrompt),
+    /// An agent request (secret use or disclosure) is awaiting the owner's answer.
+    AgentRequestArrived(desktop::agent_requests::AgentRequest),
+    /// An agent request left its bridge (answered, timed out, or cancelled).
+    AgentRequestCleared {
+        request_id: Uuid,
+    },
+    /// Open the main window on an agent request (notification click).
+    AgentRequestReview {
+        request_id: Uuid,
+    },
     ProxyAuditRecorded {
         occurred_at_ms: u64,
         seat_label: String,
@@ -1066,9 +1054,18 @@ impl fmt::Debug for DesktopEvent {
             Self::ConnectDiffReady(modal) => {
                 f.debug_tuple("ConnectDiffReady").field(modal).finish()
             }
-            Self::AgentApprovalRequested(prompt) => f
-                .debug_tuple("AgentApprovalRequested")
-                .field(prompt)
+            Self::AgentRequestArrived(request) => f
+                .debug_struct("AgentRequestArrived")
+                .field("request_id", &request.id)
+                .field("kind", &request.kind)
+                .finish(),
+            Self::AgentRequestCleared { request_id } => f
+                .debug_struct("AgentRequestCleared")
+                .field("request_id", request_id)
+                .finish(),
+            Self::AgentRequestReview { request_id } => f
+                .debug_struct("AgentRequestReview")
+                .field("request_id", request_id)
                 .finish(),
             Self::ProxyAuditRecorded {
                 occurred_at_ms,
@@ -1104,6 +1101,7 @@ pub const DESKTOP_SCENES: &[SceneEntry] = &[
     ("desktop-security", scene_desktop_security),
     ("desktop-ctap-prompt", scene_desktop_ctap_prompt),
     ("desktop-ipc-approval", scene_desktop_ipc_approval),
+    ("desktop-agent-requests", scene_desktop_agent_requests),
     ("settings-local-mcp", scene_settings_local_mcp),
     ("settings-local-mcp-error", scene_settings_local_mcp_error),
     ("settings-agents-proxy", scene_settings_agents_proxy),
@@ -1193,8 +1191,54 @@ pub fn scene_desktop_ipc_approval(state: &mut AppState) {
         action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
             .to_owned(),
         sas_code: Some("482-917".to_owned()),
-        cloud_warning: None,
     });
+}
+
+/// Sample pending agent requests used by the `desktop-agent-requests` scene and tray tests: one
+/// host-bound secret use and one proposal to save a new item.
+#[must_use]
+pub fn sample_agent_requests() -> Vec<desktop::agent_requests::AgentRequest> {
+    use desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
+    vec![
+        AgentRequest {
+            id: Uuid::from_bytes([0xa1; 16]),
+            seat_label: "Claude Code".to_owned(),
+            kind: AgentRequestKind::UseSecret,
+            subject: "GitHub token".to_owned(),
+            source: AgentRequestSource::Proxy {
+                seat_id: "seat-claude".to_owned(),
+                destination_host: "api.github.com".to_owned(),
+                method: "POST".to_owned(),
+                path: "/repos/arxiph/arxiph/issues".to_owned(),
+                approval_mode_label: "Ask each time".to_owned(),
+            },
+        },
+        AgentRequest {
+            id: Uuid::from_bytes([0xa2; 16]),
+            seat_label: "Codex".to_owned(),
+            kind: AgentRequestKind::StoreItem,
+            subject: "Stripe API".to_owned(),
+            source: AgentRequestSource::Proposal {
+                proposal_id_hex: "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2".to_owned(),
+                host: Some("dashboard.stripe.com".to_owned()),
+                field_names: vec!["title".to_owned(), "item_type".to_owned()],
+            },
+        },
+    ]
+}
+
+/// Scene `desktop-agent-requests`: Unlocked dark workspace with two pending agent requests; the
+/// approval dialog shows the host-bound secret-use request.
+pub fn scene_desktop_agent_requests(state: &mut AppState) {
+    state.set_theme_override(Some(ThemeOverride {
+        dark: true,
+        increased_contrast: false,
+    }));
+    state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+    state.desktop = DesktopState::default();
+    for request in sample_agent_requests() {
+        state.desktop.agent_requests.push(request);
+    }
 }
 
 /// Scene `settings-local-mcp`: Unlocked Settings -> Security showing the Local MCP Server card
@@ -1374,16 +1418,22 @@ pub fn scene_agent_secret_approval(state: &mut AppState) {
     state.desktop = DesktopState::default();
     state.desktop.outbound_proxy.enabled = true;
     state.desktop.outbound_proxy.running = true;
-    state.desktop.pending_agent_approval = Some(AgentSecretApprovalPrompt {
-        request_id: Uuid::from_bytes([0xa4; 16]),
-        seat_id: "seat-claude-code".to_owned(),
-        seat_label: "Claude Code".to_owned(),
-        secret_name: "OpenAI Production Key".to_owned(),
-        destination_host: "api.openai.com".to_owned(),
-        method: "POST".to_owned(),
-        path: "/v1/responses".to_owned(),
-        approval_mode_label: "Ask once per session".to_owned(),
-    });
+    state
+        .desktop
+        .agent_requests
+        .push(desktop::agent_requests::AgentRequest {
+            id: Uuid::from_bytes([0xa4; 16]),
+            seat_label: "Claude Code".to_owned(),
+            kind: desktop::agent_requests::AgentRequestKind::UseSecret,
+            subject: "OpenAI Production Key".to_owned(),
+            source: desktop::agent_requests::AgentRequestSource::Proxy {
+                seat_id: "seat-claude-code".to_owned(),
+                destination_host: "api.openai.com".to_owned(),
+                method: "POST".to_owned(),
+                path: "/v1/responses".to_owned(),
+                approval_mode_label: "Ask once per session".to_owned(),
+            },
+        });
 }
 
 /// Scene `workspace-audit-proxy`: Security › Audit showing metadata-only proxy injections,

@@ -22,7 +22,7 @@ use device_keys::agent_types::{
 use privatebase::QueryRowExt as _;
 use privatebase::agents::{
     AgentAuditFilter, AgentGrant, AgentGrantRequest, AgentRevokeOptions, AgentScope, MergeReport,
-    OnStale, OpSelection, ProposalDetail, ProposalFilter, ProposalSummary,
+    OnStale, OpSelection, ProposalDetail, ProposalFilter, ProposalState, ProposalSummary,
 };
 use privatebase::sync_engine::agent::decision::DecisionAttribution;
 use privatebase::sync_engine::share::setup::{configure_share_setup, share_setup_config};
@@ -430,6 +430,25 @@ impl<'a> ArxiphAgentManager<'a> {
             .map_err(AgentError::from_privatebase)
     }
 
+    /// Metadata-only prompts for every open proposal: targeted item ids, the proposed title of a
+    /// new item, and the names of the columns it touches. Carries no other row value, so it is
+    /// safe to show in owner prompts (menu bar, notifications).
+    pub fn open_proposal_prompts(&self) -> Result<Vec<ProposalPromptMeta>, AgentError> {
+        let open = self.list_proposal_summaries(ProposalFilter {
+            state: Some(ProposalState::Open),
+            ..ProposalFilter::default()
+        })?;
+        let agents = self.vault.privatebase().agents();
+        let mut out = Vec::with_capacity(open.len());
+        for summary in open {
+            let detail = agents
+                .proposal(summary.proposal_id)
+                .map_err(AgentError::from_privatebase)?;
+            out.push(proposal_prompt_meta(&detail));
+        }
+        Ok(out)
+    }
+
     /// Inspect one proposal's operations (`before`, `proposed`, and staleness status) against
     /// live vault rows.
     pub fn inspect_proposal(&self, proposal_id: &str) -> Result<ProposalDetail, AgentError> {
@@ -731,6 +750,75 @@ fn grant_to_summary(grant: AgentGrant, access_mode: SeatAccessMode) -> SeatGrant
         access_mode,
         scope_description: format!("{scope_count} {noun} ({mode})"),
     }
+}
+
+/// Metadata-only view of one open agent proposal for owner prompts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalPromptMeta {
+    pub proposal_id: [u8; 16],
+    /// Lowercase hex grant id of the proposing seat.
+    pub grant_id_hex: String,
+    /// `true` when the proposal inserts a new vault item.
+    pub creates_item: bool,
+    /// Existing `vault_items` ids the proposal changes.
+    pub item_ids: Vec<String>,
+    /// Title cell of a proposed new item (a non-secret column).
+    pub proposed_title: Option<String>,
+    /// Distinct column names the proposal sets or inserts.
+    pub field_names: Vec<String>,
+}
+
+fn proposal_prompt_meta(detail: &ProposalDetail) -> ProposalPromptMeta {
+    use privatebase::sync_engine::SqlValue;
+    use privatebase::sync_engine::agent::ProposalOpKind;
+    use privatebase::sync_engine::agent::review::row_key_values;
+
+    let mut meta = ProposalPromptMeta {
+        proposal_id: detail.summary.proposal_id,
+        grant_id_hex: hex::encode(detail.summary.grant_id),
+        creates_item: false,
+        item_ids: Vec::new(),
+        proposed_title: None,
+        field_names: Vec::new(),
+    };
+    let push_field = |name: &str, fields: &mut Vec<String>| {
+        if !matches!(name, "id" | "item_id") && !fields.iter().any(|f| f == name) {
+            fields.push(name.to_owned());
+        }
+    };
+    for op in &detail.ops {
+        let is_items = op.table == crate::scope::VAULT_ITEMS_TABLE;
+        match op.kind {
+            ProposalOpKind::Insert => {
+                if is_items {
+                    meta.creates_item = true;
+                }
+                for (column, value) in &op.proposed_cells {
+                    if is_items
+                        && column == "title"
+                        && let SqlValue::Text(title) = value
+                    {
+                        meta.proposed_title = Some(title.clone());
+                    }
+                    push_field(column, &mut meta.field_names);
+                }
+            }
+            _ => {
+                if let Some(column) = &op.column {
+                    push_field(column, &mut meta.field_names);
+                }
+                if is_items
+                    && let Some(pk) = &op.pk
+                    && let Ok(values) = row_key_values(pk)
+                    && let Some(SqlValue::Text(id)) = values.first()
+                    && !meta.item_ids.contains(id)
+                {
+                    meta.item_ids.push(id.clone());
+                }
+            }
+        }
+    }
+    meta
 }
 
 fn proposal_summary_to_record(summary: ProposalSummary) -> SeatProposalRecord {

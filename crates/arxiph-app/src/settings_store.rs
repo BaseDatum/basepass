@@ -65,6 +65,9 @@ pub struct PersistedAppSettings {
     pub relay_endpoint: Option<String>,
     pub virtual_device_endpoint: Option<String>,
     pub keep_running_in_tray: bool,
+    /// Post a native notification when an agent request arrives while the window is hidden or
+    /// unfocused (default on).
+    pub notify_agent_requests: bool,
     pub vault_mcp_configs: BTreeMap<String, McpServerPersistedConfig>,
     pub vault_proxy_configs: BTreeMap<String, McpServerPersistedConfig>,
     /// Opt-in for the synchronizable platform recovery key store (default off).
@@ -90,6 +93,7 @@ impl Default for PersistedAppSettings {
             relay_endpoint: None,
             virtual_device_endpoint: None,
             keep_running_in_tray: true,
+            notify_agent_requests: true,
             vault_mcp_configs: BTreeMap::new(),
             vault_proxy_configs: BTreeMap::new(),
             recovery_platform_key_opt_in: false,
@@ -186,6 +190,7 @@ impl PersistedAppSettings {
                 .filter(|relay| relay != arxiph_store::DEFAULT_PRIVATEBASE_RELAY_URL),
             virtual_device_endpoint: state.client_config.virtual_device.clone(),
             keep_running_in_tray: state.desktop.keep_running_in_tray,
+            notify_agent_requests: state.desktop.notify_agent_requests,
             vault_mcp_configs: existing,
             vault_proxy_configs: existing_proxy,
             recovery_platform_key_opt_in: state.desktop.security.recovery_platform_key_opt_in,
@@ -212,6 +217,7 @@ impl PersistedAppSettings {
         state.desktop.security.recovery_platform_key_opt_in = self.recovery_platform_key_opt_in;
         state.desktop.keep_running_in_tray = self.keep_running_in_tray;
         state.desktop.update.auto_check = self.auto_update_check;
+        state.desktop.notify_agent_requests = self.notify_agent_requests;
         if state.desktop.security.capture_support == CaptureProtectionSupport::Supported {
             state.desktop.security.exclude_from_capture = self.exclude_from_capture;
         } else {
@@ -508,6 +514,7 @@ mod tests {
             relay_endpoint: Some("https://relay.example.invalid".to_owned()),
             virtual_device_endpoint: Some("vd.example.invalid:443".to_owned()),
             keep_running_in_tray: true,
+            notify_agent_requests: false,
             recovery_platform_key_opt_in: true,
             auto_update_check: false,
             vault_mcp_configs: BTreeMap::from([(

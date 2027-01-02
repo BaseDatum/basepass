@@ -618,6 +618,7 @@ fn tray_show_hide_state_machine_and_labels_stay_in_sync() {
         false,
         "CmdOrCtrl+Shift+Space",
         "CmdOrCtrl+Shift+L",
+        &[],
     );
     assert!(format!("{:?}", shown_menu[0]).contains("Hide Arxiph"));
     let hidden_menu = build_tray_menu(
@@ -626,6 +627,7 @@ fn tray_show_hide_state_machine_and_labels_stay_in_sync() {
         false,
         "CmdOrCtrl+Shift+Space",
         "CmdOrCtrl+Shift+L",
+        &[],
     );
     assert!(format!("{:?}", hidden_menu[0]).contains("Show Arxiph"));
 
@@ -656,4 +658,629 @@ fn rotating_log_sink_rotates_and_writes_to_temp_dir() {
     writer.flush().expect("flush");
     assert!(log_path.is_file());
     assert!(dir.path().join("logs/arxiph.log.1").is_file());
+}
+
+// ---------------------------------------------------------------------------
+// Agent requests in the menu bar / tray (shared queue with the in-window dialog)
+// ---------------------------------------------------------------------------
+
+mod agent_tray {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use arxiph_app::desktop::agent_proxy::{
+        AGENT_APPROVAL_TIMEOUT, DesktopAgentProxyRuntime, approval_pipeline,
+        resolve_bridge_approval,
+    };
+    use arxiph_app::desktop::agent_requests::{
+        self, AgentRequest, AgentRequestChoice, AgentRequestKind, AgentRequestSource,
+    };
+    use arxiph_app::desktop::tray::{
+        self, TrayAgentEntry, agent_menu_id, build_tray_menu, map_tray_event, tray_agent_entries,
+        tray_title_for_count, tray_tooltip_for_count,
+    };
+    use arxiph_app::desktop_state::{
+        AgentApprovalChoice, DesktopCommand, DesktopEvent, TrayActionKind, sample_agent_requests,
+    };
+    use arxiph_app::settings_store::PersistedAppSettings;
+    use arxiph_app::state::{AppState, VaultSession, demo_vault_state};
+    use arxiph_app::worker::{VaultWorkerHandle, WorkerCommand, WorkerEvent, WorkerInbox};
+    use arxiph_app::{DEFAULT_WINDOW_SIZE, build_app};
+    use arxiph_crypto::secret::secret_string;
+    use arxiph_proxy::policy::{
+        ApprovalMode, HostPattern, InjectionMode, PolicyEngine, ProxyAuditLog, SeatGrant,
+        SecretRule,
+    };
+    use arxiph_store::{ArxiphVault, VaultOpenOptions};
+    use rune::{Env, Runtime, TrayEvent, TrayItem};
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    /// Proxy bearer token of the test seat: a real secret that must never reach any label.
+    const SEAT_TOKEN: &str = "pxy_SENTINEL-secret-token-7f3a9c";
+
+    fn menu_text(items: &[TrayItem], depth: usize, out: &mut String) {
+        for item in items {
+            let pad = "  ".repeat(depth);
+            match item {
+                TrayItem::Action { label, enabled, .. } => {
+                    out.push_str(&format!(
+                        "{pad}{label}{}\n",
+                        if *enabled { "" } else { "  [disabled]" }
+                    ));
+                }
+                TrayItem::Submenu { label, items, .. } => {
+                    out.push_str(&format!("{pad}{label} >\n"));
+                    menu_text(items, depth + 1, out);
+                }
+                TrayItem::Separator => out.push_str(&format!("{pad}---\n")),
+                TrayItem::KeyEquivalent { item, .. } => {
+                    menu_text(std::slice::from_ref(&**item), depth, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn dump(vault_unlocked: bool, entries: &[TrayAgentEntry]) -> String {
+        let items = build_tray_menu(
+            vault_unlocked,
+            false,
+            false,
+            "CmdOrCtrl+Shift+Space",
+            "CmdOrCtrl+Shift+L",
+            entries,
+        );
+        let mut out = String::new();
+        menu_text(&items, 0, &mut out);
+        out
+    }
+
+    fn unlocked_runtime(worker: Option<VaultWorkerHandle>) -> Runtime<AppState> {
+        let mut state = AppState::default();
+        state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+        if let Some(w) = worker {
+            state.attach_worker(w);
+        }
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn command_channel() -> (VaultWorkerHandle, mpsc::UnboundedReceiver<WorkerCommand>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (
+            VaultWorkerHandle::with_command_channel(tx, WorkerInbox::new()),
+            rx,
+        )
+    }
+
+    fn tray_pick(rt: &mut Runtime<AppState>, id: Uuid, action: &str) {
+        let ev = map_tray_event(&TrayEvent::Menu(agent_menu_id(id, action)))
+            .expect("agent menu id maps to a desktop event");
+        rt.update(move |s, tx| arxiph_app::desktop::apply_desktop_event(s, ev, 0.0, tx));
+    }
+
+    fn drain_commands(rx: &mut mpsc::UnboundedReceiver<WorkerCommand>) -> Vec<WorkerCommand> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = rx.try_recv() {
+            out.push(cmd);
+        }
+        out
+    }
+
+    /// Poll `inbox` until `pred` matches, keeping every other event in `seen`.
+    async fn wait_inbox(
+        inbox: &WorkerInbox,
+        seen: &mut Vec<WorkerEvent>,
+        mut pred: impl FnMut(&WorkerEvent) -> bool,
+    ) -> WorkerEvent {
+        if let Some(pos) = seen.iter().position(&mut pred) {
+            return seen.remove(pos);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut buf = Vec::new();
+        while Instant::now() < deadline {
+            buf.clear();
+            inbox.drain_into(&mut buf);
+            let mut hit = None;
+            for ev in buf.drain(..) {
+                if hit.is_none() && pred(&ev) {
+                    hit = Some(ev);
+                } else {
+                    seen.push(ev);
+                }
+            }
+            if let Some(ev) = hit {
+                return ev;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("timed out waiting for inbox event; saw {seen:?}");
+    }
+
+    fn proxy_fixture(policy: &PolicyEngine, mode: ApprovalMode) -> (SeatGrant, SecretRule) {
+        let rule = SecretRule {
+            id: "rule-github".to_owned(),
+            name: "GitHub token".to_owned(),
+            secret_ref: "cx://personal/GitHub/token".to_owned(),
+            hosts: vec![HostPattern("api.github.com".to_owned())],
+            path_prefix: None,
+            injection: InjectionMode::Header {
+                name: "Authorization".to_owned(),
+                template: "Bearer {v}".to_owned(),
+            },
+        };
+        let grant = SeatGrant {
+            seat_id: "seat-claude".to_owned(),
+            seat_label: "Claude Code".to_owned(),
+            proxy_token: secret_string(SEAT_TOKEN.to_owned()),
+            rule_ids: vec![rule.id.clone()],
+            approval_mode: mode,
+            expires_at_unix_secs: None,
+        };
+        policy.add_rule(rule.clone());
+        policy.add_grant(grant.clone());
+        (grant, rule)
+    }
+
+    #[test]
+    fn tray_menu_lists_agent_requests_with_count_choices_and_locked_view() {
+        let mut queue = agent_requests::AgentRequestQueue::default();
+        for r in sample_agent_requests() {
+            queue.push(r);
+        }
+        let ids: Vec<Uuid> = queue.iter().map(|r| r.id).collect();
+
+        let unlocked = dump(true, &tray_agent_entries(&queue, true));
+        println!("--- tray menu, 2 pending, unlocked ---\n{unlocked}");
+        assert!(unlocked.starts_with("Agent requests (2)  [disabled]\n"));
+        assert!(unlocked.contains(
+            "Claude Code wants to use GitHub token >\n  Allow once\n  Allow for this session\n  Deny\n"
+        ));
+        assert!(
+            unlocked.contains(
+                "Codex wants to save Stripe API >\n  Save\n  Review in Arxiph…\n  Deny\n"
+            )
+        );
+        let header_end = unlocked.find("---").expect("section separator");
+        assert!(unlocked[header_end..].contains("Show Arxiph"));
+
+        // Menu ids round-trip into tray actions carrying the request id and choice.
+        assert!(matches!(
+            map_tray_event(&TrayEvent::Menu(agent_menu_id(ids[0], "session"))),
+            Some(DesktopEvent::TrayAction(TrayActionKind::AgentRequest {
+                request_id,
+                choice: AgentRequestChoice::AllowSession,
+            })) if request_id == ids[0]
+        ));
+        assert!(map_tray_event(&TrayEvent::Menu(agent_menu_id(ids[0], "bogus"))).is_none());
+
+        // Locked: counts and "Unlock to answer" only, never seat labels or item names.
+        queue.on_vault_locked();
+        let locked_entries = tray_agent_entries(&queue, false);
+        let locked = dump(false, &locked_entries);
+        println!("--- tray menu, locked ---\n{locked}");
+        assert!(locked.starts_with("Agent requests (1)  [disabled]\n"));
+        assert!(locked.contains("Request to save an item >\n  Unlock to answer\n"));
+        for name in ["Claude", "Codex", "Stripe", "GitHub"] {
+            assert!(!locked.contains(name), "locked menu leaked {name}");
+        }
+        assert!(matches!(
+            map_tray_event(&TrayEvent::Menu(agent_menu_id(ids[1], "unlock"))),
+            Some(DesktopEvent::TrayAction(TrayActionKind::UnlockToAnswer { request_id }))
+                if request_id == ids[1]
+        ));
+
+        // Count beside the icon and in the tooltip.
+        assert_eq!(tray_tooltip_for_count(0), "Arxiph");
+        assert_eq!(tray_tooltip_for_count(2), "Arxiph: 2 agent requests");
+        if cfg!(target_os = "macos") {
+            assert_eq!(tray_title_for_count(2), "2");
+            assert_eq!(tray_title_for_count(0), "");
+        } else {
+            assert_eq!(tray_title_for_count(2), "Arxiph (2)");
+        }
+        assert_eq!(dump(true, &[]).lines().next(), Some("Show Arxiph"));
+    }
+
+    #[test]
+    fn locked_vault_tray_answer_opens_unlock_flow_and_resolves_nothing() {
+        let (worker, mut rx) = command_channel();
+        let mut state = AppState::default();
+        state.attach_worker(worker);
+        assert!(!state.session.is_unlocked());
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 2.0));
+        rt.frame(0.0);
+        let proposal = sample_agent_requests().remove(1);
+        let id = proposal.id;
+        rt.update(move |s, _| {
+            s.desktop.agent_requests.push(proposal);
+        });
+        rt.update(|s, _| s.desktop.window_visible = false);
+        tray_pick(&mut rt, id, "save");
+        assert!(
+            rt.state.desktop.agent_requests.contains(id),
+            "still pending"
+        );
+        assert!(
+            drain_commands(&mut rx).is_empty(),
+            "locked vault must not merge"
+        );
+        assert!(
+            rt.state.desktop.window_visible,
+            "unlock flow opened the window"
+        );
+    }
+
+    #[test]
+    fn dialog_and_tray_share_the_queue_and_resolve_once() {
+        let (worker, mut rx) = command_channel();
+        let mut rt = unlocked_runtime(Some(worker));
+        let reqs = sample_agent_requests();
+        let use_id = reqs[0].id;
+        rt.update(move |s, tx| {
+            for r in reqs {
+                agent_requests::handle_request_arrived(s, r, tx);
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("desktop/agent-approval-dialog").is_some());
+        assert_eq!(
+            tray::active_tray_agent_entries().len(),
+            2,
+            "tray model follows the queue"
+        );
+        assert_eq!(
+            tray_agent_entries(&rt.state.desktop.agent_requests, true).len(),
+            2
+        );
+
+        // Dialog answers first; the tray click that raced it is a no-op.
+        rt.click("desktop/agent-approval-once");
+        tray_pick(&mut rt, use_id, "deny");
+        let cmds = drain_commands(&mut rx);
+        assert_eq!(cmds.len(), 1, "exactly one answer dispatched: {cmds:?}");
+        assert!(matches!(
+            &cmds[0],
+            WorkerCommand::Desktop(DesktopCommand::RespondAgentApproval {
+                request_id,
+                choice: AgentApprovalChoice::ApproveOnce,
+            }) if *request_id == use_id
+        ));
+        rt.frame(2.0 / 60.0);
+        assert!(
+            rt.find("desktop/agent-approval-dialog").is_none(),
+            "proposals open in the dialog only on review"
+        );
+        assert_eq!(rt.state.desktop.agent_requests.len(), 1);
+    }
+
+    #[test]
+    fn bridge_resolves_exactly_once_when_dialog_and_tray_race() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let inbox = WorkerInbox::new();
+            let (bridge, handler) = approval_pipeline(inbox.clone(), AGENT_APPROVAL_TIMEOUT);
+            let policy = Arc::new(PolicyEngine::new(handler, Arc::new(ProxyAuditLog::new(16))));
+            let (grant, rule) = proxy_fixture(&policy, ApprovalMode::AskEachTime);
+            let p = Arc::clone(&policy);
+            let pending = tokio::spawn(async move {
+                p.authorize_rule_use(&grant, &rule, "api.github.com", "GET", "/user")
+                    .await
+            });
+            let mut seen = Vec::new();
+            let WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(req)) =
+                wait_inbox(&inbox, &mut seen, |e| {
+                    matches!(e, WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(_)))
+                })
+                .await
+            else {
+                unreachable!()
+            };
+
+            // Dialog (approve) and tray (deny) answer on two threads at once.
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let spawn_answer = |choice| {
+                let bridge = Arc::clone(&bridge);
+                let barrier = Arc::clone(&barrier);
+                let id = req.id;
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    resolve_bridge_approval(&bridge, id, choice)
+                })
+            };
+            let dialog = spawn_answer(AgentApprovalChoice::ApproveOnce);
+            let tray = spawn_answer(AgentApprovalChoice::Deny);
+            let wins = [dialog.join().unwrap(), tray.join().unwrap()];
+            assert_eq!(wins.iter().filter(|w| **w).count(), 1, "{wins:?}");
+            let outcome = pending.await.expect("join");
+            assert_eq!(outcome.is_ok(), wins[0], "the winning answer decides");
+            wait_inbox(&inbox, &mut seen, |e| {
+                matches!(e, WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared { request_id }) if *request_id == req.id)
+            })
+            .await;
+        });
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn timed_out_request_leaves_queue_and_menu() {
+        let inbox = WorkerInbox::new();
+        let (bridge, handler) = approval_pipeline(inbox.clone(), Duration::from_millis(80));
+        let policy = Arc::new(PolicyEngine::new(handler, Arc::new(ProxyAuditLog::new(16))));
+        let (grant, rule) = proxy_fixture(&policy, ApprovalMode::AskOncePerSession);
+        let p = Arc::clone(&policy);
+        let pending = tokio::spawn(async move {
+            p.authorize_rule_use(&grant, &rule, "api.github.com", "GET", "/user")
+                .await
+        });
+        let mut seen = Vec::new();
+        let arrived = wait_inbox(&inbox, &mut seen, |e| {
+            matches!(
+                e,
+                WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(_))
+            )
+        })
+        .await;
+        let WorkerEvent::Desktop(arrived) = arrived else {
+            unreachable!()
+        };
+        let mut queue_rt = unlocked_runtime(None);
+        queue_rt.update(move |s, tx| arxiph_app::desktop::apply_desktop_event(s, arrived, 0.0, tx));
+        assert_eq!(queue_rt.state.desktop.agent_requests.len(), 1);
+
+        assert!(pending.await.expect("join").is_err(), "timeout denies");
+        let cleared = wait_inbox(&inbox, &mut seen, |e| {
+            matches!(
+                e,
+                WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared { .. })
+            )
+        })
+        .await;
+        let WorkerEvent::Desktop(cleared) = cleared else {
+            unreachable!()
+        };
+        let DesktopEvent::AgentRequestCleared { request_id } = &cleared else {
+            unreachable!()
+        };
+        let request_id = *request_id;
+        queue_rt.update(move |s, tx| arxiph_app::desktop::apply_desktop_event(s, cleared, 0.0, tx));
+        assert!(queue_rt.state.desktop.agent_requests.is_empty());
+        assert!(tray_agent_entries(&queue_rt.state.desktop.agent_requests, true).is_empty());
+        assert!(
+            !resolve_bridge_approval(&bridge, request_id, AgentApprovalChoice::ApproveOnce),
+            "a late answer after timeout resolves nothing"
+        );
+    }
+
+    #[test]
+    fn proposal_save_and_deny_use_the_seats_merge_and_reject_path() {
+        let (worker, mut rx) = command_channel();
+        let mut rt = unlocked_runtime(Some(worker));
+        let store = sample_agent_requests().remove(1);
+        let suggest = AgentRequest {
+            id: Uuid::from_bytes([0xb3; 16]),
+            kind: AgentRequestKind::SuggestItem,
+            subject: "GitHub".to_owned(),
+            source: AgentRequestSource::Proposal {
+                proposal_id_hex: "b3".repeat(16),
+                host: Some("github.com".to_owned()),
+                field_names: vec!["subtitle".to_owned()],
+            },
+            ..store.clone()
+        };
+        let (store_id, suggest_id) = (store.id, suggest.id);
+        rt.update(move |s, _| {
+            agent_requests::sync_proposal_requests(s, vec![store, suggest]);
+        });
+
+        tray_pick(&mut rt, store_id, "review");
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.find("desktop/agent-approval-dialog").is_some(),
+            "review opens it"
+        );
+        assert!(rt.find("desktop/agent-approval-save").is_some());
+        assert!(drain_commands(&mut rx).is_empty(), "review answers nothing");
+
+        tray_pick(&mut rt, store_id, "save");
+        tray_pick(&mut rt, suggest_id, "deny");
+        tray_pick(&mut rt, suggest_id, "deny");
+        let cmds = drain_commands(&mut rx);
+        assert_eq!(cmds.len(), 2, "{cmds:?}");
+        assert!(
+            matches!(&cmds[0], WorkerCommand::MergeProposal { proposal_id } if proposal_id == &"a2".repeat(16))
+        );
+        assert!(
+            matches!(&cmds[1], WorkerCommand::RejectProposal { proposal_id, .. } if proposal_id == &"b3".repeat(16))
+        );
+        assert!(rt.state.desktop.agent_requests.is_empty());
+    }
+
+    #[test]
+    fn notifications_only_when_backgrounded_and_enabled_with_names_only() {
+        agent_requests::record_notifications_for_tests();
+        let mut rt = unlocked_runtime(None);
+        let mut reqs = sample_agent_requests().into_iter();
+        let first = reqs.next().unwrap();
+        let second = reqs.next().unwrap();
+
+        rt.update(|s, _| {
+            s.desktop.window_visible = true;
+            s.desktop.window_focused = true;
+        });
+        rt.update(move |s, tx| agent_requests::handle_request_arrived(s, first, tx));
+        assert!(
+            agent_requests::take_recorded_notifications().is_empty(),
+            "focused window"
+        );
+
+        rt.update(|s, _| s.desktop.window_visible = false);
+        let second_id = second.id;
+        rt.update(move |s, tx| agent_requests::handle_request_arrived(s, second, tx));
+        let posted = agent_requests::take_recorded_notifications();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].0, agent_requests::notification_id(second_id));
+        assert_eq!(posted[0].1, "Agent wants to save an item");
+        assert_eq!(posted[0].2, "Codex wants to save Stripe API");
+
+        rt.update(|s, _| s.desktop.notify_agent_requests = false);
+        let mut third = sample_agent_requests().remove(0);
+        third.id = Uuid::from_bytes([0xc1; 16]);
+        rt.update(move |s, tx| agent_requests::handle_request_arrived(s, third, tx));
+        assert!(
+            agent_requests::take_recorded_notifications().is_empty(),
+            "toggle off"
+        );
+
+        // A notification click opens the window on that request.
+        rt.update(move |s, tx| {
+            arxiph_app::desktop::apply_desktop_event(
+                s,
+                DesktopEvent::AgentRequestReview {
+                    request_id: second_id,
+                },
+                0.0,
+                tx,
+            );
+        });
+        assert!(rt.state.desktop.window_visible);
+        assert_eq!(
+            rt.state.desktop.agent_requests.presented().map(|r| r.id),
+            Some(second_id)
+        );
+
+        // Setting persists next to keep_running_in_tray and defaults on.
+        assert!(PersistedAppSettings::default().notify_agent_requests);
+        let raw = serde_json::to_string(&PersistedAppSettings::from_app_state(&rt.state))
+            .expect("serialize");
+        assert!(raw.contains("\"notify_agent_requests\":false"));
+        let mut restored = AppState::default();
+        serde_json::from_str::<PersistedAppSettings>(&raw)
+            .expect("deserialize")
+            .apply_to_app_state(&mut restored);
+        assert!(!restored.desktop.notify_agent_requests);
+    }
+
+    /// End to end: an agent seat's host-bound secret use goes through the real desktop proxy
+    /// runtime (`DesktopAgentProxyRuntime` approval pipeline + audit sink), is answered from the
+    /// tray event handler, and the worker's delivery path resolves it in the policy engine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_proxy_use_request_answered_from_tray() {
+        agent_requests::record_notifications_for_tests();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Arc::new(
+            ArxiphVault::open(
+                &dir.path().join("tray-e2e.db"),
+                VaultOpenOptions::new("Tray Vault").with_privatebase_options(
+                    privatebase::Options::new()
+                        .keystore(privatebase::QuickstartKeystore::InMemoryTest)
+                        .lan_discovery(false),
+                ),
+            )
+            .await
+            .expect("open vault"),
+        );
+        vault
+            .privatebase()
+            .configure_master_password("tray-e2e-test-pw!")
+            .expect("set pw");
+        vault
+            .privatebase()
+            .unlock_with_password("tray-e2e-test-pw!")
+            .expect("unlock");
+        vault.on_unlocked().expect("schema");
+
+        let inbox = WorkerInbox::new();
+        let proxy = DesktopAgentProxyRuntime::start(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&vault),
+            "tray-e2e",
+            dir.path(),
+            inbox.clone(),
+        )
+        .await
+        .expect("start proxy runtime");
+        let (grant, rule) = proxy_fixture(proxy.policy(), ApprovalMode::AskEachTime);
+        let policy = Arc::clone(proxy.policy());
+        let pending = tokio::spawn(async move {
+            policy
+                .authorize_rule_use(&grant, &rule, "api.github.com", "POST", "/graphql")
+                .await
+        });
+
+        let mut seen = Vec::new();
+        let WorkerEvent::Desktop(arrived) = wait_inbox(&inbox, &mut seen, |e| {
+            matches!(
+                e,
+                WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(_))
+            )
+        })
+        .await
+        else {
+            unreachable!()
+        };
+        let DesktopEvent::AgentRequestArrived(req) = &arrived else {
+            unreachable!()
+        };
+        let request_id = req.id;
+        assert_eq!(req.summary(), "Claude Code wants to use GitHub token");
+
+        let (worker, mut rx) = command_channel();
+        let mut rt = unlocked_runtime(Some(worker));
+        rt.update(|s, _| {
+            s.desktop.window_visible = false;
+            s.desktop.window_focused = false;
+        });
+        rt.update(move |s, tx| arxiph_app::desktop::apply_desktop_event(s, arrived, 0.0, tx));
+        let entries = tray_agent_entries(&rt.state.desktop.agent_requests, true);
+        let menu = dump(true, &entries);
+        let posted = agent_requests::take_recorded_notifications();
+        assert_eq!(posted.len(), 1);
+
+        // Answer from the tray menu: "Allow once".
+        tray_pick(&mut rt, request_id, "once");
+        let cmds = drain_commands(&mut rx);
+        assert_eq!(cmds.len(), 1);
+        let WorkerCommand::Desktop(DesktopCommand::RespondAgentApproval {
+            request_id: got_id,
+            choice,
+        }) = cmds[0]
+        else {
+            panic!("unexpected command {:?}", cmds[0]);
+        };
+        assert_eq!(got_id, request_id);
+        // What the worker does with `RespondAgentApproval`.
+        assert!(proxy.resolve_approval(got_id, choice));
+        assert!(pending.await.expect("join").is_ok(), "allowed once");
+
+        // Same audit path as the dialog: policy audit sink -> ProxyAuditRecorded.
+        let audit = wait_inbox(&inbox, &mut seen, |e| {
+            matches!(e, WorkerEvent::Desktop(DesktopEvent::ProxyAuditRecorded { action, .. }) if action == "approval_granted")
+        })
+        .await;
+        wait_inbox(&inbox, &mut seen, |e| {
+            matches!(e, WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared { request_id: id }) if *id == request_id)
+        })
+        .await;
+
+        // A second answer (dialog or tray) is a no-op everywhere.
+        tray_pick(&mut rt, request_id, "deny");
+        assert!(drain_commands(&mut rx).is_empty());
+        assert!(!proxy.resolve_approval(request_id, AgentApprovalChoice::Deny));
+        assert!(rt.state.desktop.agent_requests.is_empty());
+
+        // The seat's proxy token (a real secret) never reaches any surface.
+        let surfaces = format!(
+            "{menu}{posted:?}{:?}{audit:?}{}",
+            rt.state.desktop.agent_requests,
+            tray_tooltip_for_count(entries.len())
+        );
+        assert!(!surfaces.contains(SEAT_TOKEN));
+        proxy.stop(&inbox);
+    }
 }

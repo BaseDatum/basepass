@@ -2953,11 +2953,7 @@ impl AppState {
         // `ZeroizingVaultState::drop`, zeroizing every in-memory secret buffer.
         self.session = VaultSession::Locked(locked);
         self.desktop.on_vault_locked(tx);
-        crate::desktop::tray::sync_active_tray_menu(
-            false,
-            &self.desktop.shortcuts.quick_access_accelerator,
-            &self.desktop.shortcuts.lock_accelerator,
-        );
+        crate::desktop::tray::sync_active_tray_menu_for_state(self);
         self.responsive.reset_on_lock();
         tx.clear_secret_clipboard();
         tx.blur();
@@ -4479,9 +4475,10 @@ impl AppState {
                 self.passkey_unlock_enrolled = false;
                 self.auto_biometric_armed = true;
             }
-            WorkerEvent::Unlocked(snapshot) => {
+            WorkerEvent::Unlocked(mut snapshot) => {
                 // Whichever attempt unlocked, no security-key result is pending any more.
                 self.passkey_attempt = None;
+                let proposal_requests = std::mem::take(&mut snapshot.agent_proposal_requests);
                 let mut st = ZeroizingVaultState::from_snapshot(*snapshot);
 
                 // Hard invariant: never enter the workspace while Recovery Kit confirmation is
@@ -4539,7 +4536,7 @@ impl AppState {
                 // Unlocked by any method: a later manual lock must not auto-prompt biometrics.
                 self.auto_biometric_armed = false;
                 self.desktop.auto_unlock_rearm_on_focus = false;
-                crate::desktop::tray::sync_active_tray_menu_for_state(self);
+                crate::desktop::agent_requests::sync_proposal_requests(self, proposal_requests);
                 if let Some(worker) = &self.worker {
                     let _ = worker.send(WorkerCommand::RefreshSyncStatus);
                     let _ = worker.send(WorkerCommand::FeatureViews(
@@ -4566,7 +4563,11 @@ impl AppState {
                 tx.instant();
                 tx.announce("Vault unlocked", LiveRegion::Polite);
             }
-            WorkerEvent::VaultRefreshed(snapshot) => {
+            WorkerEvent::VaultRefreshed(mut snapshot) => {
+                let proposal_requests = std::mem::take(&mut snapshot.agent_proposal_requests);
+                if self.session.is_unlocked() {
+                    crate::desktop::agent_requests::sync_proposal_requests(self, proposal_requests);
+                }
                 let worker = self.worker.clone();
                 let passkeys_open =
                     matches!(self.unlocked().map(|u| &u.nav), Some(NavSection::Passkeys));
@@ -5451,6 +5452,10 @@ pub const SCENES: &[SceneEntry] = &[
     (
         "desktop-ipc-approval",
         crate::desktop_state::scene_desktop_ipc_approval,
+    ),
+    (
+        "desktop-agent-requests",
+        crate::desktop_state::scene_desktop_agent_requests,
     ),
     (
         "settings-local-mcp",

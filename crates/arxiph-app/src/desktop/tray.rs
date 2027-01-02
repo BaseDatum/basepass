@@ -4,12 +4,15 @@
 //! Native system tray / menu bar integration (`rune::Tray` / `TraySpec` / `TrayEvent`) with
 //! synchronized Show/Hide window visibility management across macOS, Windows, and Linux.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use rune::{
     AppHandle, CloseResponse, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx,
 };
 
+use uuid::Uuid;
+
+use crate::desktop::agent_requests::{AgentRequestChoice, AgentRequestQueue};
 use crate::desktop::shortcuts::parse_accelerator;
 use crate::desktop_state::{DesktopEvent, TrayActionKind};
 use crate::state::AppState;
@@ -31,6 +34,92 @@ pub const TRAY_MENU_SHOW: &str = "arxiph.tray.show";
 pub const TRAY_MENU_QUICK_ACCESS: &str = "arxiph.tray.quick-access";
 pub const TRAY_MENU_LOCK: &str = "arxiph.tray.lock";
 pub const TRAY_MENU_QUIT: &str = "arxiph.tray.quit";
+/// Disabled "Agent requests (N)" section header.
+pub const TRAY_MENU_AGENT_HEADER: &str = "arxiph.tray.agent-header";
+/// Prefix of per-request item ids: `arxiph.tray.agent.<uuid>.<choice-slug | unlock>`.
+pub const TRAY_MENU_AGENT_PREFIX: &str = "arxiph.tray.agent.";
+const TRAY_MENU_AGENT_UNLOCK: &str = "unlock";
+
+/// Menu item id for `action` (a choice slug or `unlock`) on agent request `id`.
+#[must_use]
+pub fn agent_menu_id(id: Uuid, action: &str) -> String {
+    format!("{TRAY_MENU_AGENT_PREFIX}{id}.{action}")
+}
+
+fn parse_agent_menu_id(menu_id: &str) -> Option<TrayActionKind> {
+    let rest = menu_id.strip_prefix(TRAY_MENU_AGENT_PREFIX)?;
+    let (raw_id, action) = rest.rsplit_once('.')?;
+    let request_id = Uuid::parse_str(raw_id).ok()?;
+    if action == TRAY_MENU_AGENT_UNLOCK {
+        return Some(TrayActionKind::UnlockToAnswer { request_id });
+    }
+    let choice = AgentRequestChoice::from_slug(action)?;
+    Some(TrayActionKind::AgentRequest { request_id, choice })
+}
+
+/// Menu-ready view of one pending agent request. Labels hold names only (seat, secret or item)
+/// while unlocked and only the request kind while locked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayAgentEntry {
+    pub id: Uuid,
+    pub label: String,
+    /// Kind-only label used whenever the vault is locked.
+    pub locked_label: &'static str,
+    /// Answers offered in the submenu; empty while the vault is locked ("Unlock to answer").
+    pub choices: &'static [AgentRequestChoice],
+}
+
+/// Build the tray entries for `queue` (names hidden while `vault_unlocked` is false).
+#[must_use]
+pub fn tray_agent_entries(queue: &AgentRequestQueue, vault_unlocked: bool) -> Vec<TrayAgentEntry> {
+    queue
+        .iter()
+        .map(|req| {
+            if vault_unlocked {
+                TrayAgentEntry {
+                    id: req.id,
+                    label: req.summary(),
+                    locked_label: req.locked_label(),
+                    choices: req.choices(),
+                }
+            } else {
+                TrayAgentEntry {
+                    id: req.id,
+                    label: req.locked_label().to_owned(),
+                    locked_label: req.locked_label(),
+                    choices: &[],
+                }
+            }
+        })
+        .collect()
+}
+
+/// Text beside the menu bar icon for `pending` requests: the count on macOS (icon-only when
+/// zero); the SNI `Title` on Linux. Windows has no title and shows the count in the tooltip.
+#[must_use]
+pub fn tray_title_for_count(pending: usize) -> String {
+    if cfg!(target_os = "macos") {
+        if pending == 0 {
+            String::new()
+        } else {
+            pending.to_string()
+        }
+    } else if pending == 0 {
+        TRAY_TITLE.to_owned()
+    } else {
+        format!("{TRAY_TITLE} ({pending})")
+    }
+}
+
+/// Tray tooltip for `pending` requests.
+#[must_use]
+pub fn tray_tooltip_for_count(pending: usize) -> String {
+    match pending {
+        0 => TRAY_TITLE.to_owned(),
+        1 => format!("{TRAY_TITLE}: 1 agent request"),
+        n => format!("{TRAY_TITLE}: {n} agent requests"),
+    }
+}
 
 /// Decision produced by the pure tray show/hide visibility state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +164,8 @@ pub fn build_tray_icon() -> TrayIcon {
         .template(true)
 }
 
-/// Build the native tray menu items reflecting lock state, window visibility, and shortcuts.
+/// Build the native tray menu items reflecting pending agent requests, lock state, window
+/// visibility, and shortcuts.
 #[must_use]
 pub fn build_tray_menu(
     vault_unlocked: bool,
@@ -83,6 +173,7 @@ pub fn build_tray_menu(
     window_minimized: bool,
     quick_access_accel: &str,
     lock_accel: &str,
+    agent_requests: &[TrayAgentEntry],
 ) -> Vec<TrayItem> {
     let mut quick_item =
         TrayItem::action(TRAY_MENU_QUICK_ACCESS, "Quick Access").enabled(vault_unlocked);
@@ -97,13 +188,38 @@ pub fn build_tray_menu(
 
     let toggle_label = tray_toggle_label(window_visible, window_minimized);
 
-    vec![
+    let mut items = Vec::with_capacity(agent_requests.len() + 7);
+    if !agent_requests.is_empty() {
+        items.push(TrayItem::Action {
+            id: TRAY_MENU_AGENT_HEADER.to_owned(),
+            label: format!("Agent requests ({})", agent_requests.len()),
+            enabled: false,
+        });
+        for entry in agent_requests {
+            let sub: Vec<TrayItem> = if vault_unlocked && !entry.choices.is_empty() {
+                entry
+                    .choices
+                    .iter()
+                    .map(|c| TrayItem::action(agent_menu_id(entry.id, c.slug()), c.label()))
+                    .collect()
+            } else {
+                vec![TrayItem::action(
+                    agent_menu_id(entry.id, TRAY_MENU_AGENT_UNLOCK),
+                    "Unlock to answer",
+                )]
+            };
+            items.push(TrayItem::submenu(entry.label.clone(), sub));
+        }
+        items.push(TrayItem::Separator);
+    }
+    items.extend([
         TrayItem::action(TRAY_MENU_SHOW, toggle_label),
         quick_item,
         lock_item,
         TrayItem::Separator,
         TrayItem::action(TRAY_MENU_QUIT, "Quit Arxiph"),
-    ]
+    ]);
+    items
 }
 
 /// Pure mapper translating a [`rune::TrayEvent`] into a Arxiph [`DesktopEvent`].
@@ -118,7 +234,7 @@ pub fn map_tray_event(event: &TrayEvent) -> Option<DesktopEvent> {
             }
             TRAY_MENU_LOCK => Some(DesktopEvent::TrayAction(TrayActionKind::LockVault)),
             TRAY_MENU_QUIT => Some(DesktopEvent::TrayAction(TrayActionKind::Quit)),
-            _ => None,
+            other => parse_agent_menu_id(other).map(DesktopEvent::TrayAction),
         },
         TrayEvent::HostChanged(shown) => Some(DesktopEvent::TrayHostChanged { shown: *shown }),
         _ => None,
@@ -236,6 +352,8 @@ pub fn handle_app_reopen(state: &mut AppState, _has_visible_windows: bool, tx: &
 /// Live OS system tray handle keeping Arxiph's tray icon and menu active.
 pub struct DesktopTrayHandle {
     tray: Tray,
+    /// Pending count last shown beside the icon (avoids redundant title / tooltip updates).
+    shown_count: Cell<usize>,
 }
 
 impl std::fmt::Debug for DesktopTrayHandle {
@@ -262,9 +380,10 @@ impl DesktopTrayHandle {
             false,
             quick_access_accel,
             lock_accel,
+            &[],
         );
         let spec = TraySpec::new(TRAY_APP_ID, TRAY_TITLE, build_tray_icon())
-            .tooltip("Arxiph")
+            .tooltip(tray_tooltip_for_count(0))
             .menu(items);
 
         let tray = Tray::new(spec, move |event| {
@@ -278,7 +397,10 @@ impl DesktopTrayHandle {
             }
         })?;
 
-        Ok(Self { tray })
+        Ok(Self {
+            tray,
+            shown_count: Cell::new(0),
+        })
     }
 
     /// Returns whether a tray host is currently displaying the icon (`Some(true)` on macOS,
@@ -288,7 +410,7 @@ impl DesktopTrayHandle {
         self.tray.host_shown()
     }
 
-    /// Refresh the tray context menu to reflect current lock state, window visibility, and shortcuts.
+    /// Refresh the tray context menu, pending count title and tooltip.
     pub fn sync_menu(
         &self,
         vault_unlocked: bool,
@@ -296,6 +418,7 @@ impl DesktopTrayHandle {
         window_minimized: bool,
         quick_access_accel: &str,
         lock_accel: &str,
+        agent_requests: &[TrayAgentEntry],
     ) {
         self.tray.set_menu(build_tray_menu(
             vault_unlocked,
@@ -303,7 +426,13 @@ impl DesktopTrayHandle {
             window_minimized,
             quick_access_accel,
             lock_accel,
+            agent_requests,
         ));
+        let count = agent_requests.len();
+        if self.shown_count.replace(count) != count {
+            self.tray.set_title(tray_title_for_count(count));
+            self.tray.set_tooltip(tray_tooltip_for_count(count));
+        }
     }
 }
 
@@ -315,6 +444,16 @@ thread_local! {
     /// Main-thread `AppHandle<AppState>` captured before `App::run()` so tray Show/Hide/Quit
     /// actions can reliably un-hide (`Cmd+H`), un-minimize, recreate, hide, and wake the app.
     static ACTIVE_APP_HANDLE: RefCell<Option<AppHandle<AppState>>> = const { RefCell::new(None) };
+
+    /// Agent request entries last built from `AppState`, reused by callers that sync the menu
+    /// without state access (lock-state and shortcut changes).
+    static AGENT_ENTRIES: RefCell<Vec<TrayAgentEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Agent request entries currently shown in the live tray menu.
+#[must_use]
+pub fn active_tray_agent_entries() -> Vec<TrayAgentEntry> {
+    AGENT_ENTRIES.with(|e| e.borrow().clone())
 }
 
 /// Register the live [`DesktopTrayHandle`] on the UI thread for the lifetime of the app.
@@ -335,6 +474,10 @@ pub fn install_app_handle(handle: AppHandle<AppState>) {
 /// Synchronize the live tray context menu from [`AppState`] (vault lock state, real window
 /// visibility, and configured shortcuts).
 pub fn sync_active_tray_menu_for_state(state: &AppState) {
+    let unlocked = state.session.is_unlocked();
+    AGENT_ENTRIES.with(|e| {
+        *e.borrow_mut() = tray_agent_entries(&state.desktop.agent_requests, unlocked);
+    });
     sync_active_tray_menu_with_visibility(
         state.session.is_unlocked(),
         state.desktop.window_visible,
@@ -354,13 +497,33 @@ pub fn sync_active_tray_menu_with_visibility(
 ) {
     ACTIVE_TRAY.with(|slot| {
         if let Some(handle) = slot.borrow().as_ref() {
-            handle.sync_menu(
-                vault_unlocked,
-                window_visible,
-                window_minimized,
-                quick_access_accel,
-                lock_accel,
-            );
+            AGENT_ENTRIES.with(|entries| {
+                let entries = entries.borrow();
+                // A locked vault never shows names, even from entries built while unlocked.
+                let locked_view;
+                let shown: &[TrayAgentEntry] = if vault_unlocked {
+                    &entries
+                } else {
+                    locked_view = entries
+                        .iter()
+                        .map(|e| TrayAgentEntry {
+                            id: e.id,
+                            label: e.locked_label.to_owned(),
+                            locked_label: e.locked_label,
+                            choices: &[],
+                        })
+                        .collect::<Vec<_>>();
+                    &locked_view
+                };
+                handle.sync_menu(
+                    vault_unlocked,
+                    window_visible,
+                    window_minimized,
+                    quick_access_accel,
+                    lock_accel,
+                    shown,
+                );
+            });
         }
     });
 }
@@ -391,6 +554,7 @@ pub fn clear_active_tray() {
     ACTIVE_APP_HANDLE.with(|slot| {
         *slot.borrow_mut() = None;
     });
+    AGENT_ENTRIES.with(|e| e.borrow_mut().clear());
 }
 
 /// Rasterize Arxiph's monochrome P2 Diamond Ring (`MARK_XS_MONO`) into a `px x px`
@@ -458,6 +622,7 @@ mod tests {
             false,
             "CmdOrCtrl+Shift+Space",
             "CmdOrCtrl+Shift+L",
+            &[],
         );
         let first_shown = format!("{:?}", shown_menu[0]);
         assert!(
@@ -471,6 +636,7 @@ mod tests {
             false,
             "CmdOrCtrl+Shift+Space",
             "CmdOrCtrl+Shift+L",
+            &[],
         );
         let first_hidden = format!("{:?}", hidden_menu[0]);
         assert!(

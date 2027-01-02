@@ -1597,10 +1597,26 @@ fn build_shortcuts_and_integrations_card(
             },
         );
 
+        let notify_agent_requests = switch_row(
+            "settings/notify-agent-requests-row",
+            "settings/notify-agent-requests-switch",
+            "Notify on agent requests",
+            state.desktop.notify_agent_requests,
+            false,
+            compact,
+            k,
+            |s: &mut AppState| {
+                s.desktop.notify_agent_requests = !s.desktop.notify_agent_requests;
+                persist_app_settings_async(s);
+            },
+        );
+
         field_card("settings/shortcuts-card")
         .title("Global Shortcuts & Local Integrations")
         .gap(10.0)
         .child(tray_keep_running)
+        .child(row_hairline("settings/shortcuts-div-notify", k))
+        .child(notify_agent_requests)
         .child(row_hairline("settings/shortcuts-div-0", k))
         .child(
             field_row("settings/shortcut-quick-row", "Quick Access", quick_value)

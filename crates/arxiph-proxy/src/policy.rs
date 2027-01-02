@@ -288,7 +288,13 @@ impl ApprovalHandler for InteractiveApprovalBridge {
         Box::pin(async move {
             match tokio::time::timeout(timeout, rx).await {
                 Ok(Ok(decision)) => decision,
-                _ => ApprovalDecision::Deny,
+                _ => {
+                    // Timed out: drop the waiter so a late answer cannot resolve it.
+                    if let Ok(mut map) = self.pending.lock() {
+                        map.remove(&req_id);
+                    }
+                    ApprovalDecision::Deny
+                }
             }
         })
     }

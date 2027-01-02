@@ -91,6 +91,7 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda
 ] }
 rune-kit-core = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a", default-features = false }
 rune-headless = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a" }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "9f5126a8ce8e92dda7b061b36487900e30b3219a" }
 
 # MCP stack (exact version match with Private Base's agent-seat)
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }

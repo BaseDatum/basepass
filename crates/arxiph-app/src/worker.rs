@@ -71,6 +71,8 @@ pub struct UnlockedVaultSnapshot {
     pub tags: Vec<TagRecord>,
     pub seats: Vec<SeatGrantSummary>,
     pub proposals: Vec<SeatProposalRecord>,
+    /// Open agent proposals as agent request queue entries (names only, never values).
+    pub agent_proposal_requests: Vec<crate::desktop::agent_requests::AgentRequest>,
     pub audit_entries: Vec<AgentAuditEntry>,
     pub activity_events: Vec<ActivityEvent>,
     pub watchtower_summary: Option<WatchtowerSummary>,
@@ -91,6 +93,10 @@ impl fmt::Debug for UnlockedVaultSnapshot {
             .field("tags", &self.tags.len())
             .field("seats", &self.seats.len())
             .field("proposals", &self.proposals.len())
+            .field(
+                "agent_proposal_requests",
+                &self.agent_proposal_requests.len(),
+            )
             .field("audit_entries", &self.audit_entries.len())
             .field("activity_events", &self.activity_events.len())
             .field("watchtower_summary", &self.watchtower_summary)
@@ -4184,7 +4190,7 @@ async fn run_worker_loop(
                         }
                         DesktopCommand::RespondAgentApproval { request_id, choice } => {
                             if let Some(proxy) = &state.agent_proxy {
-                                proxy.resolve_approval(request_id, choice);
+                                let _ = proxy.resolve_approval(request_id, choice);
                             }
                         }
                         DesktopCommand::EnsureMcpToken => {
@@ -6367,6 +6373,52 @@ fn write_private_file_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Map open agent proposals onto agent request queue entries: seat label from the grant, item
+/// name and website from the targeted item (or the proposed title for a new item), and the names
+/// of the fields it touches. Never copies a field value.
+fn proposal_agent_requests(
+    prompts: Vec<arxiph_agent::ProposalPromptMeta>,
+    seats: &[SeatGrantSummary],
+    items: &[ItemMetadata],
+) -> Vec<crate::desktop::agent_requests::AgentRequest> {
+    use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
+    prompts
+        .into_iter()
+        .map(|p| {
+            let seat_label = seats
+                .iter()
+                .find(|s| s.grant_id.eq_ignore_ascii_case(&p.grant_id_hex))
+                .map(|s| s.label.clone())
+                .unwrap_or_default();
+            let target = p
+                .item_ids
+                .iter()
+                .find_map(|id| items.iter().find(|m| m.id.to_string() == *id));
+            let subject = match (&p.proposed_title, target) {
+                (Some(title), _) if p.creates_item => title.clone(),
+                (_, Some(meta)) => meta.title.clone(),
+                (Some(title), None) => title.clone(),
+                (None, None) => String::new(),
+            };
+            AgentRequest {
+                id: uuid::Uuid::from_bytes(p.proposal_id),
+                seat_label,
+                kind: if p.creates_item {
+                    AgentRequestKind::StoreItem
+                } else {
+                    AgentRequestKind::SuggestItem
+                },
+                subject,
+                source: AgentRequestSource::Proposal {
+                    proposal_id_hex: format!("{:032x}", u128::from_be_bytes(p.proposal_id)),
+                    host: target.and_then(|m| m.primary_domain.clone()),
+                    field_names: p.field_names,
+                },
+            }
+        })
+        .collect()
+}
+
 async fn load_snapshot(
     vault: &ArxiphVault,
     vault_name: &str,
@@ -6386,6 +6438,10 @@ async fn load_snapshot(
     let agent_mgr = ArxiphAgentManager::new(vault).with_project_config(client_config.clone());
     let seats = agent_mgr.list_seats().unwrap_or_default();
     let proposals = agent_mgr.list_proposals().unwrap_or_default();
+    let agent_proposal_requests = agent_mgr
+        .open_proposal_prompts()
+        .map(|prompts| proposal_agent_requests(prompts, &seats, &items))
+        .unwrap_or_default();
     let audit_entries = agent_mgr.audit_trail(100).unwrap_or_default();
 
     // Run offline Watchtower health summary strictly off the UI thread over a bounded sample
@@ -6470,6 +6526,7 @@ async fn load_snapshot(
         tags,
         seats,
         proposals,
+        agent_proposal_requests,
         audit_entries,
         activity_events,
         watchtower_summary,

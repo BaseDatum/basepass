@@ -95,6 +95,8 @@ privatebase-native = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 arxiph-camera.workspace = true
 arxiph-update.workspace = true
+# Native agent-request notifications (UNUserNotificationCenter / Windows toasts / freedesktop).
+rune-notify.workspace = true
 
 # Wave 4 Ruling #4: FIDO2 CTAP2 is enabled by default on macOS and Windows desktop builds,
 # while staying opt-in (`--features fido2`) on Linux so headless Linux CI needs no libudev.

@@ -295,6 +295,17 @@ async fn grant_read_scoped_items_reject_out_of_scope_propose_audit_and_revoke() 
     assert_eq!(hex::encode(proposals[0].proposal_id), proposed.proposal_id);
     assert_eq!(proposals[0].state, ProposalState::Open);
 
+    // Owner prompt metadata (menu bar / tray): the targeted item and column names only; the
+    // proposed new title is a row value of an update and must not be carried.
+    let prompts = manager.open_proposal_prompts().expect("proposal prompts");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(hex::encode(prompts[0].proposal_id), proposed.proposal_id);
+    assert!(!prompts[0].creates_item);
+    assert_eq!(prompts[0].item_ids, vec![in_scope.metadata.id.to_string()]);
+    assert_eq!(prompts[0].field_names, vec!["title".to_owned()]);
+    assert_eq!(prompts[0].proposed_title, None);
+    assert!(!format!("{prompts:?}").contains("Staging API v2"));
+
     manager
         .merge_proposal(&proposed.proposal_id)
         .await

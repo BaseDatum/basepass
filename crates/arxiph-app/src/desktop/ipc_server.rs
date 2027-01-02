@@ -66,6 +66,7 @@ use tokio::sync::{oneshot, watch};
 use url::Url;
 use uuid::Uuid;
 
+use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
 use crate::desktop_state::{DesktopCommand, DesktopEvent, IpcApprovalPrompt};
 use crate::state::AppState;
 use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
@@ -736,6 +737,66 @@ async fn request_owner_approval(
     .await
 }
 
+/// Queue an AI-agent secret request in the shared agent request queue (dialog, tray,
+/// notification) and wait for the owner's answer on `approvals`. Times out after
+/// [`SECRET_APPROVAL_TIMEOUT_SECS`] like every other IPC approval.
+async fn request_agent_owner_approval(
+    request: AgentRequest,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> bool {
+    let request_id = request.id;
+    let rx = approvals.register(request_id);
+    inbox.push(WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(
+        request,
+    )));
+    let approved = matches!(
+        tokio::time::timeout(Duration::from_secs(SECRET_APPROVAL_TIMEOUT_SECS), rx).await,
+        Ok(Ok(true))
+    );
+    approvals.cancel(request_id);
+    inbox.push(WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared {
+        request_id,
+    }));
+    approved
+}
+
+/// Ask the owner to approve a secret read: through the agent request queue when an agent seat
+/// made it, else through the local IPC approval dialog.
+async fn request_secret_read_approval(
+    client_label: &str,
+    agent_seat: Option<&(String, String)>,
+    item_title: &str,
+    field_label: &str,
+    action_summary: String,
+    inbox: &WorkerInbox,
+    approvals: &Arc<IpcApprovalBridge>,
+) -> bool {
+    match agent_seat {
+        Some((_, seat_label)) => {
+            let request_id = generate_client_id().unwrap_or_else(|_| Uuid::now_v7());
+            request_agent_owner_approval(
+                AgentRequest {
+                    id: request_id,
+                    seat_label: seat_label.clone(),
+                    kind: AgentRequestKind::UseSecret,
+                    subject: item_title.to_owned(),
+                    source: AgentRequestSource::IpcDisclosure {
+                        client_label: client_label.to_owned(),
+                        field_label: field_label.to_owned(),
+                        reason: String::new(),
+                        cloud_warning: None,
+                    },
+                },
+                inbox,
+                approvals,
+            )
+            .await
+        }
+        None => request_owner_approval(client_label, action_summary, inbox, approvals).await,
+    }
+}
+
 fn current_vault(slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>) -> Option<Arc<ArxiphVault>> {
     slot.read().ok().and_then(|g| g.clone())
 }
@@ -1018,8 +1079,11 @@ async fn dispatch_rpc_request(
             drop(vault);
 
             if include_secrets {
-                let approved = request_owner_approval(
+                let approved = request_secret_read_approval(
                     client_label,
+                    active_reveal_seat.as_ref(),
+                    &item_title,
+                    "item_secrets",
                     format!("Read decrypted secrets for \"{item_title}\""),
                     inbox,
                     approvals,
@@ -1150,8 +1214,11 @@ async fn dispatch_rpc_request(
             };
             drop(vault);
 
-            let approved = request_owner_approval(
+            let approved = request_secret_read_approval(
                 client_label,
+                active_reveal_seat.as_ref(),
+                &item_title,
+                "totp",
                 format!("Generate live TOTP code for \"{item_title}\""),
                 inbox,
                 approvals,
@@ -1323,20 +1390,7 @@ async fn dispatch_rpc_request(
                 };
             }
 
-            let short_grant: String = grant_id.chars().take(12).collect();
             let reason_clean = reason.trim();
-            let action_summary = if reason_clean.is_empty() {
-                format!(
-                    "AI agent seat \"{seat_label}\" (grant {short_grant}) requests `{field_label}` for \"{}\".",
-                    item.metadata.title
-                )
-            } else {
-                format!(
-                    "AI agent seat \"{seat_label}\" (grant {short_grant}) requests `{field_label}` for \"{}\". Reason: {reason_clean}",
-                    item.metadata.title
-                )
-            };
-
             let effective_cloud_warning = if is_cloud_model {
                 Some(cloud_warning.unwrap_or_else(|| {
                     "CLOUD MODEL WARNING: Approving sends this secret to an AI agent backed by a remote cloud LLM provider."
@@ -1346,14 +1400,21 @@ async fn dispatch_rpc_request(
                 cloud_warning
             };
 
-            let request_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
-            let prompt = IpcApprovalPrompt::for_agent_disclosure(
-                request_id,
-                format!("{client_label} · {seat_label}"),
-                action_summary,
-                effective_cloud_warning,
-            );
-            let approved = request_owner_approval_prompt(prompt, inbox, approvals).await;
+            let request_id = generate_client_id().unwrap_or_else(|_| Uuid::now_v7());
+            let request = AgentRequest {
+                id: request_id,
+                seat_label: seat_label.clone(),
+                kind: AgentRequestKind::UseSecret,
+                subject: item.metadata.title.clone(),
+                source: AgentRequestSource::IpcDisclosure {
+                    client_label: client_label.to_owned(),
+                    field_label: field_label.clone(),
+                    reason: reason_clean.to_owned(),
+                    cloud_warning: effective_cloud_warning,
+                },
+            };
+            drop(item);
+            let approved = request_agent_owner_approval(request, inbox, approvals).await;
             if !approved {
                 if let Some(v) = current_vault(vault_slot)
                     && !v.is_locked()
@@ -2778,17 +2839,6 @@ pub fn approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &
                 ),
         );
     } else {
-        if let Some(cloud_warn) = &prompt.cloud_warning {
-            body = body.child(
-                Callout::danger()
-                    .title("Cloud AI Model Disclosure Warning")
-                    .description(cloud_warn.clone())
-                    .icon(&icons::raw::SHIELD_ALERT)
-                    .role("alert")
-                    .build(k)
-                    .key("desktop/ipc-cloud-warning"),
-            );
-        }
         body = body.child(
             Callout::warning()
                 .title("Verify Request Origin")

@@ -11,6 +11,7 @@
 
 #[cfg(not(target_os = "ios"))]
 pub mod agent_proxy;
+pub mod agent_requests;
 pub mod auto_unlock;
 pub mod ctap_prompt;
 pub mod hid_executor;
@@ -137,7 +138,7 @@ pub fn mount_workspace_overlays(
     if state.desktop.pending_ipc_approval.is_some() {
         ipc_server::approval_dialog_view(state, k, ext, layer);
     }
-    if state.desktop.pending_agent_approval.is_some() {
+    if state.desktop.agent_requests.presented().is_some() {
         crate::views::agent_secrets::agent_approval_dialog_view(state, k, ext, layer);
     }
     if state.desktop.pending_connect_diff.is_some() {
@@ -256,14 +257,14 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
         DesktopEvent::ConnectDiffReady(modal) => {
             state.desktop.pending_connect_diff = Some(modal);
         }
-        DesktopEvent::AgentApprovalRequested(prompt) => {
-            let announcement = format!(
-                "Agent secret approval requested by {} for {} on {}",
-                prompt.seat_label, prompt.secret_name, prompt.destination_host
-            );
-            state.desktop.pending_agent_approval = Some(prompt);
-            tx.focus_window("main");
-            tx.announce(announcement, LiveRegion::Assertive);
+        DesktopEvent::AgentRequestArrived(request) => {
+            agent_requests::handle_request_arrived(state, request, tx);
+        }
+        DesktopEvent::AgentRequestCleared { request_id } => {
+            agent_requests::handle_request_cleared(state, request_id);
+        }
+        DesktopEvent::AgentRequestReview { request_id } => {
+            agent_requests::review_request(state, request_id, tx);
         }
         DesktopEvent::ProxyAuditRecorded {
             occurred_at_ms,
@@ -373,6 +374,12 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
                     state.lock(tx);
                 }
             }
+            TrayActionKind::AgentRequest { request_id, choice } => {
+                agent_requests::respond_agent_request(state, request_id, choice, tx);
+            }
+            TrayActionKind::UnlockToAnswer { request_id } => {
+                agent_requests::review_request(state, request_id, tx);
+            }
             TrayActionKind::Quit => {
                 if state.session.is_unlocked() {
                     state.lock(tx);
@@ -447,12 +454,8 @@ pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> b
             ipc_server::respond_approval(state, false, tx);
             return true;
         }
-        if state.desktop.pending_agent_approval.is_some() {
-            crate::views::agent_secrets::respond_agent_approval(
-                state,
-                crate::desktop_state::AgentApprovalChoice::Deny,
-                tx,
-            );
+        if state.desktop.agent_requests.presented().is_some() {
+            crate::views::agent_secrets::dismiss_agent_request_dialog(state, tx);
             return true;
         }
         if state.desktop.pending_connect_diff.is_some() {

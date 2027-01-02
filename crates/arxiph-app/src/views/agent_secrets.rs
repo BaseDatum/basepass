@@ -9,7 +9,7 @@
 //! - One-click Connect AI Tools card (Claude Code, Codex, Cursor, Gemini CLI, OpenCode, VS Code)
 //!   with status pills, per-tool certificate/pinning notes, Diff Preview modal before writing,
 //!   and Disconnect/undo.
-//! - Desktop Agent Secret Approval Prompt modal (`Approve Once`, `Approve Session`, `Deny`).
+//! - Desktop agent request modal over the shared agent request queue (use / save / suggest).
 
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use rune::{El, LiveRegion, Tx, col, el, row, text};
@@ -18,8 +18,11 @@ use rune_kit_core::{
 };
 
 use crate::desktop::agent_proxy::validate_proxy_bind_strings;
+use crate::desktop::agent_requests::{
+    AgentRequestChoice, AgentRequestKind, AgentRequestSource, respond_agent_request,
+};
 use crate::desktop::security::persist_app_settings_async;
-use crate::desktop_state::{AgentApprovalChoice, DesktopCommand, ToolConnectUiStatus};
+use crate::desktop_state::{DesktopCommand, ToolConnectUiStatus};
 use crate::state::AppState;
 use crate::views::components::field_card::{field_card, field_row};
 use crate::views::components::status_pill::{PillTone, status_pill};
@@ -783,52 +786,27 @@ pub fn connect_diff_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, laye
         .build(k, layer);
 }
 
-/// Deliver an owner approval choice for `state.desktop.pending_agent_approval`.
-pub fn respond_agent_approval(state: &mut AppState, choice: AgentApprovalChoice, tx: &mut Tx) {
-    let Some(prompt) = state.desktop.pending_agent_approval.take() else {
+/// Close the agent request dialog: a live secret-use request is denied (as before); a reviewed
+/// proposal simply stays pending in the vault and the tray.
+pub fn dismiss_agent_request_dialog(state: &mut AppState, tx: &mut Tx) {
+    let Some(request) = state.desktop.agent_requests.presented() else {
         return;
     };
-    if let Some(worker) = &state.worker {
-        let _ = worker.send(WorkerCommand::Desktop(
-            DesktopCommand::RespondAgentApproval {
-                request_id: prompt.request_id,
-                choice,
-            },
-        ));
-    }
-    let msg = match choice {
-        AgentApprovalChoice::ApproveOnce => {
-            format!(
-                "Approved one-time use of {} for {}",
-                prompt.secret_name, prompt.seat_label
-            )
-        }
-        AgentApprovalChoice::ApproveSession => {
-            format!(
-                "Approved session access to {} for {}",
-                prompt.secret_name, prompt.seat_label
-            )
-        }
-        AgentApprovalChoice::Deny => {
-            format!(
-                "Denied {} access to {}",
-                prompt.seat_label, prompt.secret_name
-            )
-        }
-    };
-    let now = state.clock;
-    if let Some(unlocked) = state.unlocked_mut() {
-        unlocked.set_toast(msg.clone(), now, tx);
+    let id = request.id;
+    if matches!(request.source, AgentRequestSource::Proposal { .. }) {
+        state.desktop.agent_requests.unfocus();
     } else {
-        tx.announce(msg, LiveRegion::Polite);
+        respond_agent_request(state, id, AgentRequestChoice::Deny, tx);
     }
 }
 
-/// Desktop Agent Secret Approval Prompt modal (shows seat, secret name, destination host, method/path).
+/// Agent request modal for the presented queue entry (seat, secret or item, destination, and the
+/// kind's choices). Reads the same queue as the tray menu.
 pub fn agent_approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<El>) {
-    let Some(prompt) = &state.desktop.pending_agent_approval else {
+    let Some(request) = state.desktop.agent_requests.presented() else {
         return;
     };
+    let request_id = request.id;
 
     let detail_row = |key_id: &str, label: &str, value: String, mono: bool| {
         row()
@@ -856,7 +834,128 @@ pub fn agent_approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, la
             )
     };
 
-    let body = col()
+    let (title, description, badge, subject_label) = match (&request.source, request.kind) {
+        (
+            AgentRequestSource::Proxy {
+                approval_mode_label,
+                ..
+            },
+            _,
+        ) => (
+            "Approve Agent Secret Injection",
+            "An agent seat requested host-bound credential injection through Arxiph.",
+            approval_mode_label.clone(),
+            "Secret",
+        ),
+        (AgentRequestSource::IpcDisclosure { .. }, _) => (
+            "Approve Agent Secret Request",
+            "An agent seat asked Arxiph to disclose one secret field.",
+            "Ask each time".to_owned(),
+            "Item",
+        ),
+        (AgentRequestSource::Proposal { .. }, AgentRequestKind::StoreItem) => (
+            "Save Item From Agent",
+            "An agent seat proposed saving a new item to this vault.",
+            "Proposal".to_owned(),
+            "Item",
+        ),
+        (AgentRequestSource::Proposal { .. }, _) => (
+            "Review Agent Suggestion",
+            "An agent seat proposed changing an item in this vault.",
+            "Proposal".to_owned(),
+            "Item",
+        ),
+    };
+
+    let mut well = col()
+        .key("desktop/agent-approval-well")
+        .w_full()
+        .padding(14.0)
+        .gap(8.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_03)
+        .border(1.0, k.c.border_base)
+        .child(detail_row(
+            "desktop/agent-approval-secret",
+            subject_label,
+            request.subject.clone(),
+            false,
+        ));
+    let note = match &request.source {
+        AgentRequestSource::Proxy {
+            destination_host,
+            method,
+            path,
+            ..
+        } => {
+            well = well
+                .child(detail_row(
+                    "desktop/agent-approval-host",
+                    "Destination host",
+                    destination_host.clone(),
+                    true,
+                ))
+                .child(detail_row(
+                    "desktop/agent-approval-req",
+                    "Request",
+                    format!("{method} {path}"),
+                    true,
+                ));
+            "Arxiph injects the credential directly into the outbound request to this bound host. The agent never receives the raw secret value."
+        }
+        AgentRequestSource::IpcDisclosure {
+            client_label,
+            field_label,
+            reason,
+            ..
+        } => {
+            well = well
+                .child(detail_row(
+                    "desktop/agent-approval-field",
+                    "Field",
+                    field_label.clone(),
+                    true,
+                ))
+                .child(detail_row(
+                    "desktop/agent-approval-client",
+                    "Client",
+                    client_label.clone(),
+                    false,
+                ));
+            if !reason.is_empty() {
+                well = well.child(detail_row(
+                    "desktop/agent-approval-reason",
+                    "Reason",
+                    reason.clone(),
+                    false,
+                ));
+            }
+            "Allowing sends this one field to the agent once."
+        }
+        AgentRequestSource::Proposal {
+            host, field_names, ..
+        } => {
+            if let Some(host) = host {
+                well = well.child(detail_row(
+                    "desktop/agent-approval-host",
+                    "Website",
+                    host.clone(),
+                    true,
+                ));
+            }
+            if !field_names.is_empty() {
+                well = well.child(detail_row(
+                    "desktop/agent-approval-fields",
+                    "Fields",
+                    field_names.join(", "),
+                    true,
+                ));
+            }
+            "Saving merges the agent's proposal through the same path as Agent Seats. Secret fields are never part of agent proposals."
+        }
+    };
+
+    let mut body = col()
         .key("desktop/agent-approval-body")
         .w_full()
         .gap(12.0)
@@ -874,9 +973,9 @@ pub fn agent_approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, la
                         .min_w(0.0)
                         .gap(8.0)
                         .items_center()
-                        .child(icons::terminal(16.0, k.c.icon_accent).key("icon"))
+                        .child(icons::bot(16.0, k.c.icon_accent).key("icon"))
                         .child(
-                            text(prompt.seat_label.clone())
+                            text(request.seat_label.clone())
                                 .key("label")
                                 .font(k.ty.ui_medium)
                                 .color(k.c.text_strong)
@@ -886,109 +985,97 @@ pub fn agent_approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, la
                         ),
                 )
                 .child(
-                    Badge::new(prompt.approval_mode_label.clone())
+                    Badge::new(badge)
                         .variant(BadgeVariant::Accent)
                         .icon(&icons::raw::SHIELD_CHECK)
                         .build(k)
                         .key("desktop/agent-approval-mode"),
                 ),
         )
-        .child(
-            col()
-                .key("desktop/agent-approval-well")
-                .w_full()
-                .padding(14.0)
-                .gap(8.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_03)
-                .border(1.0, k.c.border_base)
-                .child(detail_row(
-                    "desktop/agent-approval-secret",
-                    "Secret",
-                    prompt.secret_name.clone(),
-                    false,
-                ))
-                .child(detail_row(
-                    "desktop/agent-approval-host",
-                    "Destination host",
-                    prompt.destination_host.clone(),
-                    true,
-                ))
-                .child(detail_row(
-                    "desktop/agent-approval-req",
-                    "Request",
-                    format!("{} {}", prompt.method, prompt.path),
-                    true,
-                )),
-        )
-        .child(
-            text("Arxiph injects the credential directly into the outbound request to this bound host. The agent never receives the raw secret value.")
-                .key("desktop/agent-approval-note")
-                .font(k.ty.text_xsmall)
-                .color(k.c.text_faint)
-                .wrap()
-                .w_full(),
+        .child(well);
+    if let AgentRequestSource::IpcDisclosure {
+        cloud_warning: Some(warn),
+        ..
+    } = &request.source
+    {
+        body = body.child(
+            Callout::danger()
+                .title("Cloud AI Model Disclosure Warning")
+                .description(warn.clone())
+                .icon(&icons::raw::SHIELD_ALERT)
+                .role("alert")
+                .build(k)
+                .key("desktop/agent-approval-cloud-warning"),
         );
+    }
+    body = body.child(
+        text(note)
+            .key("desktop/agent-approval-note")
+            .font(k.ty.text_xsmall)
+            .color(k.c.text_faint)
+            .wrap()
+            .w_full(),
+    );
 
-    let footer = row()
+    let mut footer = row()
         .key("desktop/agent-approval-footer")
         .w_full()
         .gap(8.0)
         .items_center()
         .justify_end()
-        .flex_wrap()
-        .child(
-            Button::new("Deny")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::X)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    respond_agent_approval(s, AgentApprovalChoice::Deny, tx);
-                })
-                .build(k)
-                .key("desktop/agent-approval-deny"),
-        )
-        .child(
-            Button::new("Approve Once")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    respond_agent_approval(s, AgentApprovalChoice::ApproveOnce, tx);
-                })
-                .build(k)
-                .key("desktop/agent-approval-once"),
-        )
-        .child(
-            Button::new("Approve Session")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Small)
-                .icon(&icons::raw::SHIELD_CHECK)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    respond_agent_approval(s, AgentApprovalChoice::ApproveSession, tx);
-                })
-                .build(k)
-                .key("desktop/agent-approval-session")
-                .default_button(),
-        );
+        .flex_wrap();
+    let choices = request.choices();
+    let primary = choices
+        .iter()
+        .rev()
+        .copied()
+        .find(|c| *c != AgentRequestChoice::Deny && *c != AgentRequestChoice::Review);
+    for &choice in choices {
+        if choice == AgentRequestChoice::Review {
+            continue;
+        }
+        let key = match choice {
+            AgentRequestChoice::AllowOnce => "desktop/agent-approval-once",
+            AgentRequestChoice::AllowSession => "desktop/agent-approval-session",
+            AgentRequestChoice::Save => "desktop/agent-approval-save",
+            AgentRequestChoice::Deny | AgentRequestChoice::Review => "desktop/agent-approval-deny",
+        };
+        let is_primary = Some(choice) == primary;
+        let mut button = Button::new(choice.label())
+            .variant(if is_primary {
+                ButtonVariant::Contrast
+            } else {
+                ButtonVariant::Outline
+            })
+            .control_size(ControlSize::Small)
+            .press_on_return(true)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                respond_agent_request(s, request_id, choice, tx);
+            });
+        if choice == AgentRequestChoice::Deny {
+            button = button.icon(&icons::raw::X);
+        } else if is_primary {
+            button = button.icon(&icons::raw::SHIELD_CHECK);
+        }
+        let mut built = button.build(k).key(key);
+        if is_primary {
+            built = built.default_button();
+        }
+        footer = footer.child(built);
+    }
 
-    Dialog::new(
-        "desktop/agent-approval-dialog",
-        "Approve Agent Secret Injection",
-    )
-    .content_key("desktop/agent-approval-dialog")
-    .description("An agent seat requested host-bound credential injection through Arxiph.")
-    .open(true)
-    .width(480.0)
-    .fit()
-    .body_padded(true)
-    .body_scrollable(true)
-    .child(body)
-    .footer(footer)
-    .on_close_tx(|s: &mut AppState, tx: &mut Tx| {
-        respond_agent_approval(s, AgentApprovalChoice::Deny, tx);
-    })
-    .build(k, layer);
+    Dialog::new("desktop/agent-approval-dialog", title)
+        .content_key("desktop/agent-approval-dialog")
+        .description(description)
+        .open(true)
+        .width(480.0)
+        .fit()
+        .body_padded(true)
+        .body_scrollable(true)
+        .child(body)
+        .footer(footer)
+        .on_close_tx(|s: &mut AppState, tx: &mut Tx| {
+            dismiss_agent_request_dialog(s, tx);
+        })
+        .build(k, layer);
 }

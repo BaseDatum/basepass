@@ -181,7 +181,6 @@ mod tests {
         assert!(prompt.action_summary.contains("SHA256:Nh0Me49Zh9fDw"));
         assert!(prompt.action_summary.contains("sha256:0123456789abcdef"));
         assert!(prompt.sas_code.is_none());
-        assert!(prompt.cloud_warning.is_none());
     }
 
     #[test]
