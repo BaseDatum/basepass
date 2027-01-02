@@ -13,11 +13,15 @@ use arxiph_store::shared::rbac::{
     create_shared_vault_with_id, leave_shared_vault, list_pending_share_offers,
     list_rejected_writes,
 };
-use arxiph_store::shared::{SharedVaultManager, VaultRole};
+use arxiph_store::shared::{
+    SharedVaultManager, VaultRole, allocate_shared_vault_db_path, is_personal_vault_name,
+    is_personal_vault_path,
+};
 use clap::{Args, Subcommand, ValueEnum};
 use privatebase::evidence::Period;
 use privatebase::roles::RemoveOptions;
 use privatebase::shares::{AcceptShareDestination, ShareMode, ShareOptions};
+use privatebase::sync_engine::EngineDatabaseAccess as _;
 
 use crate::exit::{CliError, CommandOutput};
 use crate::session::{
@@ -194,11 +198,109 @@ pub enum SharedCommand {
 
 /// Execute `arx shared <subcommand>`.
 pub async fn run_shared(args: SharedArgs) -> Result<CommandOutput, CliError> {
-    let vault_path = resolve_vault_path(vault_path_of(&args.command))?;
+    let (vault_path, create_parent) = resolve_shared_command_vault_path(&args.command)?;
+    if create_parent
+        && let Some(parent) = vault_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            CliError::general(format!(
+                "failed creating shared vaults directory '{}': {err}",
+                parent.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     let vault = open_and_unlock_vault(&vault_path, true).await?;
     let outcome = execute_shared(&vault, args.command, now_unix_secs()).await;
     vault.close().await;
     outcome
+}
+
+/// Resolve the SQLite vault path for a `SharedCommand`, ensuring `create` and `accept` never
+/// operate on `personal.db`.
+///
+/// Returns `(path, create_parent_dir)`. When `--vault` is omitted on `create` or `accept` and the
+/// default vault path points to `personal.db`, allocates a dedicated non-personal SQLite database
+/// under `<data_dir>/shared/`. Explicit `--vault personal.db` is unconditionally refused.
+fn resolve_shared_command_vault_path(cmd: &SharedCommand) -> Result<(PathBuf, bool), CliError> {
+    match cmd {
+        SharedCommand::Create { name, vault, .. } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::usage("--name must not be empty"));
+            }
+            resolve_dedicated_shared_path(vault.as_deref(), trimmed, "shared directly")
+        }
+        SharedCommand::Accept { name, vault, .. } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::usage("--name must not be empty"));
+            }
+            if is_personal_vault_name(trimmed) {
+                return Err(CliError::usage(
+                    "--name cannot be 'personal' or 'personal.db'",
+                ));
+            }
+            resolve_dedicated_shared_path(vault.as_deref(), trimmed, "used as a shared vault")
+        }
+        _ => Ok((resolve_vault_path(vault_path_of(cmd))?, false)),
+    }
+}
+
+fn resolve_dedicated_shared_path(
+    explicit: Option<&Path>,
+    display_name: &str,
+    action_desc: &str,
+) -> Result<(PathBuf, bool), CliError> {
+    if explicit.is_none() {
+        let default_path = resolve_vault_path(None)?;
+        return resolve_dedicated_shared_path_with_default(
+            None,
+            &default_path,
+            display_name,
+            action_desc,
+        );
+    }
+    resolve_dedicated_shared_path_with_default(
+        explicit,
+        Path::new(""),
+        display_name,
+        action_desc,
+    )
+}
+
+fn resolve_dedicated_shared_path_with_default(
+    explicit: Option<&Path>,
+    default_path: &Path,
+    display_name: &str,
+    action_desc: &str,
+) -> Result<(PathBuf, bool), CliError> {
+    if let Some(path) = explicit {
+        if path.as_os_str().is_empty() {
+            return Err(CliError::usage("--vault path must not be empty"));
+        }
+        if is_personal_vault_path(path) {
+            return Err(CliError::usage(format!(
+                "personal.db cannot be {action_desc}; omit --vault to allocate a dedicated shared vault database or pass a non-personal --vault path"
+            )));
+        }
+        return Ok((path.to_path_buf(), false));
+    }
+
+    if is_personal_vault_path(default_path) {
+        let base_dir = default_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let dedicated = allocate_shared_vault_db_path(base_dir, display_name)?;
+        return Ok((dedicated, true));
+    }
+    Ok((default_path.to_path_buf(), false))
 }
 
 /// Testable core implementation of `arx shared` against an already-open [`ArxiphVault`].
@@ -262,11 +364,17 @@ pub async fn execute_shared(
                 ..ShareOptions::default()
             };
             let (share_id, invite_uri) = create_shared_vault_with_id(vault, options).await?;
+            let vault_db_path = vault
+                .privatebase()
+                .database()
+                .ok()
+                .map(|db| db.db_path().display().to_string());
             if json {
                 let text = serde_json::to_string_pretty(&serde_json::json!({
                     "share_id": share_id,
                     "name": trimmed,
                     "role": vault_role,
+                    "vault_path": vault_db_path,
                     "invite_uri": invite_uri.expose_secret(),
                 }))
                 .map_err(|err| {
@@ -278,6 +386,9 @@ pub async fn execute_shared(
             let _ = writeln!(out, "{}", style_heading("Created Shared Vault"));
             let _ = writeln!(out, "  Name:       {trimmed}");
             let _ = writeln!(out, "  Share ID:   {share_id}");
+            if let Some(ref db_path) = vault_db_path {
+                let _ = writeln!(out, "  Vault DB:   {db_path}");
+            }
             let _ = writeln!(out, "  Invite URI: {}", invite_uri.expose_secret());
             let _ = write!(
                 out,
@@ -295,6 +406,11 @@ pub async fn execute_shared(
             let trimmed_name = name.trim();
             if trimmed_name.is_empty() {
                 return Err(CliError::usage("--name must not be empty"));
+            }
+            if is_personal_vault_name(trimmed_name) {
+                return Err(CliError::usage(
+                    "--name cannot be 'personal' or 'personal.db'",
+                ));
             }
             let dest = AcceptShareDestination::database(trimmed_name);
             let info = manager
@@ -580,5 +696,176 @@ mod tests {
 
         assert!(resolve_evidence_period(None, Some("2026-Q5"), 1_800_000_000).is_err());
         assert!(resolve_evidence_period(Some(0), None, 1_800_000_000).is_err());
+    }
+
+    #[test]
+    fn resolve_shared_command_vault_path_refuses_personal_and_allocates_dedicated_db() {
+        let personal_create = SharedCommand::Create {
+            name: "Team Ops".to_owned(),
+            role: CliVaultRole::Editor,
+            vault: Some(PathBuf::from("/tmp/arxiph/personal.db")),
+            json: false,
+        };
+        assert!(resolve_shared_command_vault_path(&personal_create).is_err());
+
+        let personal_accept = SharedCommand::Accept {
+            invite_uri: "privatebase://share/v1/abc".to_owned(),
+            name: "ops".to_owned(),
+            vault: Some(PathBuf::from("/tmp/arxiph/personal.db")),
+            json: false,
+        };
+        assert!(resolve_shared_command_vault_path(&personal_accept).is_err());
+
+        let personal_name_accept = SharedCommand::Accept {
+            invite_uri: "privatebase://share/v1/abc".to_owned(),
+            name: "personal".to_owned(),
+            vault: Some(PathBuf::from("/tmp/arxiph/team.db")),
+            json: false,
+        };
+        assert!(resolve_shared_command_vault_path(&personal_name_accept).is_err());
+
+        let explicit_team = SharedCommand::Create {
+            name: "Team Ops".to_owned(),
+            role: CliVaultRole::Viewer,
+            vault: Some(PathBuf::from("/tmp/arxiph/team-ops.db")),
+            json: false,
+        };
+        let (path, create_parent) =
+            resolve_shared_command_vault_path(&explicit_team).expect("explicit non-personal db");
+        assert_eq!(path, PathBuf::from("/tmp/arxiph/team-ops.db"));
+        assert!(!create_parent);
+
+        let (allocated, alloc_parent) = resolve_dedicated_shared_path_with_default(
+            None,
+            Path::new("/tmp/arxiph/personal.db"),
+            "Team Ops",
+            "shared directly",
+        )
+        .expect("omitting --vault allocates dedicated shared db");
+        assert!(alloc_parent);
+        assert!(allocated.starts_with(Path::new("/tmp/arxiph/shared")));
+        assert!(!is_personal_vault_path(&allocated));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn execute_shared_create_refuses_personal_db_and_allowlists_dedicated_db() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use arxiph_store::shared::{
+            PERSONAL_VAULT_DB_NAME, SHARED_VAULT_ALLOWED_TABLES, SHARED_VAULT_ITEM_TABLES,
+        };
+        use arxiph_store::{VaultOpenOptions, VaultProfile};
+        use privatebase::roles::Writers;
+        use privatebase::sync_engine::share::setup::{
+            InMemoryRendezvousHub, ShareMailboxTransport, ShareSetupConfig, configure_share_setup,
+            detach_share_runtime,
+        };
+        use privatebase::{LockConfig, Options, QuickstartKeystore};
+        use tempfile::TempDir;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let hub = InMemoryRendezvousHub::new();
+
+        let personal = ArxiphVault::open(
+            tmp.path().join(PERSONAL_VAULT_DB_NAME),
+            VaultOpenOptions::new("Personal")
+                .with_profile(VaultProfile::Desktop)
+                .with_lock_config(LockConfig::off())
+                .with_privatebase_options(
+                    Options::new()
+                        .database_name("main")
+                        .keystore(QuickstartKeystore::InMemoryTest)
+                        .key_slot("cli-a1-personal")
+                        .listen_addr("127.0.0.1:0".parse().expect("loopback"))
+                        .lan_discovery(false)
+                        .ephemeral(true),
+                ),
+        )
+        .await
+        .expect("open personal.db");
+
+        let err = execute_shared(
+            &personal,
+            SharedCommand::Create {
+                name: "Leaked Personal".to_owned(),
+                role: CliVaultRole::Editor,
+                vault: None,
+                json: true,
+            },
+            1_800_000_000,
+        )
+        .await
+        .expect_err("arx shared create must refuse personal.db");
+        assert!(
+            err.message.contains("personal.db"),
+            "expected personal.db refusal, got: {}",
+            err.message
+        );
+        assert!(personal.privatebase().shares().expect("shares").is_empty());
+
+        let dedicated = ArxiphVault::open(
+            tmp.path().join("team-cli.db"),
+            VaultOpenOptions::new("Team CLI")
+                .with_profile(VaultProfile::Desktop)
+                .with_lock_config(LockConfig::off())
+                .with_privatebase_options(
+                    Options::new()
+                        .database_name("team_cli")
+                        .keystore(QuickstartKeystore::InMemoryTest)
+                        .key_slot("cli-a1-team")
+                        .listen_addr("127.0.0.1:0".parse().expect("loopback"))
+                        .lan_discovery(false)
+                        .ephemeral(true),
+                ),
+        )
+        .await
+        .expect("open dedicated shared vault");
+        configure_share_setup(
+            &dedicated.privatebase().database().expect("db"),
+            ShareSetupConfig {
+                app_id: [0xC1; 16],
+                relay_hint: "relay://cli-a1.local:4433".to_owned(),
+                handshake_timeout: Duration::from_secs(5),
+                poll_interval: Duration::from_millis(10),
+                mailbox_transport: Some(Arc::clone(&hub) as Arc<dyn ShareMailboxTransport>),
+                ..ShareSetupConfig::default()
+            },
+        );
+
+        let out = execute_shared(
+            &dedicated,
+            SharedCommand::Create {
+                name: "Team CLI".to_owned(),
+                role: CliVaultRole::Viewer,
+                vault: None,
+                json: true,
+            },
+            1_800_000_000,
+        )
+        .await
+        .expect("dedicated shared vault create succeeds");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&out.stdout).expect("valid JSON output");
+        let share_id = parsed["share_id"].as_str().expect("share_id");
+        let perms = dedicated
+            .privatebase()
+            .permissions(share_id)
+            .expect("permissions");
+
+        let mut expected_tables: Vec<String> = SHARED_VAULT_ALLOWED_TABLES
+            .iter()
+            .map(|t| (*t).to_owned())
+            .collect();
+        expected_tables.sort();
+        assert_eq!(perms.tables, expected_tables);
+        assert_eq!(perms.writers.get("vault_meta"), Some(&Writers::Owner));
+        for &table in SHARED_VAULT_ITEM_TABLES {
+            assert_eq!(perms.writers.get(table), Some(&Writers::Editor));
+        }
+
+        detach_share_runtime(&dedicated.privatebase().database().expect("db"));
+        dedicated.close().await;
+        personal.close().await;
     }
 }
