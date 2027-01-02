@@ -710,10 +710,18 @@ pub fn view(
     )
 }
 
-/// Eclipse unlock reveal: the P2 Diamond Ring mark framed by a Faience progress ring with an
-/// expanding halo and rotating corona sweep. Under Reduce Motion every transform snaps to the
-/// settled pose and the halo/corona are not painted.
+/// Eclipse unlock animation: the P2 Diamond Ring mark framed by a Faience progress ring, a
+/// rotating corona sweep and a pulsing halo.
+///
+/// Two clocks drive it (see `LockedState::step_unlock_animation`): the looping phase
+/// (`unlock_anim_elapsed`) spins the corona and pulses the halo from the moment the unlock
+/// starts until the vault opens or the unlock fails; the reveal (`unlock_anim_progress`) fills
+/// the ring and settles the mark once the factor is verified. Under Reduce Motion every transform
+/// snaps to the settled pose, the halo/corona are not painted, and only the ring's opacity
+/// breathes so the screen still shows the unlock is working.
 fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) -> El {
+    use std::f32::consts::{PI, TAU};
+
     let eased = if reduced_motion {
         1.0
     } else {
@@ -724,13 +732,19 @@ fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) 
     } else {
         locked.unlock_anim_progress()
     };
+    let elapsed = locked.unlock_anim_elapsed();
+    // Fade the looping layers in over the first 0.2 s so the stage never pops.
+    let fade_in = (elapsed / 0.2).clamp(0.0, 1.0);
+    let pulse = (elapsed / crate::state::UNLOCK_PULSE_PERIOD_SECS as f32).fract();
     let ring_d = UNLOCK_RING_SIZE_PT;
 
-    let halo_scale = 0.78 + 0.42 * eased;
+    // Halo: one expanding, fading ring per pulse period (ease-out expansion).
+    let pulse_eased = 1.0 - (1.0 - pulse) * (1.0 - pulse);
+    let halo_scale = 0.78 + 0.42 * pulse_eased;
     let halo_opacity = if reduced_motion {
         0.0
     } else {
-        0.55 * (1.0 - eased)
+        0.5 * (1.0 - pulse) * fade_in
     };
     let halo = el()
         .key("lock/unlock-halo")
@@ -745,12 +759,15 @@ fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) 
         .opacity_motion(Anim::INSTANT)
         .a11y_hidden();
 
+    // Corona: steady spin for the whole unlock, with an extra 3/4 turn and a brightness swell
+    // while the reveal plays.
     let sweep_opacity = if reduced_motion {
         0.0
     } else {
-        (linear * std::f32::consts::PI).sin() * 0.85
+        (0.6 + 0.25 * (linear * PI).sin()) * fade_in
     };
-    let sweep_angle = -1.15 + linear * (std::f32::consts::TAU * 0.75);
+    let spin = elapsed / crate::state::UNLOCK_SPIN_PERIOD_SECS as f32;
+    let sweep_angle = -1.15 + linear * (TAU * 0.75) + spin.fract() * TAU;
     let corona = el()
         .key("lock/unlock-corona")
         .absolute(0.0, 0.0)
@@ -774,6 +791,12 @@ fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) 
         .opacity_motion(Anim::INSTANT)
         .a11y_hidden();
 
+    // Reduce Motion: no travel, only a slow opacity breath on the settled ring.
+    let ring_opacity = if reduced_motion {
+        0.7 + 0.3 * (pulse * TAU).cos()
+    } else {
+        1.0
+    };
     let ring = ProgressCircle::new(eased)
         .size(ring_d)
         .thickness(3.0)
@@ -783,7 +806,9 @@ fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) 
         .value_text("Unlocking...")
         .build(k)
         .key("lock/unlock-progress-ring")
-        .absolute(0.0, 0.0);
+        .absolute(0.0, 0.0)
+        .opacity(ring_opacity)
+        .opacity_motion(Anim::INSTANT);
 
     let tilt = UNLOCK_MARK_TILT_RAD * (1.0 - eased);
     let mark_scale = 0.86 + 0.14 * eased;
@@ -808,6 +833,9 @@ fn build_unlock_mark_stage(locked: &LockedState, k: &Kit, reduced_motion: bool) 
 
 /// Status line shown under the unlock reveal for the active non-password path.
 fn unlock_status_line(state: &AppState, locked: &LockedState, method: UnlockMethod) -> String {
+    if locked.unlock_verified() {
+        return "Opening your vault...".to_owned();
+    }
     match method {
         UnlockMethod::SecurityKey => match state.desktop.ctap_prompt.as_ref().map(|p| &p.kind) {
             Some(crate::desktop_state::CtapPromptKind::TouchKey { .. }) => {

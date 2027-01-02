@@ -353,9 +353,21 @@ impl fmt::Debug for RecoveryOnboardingState {
 
 /// Duration (seconds) of the non-password unlock reveal animation on the lock screen.
 ///
-/// Short and purely decorative: the animation never gates the unlock, and `VaultSession::Unlocked`
-/// replaces the lock screen the moment the worker reports the vault open.
+/// The reveal (ring fills, mark settles) starts when the worker reports the unlock factor
+/// verified (`WorkerEvent::UnlockVerified`), i.e. after the Touch ID / Face ID / Windows Hello
+/// sheet or the security-key touch returns, never when the prompt is requested. It is purely
+/// decorative: `VaultSession::Unlocked` replaces the lock screen the moment the vault opens.
 pub const UNLOCK_ANIMATION_SECS: f64 = 0.52;
+
+/// Period (seconds) of one corona revolution in the looping "working" phase of the unlock
+/// animation, which runs from the unlock start until the vault opens or the unlock fails.
+pub const UNLOCK_SPIN_PERIOD_SECS: f64 = 1.4;
+
+/// Period (seconds) of one halo pulse in the looping "working" phase of the unlock animation.
+pub const UNLOCK_PULSE_PERIOD_SECS: f64 = 1.6;
+
+/// Poll wake interval while the non-password unlock animation is on screen (one 60 Hz frame).
+pub const UNLOCK_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// Unlock path the user chose on the lock screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,8 +422,14 @@ pub struct LockedState {
     pub unlock_method: Option<UnlockMethod>,
     /// `AppSpec::poll` clock (seconds) at which the active non-password unlock animation began.
     pub unlock_anim_start: Option<f64>,
-    /// Linear `0.0..=1.0` progress of the non-password unlock animation, stepped in `poll`.
+    /// `AppSpec::poll` clock (seconds) at which the worker reported the unlock factor verified
+    /// (biometric sheet / security key returned); the reveal runs from here.
+    pub unlock_reveal_start: Option<f64>,
+    /// Linear `0.0..=1.0` progress of the reveal (`0.0` until the factor is verified).
     pub unlock_anim_progress: f32,
+    /// Seconds since `unlock_anim_start`, stepped every frame in `poll`; drives the looping
+    /// corona sweep and halo pulse until the vault opens or the unlock fails.
+    pub unlock_anim_elapsed: f32,
     pub error_message: Option<String>,
     /// Start time (in `AppSpec::poll` seconds) of the active damped rejection shake.
     pub reject_shake_start: Option<f64>,
@@ -458,7 +476,9 @@ impl Default for LockedState {
             unlocking: false,
             unlock_method: None,
             unlock_anim_start: None,
+            unlock_reveal_start: None,
             unlock_anim_progress: 0.0,
+            unlock_anim_elapsed: 0.0,
             error_message: None,
             reject_shake_start: None,
             reject_shake_until: None,
@@ -482,7 +502,9 @@ impl LockedState {
         self.unlock_method = Some(method);
         self.error_message = None;
         self.unlock_anim_start = method.is_non_password().then_some(now);
+        self.unlock_reveal_start = None;
         self.unlock_anim_progress = 0.0;
+        self.unlock_anim_elapsed = 0.0;
     }
 
     /// Start an unlock along `method` at `now`, clearing stale failures and waking the first
@@ -490,8 +512,39 @@ impl LockedState {
     pub fn begin_unlock(&mut self, method: UnlockMethod, now: f64, tx: &mut Tx) {
         self.start_nonpassword_unlock(method, now);
         if method.is_non_password() {
-            tx.wake_after(Duration::from_millis(16));
+            tx.wake_after(UNLOCK_FRAME_INTERVAL);
         }
+    }
+
+    /// Record that the unlock factor was verified at `now` (pure; used by scenes/tests).
+    ///
+    /// Returns `true` when the reveal starts; `false` outside the non-password unlock stage or
+    /// when it already started (a late or duplicate report never restarts it).
+    pub fn set_unlock_verified(&mut self, now: f64) -> bool {
+        if !matches!(self.view_mode(), LockScreenMode::Unlocking(_))
+            || self.unlock_reveal_start.is_some()
+        {
+            return false;
+        }
+        self.unlock_reveal_start = Some(now);
+        self.unlock_anim_progress = 0.0;
+        true
+    }
+
+    /// The worker verified the unlock factor (`WorkerEvent::UnlockVerified`): start the reveal
+    /// now that the OS biometric sheet / security-key prompt is gone, and wake the next frame.
+    pub fn mark_unlock_verified(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let started = self.set_unlock_verified(now);
+        if started {
+            tx.wake_after(UNLOCK_FRAME_INTERVAL);
+        }
+        started
+    }
+
+    /// `true` once the worker verified the unlock factor and the vault is being opened.
+    #[must_use]
+    pub fn unlock_verified(&self) -> bool {
+        self.unlock_reveal_start.is_some()
     }
 
     /// End an in-flight unlock (success, failure, cancellation or switching to the password
@@ -500,7 +553,9 @@ impl LockedState {
         self.unlocking = false;
         self.unlock_method = None;
         self.unlock_anim_start = None;
+        self.unlock_reveal_start = None;
         self.unlock_anim_progress = 0.0;
+        self.unlock_anim_elapsed = 0.0;
     }
 
     /// Current lock-screen surface: the password prompt, or the non-password unlock animation.
@@ -527,10 +582,19 @@ impl LockedState {
         1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
     }
 
+    /// Seconds the non-password unlock animation has been running (drives the looping phase).
+    #[must_use]
+    pub fn unlock_anim_elapsed(&self) -> f32 {
+        self.unlock_anim_elapsed.max(0.0)
+    }
+
     /// Step the non-password unlock animation during `AppSpec::poll`.
     ///
-    /// Returns `true` only while the progress value actually advances, and schedules a 16 ms
-    /// wake while frames remain so the screen idles at zero work once the reveal settles.
+    /// While the unlock stage is on screen the animation never settles: the reveal plays once the
+    /// factor is verified and the corona / halo keep looping until the vault opens, the unlock
+    /// fails or is cancelled. Every step therefore re-arms a one-frame wake, so frames keep
+    /// coming however long the key unwrap, vault open and first snapshot take on the worker.
+    /// Outside the unlock stage it returns `false` and arms nothing (zero work at rest).
     pub fn step_unlock_animation(&mut self, now: f64, tx: &mut Tx) -> bool {
         let Some(start) = self.unlock_anim_start else {
             return false;
@@ -538,14 +602,19 @@ impl LockedState {
         if !matches!(self.view_mode(), LockScreenMode::Unlocking(_)) {
             return false;
         }
-        let target = (((now - start) / UNLOCK_ANIMATION_SECS).clamp(0.0, 1.0)) as f32;
-        let changed = target > self.unlock_anim_progress + f32::EPSILON;
+        let elapsed = (now - start).max(0.0) as f32;
+        let mut changed = elapsed > self.unlock_anim_elapsed + f32::EPSILON;
         if changed {
-            self.unlock_anim_progress = target;
+            self.unlock_anim_elapsed = elapsed;
         }
-        if self.unlock_anim_progress < 1.0 {
-            tx.wake_after(Duration::from_millis(16));
+        if let Some(reveal) = self.unlock_reveal_start {
+            let target = (((now - reveal) / UNLOCK_ANIMATION_SECS).clamp(0.0, 1.0)) as f32;
+            if target > self.unlock_anim_progress + f32::EPSILON {
+                self.unlock_anim_progress = target;
+                changed = true;
+            }
         }
+        tx.wake_after(UNLOCK_FRAME_INTERVAL);
         changed
     }
 
@@ -4718,6 +4787,12 @@ impl AppState {
             WorkerEvent::RecoveryResetSucceeded => {
                 if let Some(locked) = self.locked_mut() {
                     locked.recovery_modal.clear_and_close();
+                    locked.mark_unlock_verified(now, tx);
+                }
+            }
+            WorkerEvent::UnlockVerified => {
+                if let Some(locked) = self.locked_mut() {
+                    locked.mark_unlock_verified(now, tx);
                 }
             }
             WorkerEvent::SeatGranted(invite) => {
@@ -5812,8 +5887,9 @@ pub fn scene_lock_passkey_pending(state: &mut AppState) {
     ));
 }
 
-/// Scene `lock-unlock-animating`: dark security-key unlock reveal mid-flight (snap it with
-/// `--at 0.26`), master password prompt hidden.
+/// Scene `lock-unlock-animating`: dark security-key unlock, key verified at `0.0`: the reveal
+/// runs until `0.52` and the corona keeps looping afterwards (snap it with `--at 0.26` and
+/// `--at 1.3`), master password prompt hidden.
 pub fn scene_lock_unlock_animating(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
         dark: true,
@@ -5821,11 +5897,13 @@ pub fn scene_lock_unlock_animating(state: &mut AppState) {
     }));
     let mut locked = LockedState::default();
     locked.start_nonpassword_unlock(UnlockMethod::SecurityKey, 0.0);
+    locked.set_unlock_verified(0.0);
     state.session = VaultSession::Locked(locked);
     state.desktop = crate::desktop_state::DesktopState::default();
 }
 
-/// Scene `lock-unlock-animating-light`: light Touch ID unlock reveal mid-flight (`--at 0.26`).
+/// Scene `lock-unlock-animating-light`: light Touch ID unlock verified at `0.0`, reveal
+/// mid-flight at `--at 0.26`, looping "opening vault" phase at `--at 1.3`.
 pub fn scene_lock_unlock_animating_light(state: &mut AppState) {
     state.set_theme_override(Some(ThemeOverride {
         dark: false,
@@ -5834,6 +5912,7 @@ pub fn scene_lock_unlock_animating_light(state: &mut AppState) {
     let mut locked = LockedState::default();
     locked.biometric_label = "Touch ID".to_owned();
     locked.start_nonpassword_unlock(UnlockMethod::Biometric, 0.0);
+    locked.set_unlock_verified(0.0);
     state.session = VaultSession::Locked(locked);
     state.desktop = crate::desktop_state::DesktopState::default();
 }

@@ -66,27 +66,32 @@ fn security_key_unlock_never_shows_master_password_prompt() {
     );
     assert_never_password(&rt, "first-frame");
 
-    // 2. Drive the full ~0.52 s reveal frame by frame: the password prompt never appears.
+    // 2. Drive ~0.67 s frame by frame while the key ceremony is pending: the password prompt
+    // never appears, the looping phase keeps running, and the reveal waits for the key.
     for frame in 0..40 {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.session.is_locked());
         assert_never_password(&rt, &format!("anim-frame-{frame}"));
     }
-    let progress = rt
+    let locked = rt
         .state
         .locked()
-        .expect("still locked while the key ceremony is pending")
-        .unlock_anim_progress();
-    assert!(
-        progress >= 0.999,
-        "unlock reveal should settle within ~0.52 s, got progress {progress}"
+        .expect("still locked while the key ceremony is pending");
+    assert_eq!(
+        locked.unlock_anim_progress(),
+        0.0,
+        "the reveal must not play before the security key is verified"
     );
-    // Settled: poll must report no change at rest.
+    assert!(
+        locked.unlock_anim_elapsed() > 0.6,
+        "the looping phase must keep running while the ceremony is pending"
+    );
+    // Still unlocking: poll keeps reporting change and requesting the next frame.
     rt.update(|s, tx| {
-        let now = s.clock;
+        let now = s.clock + 1.0 / 60.0;
         assert!(
-            !s.poll(now, tx),
-            "unlock reveal must idle at rest once settled"
+            s.poll(now, tx),
+            "the unlock animation must keep advancing while the unlock is in flight"
         );
     });
 

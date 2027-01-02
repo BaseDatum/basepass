@@ -783,6 +783,11 @@ pub enum WorkerEvent {
         message: String,
         rate_limited: bool,
     },
+    /// The non-password unlock factor was verified (the Touch ID / Face ID / Windows Hello sheet
+    /// or the security-key touch returned successfully, or the Recovery Kit reset the lock);
+    /// the worker is now unwrapping keys, opening the vault and loading the first snapshot.
+    /// The lock screen starts its unlock reveal here, never while the OS prompt is still up.
+    UnlockVerified,
     /// Security-key unlock attempt `attempt` ([`WorkerCommand::UnlockPasskeyPrf`]) ended without
     /// unlocking. Superseded attempts never send this.
     PasskeyUnlockFailed {
@@ -1046,6 +1051,7 @@ impl fmt::Debug for WorkerEvent {
                 .field("message", message)
                 .field("rate_limited", rate_limited)
                 .finish(),
+            Self::UnlockVerified => f.write_str("UnlockVerified"),
             Self::PasskeyUnlockFailed { attempt, failure } => f
                 .debug_struct("PasskeyUnlockFailed")
                 .field("attempt", attempt)
@@ -1263,6 +1269,29 @@ impl fmt::Debug for WorkerEvent {
     }
 }
 
+thread_local! {
+    /// `true` only on the dedicated `arxiph-vault-worker` thread (set once at spawn).
+    static ON_VAULT_WORKER_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `true` when called on the dedicated vault worker thread spawned by
+/// [`VaultWorkerHandle::spawn_with_keystore`] (and the tasks its runtime runs).
+#[must_use]
+pub fn on_vault_worker_thread() -> bool {
+    ON_VAULT_WORKER_THREAD.get()
+}
+
+/// Debug-build guard for blocking unlock work (biometric / keychain calls, key unwrap, KDF,
+/// SQLCipher open, engine start, first snapshot): it must run on the vault worker thread so the
+/// Rune UI thread keeps drawing the unlock animation.
+#[track_caller]
+fn debug_assert_vault_worker_thread(what: &str) {
+    debug_assert!(
+        on_vault_worker_thread(),
+        "{what} must run on the arxiph-vault-worker thread, never the UI thread"
+    );
+}
+
 /// Thread-safe event mailbox shared between the background worker and `AppSpec::poll`.
 #[derive(Clone, Default)]
 pub struct WorkerInbox {
@@ -1381,6 +1410,7 @@ impl VaultWorkerHandle {
             // ML-DSA-65 / X-Wing + Recovery Kit / async state machines need ample headroom.
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
+                ON_VAULT_WORKER_THREAD.set(true);
                 let rt = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -1761,6 +1791,7 @@ async fn run_worker_loop(
                         // there gives this unlock the same steps as password, Touch ID and PIN
                         // (it once skipped Private Base sign-in and handles entirely).
                         PasskeyUnlockOutcome::Unlocked => {
+                            task_inbox.push(WorkerEvent::UnlockVerified);
                             let _ = loopback.send(WorkerCommand::CompleteUnlock);
                         }
                         PasskeyUnlockOutcome::Superseded => {}
@@ -5904,6 +5935,7 @@ async fn handle_unlock_biometric(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
+    debug_assert_vault_worker_thread("biometric unlock");
     let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         inbox.push(WorkerEvent::UnlockRejected {
             message: "No vault database is open.".to_owned(),
@@ -5923,6 +5955,8 @@ async fn handle_unlock_biometric(
         state.adapters.biometric.as_ref(),
     ) {
         Ok(_) => {
+            // The OS sheet is gone: let the lock screen play its reveal while the vault opens.
+            inbox.push(WorkerEvent::UnlockVerified);
             if let Err(err) = vault.on_unlocked() {
                 inbox.push(WorkerEvent::Error {
                     message: format!("unlocked vault but failed to initialize schema: {err}"),
@@ -6106,6 +6140,7 @@ async fn complete_unlock(
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
     inbox: &WorkerInbox,
 ) {
+    debug_assert_vault_worker_thread("unlock completion");
     let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         return;
     };
