@@ -1244,6 +1244,7 @@ pub fn scene_desktop_ipc_approval(state: &mut AppState) {
         action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
             .to_owned(),
         sas_code: Some("482-917".to_owned()),
+        offers_user_verification: false,
     });
 }
 

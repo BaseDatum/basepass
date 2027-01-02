@@ -1206,7 +1206,7 @@ mod agent_tray {
         vault.on_unlocked().expect("schema");
 
         let inbox = WorkerInbox::new();
-        let proxy_ks = InMemoryKeystore::new();
+        let proxy_ks = privatebase::sync_engine::InMemoryKeystore::new();
         let proxy = DesktopAgentProxyRuntime::start_with_keystore(
             "127.0.0.1:0".parse().unwrap(),
             Arc::clone(&vault),

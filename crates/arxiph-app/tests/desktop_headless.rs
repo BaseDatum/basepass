@@ -1423,6 +1423,7 @@ fn ipc_approval_modal_cannot_be_hijacked_by_competing_request() {
         client_label: "Rogue PairStart".to_owned(),
         action_summary: "Pair rogue local client".to_owned(),
         sas_code: Some("999-111".to_owned()),
+        offers_user_verification: false,
     };
 
     // 1. Legitimate prompt arrives first and becomes active.
