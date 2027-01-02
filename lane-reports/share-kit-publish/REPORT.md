@@ -1,4 +1,4 @@
-# Share kit publish: theme release live (seq 1); kit release waits on platform lane 6
+# Share kit publish: theme release live (seq 2, header_label); kit release waits on platform lane 6
 
 Date: 2027-01-01. App `16b298ce987a15b1100107555f7a8ca2`, production API `https://api.privatebase.io`.
 
@@ -44,6 +44,20 @@ Without `--log-url`, verify looks for `/v1/time/keys` on the page's own host and
 
 `~/.config/arxiph/pb-viewer/viewer-signing-key.json` (file `0600`, dirs `0700`) on this Mac. It was never printed and never committed.
 
-## 7. Next (seq 2)
+## 7. Seq 2: `header_label` (2027-01-02)
 
-After lane 6 is deployed, build the kit release as seq 2 (`pb viewer … publish --theme … --logo … --logo-dark … --favicon … --kit-dir share-kit --seq 2`) and upload it by the route in §2. Then run verify again with `--log-url https://api.privatebase.io`. No app change is needed: the pin stays the same and the newest active seq wins.
+- Change: `share-kit/theme.json` gains `"header_label": "End-to-end encrypted"`; `app_name` stays `"Arxiph"` (tab title `Arxiph · Shared with you`, logo alt). Every other value equals seq 1 (seq 1 was built from `share-kit/theme.json` + `share-kit/images/*`, confirmed by matching the file sha256s inside the served seq 1 release).
+- CLI: `pb` built from engine `63f6949e` in a throwaway target dir (deleted afterwards); the older local `pb` predates the field.
+- Preview: `pb viewer preview` accepted the theme and rendered the label.
+- Publish: same route as §2 (loopback capture, then `POST …/link-viewer/releases` with the key placeholder) → `201 {"seq":2,"release_digest":"8252a8eedca1b9936cb68c04bf832a1e5546e06aea0d99329d99a995945c6ea7","log_index":284}`, matching the local digest.
+- Verify: `pb viewer verify … --log-url https://api.privatebase.io` → OK, 25 `[PASS]`, seq 2, leaf 284 / tree 285.
+- Live page (throwaway Send from `arx sends create`, fresh temp vault, random master password, `ARXIPH_KEYSTORE=memory`, 30 min expiry; no keychain touched; vault and URL deleted):
+  - Trust bar: `End-to-end encrypted · link.arxiph.com`.
+  - No `Page design by` anywhere in the DOM.
+  - Beside the logo (`#brand-name`): `End-to-end encrypted`. The logo image still carries the Arxiph wordmark.
+  - Links: `Home` · `Help`, no appended host.
+- Screenshots: `prod-send-theme-seq2-light.png`, `prod-send-theme-seq2-dark.png`.
+
+## 8. Next (kit release)
+
+After lane 6 is deployed, build the kit release as seq 3 (`pb viewer … publish --theme … --logo … --logo-dark … --favicon … --kit-dir share-kit --seq 3`) and upload it by the route in §2. Then run verify again with `--log-url https://api.privatebase.io`. No app change is needed: the pin stays the same and the newest active seq wins.

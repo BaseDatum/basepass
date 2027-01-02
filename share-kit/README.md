@@ -2,7 +2,7 @@
 
 Declarative branded viewer kit for Arxiph Send and Request links, conforming to the Private Base `share-page-kit` (schema 1) and `branded-link-viewer` contracts.
 
-> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine and website viewer are live in production. The platform accepts theme releases only for now: theme release seq 1 is live, and the kit goes out as seq 2 after platform lane 6 (see `lane-reports/share-kit-publish/REPORT.md`).
+> **Security & Policy Note:** This directory intentionally contains **no JavaScript, no HTML, and no CSS**. All layout, colour, typography, and copy live in `theme.json` and `kit.json` (authoring form with `"file"` references hashed to `"sha256"` by `pb viewer publish --kit-dir`). The `share-page-kit` engine and website viewer are live in production. The platform accepts theme releases only for now: theme release seq 2 (adds `header_label`) is live, and the kit goes out as the next seq after platform lane 6 (see `lane-reports/share-kit-publish/REPORT.md`).
 
 ## Signing key
 
@@ -14,7 +14,7 @@ Declarative branded viewer kit for Arxiph Send and Request links, conforming to 
 
 | File | Role | Format | Size | Contract Cap |
 | :--- | :--- | :--- | ---: | ---: |
-| `theme.json` | `ThemeJson` | JSON | 2.2 KiB (2,285 B) | 32 KiB |
+| `theme.json` | `ThemeJson` | JSON | 2.3 KiB (2,318 B) | 32 KiB |
 | `kit.json` | `KitJson` | JSON (schema 1, authoring form) | 8.9 KiB (9,148 B) | 64 KiB |
 | `images/logo.png` | `Logo` | PNG (320×68 light-surface horizontal lockup) | 5.5 KiB (5,601 B) | 128 KiB |
 | `images/logo-dark.png` | `LogoDark` | PNG (320×68 dark-surface horizontal lockup) | 5.3 KiB (5,436 B) | 128 KiB |

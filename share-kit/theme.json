@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "app_name": "Arxiph",
+  "header_label": "End-to-end encrypted",
   "font": "system",
   "tokens": {
     "light": {
