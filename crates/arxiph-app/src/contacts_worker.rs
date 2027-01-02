@@ -17,14 +17,14 @@ use arxiph_crypto::secret::{ExposeSecret, SecretString};
 use arxiph_store::contacts::directory::LookupCache;
 use arxiph_store::contacts::{
     AccountService, AccountStatus, ContactLinkInfo, ContactSummary, ContactsService, ContactsSetup,
-    ContactsSnapshot, HandleService, InboxService, LookupView, MyHandleSummary, ShareService,
-    configure_contacts, subscribe_contact_notices, user_message,
+    ContactsSnapshot, EmailCodeStarted, HandleService, InboxService, LookupView, MyHandleSummary,
+    ShareService, configure_contacts, subscribe_contact_notices, user_message,
 };
+use arxiph_store::hosted_sign_in::{PendingEmailSignIn, PendingEmailState};
 use arxiph_store::{ArxiphVault, StoreError, VaultStore as _};
 use privatebase::AuthSubscription;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
-use zeroize::Zeroize;
 
 use crate::contacts_state::{ContactsCommand, ContactsEvent};
 use crate::contacts_strings as strings;
@@ -36,6 +36,9 @@ pub(crate) const MAX_RECENT_URLS: usize = 16;
 /// Maximum number of delivery records included in a snapshot refresh.
 const SNAPSHOT_DELIVERIES_LIMIT: usize = 200;
 
+/// Private Base hosted-auth `OtpExpired`: the emailed code ran out.
+const PB_CODE_OTP_EXPIRED: u32 = 8205;
+
 /// Waits between automatic directory checks while a claimed handle is not published yet
 /// (about 50 minutes in total). Private Base marks a handle published only from an owner
 /// self-monitor run, and its own scheduler first runs one about 24 hours after unlock.
@@ -44,14 +47,18 @@ const PUBLISH_RECHECK_SECS: [u64; 7] = [10, 30, 60, 120, 300, 600, 1_800];
 /// Per-worker transient state for Handles & Contacts.
 ///
 /// Holds in-process verified lookup proofs, the active Private Base notice subscription id,
-/// recent delivery URLs for manual resend (capped at 16, zeroized on lock), and the in-flight
-/// email OTP id between `StartEmailSignIn` and `VerifyEmailCode`.
+/// recent delivery URLs for manual resend (capped at 16, zeroized on lock), and the sent email
+/// code between `StartEmailSignIn` and `VerifyEmailCode` (also kept in the vault so it
+/// survives lock and restart; see [`restore_pending_email_sign_in`]).
 #[derive(Default)]
 pub struct ContactsWorkerState {
     pub lookups: LookupCache,
     pub notice_subscription: Option<u64>,
     pub recent_urls: HashMap<Uuid, SecretString>,
-    pending_otp_id: Option<String>,
+    pending_email: Option<PendingEmailSignIn>,
+    /// A code whose answer arrived after the vault locked (the owner left for Mail while it
+    /// was being sent): kept through the lock and written to the vault on the next unlock.
+    unsaved_email: Option<PendingEmailSignIn>,
     subscribed_vault: Option<Weak<ArxiphVault>>,
     /// Private Base hosted-auth session listener (dropping it unsubscribes).
     auth_subscription: Option<AuthSubscription>,
@@ -67,7 +74,7 @@ impl fmt::Debug for ContactsWorkerState {
                 &self.notice_subscription.is_some(),
             )
             .field("recent_urls_len", &self.recent_urls.len())
-            .field("has_pending_otp", &self.pending_otp_id.is_some())
+            .field("has_pending_email", &self.pending_email.is_some())
             .field("has_auth_subscription", &self.auth_subscription.is_some())
             .field("directory_task_running", &self.directory_task.is_some())
             .finish()
@@ -79,7 +86,7 @@ impl ContactsWorkerState {
     pub fn wipe(&mut self) {
         self.lookups.clear();
         self.recent_urls.clear();
-        self.clear_pending_otp_id();
+        self.pending_email = None;
         self.stop_directory_task();
     }
 
@@ -106,11 +113,124 @@ impl ContactsWorkerState {
         self.recent_urls.insert(delivery_id, url);
     }
 
-    fn clear_pending_otp_id(&mut self) {
-        if let Some(mut otp_id) = self.pending_otp_id.take() {
-            otp_id.zeroize();
+    /// Forget the sent email code here and in the vault (verified, cancelled, expired, signed
+    /// out).
+    fn forget_pending_email(&mut self, vault: &ArxiphVault) {
+        self.pending_email = None;
+        self.unsaved_email = None;
+        if let Err(err) = vault.clear_pending_email_sign_in() {
+            tracing::warn!(code = ?err.privatebase_code(), "could not drop the pending email sign-in");
         }
     }
+}
+
+/// Current Unix time in seconds.
+fn now_unix_secs() -> u64 {
+    now_unix_ms() / 1_000
+}
+
+fn started_view(pending: &PendingEmailSignIn, now_unix_secs: u64) -> EmailCodeStarted {
+    EmailCodeStarted {
+        otp_id: pending.otp_id.expose_secret().to_owned(),
+        expires_at_unix_secs: pending.expires_at_unix_secs,
+        resend_after_secs: u32::try_from(
+            pending.resend_after_unix_secs.saturating_sub(now_unix_secs),
+        )
+        .unwrap_or(u32::MAX),
+    }
+}
+
+/// After unlock: reopen a sign-in whose code was sent before the app was backgrounded, locked,
+/// or ended, at the code-entry step ([`ContactsEvent::EmailSignInRestored`]). A code that ran
+/// out meanwhile is dropped and reported `expired`; a device that got signed in meanwhile
+/// drops it silently.
+pub fn restore_pending_email_sign_in(
+    vault: &ArxiphVault,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+    now_unix_secs: u64,
+) {
+    if AccountService::new(vault)
+        .local_status()
+        .is_ok_and(|status| status.signed_in)
+    {
+        state.forget_pending_email(vault);
+        return;
+    }
+    if let Some(unsaved) = state.unsaved_email.take()
+        && let Err(err) = vault.save_pending_email_sign_in(&unsaved)
+    {
+        tracing::warn!(code = ?err.privatebase_code(), "could not keep the pending email sign-in");
+    }
+    match vault.pending_email_sign_in(now_unix_secs) {
+        Ok(PendingEmailState::None) => state.pending_email = None,
+        Ok(PendingEmailState::Live(pending)) => {
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailSignInRestored {
+                email: pending.email.clone(),
+                started: started_view(&pending, now_unix_secs),
+                expired: false,
+            }));
+            state.pending_email = Some(pending);
+        }
+        Ok(PendingEmailState::Expired(pending)) => {
+            state.pending_email = None;
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailSignInRestored {
+                email: pending.email.clone(),
+                started: started_view(&pending, now_unix_secs),
+                expired: true,
+            }));
+        }
+        Err(err) => {
+            tracing::warn!(code = ?err.privatebase_code(), "could not read the pending email sign-in");
+        }
+    }
+}
+
+/// Verify `code` against the sent email code (this session's, else the one kept in the vault).
+async fn verify_email_code(
+    vault: &Arc<ArxiphVault>,
+    state: &mut ContactsWorkerState,
+    inbox: &WorkerInbox,
+    code: &SecretString,
+) {
+    let now = now_unix_secs();
+    if state.pending_email.is_none() {
+        match vault.pending_email_sign_in(now) {
+            Ok(PendingEmailState::Live(pending)) => state.pending_email = Some(pending),
+            Ok(PendingEmailState::Expired(_)) => {
+                inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailCodeExpired));
+                return;
+            }
+            Ok(PendingEmailState::None) | Err(_) => {}
+        }
+    }
+    let Some(pending) = state.pending_email.as_ref() else {
+        inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
+            message: strings::SIGN_IN_FAILED.to_owned(),
+            code: None,
+        }));
+        return;
+    };
+    let (expired, otp_id) = (pending.is_expired(now), pending.otp_id.clone());
+    if expired {
+        state.forget_pending_email(vault);
+        inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailCodeExpired));
+        return;
+    }
+    let res = AccountService::new(vault)
+        .verify_email_code(otp_id.expose_secret(), code)
+        .await;
+    match &res {
+        Ok(_) => state.forget_pending_email(vault),
+        Err(err) if err.privatebase_code() == Some(PB_CODE_OTP_EXPIRED) => {
+            state.forget_pending_email(vault);
+            inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailCodeExpired));
+            return;
+        }
+        // A wrong code can be retyped: the sent code stays.
+        Err(_) => {}
+    }
+    emit_sign_in_result(vault, state, inbox, res).await;
 }
 
 impl Drop for ContactsWorkerState {
@@ -383,6 +503,7 @@ pub async fn on_vault_unlocked(
     }
 
     push_snapshot(vault, inbox).await;
+    restore_pending_email_sign_in(vault, state, inbox, now_unix_secs());
     // Directory status (and a claimed handle's publication) is fetched on every unlock of a
     // signed-in device instead of waiting for "Check now".
     if AccountService::new(vault)
@@ -495,8 +616,22 @@ pub async fn handle_contacts_command(
                 .await
             {
                 Ok(started) => {
-                    state.clear_pending_otp_id();
-                    state.pending_otp_id = Some(started.otp_id.clone());
+                    let now = now_unix_secs();
+                    let pending = PendingEmailSignIn {
+                        email: trimmed.clone(),
+                        otp_id: arxiph_crypto::secret::secret_string(started.otp_id.clone()),
+                        expires_at_unix_secs: started.expires_at_unix_secs,
+                        resend_after_unix_secs: now
+                            .saturating_add(u64::from(started.resend_after_secs)),
+                    };
+                    // Kept in the vault so switching to Mail (backgrounding, lock, the OS
+                    // ending the app) does not lose it; this session works without it.
+                    state.unsaved_email = None;
+                    if let Err(err) = vault.save_pending_email_sign_in(&pending) {
+                        tracing::warn!(code = ?err.privatebase_code(), "could not keep the pending email sign-in");
+                        state.unsaved_email = Some(pending.clone());
+                    }
+                    state.pending_email = Some(pending);
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::EmailCodeSent {
                         email_hint: trimmed,
                         started,
@@ -507,26 +642,17 @@ pub async fn handle_contacts_command(
             false
         }
         ContactsCommand::VerifyEmailCode { code } => {
-            let Some(otp_id) = state.pending_otp_id.clone() else {
-                inbox.push(WorkerEvent::Contacts(ContactsEvent::Error {
-                    message: strings::SIGN_IN_FAILED.to_owned(),
-                    code: None,
-                }));
-                return false;
-            };
-            let res = AccountService::new(vault)
-                .verify_email_code(&otp_id, &code)
-                .await;
-            if res.is_ok() {
-                state.clear_pending_otp_id();
-            }
-            emit_sign_in_result(vault, state, inbox, res).await;
+            verify_email_code(vault, state, inbox, &code).await;
+            false
+        }
+        ContactsCommand::CancelEmailSignIn => {
+            state.forget_pending_email(vault);
             false
         }
         ContactsCommand::SignOut => {
             match AccountService::new(vault).sign_out().await {
                 Ok(status) => {
-                    state.clear_pending_otp_id();
+                    state.forget_pending_email(vault);
                     state.stop_directory_task();
                     inbox.push(WorkerEvent::Contacts(ContactsEvent::AccountUpdated(status)));
                     push_snapshot(vault, inbox).await;

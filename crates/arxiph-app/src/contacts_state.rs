@@ -41,6 +41,8 @@ pub enum ContactsCommand {
     VerifyEmailCode {
         code: SecretString,
     },
+    /// Drop the sent code ("Use a different email"): forgets it on this device.
+    CancelEmailSignIn,
     SignOut,
     CheckHandle {
         input: String,
@@ -155,6 +157,7 @@ impl fmt::Debug for ContactsCommand {
                 .debug_struct("VerifyEmailCode")
                 .field("code", &REDACTED)
                 .finish(),
+            Self::CancelEmailSignIn => f.write_str("CancelEmailSignIn"),
             Self::SignOut => f.write_str("SignOut"),
             Self::CheckHandle { .. } => f
                 .debug_struct("CheckHandle")
@@ -255,6 +258,15 @@ pub enum ContactsEvent {
         email_hint: String,
         started: EmailCodeStarted,
     },
+    /// After unlock: a code sent before the app was backgrounded, locked, or ended is still
+    /// waiting (`expired`: it ran out meanwhile and was dropped; only "Send a new code" works).
+    EmailSignInRestored {
+        email: String,
+        started: EmailCodeStarted,
+        expired: bool,
+    },
+    /// The sent code ran out (checked before verifying, or Private Base `E8205`).
+    EmailCodeExpired,
     HandleChecked {
         input: String,
         result: HandleCheck,
@@ -325,6 +337,15 @@ impl fmt::Debug for ContactsEvent {
                 .field("expires_at_unix_secs", &started.expires_at_unix_secs)
                 .field("resend_after_secs", &started.resend_after_secs)
                 .finish(),
+            Self::EmailSignInRestored {
+                started, expired, ..
+            } => f
+                .debug_struct("EmailSignInRestored")
+                .field("email", &REDACTED)
+                .field("expires_at_unix_secs", &started.expires_at_unix_secs)
+                .field("expired", expired)
+                .finish(),
+            Self::EmailCodeExpired => f.write_str("EmailCodeExpired"),
             Self::HandleChecked { result, .. } => f
                 .debug_struct("HandleChecked")
                 .field("input", &REDACTED)
@@ -610,7 +631,10 @@ pub struct ContactsViewState {
     pub handle_form: HandleClaimForm,
     pub email_edit: TextEdit,
     pub email_code_edit: TextEdit,
+    /// A code was sent to `email_edit`: the card shows the code-entry step.
     pub email_code: Option<EmailCodeStarted>,
+    /// The sent code ran out: only "Send a new code" and "Use a different email" work.
+    pub email_code_expired: bool,
     pub link_matrix: Option<arxiph_core::qr::QrMatrix>,
     pub confirm_identity_reset_open: bool,
     pub busy: bool,
@@ -658,8 +682,10 @@ impl Default for ContactsViewState {
             inbox_password_entry_id: None,
             handle_form: HandleClaimForm::default(),
             email_edit: TextEdit::new(String::new()),
-            email_code_edit: TextEdit::new(String::new()).secure(),
+            // Plain, not secure: OS AutoFill treats a secure field as a password field.
+            email_code_edit: TextEdit::new(String::new()),
             email_code: None,
+            email_code_expired: false,
             link_matrix: None,
             confirm_identity_reset_open: false,
             busy: false,
@@ -809,11 +835,59 @@ impl ContactsViewState {
         self.filter_edit.replace_text(String::new());
         self.handle_form.clear_and_zeroize();
         self.email_edit.replace_text(String::new());
-        self.email_code_edit.replace_text(String::new());
-        self.email_code = None;
+        self.clear_email_code();
         self.link_matrix = None;
         self.busy = false;
         self.error_message = None;
+    }
+
+    /// Leave the code-entry step (the email stays in `email_edit`).
+    pub fn clear_email_code(&mut self) {
+        self.email_code_edit.replace_text(String::new());
+        self.email_code = None;
+        self.email_code_expired = false;
+    }
+
+    /// Enter the code-entry step for a code just sent (or restored) to `email_edit`.
+    pub fn show_email_code(&mut self, started: EmailCodeStarted, expired: bool) {
+        self.email_code_edit.replace_text(String::new());
+        self.email_code = Some(started);
+        self.email_code_expired = expired;
+    }
+}
+
+/// Number of digits in a Private Base email sign-in code.
+pub const EMAIL_CODE_LEN: usize = 6;
+
+/// The sign-in code in `text` (pasted), or `None` when `text` is not just a code.
+///
+/// Accepts exactly six ASCII digits, optionally grouped by spaces or hyphens (`123 456`,
+/// `123-456`); anything else (words, links, longer numbers) is rejected.
+#[must_use]
+pub fn parse_email_code(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    // Six digits plus at most one separator between each pair.
+    if trimmed.len() > EMAIL_CODE_LEN * 2 - 1 {
+        return None;
+    }
+    let mut code = String::with_capacity(EMAIL_CODE_LEN);
+    let mut prev_sep = true;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_digit() {
+            code.push(ch);
+            prev_sep = false;
+        } else if (ch == ' ' || ch == '-') && !prev_sep {
+            prev_sep = true;
+        } else {
+            code.zeroize();
+            return None;
+        }
+    }
+    if code.len() == EMAIL_CODE_LEN && !prev_sep {
+        Some(code)
+    } else {
+        code.zeroize();
+        None
     }
 }
 

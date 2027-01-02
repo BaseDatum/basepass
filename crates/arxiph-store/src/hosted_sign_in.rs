@@ -6,9 +6,17 @@
 //!
 //! Sign-in never gates the vault: it only gives the hosted Virtual Device (and handles) an
 //! identity. Signing out leaves the vault and peer-to-peer sync untouched.
+//!
+//! A sent code waiting to be entered ([`PendingEmailSignIn`]) is kept in a device-local table
+//! of the vault database (`_arxiph_pending_email_sign_in`, never registered for sync), so
+//! switching to Mail, locking, or the OS ending the app does not lose it. The database is
+//! page-encrypted at rest with its key wrapped by the OS keystore, and the row is readable only
+//! while the vault is unlocked.
 
-use arxiph_crypto::secret::{ExposeSecret as _, SecretString};
-use privatebase::{AuthConfig, AuthState, OtpStarted, OtpTarget};
+use std::fmt;
+
+use arxiph_crypto::secret::{ExposeSecret as _, REDACTED, SecretString, secret_string};
+use privatebase::{AuthConfig, AuthState, OtpStarted, OtpTarget, QueryRowExt as _, params};
 
 use crate::error::StoreError;
 use crate::vault::ArxiphVault;
@@ -120,4 +128,133 @@ impl ArxiphVault {
             .map_err(StoreError::from_privatebase)?;
         self.disconnect_virtual_device().await
     }
+
+    /// Keep `pending` (replacing any earlier one) until it is verified, cancelled, or expires.
+    pub fn save_pending_email_sign_in(
+        &self,
+        pending: &PendingEmailSignIn,
+    ) -> Result<(), StoreError> {
+        self.ensure_unlocked()?;
+        let pb = self.privatebase();
+        pb.execute(PENDING_EMAIL_SIGN_IN_DDL, ())
+            .map_err(StoreError::from_privatebase)?;
+        pb.execute(
+            "INSERT OR REPLACE INTO _arxiph_pending_email_sign_in \
+             (id, email, otp_id, expires_at, resend_after) VALUES (1, ?1, ?2, ?3, ?4)",
+            params![
+                pending.email.as_str(),
+                pending.otp_id.expose_secret(),
+                secs_to_sql(pending.expires_at_unix_secs),
+                secs_to_sql(pending.resend_after_unix_secs)
+            ],
+        )
+        .map_err(StoreError::from_privatebase)?;
+        Ok(())
+    }
+
+    /// The sent code waiting on this device. An expired one is deleted and reported as
+    /// [`PendingEmailState::Expired`] (once).
+    pub fn pending_email_sign_in(
+        &self,
+        now_unix_secs: u64,
+    ) -> Result<PendingEmailState, StoreError> {
+        self.ensure_unlocked()?;
+        let pb = self.privatebase();
+        pb.execute(PENDING_EMAIL_SIGN_IN_DDL, ())
+            .map_err(StoreError::from_privatebase)?;
+        let res = pb
+            .query(
+                "SELECT email, otp_id, expires_at, resend_after \
+                 FROM _arxiph_pending_email_sign_in WHERE id = 1",
+                (),
+            )
+            .map_err(StoreError::from_privatebase)?;
+        let Some(row) = res.rows.first() else {
+            return Ok(PendingEmailState::None);
+        };
+        let (Some(email), Some(otp_id), Some(expires_at), Some(resend_after)) =
+            (row.as_str(0), row.as_str(1), row.as_i64(2), row.as_i64(3))
+        else {
+            self.clear_pending_email_sign_in()?;
+            return Ok(PendingEmailState::None);
+        };
+        let pending = PendingEmailSignIn {
+            email: email.to_owned(),
+            otp_id: secret_string(otp_id.to_owned()),
+            expires_at_unix_secs: u64::try_from(expires_at).unwrap_or(0),
+            resend_after_unix_secs: u64::try_from(resend_after).unwrap_or(0),
+        };
+        if pending.is_expired(now_unix_secs) {
+            self.clear_pending_email_sign_in()?;
+            return Ok(PendingEmailState::Expired(pending));
+        }
+        Ok(PendingEmailState::Live(pending))
+    }
+
+    /// Forget the sent code (verified, cancelled, expired, or signed out).
+    pub fn clear_pending_email_sign_in(&self) -> Result<(), StoreError> {
+        self.ensure_unlocked()?;
+        let pb = self.privatebase();
+        pb.execute(PENDING_EMAIL_SIGN_IN_DDL, ())
+            .map_err(StoreError::from_privatebase)?;
+        pb.execute("DELETE FROM _arxiph_pending_email_sign_in", ())
+            .map_err(StoreError::from_privatebase)?;
+        Ok(())
+    }
+}
+
+/// Device-local table holding at most one sent email sign-in code (never synced).
+const PENDING_EMAIL_SIGN_IN_DDL: &str = "CREATE TABLE IF NOT EXISTS _arxiph_pending_email_sign_in (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    email TEXT NOT NULL,
+    otp_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    resend_after INTEGER NOT NULL
+)";
+
+fn secs_to_sql(secs: u64) -> i64 {
+    i64::try_from(secs).unwrap_or(i64::MAX)
+}
+
+/// An email sign-in code that was sent and not entered yet.
+#[derive(Clone)]
+pub struct PendingEmailSignIn {
+    /// Address the code went to.
+    pub email: String,
+    /// Private Base's id for this code (`verify_otp` takes it with the code).
+    pub otp_id: SecretString,
+    /// When the code stops working.
+    pub expires_at_unix_secs: u64,
+    /// When a new code may be requested.
+    pub resend_after_unix_secs: u64,
+}
+
+impl PendingEmailSignIn {
+    /// `true` once the code no longer works.
+    #[must_use]
+    pub const fn is_expired(&self, now_unix_secs: u64) -> bool {
+        now_unix_secs >= self.expires_at_unix_secs
+    }
+}
+
+impl fmt::Debug for PendingEmailSignIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingEmailSignIn")
+            .field("email", &REDACTED)
+            .field("otp_id", &REDACTED)
+            .field("expires_at_unix_secs", &self.expires_at_unix_secs)
+            .field("resend_after_unix_secs", &self.resend_after_unix_secs)
+            .finish()
+    }
+}
+
+/// What [`ArxiphVault::pending_email_sign_in`] found.
+#[derive(Debug)]
+pub enum PendingEmailState {
+    /// No code is waiting.
+    None,
+    /// A code is waiting and still works.
+    Live(PendingEmailSignIn),
+    /// The code ran out and was deleted (the record says where it went and when).
+    Expired(PendingEmailSignIn),
 }

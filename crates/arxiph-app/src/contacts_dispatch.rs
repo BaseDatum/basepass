@@ -268,6 +268,8 @@ fn dispatch_contacts_command_inner(state: &mut AppState, cmd: ContactsCommand, t
                 tx,
             );
         }
+        // The card already left the code step; nothing is kept without a worker.
+        ContactsCommand::CancelEmailSignIn => {}
         ContactsCommand::SignOut => {
             apply_contacts_event(
                 state,
@@ -931,6 +933,116 @@ fn dispatch_headless_share(
     );
 }
 
+/// Key of the code field on the Account / Virtual Device sign-in card.
+pub const EMAIL_CODE_INPUT_KEY: &str = "settings/account/code-input";
+
+/// The sign-in card's state: the unlocked vault's, or the onboarding vault's (Step 3).
+#[must_use]
+pub fn sign_in_contacts(state: &AppState) -> Option<&ContactsViewState> {
+    match &state.session {
+        VaultSession::Unlocked(u) => Some(&u.contacts),
+        VaultSession::Onboarding(ob) => ob.pending_vault.as_deref().map(|v| &v.contacts),
+        VaultSession::Locked(_) => None,
+    }
+}
+
+/// Mutable [`sign_in_contacts`].
+pub fn sign_in_contacts_mut(state: &mut AppState) -> Option<&mut ContactsViewState> {
+    match &mut state.session {
+        VaultSession::Unlocked(u) => Some(&mut u.contacts),
+        VaultSession::Onboarding(ob) => ob.pending_vault.as_deref_mut().map(|v| &mut v.contacts),
+        VaultSession::Locked(_) => None,
+    }
+}
+
+/// "Verify code": send the typed code.
+pub fn verify_typed_email_code(state: &mut AppState, tx: &mut Tx) {
+    let code = secret_string(
+        sign_in_contacts(state)
+            .map(|c| c.email_code_edit.text.trim().to_owned())
+            .unwrap_or_default(),
+    );
+    dispatch_contacts_command(state, ContactsCommand::VerifyEmailCode { code }, tx);
+}
+
+/// "Paste code": take the clipboard text (read only because the button was pressed) when it
+/// is a sign-in code, fill the field, and verify it; anything else is left alone.
+pub fn paste_email_code(state: &mut AppState, clipboard_text: &str, tx: &mut Tx) {
+    let Some(code) = crate::contacts_state::parse_email_code(clipboard_text) else {
+        let now = state.clock;
+        if let Some(unlocked) = state.unlocked_mut() {
+            unlocked.set_toast(strings::ACCOUNT_PASTE_NO_CODE, now, tx);
+        } else if let Some(ob) = state.onboarding_mut() {
+            ob.error_message = Some(strings::ACCOUNT_PASTE_NO_CODE.to_owned());
+        }
+        tx.announce(strings::ACCOUNT_PASTE_NO_CODE, LiveRegion::Assertive);
+        return;
+    };
+    let Some(c) = sign_in_contacts_mut(state) else {
+        return;
+    };
+    if c.email_code.is_none() || c.email_code_expired {
+        return;
+    }
+    c.email_code_edit.replace_text(code);
+    verify_typed_email_code(state, tx);
+}
+
+/// "Use a different email": leave the code step, forget the sent code, and edit the email.
+pub fn cancel_email_sign_in(state: &mut AppState, email_input_key: &'static str, tx: &mut Tx) {
+    let Some(c) = sign_in_contacts_mut(state) else {
+        return;
+    };
+    c.clear_email_code();
+    c.error_message = None;
+    if let Some(ob) = state.onboarding_mut() {
+        ob.error_message = None;
+        ob.status_message = None;
+    }
+    dispatch_contacts_command(state, ContactsCommand::CancelEmailSignIn, tx);
+    tx.focus(email_input_key, false);
+}
+
+/// "Send a new code" to the email the last code went to.
+pub fn resend_email_code(state: &mut AppState, tx: &mut Tx) {
+    let email = sign_in_contacts(state)
+        .map(|c| c.email_edit.text.trim().to_owned())
+        .unwrap_or_default();
+    dispatch_contacts_command(state, ContactsCommand::StartEmailSignIn { email }, tx);
+}
+
+/// Reopen the sign-in card at the code-entry step after unlock (the code was sent before the
+/// app was backgrounded, locked, or ended): Settings › Account with the email shown and the code
+/// field focused so the OS can offer the code from Mail.
+fn restore_email_sign_in(
+    state: &mut AppState,
+    email: String,
+    started: EmailCodeStarted,
+    expired: bool,
+    tx: &mut Tx,
+) {
+    let Some(unlocked) = state.unlocked_mut() else {
+        return;
+    };
+    let c = &mut unlocked.contacts;
+    if c.account.signed_in {
+        return;
+    }
+    // Re-attach while the card already shows this sign-in: leave the screen alone.
+    let reopen = c.email_code.is_none();
+    c.busy = false;
+    c.email_edit.replace_text(email);
+    c.show_email_code(started, expired);
+    c.error_message = expired.then(|| strings::ACCOUNT_CODE_EXPIRED.to_owned());
+    if reopen {
+        state.set_settings_section(crate::state::SettingsSection::Account);
+        if !expired {
+            tx.focus(EMAIL_CODE_INPUT_KEY, false);
+        }
+        tx.announce(strings::ACCOUNT_CODE_WAITING, LiveRegion::Polite);
+    }
+}
+
 fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
     let Some(ob) = state.onboarding_mut() else {
         return;
@@ -947,9 +1059,11 @@ fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
             ob.error_message = None;
             if let Some(pending) = ob.pending_vault.as_mut() {
                 pending.contacts.busy = false;
+                // A status refresh while a code is on its way keeps the code step.
+                if status.signed_in {
+                    pending.contacts.clear_email_code();
+                }
                 pending.contacts.account = status;
-                pending.contacts.email_code = None;
-                pending.contacts.email_code_edit.replace_text(String::new());
             }
         }
         ContactsEvent::AccountSessionChanged { signed_in, email } => {
@@ -966,7 +1080,28 @@ fn apply_contacts_event_onboarding(state: &mut AppState, ev: ContactsEvent) {
             ob.status_message = Some(strings::ACCOUNT_CODE_SENT.replace("{name}", &email_hint));
             if let Some(pending) = ob.pending_vault.as_mut() {
                 pending.contacts.busy = false;
-                pending.contacts.email_code = Some(started);
+                pending.contacts.show_email_code(started, false);
+            }
+        }
+        ContactsEvent::EmailSignInRestored {
+            email,
+            started,
+            expired,
+        } => {
+            if let Some(pending) = ob.pending_vault.as_mut()
+                && !pending.contacts.account.signed_in
+            {
+                pending.contacts.busy = false;
+                pending.contacts.email_edit.replace_text(email);
+                pending.contacts.show_email_code(started, expired);
+                ob.error_message = expired.then(|| strings::ACCOUNT_CODE_EXPIRED.to_owned());
+            }
+        }
+        ContactsEvent::EmailCodeExpired => {
+            ob.error_message = Some(strings::ACCOUNT_CODE_EXPIRED.to_owned());
+            if let Some(pending) = ob.pending_vault.as_mut() {
+                pending.contacts.busy = false;
+                pending.contacts.email_code_expired = true;
                 pending.contacts.email_code_edit.replace_text(String::new());
             }
         }
@@ -1120,6 +1255,14 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
             dispatch_contacts_command(state, ContactsCommand::Refresh, tx);
             return;
         }
+        ContactsEvent::EmailSignInRestored {
+            email,
+            started,
+            expired,
+        } => {
+            restore_email_sign_in(state, email, started, expired, tx);
+            return;
+        }
         other => other,
     };
 
@@ -1136,9 +1279,12 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
             c.busy = false;
             c.error_message = None;
             let newly_signed_in = status.signed_in && !c.account.signed_in;
+            // A status refresh (e.g. opening Account) while a code is on its way keeps the code
+            // step; only a signed-in status ends it.
+            if status.signed_in {
+                c.clear_email_code();
+            }
             c.account = status;
-            c.email_code = None;
-            c.email_code_edit.replace_text(String::new());
             if newly_signed_in {
                 unlocked.set_toast(strings::ACCOUNT_SIGNED_IN, now, tx);
             }
@@ -1158,13 +1304,21 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
             let c = &mut unlocked.contacts;
             c.busy = false;
             c.error_message = None;
-            c.email_code = Some(started);
-            c.email_code_edit.replace_text(String::new());
+            c.show_email_code(started, false);
             unlocked.set_toast(
                 strings::ACCOUNT_CODE_SENT.replace("{name}", &email_hint),
                 now,
                 tx,
             );
+            tx.focus(EMAIL_CODE_INPUT_KEY, false);
+        }
+        ContactsEvent::EmailCodeExpired => {
+            let c = &mut unlocked.contacts;
+            c.busy = false;
+            c.email_code_expired = true;
+            c.email_code_edit.replace_text(String::new());
+            c.error_message = Some(strings::ACCOUNT_CODE_EXPIRED.to_owned());
+            tx.announce(strings::ACCOUNT_CODE_EXPIRED, LiveRegion::Assertive);
         }
         ContactsEvent::HandleChecked { input, result } => {
             let c = &mut unlocked.contacts;
@@ -1521,7 +1675,9 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
                 unlocked.set_toast(message, now, tx);
             }
         }
-        ContactsEvent::InboxRequestUrl { .. } | ContactsEvent::Notice(_) => {}
+        ContactsEvent::InboxRequestUrl { .. }
+        | ContactsEvent::Notice(_)
+        | ContactsEvent::EmailSignInRestored { .. } => {}
     }
 }
 

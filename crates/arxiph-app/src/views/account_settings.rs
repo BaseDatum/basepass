@@ -6,14 +6,17 @@
 
 use arxiph_core::handles::{check_claimable_by_human, display_agent_address, display_handle};
 use arxiph_core::qr::{ErrorCorrection, QrMatrix};
-use arxiph_crypto::secret::{ExposeSecret, secret_string};
+use arxiph_crypto::secret::ExposeSecret;
 use arxiph_store::contacts::{HandleDirectoryStatus, HandlesAlarm};
 use arxiph_theme::{ArxiphExt, Kit, icons, metrics};
 use rune::{El, LiveRegion, Tx, col, el, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Dialog, Field, TextInput};
 
-use crate::contacts_dispatch::dispatch_contacts_command;
-use crate::contacts_state::{ContactsCommand, HandleCheckView};
+use crate::contacts_dispatch::{
+    cancel_email_sign_in, dispatch_contacts_command, paste_email_code, resend_email_code,
+    sign_in_contacts_mut, verify_typed_email_code,
+};
+use crate::contacts_state::{ContactsCommand, ContactsViewState, EMAIL_CODE_LEN, HandleCheckView};
 use crate::contacts_strings as strings;
 use crate::state::{AppState, SettingsSection, ZeroizingVaultState};
 use crate::views::components::{
@@ -158,6 +161,129 @@ pub(crate) enum SigninPlacement {
     /// Rendered in a different settings section than [`Self::Account`], never together, so the
     /// shared control keys stay unique.
     VirtualDevice,
+}
+
+/// Code-entry step of email sign-in, shared by Settings (`prefix` `settings/account`) and
+/// onboarding (`onboarding/handle`): the email the code went to, the code field (marked as a
+/// one-time code so iOS / Android AutoFill offer it from Mail or Messages), **Paste code**
+/// (reads the clipboard only when pressed), **Verify code**, **Send a new code**, and **Use a
+/// different email** (focuses `email_input_key`).
+pub(crate) fn email_code_step(
+    c: &ContactsViewState,
+    prefix: &'static str,
+    email_input_key: &'static str,
+    control_h: Option<f32>,
+    k: &Kit,
+) -> [El; 3] {
+    let target_hint = match c.email_edit.text.trim() {
+        "" => "your email",
+        other => other,
+    };
+    let code_blocked = c.busy || c.email_code_expired;
+    let mut code_input = TextInput::new(&c.email_code_edit)
+        .placeholder("6-digit code")
+        .label(strings::ACCOUNT_CODE_LABEL)
+        .input_mode(rune::InputMode::Numeric)
+        .autofill(rune::Autofill::OneTimeCode)
+        .max_len(EMAIL_CODE_LEN)
+        .width(None)
+        .disabled(code_blocked)
+        .on_edit_opt(|s: &mut AppState| sign_in_contacts_mut(s).map(|c| &mut c.email_code_edit))
+        .on_submit(|s: &mut AppState, tx: &mut Tx| verify_typed_email_code(s, tx));
+    if let Some(h) = control_h {
+        code_input = code_input.height(h);
+    }
+    let code_input = code_input
+        .build(k)
+        .key(format!("{prefix}/code-input"))
+        .w_full();
+
+    let verify_btn = scroll_safe_disabled(
+        Button::new(strings::ACCOUNT_VERIFY_CODE)
+            .variant(ButtonVariant::Contrast)
+            .control_size(ControlSize::Regular)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| verify_typed_email_code(s, tx)),
+        code_blocked,
+        ButtonVariant::Contrast,
+        k,
+    )
+    .build(k)
+    .key(format!("{prefix}/verify-btn"));
+    let paste_btn = scroll_safe_disabled(
+        Button::new(strings::ACCOUNT_PASTE_CODE)
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Regular)
+            .icon(&icons::raw::CLIPBOARD)
+            .press_on_return(true)
+            .on_press(|_s: &mut AppState, tx: &mut Tx| {
+                tx.read_clipboard(|s: &mut AppState, content, tx: &mut Tx| {
+                    paste_email_code(s, content.text(), tx);
+                });
+            }),
+        code_blocked,
+        ButtonVariant::Outline,
+        k,
+    )
+    .build(k)
+    .key(format!("{prefix}/paste-code-btn"));
+    let resend_variant = if c.email_code_expired {
+        ButtonVariant::Contrast
+    } else {
+        ButtonVariant::Ghost
+    };
+    let resend_btn = scroll_safe_disabled(
+        Button::new(strings::ACCOUNT_SEND_NEW_CODE)
+            .variant(resend_variant)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::REFRESH_CW)
+            .press_on_return(true)
+            .on_press(|s: &mut AppState, tx: &mut Tx| resend_email_code(s, tx)),
+        c.busy,
+        resend_variant,
+        k,
+    )
+    .build(k)
+    .key(format!("{prefix}/resend-code-btn"));
+    let change_email_btn = scroll_safe_disabled(
+        Button::new(strings::ACCOUNT_USE_DIFFERENT_EMAIL)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .icon(&icons::raw::PENCIL)
+            .press_on_return(true)
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                cancel_email_sign_in(s, email_input_key, tx);
+            }),
+        c.busy,
+        ButtonVariant::Ghost,
+        k,
+    )
+    .build(k)
+    .key(format!("{prefix}/change-email-btn"));
+
+    [
+        text(strings::ACCOUNT_CODE_SENT.replace("{name}", target_hint))
+            .key(format!("{prefix}/code-sent-hint"))
+            .font(k.ty.small)
+            .color(k.c.text_strong)
+            .wrap()
+            .w_full(),
+        Field::new()
+            .label(strings::ACCOUNT_CODE_LABEL)
+            .control(code_input)
+            .build(k)
+            .key(format!("{prefix}/code-field")),
+        row()
+            .key(format!("{prefix}/verify-actions"))
+            .w_full()
+            .flex_wrap()
+            .gap(8.0)
+            .items_center()
+            .child(verify_btn)
+            .child(paste_btn)
+            .child(resend_btn)
+            .child(change_email_btn),
+    ]
 }
 
 /// Private Base sign-in card (email code, plus passkey where the platform has an authenticator).
@@ -344,120 +470,66 @@ pub(crate) fn signin_card(
             } else {
                 ButtonVariant::Contrast
             };
-            let email_input = TextInput::new(&c.email_edit)
-                .placeholder("you@example.com")
-                .label(strings::ACCOUNT_EMAIL_LABEL)
-                .width(None)
-                .disabled(c.busy)
-                .on_edit_opt(|s: &mut AppState| {
-                    s.unlocked_mut().map(|u| &mut u.contacts.email_edit)
-                })
-                .build(k)
-                .key("settings/account/email-input")
-                .w_full();
-            let email_btn = scroll_safe_disabled(
-                Button::new(strings::ACCOUNT_SIGN_IN_EMAIL)
-                    .variant(email_variant)
-                    .control_size(ControlSize::Regular)
-                    .press_on_return(true)
-                    .on_press(|s: &mut AppState, tx: &mut Tx| {
-                        let email = s
-                            .unlocked()
-                            .map(|u| u.contacts.email_edit.text.trim().to_owned())
-                            .unwrap_or_default();
-                        dispatch_contacts_command(
-                            s,
-                            ContactsCommand::StartEmailSignIn { email },
-                            tx,
-                        );
-                    }),
-                c.busy,
-                email_variant,
-                k,
-            )
-            .build(k)
-            .key("settings/account/email-btn");
-
-            card = card
-                .child(
-                    Field::new()
-                        .label(strings::ACCOUNT_EMAIL_LABEL)
-                        .control(email_input)
-                        .build(k)
-                        .key("settings/account/email-field"),
-                )
-                .child(
-                    row()
-                        .key("settings/account/email-actions")
-                        .w_full()
-                        .flex_wrap()
-                        .gap(8.0)
-                        .child(email_btn),
-                );
-
             if c.email_code.is_some() {
-                let target_hint = match c.email_edit.text.trim() {
-                    "" => "your email",
-                    other => other,
-                };
-                let code_input = TextInput::new(&c.email_code_edit)
-                    .secure()
-                    .placeholder("6-digit code")
-                    .label(strings::ACCOUNT_CODE_LABEL)
+                card = card.children(email_code_step(
+                    c,
+                    "settings/account",
+                    "settings/account/email-input",
+                    None,
+                    k,
+                ));
+            } else {
+                let email_input = TextInput::new(&c.email_edit)
+                    .placeholder("you@example.com")
+                    .label(strings::ACCOUNT_EMAIL_LABEL)
+                    .input_mode(rune::InputMode::Email)
+                    .autofill(rune::Autofill::Email)
                     .width(None)
                     .disabled(c.busy)
                     .on_edit_opt(|s: &mut AppState| {
-                        s.unlocked_mut().map(|u| &mut u.contacts.email_code_edit)
+                        s.unlocked_mut().map(|u| &mut u.contacts.email_edit)
                     })
                     .build(k)
-                    .key("settings/account/code-input")
+                    .key("settings/account/email-input")
                     .w_full();
-                let verify_btn = scroll_safe_disabled(
-                    Button::new("Verify code")
-                        .variant(ButtonVariant::Contrast)
+                let email_btn = scroll_safe_disabled(
+                    Button::new(strings::ACCOUNT_SIGN_IN_EMAIL)
+                        .variant(email_variant)
                         .control_size(ControlSize::Regular)
                         .press_on_return(true)
                         .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            let code = s
+                            let email = s
                                 .unlocked()
-                                .map(|u| secret_string(u.contacts.email_code_edit.text.clone()))
-                                .unwrap_or_else(|| secret_string(String::new()));
+                                .map(|u| u.contacts.email_edit.text.trim().to_owned())
+                                .unwrap_or_default();
                             dispatch_contacts_command(
                                 s,
-                                ContactsCommand::VerifyEmailCode { code },
+                                ContactsCommand::StartEmailSignIn { email },
                                 tx,
                             );
                         }),
                     c.busy,
-                    ButtonVariant::Contrast,
+                    email_variant,
                     k,
                 )
                 .build(k)
-                .key("settings/account/verify-btn");
+                .key("settings/account/email-btn");
 
                 card = card
                     .child(
-                        text(strings::ACCOUNT_CODE_SENT.replace("{name}", target_hint))
-                            .key("settings/account/code-sent-hint")
-                            .font(k.ty.text_xsmall)
-                            .color(k.c.text_muted)
-                            .wrap()
-                            .w_full(),
-                    )
-                    .child(
                         Field::new()
-                            .label(strings::ACCOUNT_CODE_LABEL)
-                            .control(code_input)
+                            .label(strings::ACCOUNT_EMAIL_LABEL)
+                            .control(email_input)
                             .build(k)
-                            .key("settings/account/code-field"),
+                            .key("settings/account/email-field"),
                     )
                     .child(
                         row()
-                            .key("settings/account/verify-actions")
+                            .key("settings/account/email-actions")
                             .w_full()
                             .flex_wrap()
                             .gap(8.0)
-                            .child(verify_btn),
+                            .child(email_btn),
                     );
             }
         }

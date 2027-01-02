@@ -7,7 +7,6 @@
 //! Skipping never produces an error; failures render inline while keeping "Skip for now" enabled.
 
 use arxiph_core::handles::{check_claimable_by_human, display_agent_address, display_handle};
-use arxiph_crypto::secret::secret_string;
 use arxiph_theme::{ArxiphExt, Kit, icons};
 use rune::{El, Tx, col, row, text};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Field, TextInput};
@@ -17,7 +16,7 @@ use crate::contacts_state::ContactsCommand;
 use crate::contacts_strings as strings;
 use crate::onboarding_state::OnboardingState;
 use crate::state::AppState;
-use crate::views::account_settings::{handle_preview_label, render_check_result};
+use crate::views::account_settings::{email_code_step, handle_preview_label, render_check_result};
 use crate::views::components::{PillTone, field_card, scroll_safe_disabled, status_pill};
 
 use super::{STEP_TITLE_STYLE, control_height};
@@ -166,7 +165,18 @@ pub(crate) fn handle_step(
                 );
         }
 
-        if show_email && let Some(c) = contacts {
+        if show_email
+            && let Some(c) = contacts
+            && c.email_code.is_some()
+        {
+            card = card.children(email_code_step(
+                c,
+                "onboarding/handle",
+                "onboarding/handle/email-input",
+                Some(cta_h),
+                k,
+            ));
+        } else if show_email && let Some(c) = contacts {
             let email_variant = if show_passkey {
                 ButtonVariant::Outline
             } else {
@@ -227,64 +237,6 @@ pub(crate) fn handle_step(
                         .gap(8.0)
                         .child(email_btn),
                 );
-
-            if c.email_code.is_some() {
-                let code_input = TextInput::new(&c.email_code_edit)
-                    .secure()
-                    .height(cta_h)
-                    .placeholder("6-digit code")
-                    .label(strings::ACCOUNT_CODE_LABEL)
-                    .width(None)
-                    .disabled(busy)
-                    .on_edit_opt(|s: &mut AppState| {
-                        s.onboarding_mut()
-                            .and_then(|o| o.pending_vault.as_deref_mut())
-                            .map(|v| &mut v.contacts.email_code_edit)
-                    })
-                    .build(k)
-                    .key("onboarding/handle/code-input")
-                    .w_full();
-                let verify_btn = scroll_safe_disabled(
-                    Button::new("Verify code")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Regular)
-                        .press_on_return(true)
-                        .on_press(|s: &mut AppState, tx: &mut Tx| {
-                            let code = s
-                                .onboarding()
-                                .and_then(|o| o.pending_vault.as_deref())
-                                .map(|v| secret_string(v.contacts.email_code_edit.text.clone()))
-                                .unwrap_or_else(|| secret_string(String::new()));
-                            dispatch_contacts_command(
-                                s,
-                                ContactsCommand::VerifyEmailCode { code },
-                                tx,
-                            );
-                        }),
-                    busy,
-                    ButtonVariant::Contrast,
-                    k,
-                )
-                .build(k)
-                .key("onboarding/handle/verify-btn");
-
-                card = card
-                    .child(
-                        Field::new()
-                            .label(strings::ACCOUNT_CODE_LABEL)
-                            .control(code_input)
-                            .build(k)
-                            .key("onboarding/handle/code-field"),
-                    )
-                    .child(
-                        row()
-                            .key("onboarding/handle/verify-actions")
-                            .w_full()
-                            .flex_wrap()
-                            .gap(8.0)
-                            .child(verify_btn),
-                    );
-            }
         }
     } else {
         let input_busy = form.checking || form.claiming;
