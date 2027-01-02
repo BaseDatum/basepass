@@ -22,6 +22,7 @@
 pub mod download;
 pub mod install;
 pub mod manifest;
+mod staged_integrity;
 pub mod updater;
 pub mod verify;
 

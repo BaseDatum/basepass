@@ -105,10 +105,63 @@ fn manifest_rejects_garbage_and_wrong_schema() {
         Err(UpdateError::Manifest(_))
     ));
     let mut env = signer.envelope(&m);
-    env.schema = 2;
+    env.schema = manifest::SCHEMA + 1;
     let body = serde_json::to_vec(&env).unwrap();
     assert!(matches!(
         manifest::parse_verified(&body, &signer.keys(), None),
+        Err(UpdateError::Manifest(_))
+    ));
+    env.schema = 1;
+    let old_body = serde_json::to_vec(&env).unwrap();
+    assert!(matches!(
+        manifest::parse_verified(&old_body, &signer.keys(), None),
+        Err(UpdateError::Manifest(_))
+    ));
+}
+
+#[test]
+fn manifest_rejects_expired_and_excessive_ttl_manifests() {
+    let signer = Signer::new(1);
+    let (mut m, _) = sample(&signer);
+    let base: u64 = 1_800_000_000;
+    m.pub_date = manifest::format_rfc3339_utc(base);
+    m.expires_at = manifest::format_rfc3339_utc(base + 3_600);
+    let body = signer.latest_json(&m);
+
+    // Valid before expiry.
+    assert!(manifest::parse_verified_at(&body, &signer.keys(), None, base + 1_800).is_ok());
+
+    // Expired at or after expires_at (freeze-attack protection).
+    assert!(matches!(
+        manifest::parse_verified_at(&body, &signer.keys(), None, base + 3_600),
+        Err(UpdateError::Manifest(_))
+    ));
+    assert!(matches!(
+        manifest::parse_verified_at(&body, &signer.keys(), None, base + 7_200),
+        Err(UpdateError::Manifest(_))
+    ));
+
+    // Excessive TTL (> MAX_MANIFEST_TTL_SECS) must fail closed.
+    let mut long_ttl = m.clone();
+    long_ttl.expires_at = manifest::format_rfc3339_utc(base + manifest::MAX_MANIFEST_TTL_SECS + 1);
+    assert!(matches!(
+        manifest::parse_verified_at(&signer.latest_json(&long_ttl), &signer.keys(), None, base + 10),
+        Err(UpdateError::Manifest(_))
+    ));
+
+    // expires_at <= pub_date must fail closed.
+    let mut inverted = m.clone();
+    inverted.expires_at = inverted.pub_date.clone();
+    assert!(matches!(
+        manifest::parse_verified_at(&signer.latest_json(&inverted), &signer.keys(), None, base),
+        Err(UpdateError::Manifest(_))
+    ));
+
+    // Malformed expires_at must fail closed.
+    let mut bad_ts = m;
+    bad_ts.expires_at = "not-a-timestamp".to_owned();
+    assert!(matches!(
+        manifest::parse_verified_at(&signer.latest_json(&bad_ts), &signer.keys(), None, base),
         Err(UpdateError::Manifest(_))
     ));
 }
@@ -494,6 +547,63 @@ mod controller {
                 .unwrap()
                 .next()
                 .is_none()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn toctou_tampering_of_staged_update_before_apply_is_rejected() {
+        let server = MockServer::start().await;
+        let signer = Signer::new(1);
+        let dir = tempfile::tempdir().unwrap();
+        let app_dir = dir.path().join("app");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::write(app_dir.join("arxiph-app"), b"#!/bin/sh\nexit 0\n# old\n").unwrap();
+
+        let payload = tar_gz(&[("arxiph/arxiph-app", b"#!/bin/sh\nexit 0\n# new\n")]);
+        server.route("/pkg.tar.gz", Route::Body(payload.clone()));
+        let asset = signer.asset("pkg.tar.gz", &server.url("/pkg.tar.gz"), &payload);
+        let m = manifest("0.2.0", vec![(platform_key().as_str(), asset)]);
+        server.route("/latest.json", Route::Body(signer.latest_json(&m)));
+
+        let updater = Updater::spawn(
+            config(&server, &signer, dir.path(), "0.1.0"),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        updater.check_now();
+        let phase = wait_for(&updater, |p| {
+            matches!(p, UpdatePhase::Ready { .. } | UpdatePhase::Failed { .. })
+        })
+        .await;
+        assert_eq!(
+            phase,
+            UpdatePhase::Ready {
+                version: "0.2.0".into()
+            }
+        );
+
+        // Simulate a local attacker tampering with the staged binary before restart_to_update().
+        let staged_bin = app_dir.join(".arxiph-update").join("arxiph-app");
+        assert!(staged_bin.is_file());
+        std::fs::write(&staged_bin, b"#!/bin/sh\nexit 0\n# evil-toctou\n").unwrap();
+
+        updater.restart_to_update();
+        let after = wait_for(&updater, |p| {
+            matches!(
+                p,
+                UpdatePhase::Restarting { .. } | UpdatePhase::Failed { .. }
+            )
+        })
+        .await;
+        assert!(
+            matches!(after, UpdatePhase::Failed { .. }),
+            "tampered staged update must fail closed on apply, got {after:?}"
+        );
+        assert!(
+            std::fs::read_to_string(app_dir.join("arxiph-app"))
+                .unwrap()
+                .contains("old"),
+            "original binary must remain untouched when staged update was tampered with"
         );
     }
 }

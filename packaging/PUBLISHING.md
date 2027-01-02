@@ -35,9 +35,11 @@ iOS to TestFlight.
     signed, notarized, and stapled via `scripts/package-macos.sh --release-assets`.
   - `Arxiph-linux-{x86_64,aarch64}.tar.gz` and `.AppImage` (`scripts/package-linux.sh`).
   - `Arxiph-windows-{x86_64,aarch64}.zip` (`scripts/package-windows.ps1`).
-  - `latest.json`, `SHA256SUMS`, `SHA256SUMS.minisig`, `SHA256SUMS.mldsa65.sig`, written by
-    `arxiph-release sign-release`. The desktop app checks `latest.json` for updates and verifies
-    both `SHA256SUMS` signatures before installing one.
+  - `latest.json` (schema v2, carrying signed `expires_at` freshness metadata under ML-DSA-65
+    context `arxiph-update/manifest/v2`), `SHA256SUMS`, `SHA256SUMS.minisig`, `SHA256SUMS.mldsa65.sig`,
+    written by `arxiph-release sign-release`. The desktop app checks `latest.json` for updates,
+    enforces manifest expiry, verifies both signatures, and re-verifies staged artifact digests
+    immediately before swap.
 - **Windows and Linux builds are unsigned for now.** Only macOS is code-signed and notarized.
 - **TestFlight:** the `testflight` job runs `platforms/apple/Scripts/testflight.sh` (automatic
   cloud signing with the App Store Connect API key, app `6854627687`), then waits for App Store

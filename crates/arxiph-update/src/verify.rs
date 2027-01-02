@@ -27,8 +27,8 @@ pub const RELEASE_MINISIGN_PUBLIC_KEY: &str = include_str!("../keys/minisign.pub
 /// Base64 ML-DSA-65 verifying key (1952 bytes) of the Arxiph release signing key.
 pub const RELEASE_MLDSA65_PUBLIC_KEY: &str = include_str!("../keys/mldsa65.pub");
 
-/// FIPS 204 context for the `latest.json` manifest signature.
-pub const MANIFEST_CONTEXT: &[u8] = b"arxiph-update/manifest/v1";
+/// FIPS 204 context for the `latest.json` manifest signature (schema v2 with `expires_at`).
+pub const MANIFEST_CONTEXT: &[u8] = b"arxiph-update/manifest/v2";
 /// FIPS 204 context for a payload signature (message = SHA-512 of the payload).
 pub const PAYLOAD_CONTEXT: &[u8] = b"arxiph-update/payload/v1";
 /// FIPS 204 context for the `SHA256SUMS` signature.
