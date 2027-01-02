@@ -405,6 +405,18 @@ pub(crate) fn initialize_schema_with_cache(
         return Ok(());
     }
 
+    // First-time schema creation writes ~60+ DDL/trigger/metadata pages; running with a 16-page
+    // (-64 KiB) cache thrashes encrypted WAL spills 15x over. When low_memory_cache is active,
+    // use a modest 512 KiB working cache strictly for initial schema setup, then immediately
+    // restore -64 KiB + shrink_memory in step 6.
+    if low_memory_cache {
+        db.with_connection(|conn| {
+            conn.execute_batch("PRAGMA cache_size = -512; PRAGMA temp_store = MEMORY;")
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
+    }
+
     // 0b. On first-ever schema initialization (or upgrade), ensure Private Base's lazily created
     // share/request link tables exist so subsequent sync never parks rows for them. On normal
     // unlocks of an already-initialized vault (fast path above), link-table healing and parked
@@ -468,12 +480,14 @@ pub(crate) fn initialize_schema_with_cache(
         crate::contacts::schema::ensure_schema(pb)?;
     }
 
-    // 6. Release transient DDL/schema-init SQLite page buffers immediately on low-memory
-    // mobile extensions.
+    // 6. Restore the tight mobile SQLite page-cache ceiling and release transient DDL buffers
+    // on low-memory mobile extensions.
     if low_memory_cache {
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA shrink_memory;")
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch(
+                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
+            )
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
     }
