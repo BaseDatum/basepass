@@ -206,11 +206,13 @@ class ArxiphInstrumentedE2ETest {
             vaultName = "AndroidE2E",
         )
         try {
-            assertFalse("Newly opened vault starts unlocked", gateway.isLocked())
+            // Fresh vaults without an unlock method must remain locked until a master password is set.
+            assertTrue("Fresh vault without an unlock method starts locked", gateway.isLocked())
 
             // Configure mobile low-memory Argon2id master password (19 MiB, t=4, p=1).
             val masterPassword = "android-19mib-faience-pass-2026!"
             gateway.configureMasterPasswordMobile(masterPassword)
+            assertFalse("Vault unlocks after configuring master password", gateway.isLocked())
 
             // Lock vault and assert fail-closed lookup + wrong-password rejection.
             gateway.lock()
