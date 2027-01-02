@@ -191,6 +191,7 @@ pub(crate) async fn enable_travel_mode_with_options(
         let mut purge_opts = LocalReplicaPurgeOptions::default();
         let mut target_keystore = fallback_keystore.clone();
 
+        let mut handle_was_closed = false;
         if let Some(handle) = vault.handle.take() {
             purge_opts.database_name = Some(handle.privatebase().database_name().to_owned());
             purge_opts.database_id = Some(handle.privatebase().database_id());
@@ -203,6 +204,7 @@ pub(crate) async fn enable_travel_mode_with_options(
                     vault.vault_name, vault.vault_id
                 )));
             }
+            handle_was_closed = true;
         }
 
         let run_purge = || match target_keystore.as_ref() {
@@ -222,20 +224,30 @@ pub(crate) async fn enable_travel_mode_with_options(
                 .map_err(StoreError::from_privatebase)
             }
         };
-        #[cfg(not(windows))]
-        let pb_report = run_purge()?;
-        #[cfg(windows)]
         let pb_report = {
             let mut attempt = 0u32;
             loop {
                 match run_purge() {
                     Ok(report) => break report,
+                    // `PrivateBase::close` aborts internal sync/restart tasks and signals the
+                    // live-query reader thread asynchronously. Only when we just closed the sole
+                    // `ArxiphVault` handle cleanly (`handle_was_closed == true`), wait briefly for
+                    // those unwinding internal SQLite handles (`E1009`) to finish dropping; an
+                    // external live handle still fails closed immediately.
+                    Err(StoreError::PrivateBase { code: 1009, .. })
+                        if handle_was_closed && attempt < 120 =>
+                    {
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    #[cfg(windows)]
                     Err(StoreError::Io(ref err))
                         if matches!(err.raw_os_error(), Some(32 | 33)) && attempt < 120 =>
                     {
                         attempt += 1;
                         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                     }
+                    #[cfg(windows)]
                     Err(StoreError::PrivateBase { ref message, .. })
                         if (message.contains("os error 32") || message.contains("os error 33"))
                             && attempt < 120 =>

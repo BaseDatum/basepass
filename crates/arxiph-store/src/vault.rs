@@ -550,6 +550,26 @@ impl ArxiphVault {
         Ok(vault)
     }
 
+    /// Wrap an already-open [`Arc<PrivateBase>`] handle returned by device-approval recovery with
+    /// the caller's [`VaultOpenOptions`] (preserving the live `SyncService` and approver peer
+    /// address instead of closing and reopening the database).
+    pub fn from_recovered_privatebase(
+        pb: Arc<PrivateBase>,
+        options: VaultOpenOptions,
+    ) -> Result<Self, StoreError> {
+        let relay_ws_url = link_relay_ws_url_for(&options.privatebase_options);
+        let vault = Self::build_from_privatebase(
+            pb,
+            options.profile,
+            options.vault_name,
+            options.lock_config,
+            options.insecure_allow_unprotected,
+            false,
+        )?;
+        vault.set_link_relay_ws_url(relay_ws_url);
+        Ok(vault)
+    }
+
     /// TEST BUILDS ONLY: permit loopback LAN-only link opens on this vault handle.
     #[cfg(feature = "insecure-unprotected-vaults")]
     pub fn set_allow_loopback_links_for_tests(&self, allow: bool) {
