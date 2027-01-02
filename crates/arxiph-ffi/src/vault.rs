@@ -156,12 +156,24 @@ pub(crate) async fn open_mobile_with_keystore(
     let owned_path = trimmed_path.to_owned();
     let existed_before_open = std::path::Path::new(&owned_path).exists();
 
-    // Open directly on the caller's runtime so no extra worker thread or runtime is
-    // allocated prior to Argon2id unlock (existing sealed vaults perform no ML-DSA signing
-    // during open, and ml-dsa 0.1.3's boxed signing matrix fits cleanly in ~160 KiB).
-    let vault = ArxiphVault::open(&owned_path, open_options)
-        .await
-        .map_err(map_store_error)?;
+    let vault = if !cfg!(debug_assertions) && existed_before_open {
+        // In release/release-small, open existing sealed vaults directly on the caller's
+        // runtime so AutoFill extensions allocate zero extra threads or stack prior to
+        // Argon2id unlock. In debug builds (and for brand-new vaults running PQ account
+        // keygen), unoptimized ML-DSA verify/keygen frames exceed Swift's 512 KiB
+        // cooperative thread stack on iOS Simulator, so run on a bounded PQ stack thread.
+        ArxiphVault::open(&owned_path, open_options)
+            .await
+            .map_err(map_store_error)?
+    } else {
+        let path_for_open = owned_path.clone();
+        run_on_pq_stack(async move {
+            ArxiphVault::open(&path_for_open, open_options)
+                .await
+                .map_err(map_store_error)
+        })
+        .await?
+    };
     let vault = reject_unprotected_existing_vault(vault, existed_before_open).await?;
 
     release_apple_malloc_pressure();
@@ -191,7 +203,7 @@ fn current_unix_ms() -> u64 {
 }
 
 #[cfg(debug_assertions)]
-const MOBILE_PQ_WORKER_STACK_BYTES: usize = 1024 * 1024; // 1 MiB in debug
+const MOBILE_PQ_WORKER_STACK_BYTES: usize = 2 * 1024 * 1024; // 2 MiB in debug
 #[cfg(not(debug_assertions))]
 const MOBILE_PQ_WORKER_STACK_BYTES: usize = 512 * 1024; // 512 KiB in release/release-small
 
@@ -228,27 +240,38 @@ fn shrink_mobile_sqlite_memory(vault: &ArxiphVault) {
     }
 }
 
-/// Execute a PQ-heavy passkey ceremony future on a short-lived OS thread with an explicit stack
-/// size (`512 KiB` in release / `release-small`, `1 MiB` in debug) and a lightweight
-/// `current_thread` Tokio runtime that is dropped immediately when the call completes.
+/// Execute a PQ-heavy ceremony or vault-creation future on a short-lived OS thread with an
+/// explicit stack size (`512 KiB` in release / `release-small`, `2 MiB` in debug).
 ///
-/// Unlike a permanent `static OnceLock<Runtime>`, this leaves zero resident worker threads,
-/// thread stacks, or malloc magazines alive during Argon2id unlock or after `close()`.
+/// Reuses the caller's multi-threaded Tokio runtime when available (preserving any background
+/// tasks spawned during synced open/join) or builds a lightweight `current_thread` runtime
+/// dropped immediately on completion so no permanent worker threads remain during Argon2id
+/// unlock or after `close()`.
 async fn run_on_pq_stack<F, T>(fut: F) -> Result<T, FfiError>
 where
     F: Future<Output = Result<T, FfiError>> + Send + 'static,
     T: Send + 'static,
 {
+    let parent_multi_thread = tokio::runtime::Handle::try_current()
+        .ok()
+        .filter(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
     let (tx, rx) = tokio::sync::oneshot::channel();
     let handle = std::thread::Builder::new()
         .name("arxiph-ffi-pq".to_owned())
         .stack_size(MOBILE_PQ_WORKER_STACK_BYTES)
         .spawn(move || {
-            let outcome = match tokio::runtime::Builder::new_current_thread().build() {
-                Ok(rt) => rt.block_on(fut),
-                Err(err) => Err(FfiError::Platform {
-                    detail: format!("failed to build mobile PQ current-thread runtime: {err}"),
-                }),
+            let outcome = if let Some(rt_handle) = parent_multi_thread {
+                rt_handle.block_on(fut)
+            } else {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt.block_on(fut),
+                    Err(err) => Err(FfiError::Platform {
+                        detail: format!("failed to build mobile PQ current-thread runtime: {err}"),
+                    }),
+                }
             };
             let _ = tx.send(outcome);
         })
@@ -453,9 +476,19 @@ impl FfiVaultHandle {
             let open_options = build_mobile_synced_open_options(resolved_name, &config);
             let owned_path = trimmed_path.to_owned();
             let existed_before_open = std::path::Path::new(&owned_path).exists();
-            let vault = ArxiphVault::open(&owned_path, open_options)
-                .await
-                .map_err(map_store_error)?;
+            let vault = if !cfg!(debug_assertions) && existed_before_open {
+                ArxiphVault::open(&owned_path, open_options)
+                    .await
+                    .map_err(map_store_error)?
+            } else {
+                let path_for_open = owned_path.clone();
+                run_on_pq_stack(async move {
+                    ArxiphVault::open(&path_for_open, open_options)
+                        .await
+                        .map_err(map_store_error)
+                })
+                .await?
+            };
             let vault = reject_unprotected_existing_vault(vault, existed_before_open).await?;
 
             release_apple_malloc_pressure();
@@ -502,9 +535,13 @@ impl FfiVaultHandle {
 
             let open_options = build_mobile_synced_open_options(resolved_name, &config);
             let owned_path = trimmed_path.to_owned();
-            let vault = ArxiphVault::join_with_invite(&owned_path, trimmed_invite, open_options)
-                .await
-                .map_err(map_store_error)?;
+            let owned_invite = trimmed_invite.to_owned();
+            let vault = run_on_pq_stack(async move {
+                ArxiphVault::join_with_invite(&owned_path, &owned_invite, open_options)
+                    .await
+                    .map_err(map_store_error)
+            })
+            .await?;
 
             release_apple_malloc_pressure();
             Ok(Self::from_vault(Arc::new(vault)))
