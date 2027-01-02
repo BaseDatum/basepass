@@ -144,7 +144,7 @@ fn wait_replicated(rt: &Runtime<AppState>, label: &str, sql: &str) {
         }
         assert!(
             Instant::now() < deadline,
-            "{label}: never replicated to B; B peers {:?}; B locked {}; sync running {}; addr {:?}",
+            "{label}: never replicated to B; B peers {:?}; B locked {}; sync running {}; lan {:?}; addr {:?}",
             vault.privatebase().status().map(|st| st
                 .peers
                 .iter()
@@ -152,6 +152,7 @@ fn wait_replicated(rt: &Runtime<AppState>, label: &str, sql: &str) {
                 .collect::<Vec<_>>()),
             vault.privatebase().is_locked(),
             vault.privatebase().is_sync_running(),
+            vault.lan_discovery_status(),
             vault.privatebase().local_peer_addr()
         );
         std::thread::sleep(Duration::from_millis(50));

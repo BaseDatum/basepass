@@ -126,12 +126,27 @@ fn animation_runs_every_frame_while_a_slow_unlock_finishes_off_the_ui_thread() {
         worker_inbox.push(WorkerEvent::Unlocked(Box::new(empty_snapshot())));
     });
 
+    // `settled_runtime` has already settled and rendered the lock screen; dispatch the pointer
+    // press directly so the 100 ms enqueue budget measures the click handler rather than the two
+    // extra headless debug frames that `Runtime::click` renders around it.
+    let (bx, by) = rt
+        .find("lock/biometric-btn")
+        .expect("biometric unlock button");
     let pressed = Instant::now();
-    rt.click("lock/biometric-btn");
+    rt.pointer_move(bx, by);
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
     assert!(
         pressed.elapsed() < Duration::from_millis(100),
         "pressing Touch ID must only enqueue the unlock, took {:?}",
         pressed.elapsed()
+    );
+    let post_click = Instant::now();
+    rt.frame(DT);
+    assert!(
+        post_click.elapsed() < Duration::from_millis(250),
+        "post-click UI frame stalled for {:?}",
+        post_click.elapsed()
     );
     assert_eq!(
         rt.state.locked().map(|l| l.view_mode()),
