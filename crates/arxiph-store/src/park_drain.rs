@@ -115,7 +115,7 @@ impl Drop for StagedParkSlot {
 
 enum DrainTaskHandle {
     Tokio(tokio::task::JoinHandle<()>),
-    Thread,
+    Thread(std::thread::JoinHandle<()>),
 }
 
 /// Listener that wakes the background drainer whenever Private Base's `ParkStatusTracker` reports
@@ -296,7 +296,7 @@ impl ParkDrainCoordinator {
         self.wake.notify_one();
     }
 
-    /// Stop the background drainer promptly (called during vault close and drop).
+    /// Stop the background drainer promptly (called on Drop when async awaiting is not possible).
     pub(crate) fn stop(&self) {
         self.stop_flag.store(true, Ordering::Release);
         self.wake.notify_one();
@@ -310,6 +310,36 @@ impl ParkDrainCoordinator {
         }
     }
 
+    /// Stop the background drainer and wait for any in-flight drain slice to exit and drop its
+    /// upgraded `Arc<PrivateBase>` handle before vault close calls `Arc::try_unwrap`.
+    pub(crate) async fn stop_and_wait(&self) {
+        self.stop_flag.store(true, Ordering::Release);
+        self.wake.notify_one();
+        let handle = self
+            .task
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match handle {
+            Some(DrainTaskHandle::Tokio(mut jh)) => {
+                if tokio::time::timeout(Duration::from_secs(5), &mut jh)
+                    .await
+                    .is_err()
+                {
+                    jh.abort();
+                    let _ = jh.await;
+                }
+            }
+            Some(DrainTaskHandle::Thread(th)) => {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = th.join();
+                })
+                .await;
+            }
+            None => {}
+        }
+    }
+
     fn ensure_started(&self) {
         let mut guard = self
             .task
@@ -320,7 +350,9 @@ impl ParkDrainCoordinator {
         {
             return;
         }
-        if matches!(guard.as_ref(), Some(DrainTaskHandle::Thread)) {
+        if let Some(DrainTaskHandle::Thread(th)) = guard.as_ref()
+            && !th.is_finished()
+        {
             return;
         }
 
@@ -359,8 +391,8 @@ impl ParkDrainCoordinator {
                         rt.block_on(run_local_drain_loop(ctx));
                     }
                 });
-            if spawn_res.is_ok() {
-                *guard = Some(DrainTaskHandle::Thread);
+            if let Ok(th) = spawn_res {
+                *guard = Some(DrainTaskHandle::Thread(th));
             }
         }
     }
@@ -461,7 +493,10 @@ async fn run_tokio_drain_loop(ctx: DrainLoopContext) {
         }
 
         if step.more_disk_batches || step.replayed_sqlite_rows > 0 {
-            tokio::time::sleep(INTER_BATCH_YIELD).await;
+            tokio::select! {
+                () = tokio::time::sleep(INTER_BATCH_YIELD) => {}
+                () = ctx.wake.notified() => {}
+            }
             continue;
         }
 
@@ -526,7 +561,10 @@ async fn run_local_drain_loop(ctx: DrainLoopContext) {
         }
 
         if step.more_disk_batches || step.replayed_sqlite_rows > 0 {
-            tokio::time::sleep(INTER_BATCH_YIELD).await;
+            tokio::select! {
+                () = tokio::time::sleep(INTER_BATCH_YIELD) => {}
+                () = ctx.wake.notified() => {}
+            }
             continue;
         }
 

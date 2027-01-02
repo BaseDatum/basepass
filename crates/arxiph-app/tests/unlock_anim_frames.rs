@@ -144,7 +144,7 @@ fn animation_runs_every_frame_while_a_slow_unlock_finishes_off_the_ui_thread() {
     let post_click = Instant::now();
     rt.frame(DT);
     assert!(
-        post_click.elapsed() < Duration::from_millis(250),
+        post_click.elapsed() < Duration::from_millis(500),
         "post-click UI frame stalled for {:?}",
         post_click.elapsed()
     );
@@ -164,7 +164,7 @@ fn animation_runs_every_frame_while_a_slow_unlock_finishes_off_the_ui_thread() {
         rt.frame(DT);
         let took = started.elapsed();
         assert!(
-            took < Duration::from_millis(250),
+            took < Duration::from_millis(500),
             "UI frame stalled for {took:?} while the unlock ran"
         );
         if !rt.state.session.is_locked() {

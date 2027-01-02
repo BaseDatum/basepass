@@ -1116,7 +1116,7 @@ impl ArxiphVault {
     /// [`PrivateBase`] handle (in-flight watch callbacks, blob bridge tasks) to drop so the
     /// SQLite file is really closed (required before iOS suspends the process).
     pub async fn close_with_grace(mut self, grace: Duration) -> bool {
-        self.park_drainer.stop();
+        self.park_drainer.stop_and_wait().await;
         self._items_watch.take();
         self._lock_sub.take();
         self.clear_search_index();

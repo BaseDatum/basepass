@@ -89,10 +89,22 @@ fn unlock_vault(
         password: secret_string(TEST_PASSWORD.to_owned()),
         configure_if_unset,
     }));
-    match wait_for_event(inbox, Duration::from_secs(45), |e| {
+    let unlocked_summary = match wait_for_event(inbox, Duration::from_secs(45), |e| {
         matches!(e, WorkerEvent::Unlocked(_))
     }) {
         WorkerEvent::Unlocked(snapshot) => snapshot.sync_summary,
+        _ => unreachable!(),
+    };
+    if unlocked_summary.is_some() {
+        return unlocked_summary;
+    }
+    // Unlock trims `sync_summary` off the initial fast snapshot and publishes it asynchronously
+    // via `SyncStatusUpdated`; request a fresh status if one is not already queued.
+    let _ = worker.send(WorkerCommand::RefreshSyncStatus);
+    match wait_for_event(inbox, Duration::from_secs(15), |e| {
+        matches!(e, WorkerEvent::SyncStatusUpdated(_))
+    }) {
+        WorkerEvent::SyncStatusUpdated(summary) => Some(*summary),
         _ => unreachable!(),
     }
 }
