@@ -1981,6 +1981,9 @@ pub struct AppState {
     /// `AppSpec::poll` clock of the last automatic sync-status refresh while the Sync & Devices
     /// panel is visible (`None` while hidden so re-entry refreshes immediately).
     pub sync_status_polled_at: Option<f64>,
+    /// User explicitly paused Private Base sync via the Pause Sync control (persisted in
+    /// `settings.json`, default `false`).
+    pub sync_paused: bool,
     /// Where the user was when the vault locked; the next unlock of the same vault puts them
     /// back (memory only, see [`crate::resume_state`]).
     pub resume: Option<crate::resume_state::ResumePoint>,
@@ -2103,6 +2106,7 @@ impl AppState {
             passkey_attempt: None,
             next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
+            sync_paused: false,
             resume: None,
         }
     }
@@ -2141,6 +2145,7 @@ impl AppState {
             passkey_attempt: None,
             next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
+            sync_paused: false,
             resume: None,
         }
     }
@@ -6628,6 +6633,7 @@ pub fn demo_vault_state(vault_name: impl Into<String>) -> ZeroizingVaultState {
         badge: arxiph_store::SyncBadgeState::Synced,
         label: "Synced · Private Base · E2EE".to_owned(),
         is_sync_running: true,
+        is_sync_paused: false,
         fully_synced: true,
         connected_peers: 1,
         pending_changes: 0,

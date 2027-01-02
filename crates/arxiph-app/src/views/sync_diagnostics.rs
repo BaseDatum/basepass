@@ -168,10 +168,10 @@ fn build_sync_status_card(
         .title("Private Base Sync Status")
         .gap(10.0);
 
-    let is_running = unlocked
+    let is_paused = unlocked
         .sync_summary
         .as_ref()
-        .is_some_and(|s| s.is_sync_running);
+        .map_or(state.sync_paused, |s| s.is_sync_paused);
 
     let sync_now_running = unlocked.sync_now_running;
     let controls = row()
@@ -200,24 +200,27 @@ fn build_sync_status_card(
         )
         .child(
             crate::views::components::scroll_safe_disabled(
-                Button::new(if is_running {
-                    "Pause Sync"
-                } else {
+                Button::new(if is_paused {
                     "Resume Sync"
+                } else {
+                    "Pause Sync"
                 })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
                 .press_on_return(true)
                 .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    let next_running = is_paused;
+                    s.sync_paused = !next_running;
+                    security::persist_app_settings_async(s);
                     if let Some(worker) = &s.worker {
                         let _ = worker.send(WorkerCommand::SetSyncRunning {
-                            running: !is_running,
+                            running: next_running,
                         });
                         tx.announce(
-                            if is_running {
-                                "Pausing Private Base sync"
-                            } else {
+                            if next_running {
                                 "Resuming Private Base sync"
+                            } else {
+                                "Pausing Private Base sync"
                             },
                             LiveRegion::Polite,
                         );

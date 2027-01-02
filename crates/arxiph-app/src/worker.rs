@@ -446,6 +446,11 @@ pub enum WorkerCommand {
     SetRecoveryPlatformKeyOptIn {
         enabled: bool,
     },
+    /// Restore the user's persisted Pause Sync preference before opening the vault. Off by
+    /// default so sync always starts running unless the user explicitly pressed Pause Sync.
+    SetSyncPaused {
+        paused: bool,
+    },
     /// Wave 3 desktop shell command (local IPC server, IPC approval responses, CTAP prompts).
     Desktop(crate::desktop_state::DesktopCommand),
     /// Shut down the background worker cleanly.
@@ -748,6 +753,10 @@ impl fmt::Debug for WorkerCommand {
             Self::SetRecoveryPlatformKeyOptIn { enabled } => f
                 .debug_struct("SetRecoveryPlatformKeyOptIn")
                 .field("enabled", enabled)
+                .finish(),
+            Self::SetSyncPaused { paused } => f
+                .debug_struct("SetSyncPaused")
+                .field("paused", paused)
                 .finish(),
             Self::Views(cmd) => f.debug_tuple("Views").field(cmd).finish(),
             Self::FeatureViews(cmd) => f.debug_tuple("W4Views").field(cmd).finish(),
@@ -1595,6 +1604,12 @@ struct WorkerState {
     suspended: bool,
     /// Owner opted in to the synchronizable platform recovery key store (default off).
     recovery_platform_key_opt_in: bool,
+    /// User explicitly paused Private Base sync (`Pause Sync` control). Default `false`; never
+    /// set by lock, background suspend, or teardown.
+    sync_paused: bool,
+    /// Background watcher waiting for Private Base's async `after_reopen` sync startup after
+    /// unlock so the UI refreshes from "Syncing…" to live status without blocking unlock.
+    sync_ready_task: Option<tokio::task::JoinHandle<()>>,
     /// New account password typed on the lock screen before this device adopted it (kept only
     /// until the previous local password is entered once).
     pending_account_password: Option<SecretString>,
@@ -1701,6 +1716,8 @@ async fn run_worker_loop(
         lan_join: None,
         suspended: false,
         recovery_platform_key_opt_in: false,
+        sync_paused: false,
+        sync_ready_task: None,
         pending_account_password: None,
         pending_previous_password: None,
         loopback: cmd_tx.clone(),
@@ -1852,6 +1869,9 @@ async fn run_worker_loop(
                 state.onboarding_session_password = None;
                 state.blob_subscription = None;
                 state.recovery_status_sub = None;
+                if let Some(task) = state.sync_ready_task.take() {
+                    task.abort();
+                }
                 if let (Some(sub_id), Some(vault)) =
                     (state.agent_event_sub_id.take(), state.vault.as_ref())
                 {
@@ -1900,6 +1920,9 @@ async fn run_worker_loop(
             }
             WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled } => {
                 state.recovery_platform_key_opt_in = enabled;
+            }
+            WorkerCommand::SetSyncPaused { paused } => {
+                state.sync_paused = paused;
             }
             WorkerCommand::RefreshVault => {
                 state.refresh_pending.store(false, Ordering::Release);
@@ -2309,6 +2332,10 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::SetSyncRunning { running } => {
+                state.sync_paused = !running;
+                if !running && let Some(task) = state.sync_ready_task.take() {
+                    task.abort();
+                }
                 if let Some(vault) = state.vault.as_ref() {
                     let res = if running {
                         vault.start_sync().await
@@ -4447,6 +4474,12 @@ async fn run_worker_loop(
                 }
             }
         }
+        // This worker runs on a single-threaded Tokio runtime. Yield once between commands so
+        // spawned background tasks (such as Private Base's `after_reopen` `SyncService::start`
+        // and `sync_ready_task`) are never starved by synchronous command polling.
+        if urgent_rx.is_empty() {
+            tokio::task::yield_now().await;
+        }
     }
 }
 
@@ -4891,7 +4924,10 @@ fn local_vault_privatebase_options(state: &WorkerState) -> privatebase::Options 
     {
         pb_opts = pb_opts.platform_key_store(store);
     }
-    state.client_config.apply_to_privatebase_options(pb_opts)
+    state
+        .client_config
+        .apply_to_privatebase_options(pb_opts)
+        .network_enabled(!state.sync_paused)
 }
 
 /// Legacy Private Base database name used for the local vault before it was pinned to
@@ -5027,7 +5063,7 @@ async fn close_vault_handle(mut vault: Arc<ArxiphVault>, grace: Duration) -> boo
             Ok(owned) => return owned.close_with_grace(grace).await,
             Err(shared) => {
                 if tokio::time::Instant::now() >= deadline {
-                    let _ = shared.stop_sync().await;
+                    shared.privatebase().stop_sync().await;
                     tracing::warn!("vault still shared at suspend; stopped sync only");
                     return false;
                 }
@@ -5612,6 +5648,9 @@ fn bind_vault_listeners(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox
 /// Drop every listener bound to the open vault handle.
 fn release_vault_listeners(state: &mut WorkerState) {
     if let Some(task) = state.change_task.take() {
+        task.abort();
+    }
+    if let Some(task) = state.sync_ready_task.take() {
         task.abort();
     }
     state.display_watches.clear();
@@ -6508,6 +6547,45 @@ fn attach_unlocked_subscriptions(
         }) {
             state.agent_event_sub_id = Some(sub_id);
         }
+    }
+    if !state.sync_paused
+        && !vault.privatebase().is_sync_running()
+        && state
+            .sync_ready_task
+            .as_ref()
+            .is_none_or(tokio::task::JoinHandle::is_finished)
+    {
+        let watch_vault = Arc::clone(vault);
+        let watch_inbox = inbox.clone();
+        state.sync_ready_task = Some(tokio::spawn(async move {
+            // Private Base's `QuickstartHostHooks::after_reopen` starts `SyncService` in a
+            // background task after unlock. Wait off the unlock path for it to come up, nudge
+            // `start_sync()` once if a transient startup error prevented it, and push a fresh
+            // summary so the sidebar and Settings update immediately.
+            for _ in 0..40 {
+                if watch_vault.is_locked() || watch_vault.is_sync_paused() {
+                    return;
+                }
+                if watch_vault.privatebase().is_sync_running() {
+                    if let Ok(summary) = watch_vault.sync_summary() {
+                        watch_inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+                    }
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            if watch_vault.is_locked() || watch_vault.is_sync_paused() {
+                return;
+            }
+            if !watch_vault.privatebase().is_sync_running()
+                && let Err(err) = watch_vault.start_sync().await
+            {
+                tracing::warn!(error = %err, "background sync start after unlock failed");
+            }
+            if let Ok(summary) = watch_vault.sync_summary() {
+                watch_inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
+            }
+        }));
     }
 }
 

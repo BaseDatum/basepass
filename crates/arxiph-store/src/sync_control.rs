@@ -53,6 +53,10 @@ pub struct VaultSyncSummary {
     pub badge: SyncBadgeState,
     pub label: String,
     pub is_sync_running: bool,
+    /// `true` only when the user explicitly paused sync (never while sync is starting up after
+    /// launch or unlock).
+    #[serde(default)]
+    pub is_sync_paused: bool,
     pub fully_synced: bool,
     pub connected_peers: usize,
     pub pending_changes: u64,
@@ -228,6 +232,12 @@ pub enum DeviceLinkState {
 }
 
 impl DeviceLinkState {
+    /// `true` when this device counts as connected in the summary line ("N connected devices").
+    #[must_use]
+    pub const fn is_connected(self) -> bool {
+        matches!(self, Self::Synced | Self::CatchingUp)
+    }
+
     /// Plain-language state for the device list and CLI.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -242,6 +252,11 @@ impl DeviceLinkState {
         }
     }
 }
+
+/// How recently a completed sync round with zero pending changes and no fatal error still counts
+/// as healthy between Private Base's short-lived catch-up sessions (covers `"Last synced just
+/// now"` with margin for periodic reconcile backoff).
+pub const RECENT_SYNC_HEALTHY_WINDOW_MS: u64 = 120_000;
 
 /// How the last finished connection with a device travelled (Private Base records a path only
 /// when a session ends, so this is the most recent recorded path, not necessarily the live one).
@@ -315,12 +330,130 @@ impl SyncDeviceRow {
     }
 }
 
-/// Rows for the device list: every peer in `peers`, joined by device id to its most recent
-/// recorded connection path in `paths`.
 #[cfg(feature = "sync")]
-fn build_device_rows(
+fn is_fatal_peer_error(err: Option<&str>) -> bool {
+    let Some(raw) = err else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("revoked")
+        || lower.contains("unauthorized")
+        || lower.contains("not an authorized")
+        || lower.contains("account_mismatch")
+        || lower.contains("account mismatch")
+        || lower.contains("unsupported protocol")
+        || lower.contains("unsupported_version")
+        || lower.contains("protocol mismatch")
+        || lower.contains("membership log fork")
+        || lower.contains("conflicting fork")
+        || lower.contains("invalid peer session signature")
+        || lower.contains("forged author")
+        || lower.contains("stale key generation")
+        || lower.contains("unknown data key generation")
+        || lower.contains("quarantined")
+}
+
+#[cfg(feature = "sync")]
+fn is_transient_peer_error(err: Option<&str>) -> bool {
+    let Some(raw) = err else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("database locked")
+        || lower.contains("database is locked")
+        || lower.contains("sealed")
+        || lower.contains("relay balance")
+        || lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("closed")
+        || lower.contains("eof")
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connect failed")
+        || lower.contains("stream")
+        || lower.contains("tls")
+        || lower.contains("shutting down")
+        || lower.contains("not open")
+}
+
+/// Derive one peer's display health deterministically from its observed facts, identically on
+/// every platform.
+///
+/// Private Base's per-peer state tracks the most recent short-lived session attempt, so a
+/// transient non-fatal error (such as the other device briefly locking, a relay quota refusal
+/// while LAN works, or a concurrent stream reset) can leave `PeerSyncState::Error` on one side
+/// even though the peer just synced over a direct link with zero pending changes. A peer that
+/// synced within [`RECENT_SYNC_HEALTHY_WINDOW_MS`] with zero pending changes and no fatal
+/// auth/protocol/membership error is healthy (`Synced`), not `"Needs attention"`.
+#[cfg(feature = "sync")]
+#[must_use]
+pub fn resolve_peer_link_state(
+    peer: &privatebase::sync_engine::PeerSyncStatus,
+    current_path: Option<DevicePath>,
+    last_path: Option<DevicePath>,
+    now_unix_ms: u64,
+) -> DeviceLinkState {
+    let has_pending = peer.pending_outbound_changes > 0 || peer.pending_inbound_records > 0;
+    let has_open_session = current_path.is_some();
+    let synced_recently = peer
+        .last_sync_unix_ms
+        .is_some_and(|at| now_unix_ms.saturating_sub(at) <= RECENT_SYNC_HEALTHY_WINDOW_MS);
+    let has_direct_link = matches!(
+        current_path.or(last_path),
+        Some(DevicePath::DirectLocalNetwork | DevicePath::DirectInternet | DevicePath::Direct)
+    );
+
+    match peer.state {
+        PeerSyncState::Synced => DeviceLinkState::Synced,
+        PeerSyncState::CatchingUp => DeviceLinkState::CatchingUp,
+        PeerSyncState::Connecting => DeviceLinkState::Connecting,
+        PeerSyncState::Paused => DeviceLinkState::Paused,
+        PeerSyncState::Error => {
+            if is_fatal_peer_error(peer.last_error.as_deref()) {
+                DeviceLinkState::Error
+            } else if has_open_session {
+                if has_pending {
+                    DeviceLinkState::CatchingUp
+                } else {
+                    DeviceLinkState::Synced
+                }
+            } else if !has_pending && synced_recently {
+                DeviceLinkState::Synced
+            } else if !has_pending
+                && peer.last_sync_unix_ms.is_some()
+                && is_transient_peer_error(peer.last_error.as_deref())
+            {
+                DeviceLinkState::Offline
+            } else {
+                DeviceLinkState::Error
+            }
+        }
+        PeerSyncState::Offline | PeerSyncState::Disconnected => {
+            if has_open_session {
+                if has_pending {
+                    DeviceLinkState::CatchingUp
+                } else {
+                    DeviceLinkState::Synced
+                }
+            } else if !has_pending && synced_recently && has_direct_link {
+                DeviceLinkState::Synced
+            } else if peer.state == PeerSyncState::Offline {
+                DeviceLinkState::Offline
+            } else {
+                DeviceLinkState::Disconnected
+            }
+        }
+    }
+}
+
+/// Rows for the device list: every peer in `peers`, joined by device id to its most recent
+/// recorded connection path in `paths`, with health resolved consistently at `now_unix_ms`.
+#[cfg(feature = "sync")]
+#[must_use]
+pub fn build_device_rows_at(
     peers: &[privatebase::sync_engine::PeerSyncStatus],
     paths: &[privatebase::sync_engine::ConnectionPathRecord],
+    now_unix_ms: u64,
 ) -> Vec<SyncDeviceRow> {
     use privatebase::sync_engine::{ChosenDialPath, ConnectionPathKind};
     peers
@@ -342,24 +475,18 @@ fn build_device_rows(
             let device_id_hex = peer.peer_device_id.to_string();
             let name =
                 crate::device_names::DeviceLabel::new(&device_id_hex, peer.device_name.as_deref());
+            let current_path = peer.current_path.map(|path| match path {
+                PeerConnectionPath::SameNetwork => DevicePath::DirectLocalNetwork,
+                PeerConnectionPath::Direct => DevicePath::DirectInternet,
+                PeerConnectionPath::Relay => DevicePath::Relay,
+            });
+            let state = resolve_peer_link_state(peer, current_path, last_path, now_unix_ms);
             SyncDeviceRow {
                 label: name.primary(),
                 name: name.name,
                 device_id_hex,
-                current_path: peer.current_path.map(|path| match path {
-                    PeerConnectionPath::SameNetwork => DevicePath::DirectLocalNetwork,
-                    PeerConnectionPath::Direct => DevicePath::DirectInternet,
-                    PeerConnectionPath::Relay => DevicePath::Relay,
-                }),
-                state: match peer.state {
-                    PeerSyncState::Disconnected => DeviceLinkState::Disconnected,
-                    PeerSyncState::Connecting => DeviceLinkState::Connecting,
-                    PeerSyncState::CatchingUp => DeviceLinkState::CatchingUp,
-                    PeerSyncState::Synced => DeviceLinkState::Synced,
-                    PeerSyncState::Paused => DeviceLinkState::Paused,
-                    PeerSyncState::Error => DeviceLinkState::Error,
-                    PeerSyncState::Offline => DeviceLinkState::Offline,
-                },
+                current_path,
+                state,
                 last_path,
                 last_sync_unix_ms: peer.last_sync_unix_ms,
             }
@@ -469,6 +596,7 @@ impl ArxiphVault {
     pub fn sync_summary(&self) -> Result<VaultSyncSummary, StoreError> {
         let pb = self.privatebase();
         let is_sync_running = pb.is_sync_running();
+        let is_sync_paused = self.is_sync_paused();
         let park = pb.park_status();
         let local_peer_addr = pb.local_peer_addr().map(|addr| format_peer_addr(&addr));
         let virtual_device_endpoint = pb.virtual_device_endpoint().map(str::to_owned);
@@ -483,7 +611,9 @@ impl ArxiphVault {
                     },
                     format!("{parked_updates} parked while locked"),
                 )
-            } else if is_sync_running {
+            } else if is_sync_paused {
+                (SyncBadgeState::Paused, "Locked · sync paused".to_owned())
+            } else if is_sync_running || pb.lock_controller().is_receive_and_park() {
                 (SyncBadgeState::Paused, "Locked · receiving".to_owned())
             } else {
                 (SyncBadgeState::Paused, "Locked · sync paused".to_owned())
@@ -492,6 +622,7 @@ impl ArxiphVault {
                 badge,
                 label,
                 is_sync_running,
+                is_sync_paused,
                 fully_synced: false,
                 connected_peers: 0,
                 pending_changes: 0,
@@ -517,12 +648,27 @@ impl ArxiphVault {
                 .then(|| virtual_device.endpoint.clone())
                 .flatten()
         });
-        let snapshot = pb.status().map_err(StoreError::from_privatebase)?;
+        let mut snapshot = pb.status().map_err(StoreError::from_privatebase)?;
         let relay_balance = pb.relay_balance().ok().flatten();
-        let paths = pb
+        let (paths, peer_links) = pb
             .database()
-            .map(|db| db.connection_path_stats().connections)
+            .map(|db| (db.connection_path_stats().connections, db.peer_status()))
             .unwrap_or_default();
+        // Keep the newest completed sync timestamp per device: a stale transport PeerId failing
+        // after a peer restarted must not overwrite a newer sync timestamp from its active PeerId.
+        for peer in &mut snapshot.peers {
+            if let Some(latest_ms) = peer_links
+                .iter()
+                .filter(|link| link.device_id == Some(peer.peer_device_id))
+                .filter_map(|link| link.last_sync_unix_ms)
+                .max()
+            {
+                peer.last_sync_unix_ms = Some(
+                    peer.last_sync_unix_ms
+                        .map_or(latest_ms, |t| t.max(latest_ms)),
+                );
+            }
+        }
         let breakdown = if snapshot.parked_change_count > 0
             || snapshot.active_conditions.iter().any(|c| {
                 matches!(
@@ -536,17 +682,19 @@ impl ArxiphVault {
             ParkedBreakdown::default()
         };
 
-        let mut summary = build_sync_summary(
+        let mut summary = build_sync_summary_at(
             &snapshot,
+            &paths,
             is_sync_running,
+            is_sync_paused,
             &park,
             local_peer_addr,
             virtual_device_endpoint,
             relay_balance.as_ref(),
             &breakdown,
+            crate::util::system_now_ms(),
         );
         summary.virtual_device = virtual_device;
-        summary.devices = build_device_rows(&snapshot.peers, &paths);
         summary.lan_discovery = lan_discovery;
         Ok(summary)
     }
@@ -676,6 +824,7 @@ impl ArxiphVault {
     /// Start or resume background P2P and virtual-device sync on this vault.
     #[cfg(feature = "sync")]
     pub async fn start_sync(&self) -> Result<(), StoreError> {
+        self.set_sync_paused_flag(false);
         privatebase::sync_engine::ensure_crypto_provider();
         self.privatebase()
             .start_sync()
@@ -686,6 +835,7 @@ impl ArxiphVault {
     /// Pause background P2P and virtual-device sync without closing SQLite.
     #[cfg(feature = "sync")]
     pub async fn stop_sync(&self) -> Result<(), StoreError> {
+        self.set_sync_paused_flag(true);
         self.privatebase().stop_sync().await;
         Ok(())
     }
@@ -857,6 +1007,7 @@ async fn open_lan_joined_inner(
         &options.privatebase_options,
     )?;
     let relay_ws_url = crate::vault::link_relay_ws_url_for(&options.privatebase_options);
+    let sync_paused = !options.privatebase_options.network_enabled;
     let pb_options = options
         .privatebase_options
         .lan_joined(result)
@@ -891,6 +1042,7 @@ async fn open_lan_joined_inner(
         false,
     )?;
     vault.set_db_path(path.to_path_buf());
+    vault.set_sync_paused_flag(sync_paused);
     vault.set_link_relay_ws_url(relay_ws_url);
     Ok(vault)
 }
@@ -914,6 +1066,7 @@ async fn join_with_invite_inner(
     )?;
 
     let relay_ws_url = crate::vault::link_relay_ws_url_for(&options.privatebase_options);
+    let sync_paused = !options.privatebase_options.network_enabled;
     let pb = Arc::new(
         PrivateBase::join_with(path, trimmed, options.privatebase_options)
             .await
@@ -928,29 +1081,33 @@ async fn join_with_invite_inner(
         false,
     )?;
     vault.set_db_path(path.to_path_buf());
+    vault.set_sync_paused_flag(sync_paused);
     vault.set_link_relay_ws_url(relay_ws_url);
     Ok(vault)
 }
 
+/// Build a [`VaultSyncSummary`] deterministically from Private Base snapshot and path facts at
+/// `now_unix_ms`. Shared identically across desktop, iOS, Android, and CLI so every platform
+/// computes the same per-peer health and connected-device count from the same facts.
 #[cfg(feature = "sync")]
-fn build_sync_summary(
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn build_sync_summary_at(
     snapshot: &SyncStatusSnapshot,
+    paths: &[privatebase::sync_engine::ConnectionPathRecord],
     is_sync_running: bool,
+    is_sync_paused: bool,
     park: &ParkStatusSnapshot,
     local_peer_addr: Option<String>,
     virtual_device_endpoint: Option<String>,
     relay_balance: Option<&RelayBalanceStatus>,
     breakdown: &ParkedBreakdown,
+    now_unix_ms: u64,
 ) -> VaultSyncSummary {
-    let connected_peers = snapshot
-        .peers
+    let devices = build_device_rows_at(&snapshot.peers, paths, now_unix_ms);
+    let connected_peers = devices
         .iter()
-        .filter(|peer| {
-            matches!(
-                peer.state,
-                PeerSyncState::Synced | PeerSyncState::CatchingUp
-            )
-        })
+        .filter(|device| device.state.is_connected())
         .count();
 
     let peer_pending: u64 = snapshot.peers.iter().fold(0u64, |acc, peer| {
@@ -974,25 +1131,33 @@ fn build_sync_summary(
         .map(|cond| &cond.kind)
         .collect();
     let relay_exhausted = relay_balance.is_some_and(|bal| bal.exhausted && !bal.exempt);
-    let attention = summarize_attention(&blocking, breakdown, relay_exhausted, &snapshot.peers);
+    let failing_peers: Vec<privatebase::sync_engine::PeerSyncStatus> = snapshot
+        .peers
+        .iter()
+        .zip(&devices)
+        .filter(|(_, row)| row.state == DeviceLinkState::Error)
+        .map(|(peer, _)| peer.clone())
+        .collect();
+    let attention = summarize_attention(&blocking, breakdown, relay_exhausted, &failing_peers);
     let blocking_conditions = attention.headlines;
 
     let has_active_transfer = snapshot.settle_progress.in_progress
         || pending_changes > 0
-        || snapshot.peers.iter().any(|peer| {
+        || devices.iter().any(|device| {
             matches!(
-                peer.state,
-                PeerSyncState::Connecting | PeerSyncState::CatchingUp
+                device.state,
+                DeviceLinkState::Connecting | DeviceLinkState::CatchingUp
             )
         });
     let all_peers_unreachable =
-        !snapshot.peers.is_empty() && connected_peers == 0 && virtual_device_endpoint.is_none();
+        !devices.is_empty() && connected_peers == 0 && virtual_device_endpoint.is_none();
 
     let (badge, label) = classify_sync_badge(
         snapshot.is_stuck,
         !blocking_conditions.is_empty(),
         parked_updates,
         is_sync_running,
+        is_sync_paused,
         has_active_transfer,
         all_peers_unreachable,
         snapshot.fully_synced,
@@ -1018,6 +1183,7 @@ fn build_sync_summary(
         badge,
         label,
         is_sync_running,
+        is_sync_paused,
         fully_synced: snapshot.fully_synced,
         connected_peers,
         pending_changes,
@@ -1025,7 +1191,7 @@ fn build_sync_summary(
         local_peer_addr,
         virtual_device_endpoint,
         relay_balance: relay_balance.map(relay_balance_summary),
-        devices: Vec::new(),
+        devices,
         is_stuck: snapshot.is_stuck,
         blocking_conditions,
         blocking_details: attention.details,
@@ -1190,6 +1356,7 @@ fn classify_sync_badge(
     has_blocking_conditions: bool,
     parked_updates: u64,
     is_sync_running: bool,
+    is_sync_paused: bool,
     has_active_transfer: bool,
     all_peers_unreachable: bool,
     fully_synced: bool,
@@ -1207,8 +1374,11 @@ fn classify_sync_badge(
             format!("{parked_updates} parked"),
         );
     }
-    if !is_sync_running {
+    if is_sync_paused {
         return (SyncBadgeState::Paused, "Sync paused".to_owned());
+    }
+    if !is_sync_running {
+        return (SyncBadgeState::Syncing, "Syncing…".to_owned());
     }
     if has_active_transfer {
         return (SyncBadgeState::Syncing, "Syncing…".to_owned());
@@ -1256,30 +1426,42 @@ mod tests {
     #[cfg(feature = "sync")]
     #[test]
     fn classify_sync_badge_prioritizes_attention_parked_paused_syncing_offline_synced() {
-        let (badge, _) = classify_sync_badge(true, false, 3, true, true, false, false, 1, true);
+        let (badge, _) =
+            classify_sync_badge(true, false, 3, true, false, true, false, false, 1, true);
         assert_eq!(badge, SyncBadgeState::Attention);
 
         let (badge, label) =
-            classify_sync_badge(false, false, 4, true, false, false, true, 1, true);
+            classify_sync_badge(false, false, 4, true, false, false, false, true, 1, true);
         assert_eq!(badge, SyncBadgeState::Parked { parked_count: 4 });
         assert_eq!(label, "4 parked");
 
-        let (badge, _) = classify_sync_badge(false, false, 0, false, false, false, true, 0, false);
+        // Explicitly paused by the user.
+        let (badge, label) =
+            classify_sync_badge(false, false, 0, false, true, false, false, true, 0, false);
         assert_eq!(badge, SyncBadgeState::Paused);
+        assert_eq!(label, "Sync paused");
 
-        let (badge, _) = classify_sync_badge(false, false, 0, true, true, false, false, 1, false);
+        // Starting up after relaunch/unlock (not user-paused): never shows "Sync paused".
+        let (badge, label) =
+            classify_sync_badge(false, false, 0, false, false, false, false, true, 0, false);
+        assert_eq!(badge, SyncBadgeState::Syncing);
+        assert_eq!(label, "Syncing…");
+
+        let (badge, _) =
+            classify_sync_badge(false, false, 0, true, false, true, false, false, 1, false);
         assert_eq!(badge, SyncBadgeState::Syncing);
 
-        let (badge, _) = classify_sync_badge(false, false, 0, true, false, true, true, 0, false);
+        let (badge, _) =
+            classify_sync_badge(false, false, 0, true, false, false, true, true, 0, false);
         assert_eq!(badge, SyncBadgeState::Offline);
 
         let (badge, label) =
-            classify_sync_badge(false, false, 0, true, false, false, true, 1, false);
+            classify_sync_badge(false, false, 0, true, false, false, false, true, 1, false);
         assert_eq!(badge, SyncBadgeState::Synced);
         assert_eq!(label, "Synced");
 
         let (badge, label) =
-            classify_sync_badge(false, false, 0, true, false, false, true, 0, false);
+            classify_sync_badge(false, false, 0, true, false, false, false, true, 0, false);
         assert_eq!(badge, SyncBadgeState::Synced);
         assert_eq!(label, "Synced (local)");
     }
@@ -1530,7 +1712,7 @@ mod tests {
                 30,
             ),
         ];
-        let rows = build_device_rows(&[lan, relayed, never], &paths);
+        let rows = build_device_rows_at(&[lan, relayed, never], &paths, 1_000_000 + 5 * 60_000);
         assert_eq!(rows.len(), 3);
 
         assert_eq!(rows[0].label, format!("device {}", "3f".repeat(4)));
@@ -1550,7 +1732,113 @@ mod tests {
         assert_eq!(rows[2].last_path, None);
         assert_eq!(rows[2].last_sync_label(5_000), "Not synced yet");
 
-        assert!(build_device_rows(&[], &paths).is_empty());
+        assert!(build_device_rows_at(&[], &paths, 5_000).is_empty());
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn peer_health_is_symmetric_and_recent_direct_sync_is_healthy() {
+        use privatebase::sync_engine::{
+            ChosenDialPath, ConflictCounts, ConnectionPathKind, SettleProgress, WalHealthReport,
+        };
+
+        let now_ms = 1_800_000_000_000_u64;
+        let synced_just_now_ms = now_ms - 5_000;
+
+        // Owner report scenario: peer 0xa8 (Mac "333") synced just now over Direct · same network
+        // with 0 pending changes, while a transient session error left raw `PeerSyncState::Error`.
+        let mut peer_transient_err = peer(0xa8, PeerSyncState::Error, 0);
+        peer_transient_err.device_name = Some("333".to_owned());
+        peer_transient_err.last_sync_unix_ms = Some(synced_just_now_ms);
+        peer_transient_err.last_error = Some("database is locked".to_owned());
+
+        let mut peer_clean_synced = peer_transient_err.clone();
+        peer_clean_synced.state = PeerSyncState::Synced;
+        peer_clean_synced.last_error = None;
+
+        let paths = [path_record(
+            1,
+            Some(0xa8),
+            ConnectionPathKind::Direct,
+            ChosenDialPath::LanDirect,
+            synced_just_now_ms,
+        )];
+
+        let make_snapshot = |p: privatebase::sync_engine::PeerSyncStatus| SyncStatusSnapshot {
+            database_id: privatebase::DatabaseId::from_bytes([1; 32]),
+            database_name: "main".to_owned(),
+            device_id: crdt_merge::DeviceId([0x01; 32]),
+            peers: vec![p],
+            settle_progress: SettleProgress::default(),
+            conflict_counts: ConflictCounts::default(),
+            parked_change_count: 0,
+            active_conditions: Vec::new(),
+            wal_health: WalHealthReport::default(),
+            is_stuck: false,
+            blobs: Default::default(),
+            fully_synced: true,
+        };
+
+        let park = ParkStatusSnapshot::default();
+        let breakdown = ParkedBreakdown::default();
+
+        // Side A (e.g. Mac) sees clean `Synced`; Side B (e.g. iPhone) saw a transient error after
+        // the same direct sync just now. Both compute identical healthy state and connected count.
+        let summary_a = build_sync_summary_at(
+            &make_snapshot(peer_clean_synced),
+            &paths,
+            true,
+            false,
+            &park,
+            None,
+            None,
+            None,
+            &breakdown,
+            now_ms,
+        );
+        let summary_b = build_sync_summary_at(
+            &make_snapshot(peer_transient_err),
+            &paths,
+            true,
+            false,
+            &park,
+            None,
+            None,
+            None,
+            &breakdown,
+            now_ms,
+        );
+
+        assert_eq!(summary_a.devices[0].state, DeviceLinkState::Synced);
+        assert_eq!(summary_b.devices[0].state, DeviceLinkState::Synced);
+        assert_ne!(summary_b.devices[0].state.label(), "Needs attention");
+        assert_eq!(summary_a.connected_peers, 1);
+        assert_eq!(summary_b.connected_peers, 1);
+        assert_eq!(summary_a.badge, SyncBadgeState::Synced);
+        assert_eq!(summary_b.badge, SyncBadgeState::Synced);
+        assert_eq!(summary_b.label, "Synced");
+        assert!(summary_b.blocking_details.is_empty());
+
+        // A genuine fatal error (e.g. revoked device or protocol mismatch) still shows Needs attention
+        // and does not count as connected.
+        let mut peer_fatal = peer(0xa8, PeerSyncState::Error, 0);
+        peer_fatal.last_sync_unix_ms = Some(synced_just_now_ms);
+        peer_fatal.last_error = Some("device has been removed (revoked)".to_owned());
+        let fatal_summary = build_sync_summary_at(
+            &make_snapshot(peer_fatal),
+            &paths,
+            true,
+            false,
+            &park,
+            None,
+            None,
+            None,
+            &breakdown,
+            now_ms,
+        );
+        assert_eq!(fatal_summary.devices[0].state, DeviceLinkState::Error);
+        assert_eq!(fatal_summary.devices[0].state.label(), "Needs attention");
+        assert_eq!(fatal_summary.connected_peers, 0);
     }
 
     #[cfg(feature = "sync")]

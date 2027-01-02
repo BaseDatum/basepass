@@ -88,6 +88,9 @@ fn main() {
                     let _ =
                         worker.send(WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled: true });
                 }
+                if state.sync_paused {
+                    let _ = worker.send(WorkerCommand::SetSyncPaused { paused: true });
+                }
                 let _ = worker.send(WorkerCommand::OpenVault {
                     path: db_path,
                     vault_name: state.vault_name.clone(),

@@ -107,9 +107,12 @@ pub use shared::{
     rotate_shares_after_device_removal,
 };
 pub use sync_control::{
-    DeviceLinkState, DevicePath, FirstSyncProgress, RelayBalanceScope, RelayBalanceSource,
-    RelayBalanceSummary, SyncBadgeState, SyncDeviceRow, VaultSyncSummary,
+    DeviceLinkState, DevicePath, FirstSyncProgress, RECENT_SYNC_HEALTHY_WINDOW_MS,
+    RelayBalanceScope, RelayBalanceSource, RelayBalanceSummary, SyncBadgeState, SyncDeviceRow,
+    VaultSyncSummary,
 };
+#[cfg(feature = "sync")]
+pub use sync_control::{build_device_rows_at, build_sync_summary_at, resolve_peer_link_state};
 pub use tags::TagRecord;
 pub use traits::{ItemFilter, VaultStore};
 pub use trash::{TRASH_RETENTION_MS, TrashPurgeReport};

@@ -74,6 +74,9 @@ pub struct PersistedAppSettings {
     pub recovery_platform_key_opt_in: bool,
     /// Check GitHub Releases for app updates on launch and every 6 h (default on).
     pub auto_update_check: bool,
+    /// User explicitly paused Private Base sync (`Pause Sync` button). Default `false`; never set
+    /// by lifecycle lock, background suspend, or app teardown.
+    pub sync_paused: bool,
 }
 
 impl Default for PersistedAppSettings {
@@ -98,6 +101,7 @@ impl Default for PersistedAppSettings {
             vault_proxy_configs: BTreeMap::new(),
             recovery_platform_key_opt_in: false,
             auto_update_check: true,
+            sync_paused: false,
         }
     }
 }
@@ -195,6 +199,7 @@ impl PersistedAppSettings {
             vault_proxy_configs: existing_proxy,
             recovery_platform_key_opt_in: state.desktop.security.recovery_platform_key_opt_in,
             auto_update_check: state.desktop.update.auto_check,
+            sync_paused: state.sync_paused,
         }
     }
 
@@ -217,6 +222,7 @@ impl PersistedAppSettings {
         state.desktop.security.recovery_platform_key_opt_in = self.recovery_platform_key_opt_in;
         state.desktop.keep_running_in_tray = self.keep_running_in_tray;
         state.desktop.update.auto_check = self.auto_update_check;
+        state.sync_paused = self.sync_paused;
         state.desktop.notify_agent_requests = self.notify_agent_requests;
         if state.desktop.security.capture_support == CaptureProtectionSupport::Supported {
             state.desktop.security.exclude_from_capture = self.exclude_from_capture;
@@ -517,6 +523,7 @@ mod tests {
             notify_agent_requests: false,
             recovery_platform_key_opt_in: true,
             auto_update_check: false,
+            sync_paused: true,
             vault_mcp_configs: BTreeMap::from([(
                 "/tmp/personal.db".to_owned(),
                 McpServerPersistedConfig {

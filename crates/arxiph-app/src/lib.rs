@@ -338,6 +338,9 @@ pub fn prepare_mobile_live_state(db_path: std::path::PathBuf) -> AppState {
                 let _ = worker
                     .send(worker::WorkerCommand::SetRecoveryPlatformKeyOptIn { enabled: true });
             }
+            if state.sync_paused {
+                let _ = worker.send(worker::WorkerCommand::SetSyncPaused { paused: true });
+            }
             let _ = worker.send(worker::WorkerCommand::OpenVault {
                 path: db_path,
                 vault_name: state.vault_name.clone(),

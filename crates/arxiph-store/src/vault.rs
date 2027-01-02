@@ -402,6 +402,9 @@ pub struct ArxiphVault {
     /// fetch scheduler cannot start while sealed and needs a sync restart after unlock).
     #[cfg(feature = "sync")]
     sync_started_sealed: AtomicBool,
+    /// `true` only when the user explicitly paused sync (or the handle was opened with
+    /// `network_enabled = false`). Lifecycle seal/unlock/teardown never sets this flag.
+    sync_paused: AtomicBool,
     search_index: Arc<RwLock<InMemorySearchIndex>>,
     changes_tx: broadcast::Sender<ItemChangeEvent>,
     revision: Arc<AtomicU64>,
@@ -459,6 +462,7 @@ impl ArxiphVault {
             &options.privatebase_options,
         )?;
         let is_join = options.privatebase_options.invite.is_some();
+        let sync_paused = !options.privatebase_options.network_enabled;
         let install_items_watch =
             options.profile != VaultProfile::Mobile || options.privatebase_options.network_enabled;
         let relay_ws_url = link_relay_ws_url_for(&options.privatebase_options);
@@ -479,6 +483,7 @@ impl ArxiphVault {
             install_items_watch,
         )?;
         vault.set_db_path(db_path);
+        vault.set_sync_paused_flag(sync_paused);
         vault.set_link_relay_ws_url(relay_ws_url);
         Ok(vault)
     }
@@ -524,7 +529,19 @@ impl ArxiphVault {
         profile: VaultProfile,
     ) -> Result<Self, StoreError> {
         let vault_name = pb.database_name().to_owned();
-        Self::build_from_privatebase(pb, profile, vault_name, default_lock_config(), false, false)
+        let vault = Self::build_from_privatebase(
+            pb,
+            profile,
+            vault_name,
+            default_lock_config(),
+            false,
+            false,
+        )?;
+        #[cfg(feature = "sync")]
+        if !vault.pb.is_locked() && !vault.pb.is_sync_running() {
+            vault.set_sync_paused_flag(true);
+        }
+        Ok(vault)
     }
 
     /// TEST BUILDS ONLY: permit loopback LAN-only link opens on this vault handle.
@@ -618,6 +635,7 @@ impl ArxiphVault {
             setup_required: AtomicBool::new(false),
             #[cfg(feature = "sync")]
             sync_started_sealed: AtomicBool::new(sync_started_sealed),
+            sync_paused: AtomicBool::new(false),
             search_index,
             changes_tx,
             revision,
@@ -724,6 +742,17 @@ impl ArxiphVault {
 
     pub(crate) fn blob_bridge_active(&self) -> &Arc<AtomicBool> {
         &self.blob_bridge_active
+    }
+
+    /// Return `true` when the user explicitly paused sync on this handle (or the vault was
+    /// opened with networking disabled). Never flipped by lock/suspend lifecycle teardown.
+    #[must_use]
+    pub fn is_sync_paused(&self) -> bool {
+        self.sync_paused.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_sync_paused_flag(&self, paused: bool) {
+        self.sync_paused.store(paused, Ordering::Release);
     }
 
     /// Return this vault's configured [`VaultProfile`].
