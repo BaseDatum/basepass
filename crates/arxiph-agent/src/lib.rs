@@ -17,6 +17,7 @@
 pub mod agent_handle;
 pub mod audit;
 pub mod disclosure;
+mod disclosure_policy;
 pub mod manager;
 pub mod runtime;
 pub mod scope;
@@ -42,6 +43,7 @@ pub use disclosure::{
     CLOUD_MODEL_DISCLOSURE_PREFIX, SeatAccessMode, USE_ONLY_CALM_NOTE, cloud_model_warning,
     cloud_model_warning_for_mode, requires_cloud_disclosure, use_only_refusal_message,
 };
+pub use disclosure_policy::SeatDisclosureRecord;
 pub use manager::{
     ArxiphAgentManager, GrantSeatRequest, GrantedSeatInvite, ProposalPromptMeta, SeatGrantSummary,
 };

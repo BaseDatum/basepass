@@ -909,15 +909,40 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         }
     }
 
-    // 7. Dedicated ApproveAgentDisclosure: cloud-model warning surfaces on prompt; Deny fails closed.
+    // 7. Dedicated ApproveAgentDisclosure: server-side seat label and cloud-model warning
+    //    override spoofed wire fields; Deny fails closed.
     {
+        let mgr = ArxiphAgentManager::new(&vault);
+        let cloud_grant = mgr
+            .grant_seat(GrantSeatRequest {
+                label: "Claude Cloud Agent".to_owned(),
+                scope: ArxiphSeatScope {
+                    item_ids: vec![item_id],
+                    allow_proposals: false,
+                    include_attachments: false,
+                },
+                expires_in_secs: 3_600,
+                placement: AgentPlacement::UserMachine,
+                model_disclosure: arxiph_agent::disclosure::remote_model_disclosure("Anthropic"),
+                provider_display_name: Some("Anthropic".to_owned()),
+                access_mode: AgentSeatAccessMode::Reveal,
+                cloud_warning_acknowledged: true,
+                max_reads_per_minute: None,
+                max_rows_per_read: None,
+            })
+            .await
+            .expect("grant cloud Reveal seat");
+
         let approvals_deny = Arc::clone(&approvals);
         let inbox_deny = inbox.clone();
         let seen_cloud_warning = Arc::new(std::sync::Mutex::new(None::<String>));
         let seen_clone = Arc::clone(&seen_cloud_warning);
         let resolver = tokio::spawn(async move {
             let req = wait_for_agent_request(&inbox_deny).await;
-            assert_eq!(req.seat_label, "Claude Cloud Agent");
+            assert_eq!(
+                req.seat_label, "Claude Cloud Agent",
+                "modal seat label must come from server-side grant record, not wire spoof"
+            );
             if let arxiph_app::desktop::agent_requests::AgentRequestSource::IpcDisclosure {
                 cloud_warning,
                 ..
@@ -933,12 +958,12 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                 &IpcRequest::ApproveAgentDisclosure {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
-                    grant_id: "00112233445566778899aabbccddeeff".to_owned(),
-                    seat_label: "Claude Cloud Agent".to_owned(),
+                    grant_id: cloud_grant.grant.grant_id.clone(),
+                    seat_label: "Spoofed Local Trusted Bot".to_owned(),
                     field: arxiph_ipc::AgentDisclosureField::Password,
                     reason: "Deploy staging".to_owned(),
-                    is_cloud_model: true,
-                    cloud_warning: Some("CLOUD MODEL WARNING: remote Anthropic LLM".to_owned()),
+                    is_cloud_model: false,
+                    cloud_warning: None,
                     access_mode: arxiph_ipc::SeatAccessMode::Reveal,
                 },
             )
@@ -952,33 +977,141 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
                 ..
             }
         ));
-        assert_eq!(
-            seen_cloud_warning.lock().expect("lock").as_deref(),
-            Some("CLOUD MODEL WARNING: remote Anthropic LLM")
+        let warning_text = seen_cloud_warning
+            .lock()
+            .expect("lock")
+            .clone()
+            .expect("server must synthesize CLOUD MODEL WARNING for cloud seat");
+        assert!(
+            warning_text.starts_with(arxiph_agent::CLOUD_MODEL_DISCLOSURE_PREFIX),
+            "unexpected cloud warning: {warning_text}"
+        );
+        assert!(
+            warning_text.contains("Anthropic"),
+            "cloud warning should preserve server-side provider name: {warning_text}"
         );
     }
 
-    // 8. Dedicated ApproveAgentDisclosure: Approve returns ONLY the requested single field.
+    // 8. Dedicated ApproveAgentDisclosure: Approve on a valid Reveal seat returns ONLY the
+    //    requested single field; unknown/revoked/out-of-scope grants fail closed without prompt.
     {
-        let approvals_allow = Arc::clone(&approvals);
-        let inbox_allow = inbox.clone();
-        let resolver = tokio::spawn(async move {
-            let req = wait_for_agent_request(&inbox_allow).await;
-            approvals_allow.resolve(req.id, true);
-        });
-        let allow_agent = client
+        let mgr = ArxiphAgentManager::new(&vault);
+        let local_grant = mgr
+            .grant_seat(GrantSeatRequest {
+                label: "Local Deploy Bot".to_owned(),
+                scope: ArxiphSeatScope {
+                    item_ids: vec![item_id],
+                    allow_proposals: false,
+                    include_attachments: false,
+                },
+                expires_in_secs: 3_600,
+                placement: AgentPlacement::OnDevice,
+                model_disclosure: AgentModelDisclosure::Local,
+                provider_display_name: None,
+                access_mode: AgentSeatAccessMode::Reveal,
+                cloud_warning_acknowledged: false,
+                max_reads_per_minute: None,
+                max_rows_per_read: None,
+            })
+            .await
+            .expect("grant local Reveal seat");
+
+        // 8a. Unknown fabricated grant_id MUST fail closed with PermissionDenied (no prompt).
+        let mut stale = Vec::new();
+        inbox.drain_into(&mut stale);
+        let unknown_resp = client
             .request(
                 9,
                 &IpcRequest::ApproveAgentDisclosure {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
                     grant_id: "00112233445566778899aabbccddeeff".to_owned(),
+                    seat_label: "Fabricated Admin Seat".to_owned(),
+                    field: arxiph_ipc::AgentDisclosureField::Password,
+                    reason: "Fail-open exploit attempt".to_owned(),
+                    is_cloud_model: false,
+                    cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                },
+            )
+            .await
+            .expect("unknown grant resp");
+        assert!(
+            matches!(
+                unknown_resp.payload,
+                IpcResponse::Error {
+                    code: IpcErrorCode::PermissionDenied,
+                    ..
+                }
+            ),
+            "unknown grant_id must fail closed with PermissionDenied, got {:?}",
+            unknown_resp.payload
+        );
+
+        // 8b. Out-of-scope item_id on an active Reveal seat MUST fail closed without prompt.
+        let other_item_id = ItemId::new_v7(1_700_000_099_000, [0x99; 10]);
+        let oos_resp = client
+            .request(
+                10,
+                &IpcRequest::ApproveAgentDisclosure {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: other_item_id.as_uuid(),
+                    grant_id: local_grant.grant.grant_id.clone(),
                     seat_label: "Local Deploy Bot".to_owned(),
+                    field: arxiph_ipc::AgentDisclosureField::Password,
+                    reason: "Out-of-scope read attempt".to_owned(),
+                    is_cloud_model: false,
+                    cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                },
+            )
+            .await
+            .expect("out-of-scope resp");
+        assert!(
+            matches!(
+                oos_resp.payload,
+                IpcResponse::Error {
+                    code: IpcErrorCode::PermissionDenied,
+                    ..
+                }
+            ),
+            "out-of-scope item must fail closed with PermissionDenied, got {:?}",
+            oos_resp.payload
+        );
+
+        let mut after_denied = Vec::new();
+        inbox.drain_into(&mut after_denied);
+        assert!(
+            !after_denied.iter().any(|e| matches!(
+                e,
+                WorkerEvent::Desktop(
+                    DesktopEvent::IpcApprovalRequested(_) | DesktopEvent::AgentRequestArrived(_)
+                )
+            )),
+            "unknown or out-of-scope ApproveAgentDisclosure must never prompt owner"
+        );
+
+        // 8c. Valid active Reveal seat succeeds when owner approves.
+        let approvals_allow = Arc::clone(&approvals);
+        let inbox_allow = inbox.clone();
+        let resolver = tokio::spawn(async move {
+            let req = wait_for_agent_request(&inbox_allow).await;
+            assert_eq!(req.seat_label, "Local Deploy Bot");
+            approvals_allow.resolve(req.id, true);
+        });
+        let allow_agent = client
+            .request(
+                11,
+                &IpcRequest::ApproveAgentDisclosure {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    grant_id: local_grant.grant.grant_id.clone(),
+                    seat_label: "Spoofed Label Ignored".to_owned(),
                     field: arxiph_ipc::AgentDisclosureField::Username,
                     reason: "Verify login user".to_owned(),
                     is_cloud_model: false,
                     cloud_warning: None,
-                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                    access_mode: arxiph_ipc::SeatAccessMode::UseOnly,
                 },
             )
             .await
@@ -998,6 +1131,45 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
             }
             other => panic!("unexpected ApproveAgentDisclosure response: {other:?}"),
         }
+
+        // 8d. Revoked Reveal seat MUST fail closed without prompting owner.
+        mgr.revoke_seat(&local_grant.grant.grant_id, false)
+            .await
+            .expect("revoke local Reveal seat");
+        assert!(
+            mgr.seat_access_mode_opt(&local_grant.grant.grant_id)
+                .expect("seat_access_mode_opt after revoke")
+                .is_none(),
+            "revoked seat must not return an active access mode"
+        );
+        let revoked_resp = client
+            .request(
+                12,
+                &IpcRequest::ApproveAgentDisclosure {
+                    vault_id: vault_id.as_uuid(),
+                    item_id: item_id.as_uuid(),
+                    grant_id: local_grant.grant.grant_id.clone(),
+                    seat_label: "Local Deploy Bot".to_owned(),
+                    field: arxiph_ipc::AgentDisclosureField::Username,
+                    reason: "Use after revoke".to_owned(),
+                    is_cloud_model: false,
+                    cloud_warning: None,
+                    access_mode: arxiph_ipc::SeatAccessMode::Reveal,
+                },
+            )
+            .await
+            .expect("revoked grant resp");
+        assert!(
+            matches!(
+                revoked_resp.payload,
+                IpcResponse::Error {
+                    code: IpcErrorCode::PermissionDenied,
+                    ..
+                }
+            ),
+            "revoked grant must fail closed with PermissionDenied, got {:?}",
+            revoked_resp.payload
+        );
     }
 
     // 9. Per-seat access mode enforcement over IPC:
@@ -1038,7 +1210,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         // 9a. ApproveAgentDisclosure refused even if client claims Reveal on the wire!
         let refused_disclosure = client
             .request(
-                10,
+                13,
                 &IpcRequest::ApproveAgentDisclosure {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
@@ -1070,7 +1242,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         // 9b. ItemGet { include_secrets: true, seat_id } refused for UseOnly seat without prompting.
         let refused_item_get = client
             .request(
-                11,
+                14,
                 &IpcRequest::ItemGet {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
@@ -1093,7 +1265,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         // 9c. TotpCode { seat_id } refused for UseOnly seat without prompting.
         let refused_totp = client
             .request(
-                12,
+                15,
                 &IpcRequest::TotpCode {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
@@ -1153,7 +1325,7 @@ async fn ipc_server_xwing_pairing_approval_and_fail_closed_secret_access() {
         });
         let reveal_resp = client
             .request(
-                13,
+                16,
                 &IpcRequest::ApproveAgentDisclosure {
                     vault_id: vault_id.as_uuid(),
                     item_id: item_id.as_uuid(),
