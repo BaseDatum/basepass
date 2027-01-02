@@ -409,8 +409,9 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(StoreError::from_privatebase)?;
     }
 
-    // 5a. Account-wide master password envelope (shared by every device of the account).
+    // 5a. Account-wide master password envelope & participant/handoff tables.
     crate::account_password::ensure_schema(pb)?;
+    crate::key_handoffs::ensure_schema(pb)?;
 
     // 5b. Register the feature tables (Travel Mode policies, Emergency Access grants) at every
     // open so remote rows are applied immediately instead of parking until the feature view
@@ -439,6 +440,8 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
 #[cfg(feature = "full")]
 pub const FEATURE_SYNCED_TABLES: &[&str] = &[
     crate::account_password::ACCOUNT_PASSWORD_TABLE,
+    crate::key_handoffs::VAULT_KEY_PARTICIPANTS_TABLE,
+    crate::key_handoffs::VAULT_KEY_HANDOFFS_TABLE,
     "travel_mode_policies",
     "emergency_access_grants",
     crate::contacts::types::CONTACT_LABELS_TABLE,
@@ -446,7 +449,11 @@ pub const FEATURE_SYNCED_TABLES: &[&str] = &[
 ];
 /// Extra tables registered by [`initialize_schema`] outside `full` builds.
 #[cfg(not(feature = "full"))]
-pub const FEATURE_SYNCED_TABLES: &[&str] = &[crate::account_password::ACCOUNT_PASSWORD_TABLE];
+pub const FEATURE_SYNCED_TABLES: &[&str] = &[
+    crate::account_password::ACCOUNT_PASSWORD_TABLE,
+    crate::key_handoffs::VAULT_KEY_PARTICIPANTS_TABLE,
+    crate::key_handoffs::VAULT_KEY_HANDOFFS_TABLE,
+];
 
 /// Create and register Private Base's lazily created link tables (`privatebase_links`,
 /// `privatebase_link_members`, `privatebase_request_links`, …) and replay remote changes that
