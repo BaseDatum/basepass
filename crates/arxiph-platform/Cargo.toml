@@ -76,5 +76,6 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 base64.workspace = true
 blake3.workspace = true
+privatebase = { workspace = true, default-features = false, features = ["bundled", "sync"] }
 serde_json.workspace = true
 tempfile = "3.27.0"
