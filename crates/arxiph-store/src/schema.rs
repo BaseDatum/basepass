@@ -357,6 +357,49 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
     }
 }
 
+const MOBILE_RUNTIME_CACHE_PRAGMAS: &str = "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;";
+const MOBILE_DDL_CACHE_PRAGMAS: &str = "PRAGMA cache_size = -512; PRAGMA temp_store = MEMORY;";
+
+/// Temporarily widen a tight `-64 KiB` mobile SQLite working cache to 512 KiB during first-time
+/// multi-table DDL (which otherwise thrashes encrypted WAL spills 15x over on a 16-page cache), then
+/// unconditionally restore the `-64 KiB` ceiling and shrink transient page buffers.
+///
+/// Synced mobile vaults running with a larger bounded cache (e.g., `-2048 KiB`) are left untouched.
+pub(crate) fn with_mobile_ddl_cache<T>(
+    pb: &PrivateBase,
+    profile: VaultProfile,
+    f: impl FnOnce() -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    if profile != VaultProfile::Mobile {
+        return f();
+    }
+    let db = pb.database().map_err(StoreError::from_privatebase)?;
+    let current_cache_size: i64 = db
+        .with_connection(|conn| {
+            conn.query_row("PRAGMA cache_size;", [], |row| row.get(0))
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()))?;
+    if current_cache_size != -64 {
+        return f();
+    }
+    db.with_connection(|conn| {
+        conn.execute_batch(MOBILE_DDL_CACHE_PRAGMAS)
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .map_err(|err| StoreError::Schema(err.to_string()))?;
+
+    let result = f();
+
+    let restore = db
+        .with_connection(|conn| {
+            conn.execute_batch(MOBILE_RUNTIME_CACHE_PRAGMAS)
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(err.to_string()));
+    result.and_then(|val| restore.map(|()| val))
+}
+
 /// Idempotently initialize all 14 Arxiph tables, register them with CRDT merge rules,
 /// declare secret columns, configure per-column history depths, and set sealed blob column
 /// policies.
@@ -380,10 +423,8 @@ pub(crate) fn initialize_schema_with_cache(
     let db = pb.database().map_err(StoreError::from_privatebase)?;
     if low_memory_cache {
         db.with_connection(|conn| {
-            conn.execute_batch(
-                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
-            )
-            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            conn.execute_batch(MOBILE_RUNTIME_CACHE_PRAGMAS)
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
     } else if profile == VaultProfile::Mobile {
@@ -405,94 +446,72 @@ pub(crate) fn initialize_schema_with_cache(
         return Ok(());
     }
 
-    // First-time schema creation writes ~60+ DDL/trigger/metadata pages; running with a 16-page
-    // (-64 KiB) cache thrashes encrypted WAL spills 15x over. When low_memory_cache is active,
-    // use a modest 512 KiB working cache strictly for initial schema setup, then immediately
-    // restore -64 KiB + shrink_memory in step 6.
-    if low_memory_cache {
-        db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA cache_size = -512; PRAGMA temp_store = MEMORY;")
-                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-        })
-        .map_err(|err| StoreError::Schema(err.to_string()))?;
-    }
+    with_mobile_ddl_cache(pb, profile, || {
+        // 0b. On first-ever schema initialization (or upgrade), ensure Private Base's lazily created
+        // share/request link tables exist so subsequent sync never parks rows for them. On normal
+        // unlocks of an already-initialized vault (fast path above), link-table healing and parked
+        // replay run asynchronously in `ParkDrainCoordinator` off the unlock critical path.
+        #[cfg(feature = "sync")]
+        ensure_private_base_link_tables(&db)?;
 
-    // 0b. On first-ever schema initialization (or upgrade), ensure Private Base's lazily created
-    // share/request link tables exist so subsequent sync never parks rows for them. On normal
-    // unlocks of an already-initialized vault (fast path above), link-table healing and parked
-    // replay run asynchronously in `ParkDrainCoordinator` off the unlock critical path.
-    #[cfg(feature = "sync")]
-    ensure_private_base_link_tables(&db)?;
+        // 1a. Migrate legacy or `singleton`-PK `vault_meta` schemas before DDL/trigger/sync setup.
+        let vault_meta_rebuilt = migrate_vault_meta_schema(&db)?;
 
-    // 1a. Migrate legacy or `singleton`-PK `vault_meta` schemas before DDL/trigger/sync setup.
-    let vault_meta_rebuilt = migrate_vault_meta_schema(&db)?;
+        // 1. Create tables and non-unique indexes.
+        for ddl in SCHEMA_DDL {
+            pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
+        }
 
-    // 1. Create tables and non-unique indexes.
-    for ddl in SCHEMA_DDL {
-        pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
-    }
+        // 1b. Enforce `vault_meta` singleton row count & non-empty `vault_id` at SQLite level,
+        //     replacing any stale `NEW.singleton` trigger left behind by builds from `35bef6c`..`c175165`.
+        ensure_vault_meta_singleton_trigger(&db)?;
 
-    // 1b. Enforce `vault_meta` singleton row count & non-empty `vault_id` at SQLite level,
-    //     replacing any stale `NEW.singleton` trigger left behind by builds from `35bef6c`..`c175165`.
-    ensure_vault_meta_singleton_trigger(&db)?;
+        // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
+        let sync_opts = SyncTableOptions::default();
+        for &table in SYNCED_TABLES {
+            let rules = merge_rules_for_table(table)?;
+            db.sync_table_with_rules(table, &sync_opts, &rules)
+                .map_err(StoreError::from_privatebase)?;
+        }
+        if vault_meta_rebuilt {
+            rebuild_reconcile_feed_if_initialized(&db)?;
+        }
 
-    // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
-    let sync_opts = SyncTableOptions::default();
-    for &table in SYNCED_TABLES {
-        let rules = merge_rules_for_table(table)?;
-        db.sync_table_with_rules(table, &sync_opts, &rules)
-            .map_err(StoreError::from_privatebase)?;
-    }
-    if vault_meta_rebuilt {
-        rebuild_reconcile_feed_if_initialized(&db)?;
-    }
+        // 3. Declare all secret columns (idempotent).
+        for &(table, col) in SECRET_COLUMNS {
+            pb.declare_secret_column(table, col)
+                .map_err(StoreError::from_privatebase)?;
+        }
 
-    // 3. Declare all secret columns (idempotent).
-    for &(table, col) in SECRET_COLUMNS {
-        pb.declare_secret_column(table, col)
-            .map_err(StoreError::from_privatebase)?;
-    }
+        // 4. Configure per-column value history retention depths (idempotent).
+        for &(table, col, depth) in COLUMN_HISTORY_DEPTHS {
+            pb.set_column_history_depth(table, col, depth)
+                .map_err(StoreError::from_privatebase)?;
+        }
 
-    // 4. Configure per-column value history retention depths (idempotent).
-    for &(table, col, depth) in COLUMN_HISTORY_DEPTHS {
-        pb.set_column_history_depth(table, col, depth)
-            .map_err(StoreError::from_privatebase)?;
-    }
+        // 5. Configure sealed blob policies on all blob-reference columns.
+        let blob_settings = blob_settings_for_profile(profile);
+        for &(table, col) in BLOB_COLUMNS {
+            pb.set_blob_policy(table, col, &blob_settings)
+                .map_err(StoreError::from_privatebase)?;
+        }
 
-    // 5. Configure sealed blob policies on all blob-reference columns.
-    let blob_settings = blob_settings_for_profile(profile);
-    for &(table, col) in BLOB_COLUMNS {
-        pb.set_blob_policy(table, col, &blob_settings)
-            .map_err(StoreError::from_privatebase)?;
-    }
+        // 5a. Account-wide master password envelope & participant/handoff tables.
+        crate::account_password::ensure_schema(pb)?;
+        crate::key_handoffs::ensure_schema(pb)?;
 
-    // 5a. Account-wide master password envelope & participant/handoff tables.
-    crate::account_password::ensure_schema(pb)?;
-    crate::key_handoffs::ensure_schema(pb)?;
+        // 5b. Register the feature tables (Travel Mode policies, Emergency Access grants) at every
+        // open so remote rows are applied immediately instead of parking until the feature view
+        // is first opened; registration also replays rows parked by earlier builds.
+        #[cfg(feature = "full")]
+        {
+            crate::travel::ensure_schema(pb)?;
+            crate::emergency::ensure_schema(pb)?;
+            crate::contacts::schema::ensure_schema(pb)?;
+        }
 
-    // 5b. Register the feature tables (Travel Mode policies, Emergency Access grants) at every
-    // open so remote rows are applied immediately instead of parking until the feature view
-    // is first opened; registration also replays rows parked by earlier builds.
-    #[cfg(feature = "full")]
-    {
-        crate::travel::ensure_schema(pb)?;
-        crate::emergency::ensure_schema(pb)?;
-        crate::contacts::schema::ensure_schema(pb)?;
-    }
-
-    // 6. Restore the tight mobile SQLite page-cache ceiling and release transient DDL buffers
-    // on low-memory mobile extensions.
-    if low_memory_cache {
-        db.with_connection(|conn| {
-            conn.execute_batch(
-                "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
-            )
-            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-        })
-        .map_err(|err| StoreError::Schema(err.to_string()))?;
-    }
-
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Feature tables registered by [`initialize_schema`] in `full` builds, in addition to

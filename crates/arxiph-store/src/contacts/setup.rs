@@ -108,47 +108,53 @@ pub fn configure_contacts(vault: &ArxiphVault, setup: ContactsSetup) -> Result<(
         return Ok(());
     }
 
-    // 1. Hosted or external auth (must run before handles/contacts engines are built).
-    match setup.auth {
-        ContactsAuth::Hosted { passkey } => {
-            vault.configure_hosted_sign_in(&setup.app_id_hex, &setup.publishable_key)?;
-            if let Some(authenticator) = passkey {
+    // Building HandlesEngine + ContactsEngine lazily creates ~10 Private Base tables, indexes, and
+    // CRDT triggers on first unlock; use the temporary 512 KiB working cache on mobile profiles so
+    // initial DDL doesn't thrash encrypted WAL spills, then immediately restore -64 KiB.
+    crate::schema::with_mobile_ddl_cache(pb, vault.profile(), || {
+        // 1. Hosted or external auth (must run before handles/contacts engines are built).
+        match setup.auth {
+            ContactsAuth::Hosted { passkey } => {
+                vault.configure_hosted_sign_in(&setup.app_id_hex, &setup.publishable_key)?;
+                if let Some(authenticator) = passkey {
+                    pb.auth()
+                        .set_passkey_authenticator(Some(authenticator))
+                        .map_err(StoreError::from_privatebase)?;
+                }
+            }
+            ContactsAuth::External {
+                auth_base_url,
+                provider,
+            } => {
+                let auth_cfg = hosted_auth_config(&setup.app_id_hex, &setup.publishable_key)?
+                    .with_base_url(&auth_base_url);
+                configure_privatebase_auth(pb, auth_cfg)?;
                 pb.auth()
-                    .set_passkey_authenticator(Some(authenticator))
+                    .use_external_identity(Some(provider))
                     .map_err(StoreError::from_privatebase)?;
             }
+            ContactsAuth::None => {}
         }
-        ContactsAuth::External {
-            auth_base_url,
-            provider,
-        } => {
-            let auth_cfg = hosted_auth_config(&setup.app_id_hex, &setup.publishable_key)?
-                .with_base_url(&auth_base_url);
-            configure_privatebase_auth(pb, auth_cfg)?;
-            pb.auth()
-                .use_external_identity(Some(provider))
+
+        // 2. Handles configuration (Arxiph defaults: rotate on device removal, share handle in
+        //    requests, never auto-accept share offers).
+        if vault.handles_configured_cell().get().is_none() {
+            pb.handles()
+                .configure(HandlesConfig {
+                    base_url: setup.handles_base_url,
+                    rotate_on_device_removal: true,
+                    share_my_handle_in_requests: true,
+                    auto_accept_offers_from_contacts: false,
+                    ohttp_relay: None,
+                })
                 .map_err(StoreError::from_privatebase)?;
+            let _ = vault.handles_configured_cell().set(());
         }
-        ContactsAuth::None => {}
-    }
 
-    // 2. Handles configuration (Arxiph defaults: rotate on device removal, share handle in
-    //    requests, never auto-accept share offers).
-    if vault.handles_configured_cell().get().is_none() {
-        pb.handles()
-            .configure(HandlesConfig {
-                base_url: setup.handles_base_url,
-                rotate_on_device_removal: true,
-                share_my_handle_in_requests: true,
-                auto_accept_offers_from_contacts: false,
-                ohttp_relay: None,
-            })
-            .map_err(StoreError::from_privatebase)?;
-        let _ = vault.handles_configured_cell().set(());
-    }
-
-    // 3. Build the engines, which starts Private Base's background inbox scheduler.
-    let _ = pb.contacts().list().map_err(StoreError::from_privatebase)?;
+        // 3. Build the engines, which starts Private Base's background inbox scheduler.
+        let _ = pb.contacts().list().map_err(StoreError::from_privatebase)?;
+        Ok(())
+    })?;
 
     let _ = vault.contacts_setup_cell().set(());
     Ok(())
