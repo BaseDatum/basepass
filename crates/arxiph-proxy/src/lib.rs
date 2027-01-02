@@ -24,6 +24,15 @@
 
 #![forbid(unsafe_code)]
 
+mod http_forward;
+mod http_inject;
+mod http_proxy_config;
+mod http_wire;
+mod policy_matching;
+mod policy_rules;
+mod policy_types;
+mod ssrf;
+
 pub mod ca;
 pub mod connect;
 pub mod endpoints;
