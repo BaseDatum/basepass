@@ -33,7 +33,7 @@ default = []
 # local encrypted vault (`privatebase` `default-features = false, features = ["bundled"]`).
 sync = ["arxiph-store/sync", "privatebase/sync", "privatebase/push"]
 # Builds the `arxiph-bindgen` CLI using pinned `uniffi = "0.31.0"` for Swift & Kotlin codegen.
-bindgen-cli = ["uniffi/cli"]
+bindgen-cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 # Builds the Rune-free iOS Simulator AutoFill 30 MiB peak RSS harness binary (zero new deps).
 rss-bench = []
 # Opt out of exporting `JNI_OnLoad` on Android when embedded in a host `cdylib` defining its own.
@@ -58,7 +58,7 @@ privatebase = { workspace = true, default-features = false, features = ["bundled
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-uniffi.workspace = true
+uniffi = { workspace = true, default-features = false, features = ["tokio"] }
 url = "2.5.9"
 zeroize.workspace = true
 
