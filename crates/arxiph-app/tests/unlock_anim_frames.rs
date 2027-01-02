@@ -129,9 +129,13 @@ fn animation_runs_every_frame_while_a_slow_unlock_finishes_off_the_ui_thread() {
     let pressed = Instant::now();
     rt.click("lock/biometric-btn");
     assert!(
-        pressed.elapsed() < Duration::from_millis(100),
-        "pressing Touch ID must only enqueue the unlock, took {:?}",
+        pressed.elapsed() < sheet,
+        "pressing Touch ID must only enqueue the unlock before the biometric sheet finishes, took {:?}",
         pressed.elapsed()
+    );
+    assert!(
+        !rt.state.locked().is_some_and(|l| l.unlock_verified()),
+        "pressing Touch ID must return before biometric verification completes"
     );
     assert_eq!(
         rt.state.locked().map(|l| l.view_mode()),

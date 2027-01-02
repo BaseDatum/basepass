@@ -174,6 +174,10 @@ pub fn poll_auto_lock_and_clipboard(
     tx: &mut Tx,
 ) -> bool {
     let skip_os_idle = rune::is_headless()
+        || state
+            .worker
+            .as_ref()
+            .is_some_and(crate::worker::VaultWorkerHandle::skips_os_idle_poll)
         || std::env::var("ARXIPH_KEYSTORE")
             .ok()
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("memory"));

@@ -1394,6 +1394,9 @@ pub struct VaultWorkerHandle {
     /// from the caller's thread the moment a suspend is requested.
     open_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: WorkerInbox,
+    /// True for hermetic in-memory / stub-channel test workers so live host OS HID idle time
+    /// (e.g. an unattended CI runner) does not auto-lock headless test sessions.
+    skip_os_idle_poll: bool,
 }
 
 impl fmt::Debug for VaultWorkerHandle {
@@ -1418,6 +1421,7 @@ impl VaultWorkerHandle {
         inbox: WorkerInbox,
         keystore_selection: KeystoreSelection,
     ) -> Result<Self, std::io::Error> {
+        let skip_os_idle_poll = matches!(keystore_selection, KeystoreSelection::Memory);
         let (tx, rx) = mpsc::unbounded_channel();
         let (urgent_tx, urgent_rx) = mpsc::unbounded_channel();
         let open_vault: Arc<RwLock<Option<Arc<ArxiphVault>>>> = Arc::new(RwLock::new(None));
@@ -1461,6 +1465,7 @@ impl VaultWorkerHandle {
             urgent_tx,
             open_vault,
             inbox,
+            skip_os_idle_poll,
         })
     }
 
@@ -1512,7 +1517,15 @@ impl VaultWorkerHandle {
             tx,
             open_vault: Arc::new(RwLock::new(None)),
             inbox,
+            skip_os_idle_poll: true,
         }
+    }
+
+    /// Whether desktop auto-lock should skip polling host OS HID idle time for this worker
+    /// (true for hermetic in-memory keystore workers and stub command-channel test workers).
+    #[must_use]
+    pub(crate) fn skips_os_idle_poll(&self) -> bool {
+        self.skip_os_idle_poll
     }
 
     /// The vault this worker currently has open (integration tests seed and inspect data
