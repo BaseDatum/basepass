@@ -338,6 +338,14 @@ pub fn scene_settings_about_update_ready(state: &mut AppState) {
     );
 }
 
+/// Scene `lock-update-ready`: the floating "Restart to update" button over the lock screen.
+pub fn scene_lock_update_ready(state: &mut AppState) {
+    crate::state::scene_lock_dark(state);
+    state.desktop.update.phase = UpdateUiPhase::Ready {
+        version: "0.1.2".to_owned(),
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

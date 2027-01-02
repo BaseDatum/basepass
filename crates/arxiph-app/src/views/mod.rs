@@ -38,7 +38,7 @@ pub mod watchtower;
 pub mod workspace;
 
 use arxiph_theme::{ArxiphExt, KitCx};
-use rune::{Cx, El};
+use rune::{Cx, El, col};
 
 use crate::state::{AppState, VaultSession};
 
@@ -67,6 +67,23 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
             VaultSession::Unlocked(unlocked) => {
                 workspace::view(state, unlocked, cx, &kit, &ext, &mut layer)
             }
+        };
+
+        // The sidebar carries the update affordance once unlocked; before that, float it.
+        let body = match state.desktop.update.ready_version() {
+            Some(version) if !matches!(state.session, VaultSession::Unlocked(_)) => col()
+                .key("app/update-host")
+                .w_full()
+                .h_full()
+                .child(body.grow(1.0).min_h(0.0))
+                .child(
+                    sidebar::update_ready_button(version, false, &kit)
+                        .key("app/update-ready")
+                        .w(220.0)
+                        .fill(kit.c.layer_02)
+                        .pin(None, None, Some(16.0), Some(16.0)),
+                ),
+            _ => body,
         };
 
         camera_scan::mount(state, &kit, &ext, &mut layer);

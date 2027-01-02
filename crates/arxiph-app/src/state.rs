@@ -5303,6 +5303,10 @@ pub type SceneEntry = (&'static str, fn(&mut AppState));
 /// Registered named scenes for `AppSpec::scenes` (8 Wave 2 + 6 `W3-VIEWS` + 4 `W3-DESKTOP` + 4 `W4-VIEWS` + 4 `W4-RESPONSIVE` + 4 `W6-PHONE-UI` + 4 `W8-UI` = 34).
 pub const SCENES: &[SceneEntry] = &[
     ("lock-dark", scene_lock_dark),
+    (
+        "lock-update-ready",
+        crate::desktop_updater::scene_lock_update_ready,
+    ),
     ("lock-light", scene_lock_light),
     ("lock-passkey-pending", scene_lock_passkey_pending),
     ("lock-unlock-animating", scene_lock_unlock_animating),

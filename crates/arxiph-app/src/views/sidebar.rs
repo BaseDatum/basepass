@@ -708,7 +708,17 @@ fn build_sidebar(
 
 /// Quiet "Update available · Restart to update" row above the footer once an update is staged.
 fn update_ready_row(version: &str, compact: bool, k: &Kit) -> El {
-    let button = row()
+    el().key("sidebar/update-ready-wrap")
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(update_ready_button(version, compact, k).w_full())
+}
+
+/// The "Update available / Restart to update" button (sidebar, and floating over the lock and
+/// onboarding screens).
+pub(crate) fn update_ready_button(version: &str, compact: bool, k: &Kit) -> El {
+    row()
         .key("sidebar/update-ready")
         .role("button")
         .label(format!("Arxiph {version} is ready. Restart to update"))
@@ -717,7 +727,6 @@ fn update_ready_row(version: &str, compact: bool, k: &Kit) -> El {
         ))
         .focusable(true)
         .press_on_return()
-        .w_full()
         .min_h(if compact { MOBILE_TOUCH_TARGET_PT } else { 0.0 })
         .px(8.0)
         .py(6.0)
@@ -758,12 +767,7 @@ fn update_ready_row(version: &str, compact: bool, k: &Kit) -> El {
                         .color(k.c.text_accent)
                         .truncate(),
                 ),
-        );
-    el().key("sidebar/update-ready-wrap")
-        .w_full()
-        .px(8.0)
-        .pb(6.0)
-        .child(button)
+        )
 }
 
 fn section_header(
