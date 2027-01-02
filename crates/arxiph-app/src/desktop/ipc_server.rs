@@ -36,8 +36,8 @@ use arxiph_crypto::secret::{SecretString, secret_string};
 use arxiph_ipc::{
     AgentDisclosureField, DEFAULT_PAIRING_TTL_SECS, InMemoryPairedClientStore, IpcErrorCode,
     IpcRequest, IpcResponse, ItemField, ItemPayload, ItemSummary, PROTOCOL_VERSION,
-    PairedClientRecord, ServerHandshake, ServerPairing, UnlockMethod, UserVerificationRequirement,
-    WireFrame, WirePayload, XWingKeypair, generate_client_id,
+    PairedClientRecord, PairedClientStore as _, ServerHandshake, ServerPairing, UnlockMethod,
+    UserVerificationRequirement, WireFrame, WirePayload, XWingKeypair, generate_client_id,
 };
 use arxiph_platform::ipc::{
     IpcConnection, IpcEndpoint, IpcListener, IpcTransportError, PersistentIpcServerStore,
@@ -59,7 +59,7 @@ use passkey_types::Bytes as PasskeyBytes;
 use passkey_types::ctap2::{Ctap2Error, StatusCode, get_assertion, make_credential};
 use passkey_types::webauthn;
 use serde::Serialize;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use url::Url;
 use uuid::Uuid;
 
@@ -313,15 +313,31 @@ impl ServerClientStore {
             }
         }
     }
+
+    fn is_paired(&self, client_id: Uuid) -> bool {
+        match self {
+            Self::InMemory(store) => store
+                .read()
+                .map(|guard| guard.get_paired_client(client_id).is_some())
+                .unwrap_or(false),
+            Self::Persistent { persistent, .. } => persistent
+                .read()
+                .map(|guard| guard.get_paired_client(client_id).is_some())
+                .unwrap_or(false),
+        }
+    }
 }
 
 /// Handle to a running background local IPC server task.
 pub struct IpcServerHandle {
     endpoint: IpcEndpoint,
     shutdown_tx: watch::Sender<bool>,
+    revocations_tx: broadcast::Sender<Uuid>,
     task: Option<tokio::task::JoinHandle<()>>,
     store_backend: ServerClientStore,
     paired_clients: Arc<RwLock<InMemoryPairedClientStore>>,
+    approvals: Arc<IpcApprovalBridge>,
+    inbox: WorkerInbox,
 }
 
 impl std::fmt::Debug for IpcServerHandle {
@@ -414,9 +430,12 @@ impl IpcServerHandle {
         };
         let listener = IpcListener::bind(&resolved)?;
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let (revocations_tx, _) = broadcast::channel::<Uuid>(64);
 
         let loop_inbox = inbox.clone();
         let loop_approvals = Arc::clone(&approvals);
+        let loop_revocations = revocations_tx.clone();
+        let loop_shutdown_rx = shutdown_rx.clone();
 
         let loop_store_backend = store_backend.clone();
         let task = tokio::spawn(async move {
@@ -441,6 +460,8 @@ impl IpcServerHandle {
                 let conn_vault = Arc::clone(&vault);
                 let conn_inbox = loop_inbox.clone();
                 let conn_approvals = Arc::clone(&loop_approvals);
+                let conn_revocations = loop_revocations.subscribe();
+                let conn_shutdown = loop_shutdown_rx.clone();
 
                 tokio::spawn(async move {
                     handle_connection(
@@ -450,6 +471,8 @@ impl IpcServerHandle {
                         conn_vault,
                         conn_inbox,
                         conn_approvals,
+                        conn_revocations,
+                        conn_shutdown,
                     )
                     .await;
                 });
@@ -467,9 +490,12 @@ impl IpcServerHandle {
         Ok(Self {
             endpoint: resolved,
             shutdown_tx,
+            revocations_tx,
             task: Some(task),
             store_backend,
             paired_clients,
+            approvals,
+            inbox,
         })
     }
 
@@ -491,9 +517,23 @@ impl IpcServerHandle {
         self.store_backend.list_clients()
     }
 
-    /// Revoke a paired local IPC client by ID and persist the updated store.
+    /// Revoke a paired local IPC client by ID, persist the updated store, immediately drop any
+    /// active encrypted sessions for `client_id`, and cancel any pending approval prompts it owns.
     pub fn revoke_paired_client(&self, client_id: Uuid) -> Result<bool, IpcTransportError> {
-        self.store_backend.revoke(client_id)
+        let removed = self.store_backend.revoke(client_id)?;
+        let _ = self.revocations_tx.send(client_id);
+        let requester_id = ipc_client_requester_id(client_id);
+        for cancelled_id in self.approvals.cancel_for_requester(&requester_id) {
+            self.inbox
+                .push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalCleared {
+                    request_id: cancelled_id,
+                }));
+            self.inbox
+                .push(WorkerEvent::Desktop(DesktopEvent::AgentRequestCleared {
+                    request_id: cancelled_id,
+                }));
+        }
+        Ok(removed)
     }
 
     /// Stop the local IPC server cleanly.
@@ -532,6 +572,7 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     mut conn: IpcConnection,
     server_identity: Arc<XWingKeypair>,
@@ -539,6 +580,8 @@ async fn handle_connection(
     vault_slot: Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: WorkerInbox,
     approvals: Arc<IpcApprovalBridge>,
+    revocations_rx: broadcast::Receiver<Uuid>,
+    shutdown_rx: watch::Receiver<bool>,
 ) {
     let first = match conn.recv_wire().await {
         Ok(frame) => frame,
@@ -565,6 +608,8 @@ async fn handle_connection(
                 &vault_slot,
                 &inbox,
                 &approvals,
+                revocations_rx,
+                shutdown_rx,
             )
             .await;
         }
@@ -682,6 +727,37 @@ async fn handle_pairing_connection(
     let _ = conn.send_wire(&complete_frame).await;
 }
 
+async fn wait_for_client_revocation(
+    rx: &mut broadcast::Receiver<Uuid>,
+    client_id: Uuid,
+    paired_clients: &ServerClientStore,
+) {
+    loop {
+        match rx.recv().await {
+            Ok(revoked_id) if revoked_id == client_id => return,
+            Ok(_) => continue,
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                if !paired_clients.is_paired(client_id) {
+                    return;
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+async fn wait_for_shutdown(rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *rx.borrow() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_authenticated_connection(
     mut conn: IpcConnection,
     hello_frame: WireFrame,
@@ -689,6 +765,8 @@ async fn handle_authenticated_connection(
     vault_slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
+    mut revocations_rx: broadcast::Receiver<Uuid>,
+    mut shutdown_rx: watch::Receiver<bool>,
 ) {
     // Take a short-lived snapshot of the paired-client store so we never hold a lock across `.await`.
     let store_snapshot = match paired_clients.snapshot() {
@@ -737,10 +815,44 @@ async fn handle_authenticated_connection(
     };
 
     loop {
-        let wire = match conn.recv_wire().await {
-            Ok(frame) => frame,
-            Err(_) => break,
+        if !paired_clients.is_paired(client_id) {
+            let _ = conn
+                .send_wire(&WireFrame::error(
+                    IpcErrorCode::NotPaired,
+                    "client pairing has been revoked",
+                ))
+                .await;
+            break;
+        }
+
+        let wire = tokio::select! {
+            biased;
+            () = wait_for_client_revocation(&mut revocations_rx, client_id, paired_clients) => {
+                let _ = conn
+                    .send_wire(&WireFrame::error(
+                        IpcErrorCode::NotPaired,
+                        "client pairing has been revoked",
+                    ))
+                    .await;
+                break;
+            }
+            () = wait_for_shutdown(&mut shutdown_rx) => break,
+            res = conn.recv_wire() => match res {
+                Ok(frame) => frame,
+                Err(_) => break,
+            },
         };
+
+        if !paired_clients.is_paired(client_id) {
+            let _ = conn
+                .send_wire(&WireFrame::error(
+                    IpcErrorCode::NotPaired,
+                    "client pairing has been revoked",
+                ))
+                .await;
+            break;
+        }
+
         let env = match session.open_request(&wire) {
             Ok(env) => env,
             Err(err) => {
@@ -751,15 +863,37 @@ async fn handle_authenticated_connection(
             }
         };
 
-        let response = dispatch_rpc_request(
-            env.payload,
-            client_id,
-            &client_label,
-            vault_slot,
-            inbox,
-            approvals,
-        )
-        .await;
+        let response = tokio::select! {
+            biased;
+            () = wait_for_client_revocation(&mut revocations_rx, client_id, paired_clients) => {
+                let _ = conn
+                    .send_wire(&WireFrame::error(
+                        IpcErrorCode::NotPaired,
+                        "client pairing has been revoked",
+                    ))
+                    .await;
+                break;
+            }
+            () = wait_for_shutdown(&mut shutdown_rx) => break,
+            resp = dispatch_rpc_request(
+                env.payload,
+                client_id,
+                &client_label,
+                vault_slot,
+                inbox,
+                approvals,
+            ) => resp,
+        };
+
+        if !paired_clients.is_paired(client_id) {
+            let _ = conn
+                .send_wire(&WireFrame::error(
+                    IpcErrorCode::NotPaired,
+                    "client pairing has been revoked",
+                ))
+                .await;
+            break;
+        }
 
         let sealed = match session.seal_response(env.id, &response) {
             Ok(frame) => frame,

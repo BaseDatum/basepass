@@ -1331,3 +1331,130 @@ async fn item_get_and_totp_reject_trashed_and_cancel_on_lock() {
     client2.close();
     server.stop(&inbox);
 }
+
+#[tokio::test]
+async fn revoking_paired_client_immediately_drops_live_sessions_and_pending_approvals() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault_slot: Arc<RwLock<Option<Arc<ArxiphVault>>>> = Arc::new(RwLock::new(None));
+    let inbox = WorkerInbox::new();
+    let approvals = Arc::new(IpcApprovalBridge::new());
+    let ep = temp_ipc_endpoint(&dir, "revoke-live.sock");
+
+    let mut server = IpcServerHandle::start(
+        Some(ep.clone()),
+        Arc::clone(&vault_slot),
+        inbox.clone(),
+        Arc::clone(&approvals),
+    )
+    .expect("start server");
+
+    let creds_revoked = pair_test_client(&ep, "Compromised Extension", &inbox, &approvals).await;
+    let creds_keep = pair_test_client(&ep, "Trusted CLI", &inbox, &approvals).await;
+    let creds_inflight = pair_test_client(&ep, "Inflight Client", &inbox, &approvals).await;
+    let creds_direct = pair_test_client(&ep, "Direct Store Revoke", &inbox, &approvals).await;
+
+    let mut live_revoked = AuthenticatedClientChannel::connect(&ep, &creds_revoked)
+        .await
+        .expect("connect revoked client");
+    let mut live_keep = AuthenticatedClientChannel::connect(&ep, &creds_keep)
+        .await
+        .expect("connect kept client");
+    let mut live_inflight = AuthenticatedClientChannel::connect(&ep, &creds_inflight)
+        .await
+        .expect("connect inflight client");
+    let mut live_direct = AuthenticatedClientChannel::connect(&ep, &creds_direct)
+        .await
+        .expect("connect direct-store client");
+
+    // 1. All active sessions work before revocation.
+    assert!(matches!(
+        live_revoked
+            .request(1, &IpcRequest::Ping)
+            .await
+            .expect("ping before revoke")
+            .payload,
+        IpcResponse::Pong {
+            protocol_version: PROTOCOL_VERSION
+        }
+    ));
+
+    // 2. Revoking `creds_revoked` drops its already-open session immediately; sibling session stays up.
+    assert!(
+        server
+            .revoke_paired_client(creds_revoked.client_id)
+            .expect("revoke paired client")
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let after_revoke = live_revoked.request(2, &IpcRequest::Ping).await;
+    assert!(
+        after_revoke.is_err(),
+        "revoked client must not succeed on an already-open session: {after_revoke:?}"
+    );
+    assert!(matches!(
+        live_keep
+            .request(1, &IpcRequest::Ping)
+            .await
+            .expect("kept client still active")
+            .payload,
+        IpcResponse::Pong {
+            protocol_version: PROTOCOL_VERSION
+        }
+    ));
+
+    // 3. Revoking a client with an in-flight approval modal immediately aborts the RPC and clears
+    //    its pending approval without ever completing the operation.
+    let inflight_task = tokio::spawn(async move {
+        live_inflight
+            .request(
+                1,
+                &IpcRequest::ClipboardCopy {
+                    value: SecretString::from("Revoked-Client-Secret"),
+                    concealed: true,
+                    clear_after_secs: Some(30),
+                },
+            )
+            .await
+    });
+    let pending_prompt = wait_for_prompt(&inbox).await;
+    assert_eq!(
+        pending_prompt.requester_id,
+        format!("client:{}", creds_inflight.client_id)
+    );
+    assert!(
+        server
+            .revoke_paired_client(creds_inflight.client_id)
+            .expect("revoke inflight client")
+    );
+    let inflight_res = tokio::time::timeout(Duration::from_secs(3), inflight_task)
+        .await
+        .expect("inflight RPC must abort promptly on revocation")
+        .expect("join inflight task");
+    assert!(
+        inflight_res.is_err(),
+        "in-flight RPC from revoked client must fail closed, got {inflight_res:?}"
+    );
+
+    // 4. Direct store revocation (bypassing handle broadcast) is still caught on the next RPC.
+    assert!(
+        server
+            .paired_clients()
+            .write()
+            .expect("lock store")
+            .revoke(creds_direct.client_id)
+    );
+    let direct_res = live_direct.request(1, &IpcRequest::Ping).await;
+    assert!(
+        matches!(
+            direct_res,
+            Err(IpcTransportError::Protocol(IpcError::RemoteError {
+                code: IpcErrorCode::NotPaired,
+                ..
+            }))
+        ),
+        "direct store revocation must reject next RPC on open session with NotPaired, got {direct_res:?}"
+    );
+
+    live_keep.close();
+    server.stop(&inbox);
+}
