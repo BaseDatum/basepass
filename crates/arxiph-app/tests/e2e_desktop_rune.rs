@@ -213,6 +213,7 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let expected_scene_names = [
         // Wave 2 core (8)
         "lock-dark",
+        "lock-update-ready",
         "lock-light",
         // Unlock reveal stage (4)
         "lock-passkey-pending",
@@ -243,6 +244,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
         "settings-sync-scan-camera",
         "settings-sync-scan-camera-denied",
         "settings-sync-scan-no-camera",
+        "settings-about-update-downloading",
+        "settings-about-update-ready",
         "workspace-dark",
         "workspace-light",
         "workspace-unstarred-dark",
@@ -365,8 +368,8 @@ fn all_34_named_scenes_preserved_and_clean_across_all_4_contrast_modes() {
     let actual_names: Vec<&str> = SCENES.iter().map(|&(name, _)| name).collect();
     assert_eq!(
         actual_names.len(),
-        140,
-        "must preserve all 140 named scenes"
+        143,
+        "must preserve all 143 named scenes"
     );
     assert_eq!(actual_names, expected_scene_names);
 
