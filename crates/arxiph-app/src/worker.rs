@@ -45,8 +45,8 @@ use privatebase::agents::AgentEvent;
 use privatebase::sync_engine::EngineDatabaseAccess as _;
 use privatebase::{
     BiometricPromptOptions, BlobSubscription, KeyGateSummary, KnownPeerRecord, LanPairingOffer,
-    LanPairingPurpose, PendingApproval, PendingPairingConfirmation, PlatformLockSignal,
-    PrivateBase, Recover, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus,
+    LanPairingPurpose, ParkStatusSubscription, PendingApproval, PendingPairingConfirmation,
+    PlatformLockSignal, PrivateBase, Recover, RecoveryDevice, RecoveryFactorInfo, RecoveryStatus,
     RecoveryStatusSubscription, WatchEvent,
 };
 use rune::Waker;
@@ -1579,6 +1579,8 @@ struct WorkerState {
     agent_event_sub_id: Option<u64>,
     /// Live recovery status (kit saved / available here) while unlocked.
     recovery_status_sub: Option<RecoveryStatusSubscription>,
+    /// Live park-while-locked and background-drain counter updates.
+    park_status_sub: Option<ParkStatusSubscription>,
     contacts: crate::contacts_worker::ContactsWorkerState,
     change_task: Option<tokio::task::JoinHandle<()>>,
     watchtower: WatchtowerEngine,
@@ -1623,6 +1625,10 @@ struct WorkerState {
     /// Master password created on a joined device before its first sync confirmed whether the
     /// account already has one. Not published; resolved by [`resolve_provisional_password`].
     provisional_account_password: Option<SecretString>,
+    /// BLAKE3 digest of the synced account password envelope already verified against this
+    /// device's master password in this session, avoiding a duplicate Argon2id KDF on repeat
+    /// unlocks while the envelope is unchanged.
+    verified_account_envelope_hash: Option<[u8; 32]>,
 }
 
 /// Ticker state for a joined device's first sync.
@@ -1696,6 +1702,7 @@ async fn run_worker_loop(
         blob_subscription: None,
         agent_event_sub_id: None,
         recovery_status_sub: None,
+        park_status_sub: None,
         contacts: crate::contacts_worker::ContactsWorkerState::default(),
         change_task: None,
         watchtower: WatchtowerEngine::new(),
@@ -1723,6 +1730,7 @@ async fn run_worker_loop(
         loopback: cmd_tx.clone(),
         first_sync: None,
         provisional_account_password: None,
+        verified_account_envelope_hash: None,
     };
 
     loop {
@@ -2272,11 +2280,9 @@ async fn run_worker_loop(
             },
             WorkerCommand::RefreshSyncStatus => {
                 if let Some(vault) = state.vault.as_ref() {
-                    // Changes that parked before a Private Base table existed replay here, so
-                    // the status never reports them as needing attention.
-                    if let Err(err) = vault.heal_parked_private_base_tables() {
-                        tracing::warn!(error = %err, "failed to replay parked link changes");
-                    }
+                    // Wake the continuous background drainer (non-blocking) in case newly synced
+                    // tables or rule declarations unblocked parked updates.
+                    vault.trigger_park_drain();
                     match vault.sync_summary() {
                         Ok(summary) => {
                             inbox.push(WorkerEvent::SyncStatusUpdated(Box::new(summary)));
@@ -2666,6 +2672,7 @@ async fn run_worker_loop(
                         KdfTargetProfile::platform_default(),
                     ) {
                         Ok(()) => {
+                            state.verified_account_envelope_hash = None;
                             // The master password is account-wide: share the new one with every
                             // device of the account.
                             match vault.publish_account_password(
@@ -4841,6 +4848,7 @@ const VAULT_SIDECAR_SUFFIXES: &[&str] = &[
     ".privatebase-pending",
     ".privatebase-lock",
     ".privatebase-parked",
+    arxiph_store::DEFERRED_PARK_DIR_SUFFIX,
     ".privatebase-messages",
     ".arxiph-onboarding",
     ".arxiph-joined",
@@ -5229,10 +5237,9 @@ async fn handle_open_vault(
 
     if !is_locked && !is_first_run && onboarding_stage == OnboardingStage::Complete {
         attach_unlocked_subscriptions(state, cmd_tx, inbox);
-        if let Ok(snapshot) =
-            load_snapshot(&vault, &vault_name, &state.watchtower, &state.client_config).await
-        {
+        if let Ok(snapshot) = load_unlock_snapshot(&vault, &vault_name).await {
             inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+            schedule_refresh(cmd_tx, &state.refresh_pending);
         }
         attach_contacts(state, inbox).await;
     }
@@ -5310,13 +5317,18 @@ async fn handle_unlock_password(
         )
         .and_then(|()| {
             if pb.is_locked() {
-                UnlockController::unlock_with_password(pb, password).map(|_| ())
+                vault
+                    .unlock_privatebase_with(|| {
+                        UnlockController::unlock_with_password(pb, password)
+                    })
+                    .map(|_| ())
             } else {
                 Ok(())
             }
         })
     } else {
-        match UnlockController::unlock_with_password(pb, password) {
+        match vault.unlock_privatebase_with(|| UnlockController::unlock_with_password(pb, password))
+        {
             Ok(_) => Ok(()),
             Err(UnlockError::MethodNotConfigured) if configure_if_unset => {
                 configured_new_vault = true;
@@ -5327,7 +5339,11 @@ async fn handle_unlock_password(
                 )
                 .and_then(|()| {
                     if pb.is_locked() {
-                        UnlockController::unlock_with_password(pb, password).map(|_| ())
+                        vault
+                            .unlock_privatebase_with(|| {
+                                UnlockController::unlock_with_password(pb, password)
+                            })
+                            .map(|_| ())
                     } else {
                         Ok(())
                     }
@@ -5387,21 +5403,17 @@ async fn handle_unlock_password(
             if !reconcile_account_password(state, &vault, password, inbox) {
                 return;
             }
-            restart_sync_after_unlock(&vault).await;
             attach_unlocked_subscriptions(state, cmd_tx, inbox);
-            match load_snapshot(
-                &vault,
-                &state.vault_name,
-                &state.watchtower,
-                &state.client_config,
-            )
-            .await
-            {
-                Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
+            match load_unlock_snapshot(&vault, &state.vault_name).await {
+                Ok(snapshot) => {
+                    inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                    schedule_refresh(cmd_tx, &state.refresh_pending);
+                }
                 Err(err) => inbox.push(WorkerEvent::Error {
                     message: format!("unlocked vault but failed to load items: {err}"),
                 }),
             }
+            spawn_restart_sync_after_unlock(Arc::clone(&vault));
             attach_contacts(state, inbox).await;
         }
         Err(UnlockError::WrongMasterPassword) if !configured_new_vault => {
@@ -5482,7 +5494,14 @@ fn reconcile_account_password(
         state.pending_account_password = None;
         return true;
     };
+    let envelope_hash = *blake3::hash(&envelope).as_bytes();
+    if state.pending_account_password.is_none()
+        && state.verified_account_envelope_hash == Some(envelope_hash)
+    {
+        return true;
+    }
     if arxiph_store::account_password::verify_envelope(&envelope, password).unwrap_or(false) {
+        state.verified_account_envelope_hash = Some(envelope_hash);
         write_account_password_cache(vault, &path, &envelope);
         state.pending_account_password = None;
         state.pending_previous_password = None;
@@ -5500,6 +5519,7 @@ fn reconcile_account_password(
             KdfTargetProfile::platform_default(),
         ) {
             Ok(()) => {
+                state.verified_account_envelope_hash = Some(envelope_hash);
                 write_account_password_cache(vault, &path, &envelope);
                 inbox.push(WorkerEvent::Error {
                     message: "Master password updated to match your other devices.".to_owned(),
@@ -5642,7 +5662,31 @@ fn bind_vault_listeners(state: &mut WorkerState, vault: &Arc<ArxiphVault>, inbox
             }
         }));
     }
+    let park_inbox = inbox.clone();
+    let park_vault = Arc::downgrade(vault);
+    state.park_status_sub = Some(vault.privatebase().subscribe_park_status(Arc::new(
+        ParkStatusInboxBridge {
+            vault: park_vault,
+            inbox: park_inbox,
+        },
+    )));
     install_display_watches(state, inbox);
+}
+
+struct ParkStatusInboxBridge {
+    vault: std::sync::Weak<ArxiphVault>,
+    inbox: WorkerInbox,
+}
+
+impl privatebase::ParkStatusListener for ParkStatusInboxBridge {
+    fn on_park_status_change(&self, event: privatebase::ParkStatusEvent) {
+        let parked_updates = self
+            .vault
+            .upgrade()
+            .map_or(event.status.parked_count, |v| v.park_status().parked_count);
+        self.inbox
+            .push(WorkerEvent::ParkStatusUpdated { parked_updates });
+    }
 }
 
 /// Drop every listener bound to the open vault handle.
@@ -5653,6 +5697,7 @@ fn release_vault_listeners(state: &mut WorkerState) {
     if let Some(task) = state.sync_ready_task.take() {
         task.abort();
     }
+    state.park_status_sub = None;
     state.display_watches.clear();
 }
 
@@ -6144,12 +6189,15 @@ async fn handle_unlock_pin(
     }
 }
 
-/// Restart sync once after the first unlock of a vault that opened sealed, so the blob fetch
-/// scheduler (which cannot start against a sealed database) comes up.
-async fn restart_sync_after_unlock(vault: &ArxiphVault) {
-    if let Err(err) = vault.restart_sync_after_first_unlock().await {
-        tracing::warn!(error = %err, "failed to restart sync after unlock");
-    }
+/// Restart sync once in the background after the first unlock of a vault that opened sealed,
+/// so the blob fetch scheduler (which cannot start against a sealed database) comes up without
+/// blocking unlock return or delaying the initial vault view.
+fn spawn_restart_sync_after_unlock(vault: Arc<ArxiphVault>) {
+    tokio::spawn(async move {
+        if let Err(err) = vault.restart_sync_after_first_unlock().await {
+            tracing::warn!(error = %err, "failed to restart sync after unlock");
+        }
+    });
 }
 
 async fn handle_unlock_biometric(
@@ -6171,11 +6219,13 @@ async fn handle_unlock_biometric(
         reason: "Authenticate to unlock your encrypted Arxiph vault".to_owned(),
         allow_device_credential_fallback: false,
     };
-    match UnlockController::unlock_with_biometric(
-        vault.privatebase(),
-        &prompt,
-        state.adapters.biometric.as_ref(),
-    ) {
+    match vault.unlock_privatebase_with(|| {
+        UnlockController::unlock_with_biometric(
+            vault.privatebase(),
+            &prompt,
+            state.adapters.biometric.as_ref(),
+        )
+    }) {
         Ok(_) => {
             // The OS sheet is gone: let the lock screen play its reveal while the vault opens.
             inbox.push(WorkerEvent::UnlockVerified);
@@ -6185,21 +6235,17 @@ async fn handle_unlock_biometric(
                 });
                 return;
             }
-            restart_sync_after_unlock(&vault).await;
             attach_unlocked_subscriptions(state, cmd_tx, inbox);
-            match load_snapshot(
-                &vault,
-                &state.vault_name,
-                &state.watchtower,
-                &state.client_config,
-            )
-            .await
-            {
-                Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
+            match load_unlock_snapshot(&vault, &state.vault_name).await {
+                Ok(snapshot) => {
+                    inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                    schedule_refresh(cmd_tx, &state.refresh_pending);
+                }
                 Err(err) => inbox.push(WorkerEvent::Error {
                     message: format!("unlocked vault but failed to load items: {err}"),
                 }),
             }
+            spawn_restart_sync_after_unlock(Arc::clone(&vault));
             attach_contacts(state, inbox).await;
         }
         Err(err) => {
@@ -6237,8 +6283,11 @@ async fn handle_reset_lock_with_kit(
         });
         return;
     };
-    match RecoveryService::reset_lock_with_kit(vault.privatebase(), kit_words) {
+    match vault.unlock_privatebase_with(|| {
+        RecoveryService::reset_lock_with_kit(vault.privatebase(), kit_words)
+    }) {
         Ok(()) => {
+            state.verified_account_envelope_hash = None;
             inbox.push(WorkerEvent::RecoveryResetSucceeded);
             if !vault.is_locked() {
                 if let Err(err) = vault.on_unlocked() {
@@ -6247,18 +6296,12 @@ async fn handle_reset_lock_with_kit(
                     });
                     return;
                 }
-                restart_sync_after_unlock(&vault).await;
                 attach_unlocked_subscriptions(state, cmd_tx, inbox);
-                if let Ok(snapshot) = load_snapshot(
-                    &vault,
-                    &state.vault_name,
-                    &state.watchtower,
-                    &state.client_config,
-                )
-                .await
-                {
+                if let Ok(snapshot) = load_unlock_snapshot(&vault, &state.vault_name).await {
                     inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                    schedule_refresh(cmd_tx, &state.refresh_pending);
                 }
+                spawn_restart_sync_after_unlock(Arc::clone(&vault));
                 attach_contacts(state, inbox).await;
             }
         }
@@ -6375,21 +6418,17 @@ async fn complete_unlock(
         });
         return;
     }
-    restart_sync_after_unlock(&vault).await;
     attach_unlocked_subscriptions(state, cmd_tx, inbox);
-    match load_snapshot(
-        &vault,
-        &state.vault_name,
-        &state.watchtower,
-        &state.client_config,
-    )
-    .await
-    {
-        Ok(snapshot) => inbox.push(WorkerEvent::Unlocked(Box::new(snapshot))),
+    match load_unlock_snapshot(&vault, &state.vault_name).await {
+        Ok(snapshot) => {
+            inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+            schedule_refresh(cmd_tx, &state.refresh_pending);
+        }
         Err(err) => inbox.push(WorkerEvent::Error {
             message: format!("unlocked vault but failed to load items: {err}"),
         }),
     }
+    spawn_restart_sync_after_unlock(Arc::clone(&vault));
     attach_contacts(state, inbox).await;
 }
 
@@ -6755,6 +6794,46 @@ fn proposal_agent_requests(
             }
         })
         .collect()
+}
+
+/// Minimal metadata-only snapshot loaded on the unlock critical path so the UI shows the vault
+/// immediately without decrypting items, running Watchtower / quantum-exposure audits, scanning
+/// sync diagnostics sidecars, querying agent seats/proposals, or syncing AutoFill identities.
+///
+/// The full [`load_snapshot`] runs immediately afterwards via `WorkerCommand::RefreshVault`.
+async fn load_unlock_snapshot(
+    vault: &ArxiphVault,
+    vault_name: &str,
+) -> Result<UnlockedVaultSnapshot, StoreError> {
+    let items = vault
+        .list_items(&ItemFilter {
+            include_trashed: true,
+            ..ItemFilter::default()
+        })
+        .await?;
+    let folders = vault.list_folders().await?;
+    let tags = vault.list_tags().await?;
+    let security_level = vault.security_level().unwrap_or_default();
+    let device_names = vault.device_names().unwrap_or_default();
+    let now_ms = now_unix_ms();
+
+    Ok(UnlockedVaultSnapshot {
+        vault_name: vault_name.to_owned(),
+        items,
+        folders,
+        tags,
+        seats: Vec::new(),
+        proposals: Vec::new(),
+        agent_proposal_requests: Vec::new(),
+        audit_entries: Vec::new(),
+        activity_events: Vec::new(),
+        watchtower_summary: None,
+        quantum_exposure: arxiph_watchtower::QuantumExposureReport::default(),
+        security_level,
+        sync_summary: None,
+        device_names,
+        now_unix_secs: now_ms / 1_000,
+    })
 }
 
 async fn load_snapshot(

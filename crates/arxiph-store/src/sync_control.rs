@@ -616,7 +616,7 @@ impl ArxiphVault {
         let pb = self.privatebase();
         let is_sync_running = pb.is_sync_running();
         let is_sync_paused = self.is_sync_paused();
-        let park = pb.park_status();
+        let park = self.park_status();
         let local_peer_addr = pb.local_peer_addr().map(|addr| format_peer_addr(&addr));
         let virtual_device_endpoint = pb.virtual_device_endpoint().map(str::to_owned);
         let lan_discovery = self.lan_discovery_status();
@@ -848,7 +848,9 @@ impl ArxiphVault {
         self.privatebase()
             .start_sync()
             .await
-            .map_err(StoreError::from_privatebase)
+            .map_err(StoreError::from_privatebase)?;
+        self.trigger_park_drain();
+        Ok(())
     }
 
     /// Pause background P2P and virtual-device sync without closing SQLite.
@@ -910,10 +912,11 @@ impl ArxiphVault {
             .with_service(|svc| svc.is_some_and(|s| s.virtual_device_config().is_some()))
     }
 
-    /// Return the database's current [`ParkStatusSnapshot`] (callable while locked or unlocked).
+    /// Return the database's current [`ParkStatusSnapshot`] (callable while locked or unlocked),
+    /// including any batches currently staged for background draining.
     #[must_use]
     pub fn park_status(&self) -> ParkStatusSnapshot {
-        self.privatebase().park_status()
+        self.park_status_with_deferred(self.privatebase().park_status())
     }
 
     /// Generate a single-use 300-second offline LAN pairing QR/code payload bound to this device.

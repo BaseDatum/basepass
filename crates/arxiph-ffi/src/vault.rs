@@ -659,8 +659,11 @@ impl FfiVaultHandle {
         // Purge any transient open/startup pages before the 19 MiB Argon2id arena is allocated.
         release_apple_malloc_pressure();
         let unlock_res = vault
-            .privatebase()
-            .unlock_with_password(secret_password.expose_secret())
+            .unlock_privatebase_with(|| {
+                vault
+                    .privatebase()
+                    .unlock_with_password(secret_password.expose_secret())
+            })
             .map_err(|err| map_store_error(arxiph_store::StoreError::from_privatebase(err)));
         // Immediately reclaim the 19 MiB Argon2id arena back to Mach VM BEFORE `on_unlocked()`
         // allocates SQLite page buffers and CRDT schema metadata so the two peaks never overlap.

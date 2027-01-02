@@ -180,6 +180,14 @@ impl VaultGroup {
         let personal_ks = self.personal.lock_controller().keystore();
         let fallback: &dyn Keystore = personal_ks.as_deref().unwrap_or(&fallback_storage);
 
+        let staged: Vec<(Arc<ArxiphVault>, crate::park_drain::StagedParkSlot)> = self
+            .all_vaults()
+            .filter_map(|v| {
+                let slot = v.stage_park_store_for_unlock()?;
+                Some((Arc::clone(v), slot))
+            })
+            .collect();
+
         let pb_report = self.lock_group.unlock_all_with_password(
             password.expose_secret().as_bytes(),
             false,
@@ -187,6 +195,9 @@ impl VaultGroup {
         );
 
         if !pb_report.failed.is_empty() {
+            for (v, slot) in staged {
+                v.restore_staged_park_slot(slot);
+            }
             // Roll back any vaults unlocked during this sweep to preserve atomic lock state.
             for (db_id, _) in &pb_report.transitioned {
                 if let Some(vault) = self.vault_for_database_id(*db_id) {
@@ -195,6 +206,10 @@ impl VaultGroup {
                 }
             }
             ensure_no_failures(&pb_report.failed)?;
+        } else {
+            for (_, slot) in staged {
+                slot.commit();
+            }
         }
 
         // Rehydrate schema, vault_id, and RAM search indexes for every newly unlocked vault.

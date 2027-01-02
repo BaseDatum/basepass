@@ -219,7 +219,8 @@ async fn lock_evicts_keys_invalidates_secret_handles_and_wipes_search_index() {
     }
     assert!(saw_locked, "expected ItemChangeEvent::VaultLocked");
 
-    // 5. Unlocking restores access and rebuilds search index.
+    // 5. Unlocking restores access without blocking on eager index rebuild; first search
+    //    hydrates the in-RAM search index lazily.
     let unlock_ev = vault
         .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
         .expect("unlock with master password");
@@ -239,6 +240,14 @@ async fn lock_evicts_keys_invalidates_secret_handles_and_wipes_search_index() {
         }
         other => panic!("expected Login, got {other:?}"),
     }
+    let post_hits = vault
+        .search(&SearchQuery {
+            text: "secret".to_owned(),
+            ..SearchQuery::default()
+        })
+        .await
+        .expect("post-unlock search");
+    assert_eq!(post_hits.len(), 1);
     assert_eq!(vault.search_index_len(), 1);
 
     vault.close().await;
@@ -388,5 +397,522 @@ async fn receive_and_park_spools_ciphertexts_while_locked_and_applies_on_unlock(
     }
 
     vault_b.close().await;
+    vault_a.close().await;
+}
+
+/// Group captured changes from `db_a` into `RemoteTransaction`s for building real PQ-signed
+/// parked batches (`ORCHPK02`) without weakening any cryptographic verification.
+fn group_captured_for_peer(
+    captured: Vec<sqlite_change_capture::CapturedChange>,
+    origin_device: privatebase::sync_engine::DeviceId,
+) -> Vec<privatebase::sync_engine::RemoteTransaction> {
+    use std::collections::BTreeMap;
+
+    let mut by_tx: BTreeMap<i64, privatebase::sync_engine::RemoteTransaction> = BTreeMap::new();
+    for cc in captured {
+        if cc.change.clock.hlc.device_id != origin_device {
+            continue;
+        }
+        let tx =
+            by_tx
+                .entry(cc.tx_id)
+                .or_insert_with(|| privatebase::sync_engine::RemoteTransaction {
+                    tx_id: cc.tx_id,
+                    origin_device,
+                    changes: Vec::new(),
+                    deletes: Vec::new(),
+                });
+        if cc.change.clock.causal_length.is_deleted() {
+            tx.deletes.push(crdt_merge::RemoteRowDelete {
+                table: cc.change.table,
+                pk: cc.change.pk,
+                causal_length: cc.change.clock.causal_length,
+                delete_clock: cc.change.clock.hlc,
+            });
+        } else {
+            tx.changes.push(cc.change);
+        }
+    }
+    by_tx.into_values().collect()
+}
+
+/// Build one cryptographically valid, PQ-signed (`SignedPeerSessionHeader`) and AEAD-sealed
+/// (`SealedSyncBatch`) `ParkedBatchRecordV2` from `vault_a`'s newly captured writes.
+fn seal_parked_batch_from_peer(
+    vault_a: &ArxiphVault,
+    after_capture_seq: &mut i64,
+    batch_seq: u64,
+    received_unix_ms: u64,
+) -> privatebase::sync_engine::app_lock::ParkedBatchRecordV2 {
+    use std::collections::BTreeMap;
+
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+    use privatebase::sync_engine::EngineKeyRing as _;
+    use privatebase::sync_engine::app_lock::ParkedBatchRecordV2;
+    use privatebase::sync_engine::{
+        DATA_FORMAT_VERSION_CURRENT, LiveChangeBatchPayload, NegotiatedVersions,
+        PARK_FETCH_WIRE_VERSION_V1, PeerId, SessionHeaderBinding, WIRE_PROTOCOL_VERSION_CURRENT,
+        compute_park_transcript_hash, seal_live_batch, sign_peer_session_header,
+        summarize_membership_head,
+    };
+
+    let db_a = vault_a
+        .privatebase()
+        .database()
+        .expect("unlocked peer A database");
+    let ring_a = db_a.key_ring();
+    let captured = db_a
+        .export_changes_since(*after_capture_seq, 10_000)
+        .expect("export_changes_since on A");
+    assert!(
+        !captured.is_empty(),
+        "expected captured changes for batch {batch_seq}"
+    );
+    *after_capture_seq = captured.last().map_or(*after_capture_seq, |c| c.seq);
+    let txs = group_captured_for_peer(captured, db_a.local_device_id());
+    assert!(
+        !txs.is_empty(),
+        "expected transactions for batch {batch_seq}"
+    );
+
+    let key_gen = ring_a.current_key_generation();
+    let db_key = ring_a
+        .database_data_key(db_a.database_id(), key_gen)
+        .expect("database_data_key");
+    let payload = LiveChangeBatchPayload {
+        data_format_version: DATA_FORMAT_VERSION_CURRENT,
+        database_id: db_a.database_id(),
+        sender_device_id: db_a.local_device_id(),
+        key_generation: key_gen,
+        transactions: txs,
+        relayed_proofs: Vec::new(),
+    };
+    let membership_log = ring_a.membership_log().expect("membership_log");
+    let head_summary = summarize_membership_head(db_a.storage_id(), &membership_log, key_gen)
+        .expect("summarize_membership_head");
+    let kp_a = ring_a.device_keypair().expect("device keypair");
+    let binding = SessionHeaderBinding {
+        initiator_nonce: [(batch_seq as u8).wrapping_add(1).max(1); 32],
+        responder_nonce: [(batch_seq as u8).wrapping_add(2).max(1); 32],
+        sender_peer_id: PeerId([0xA1; 32]),
+        receiver_peer_id: PeerId([0xB2; 32]),
+        negotiated_versions: NegotiatedVersions {
+            wire_version: PARK_FETCH_WIRE_VERSION_V1,
+            data_format_version: DATA_FORMAT_VERSION_CURRENT,
+        },
+    };
+    let header = sign_peer_session_header(
+        db_a.storage_id(),
+        &kp_a,
+        BTreeMap::from([(db_a.database_id(), batch_seq)]),
+        head_summary.head_hash,
+        head_summary.log_len,
+        key_gen,
+        binding,
+    )
+    .expect("sign_peer_session_header");
+    let park_transcript = compute_park_transcript_hash(&header);
+    let sealed = seal_live_batch(
+        WIRE_PROTOCOL_VERSION_CURRENT,
+        db_a.storage_id(),
+        batch_seq,
+        &db_key,
+        ring_a.aead_algorithm(),
+        &payload,
+        &park_transcript,
+    )
+    .expect("seal_live_batch");
+
+    let session_header_bytes = postcard::to_allocvec(&header).expect("encode header");
+    let sealed_batch_bytes = postcard::to_allocvec(&sealed).expect("encode sealed batch");
+    let batch_digest = *blake3::hash(&sealed_batch_bytes).as_bytes();
+
+    ParkedBatchRecordV2 {
+        receive_seq: 0,
+        received_unix_ms,
+        source_device_id: db_a.local_device_id(),
+        database_id: db_a.database_id(),
+        wire_version: sealed.wire_version,
+        batch_seq,
+        key_generation: key_gen,
+        batch_digest,
+        session_header_bytes,
+        sealed_batch_bytes,
+    }
+}
+
+/// Helper: create a paired `(vault_a, vault_b)` where `vault_b` has `MASTER_PASSWORD`
+/// (`KdfProfile::MobileLowMemory`), has received `vault_meta` + one seed item from `vault_a`,
+/// and returns `(dir_a, dir_b, vault_a, vault_b, capture_cursor_on_a)`.
+async fn open_paired_vaults_for_park_backlog(
+    slot_prefix: &str,
+) -> (TempDir, TempDir, ArxiphVault, ArxiphVault, i64) {
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+
+    let dir_a = TempDir::new().expect("tempdir A");
+    let dir_b = TempDir::new().expect("tempdir B");
+    let path_a = dir_a.path().join("a.db");
+    let path_b = dir_b.path().join("b.db");
+
+    let vault_a = ArxiphVault::open(
+        &path_a,
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_test_pb_options(&format!("{slot_prefix}-a"))),
+    )
+    .await
+    .expect("open vault A");
+
+    let invite = vault_a.privatebase().invite().expect("invite from A");
+    let pb_b = std::sync::Arc::new(
+        PrivateBase::join_with(
+            &path_b,
+            invite,
+            p2p_test_pb_options(&format!("{slot_prefix}-b")),
+        )
+        .await
+        .expect("join B"),
+    );
+    let vault_b = ArxiphVault::from_privatebase(pb_b, VaultProfile::Mobile).expect("wrap vault B");
+    vault_b
+        .privatebase()
+        .configure_master_password_with(MASTER_PASSWORD, privatebase::KdfProfile::MobileLowMemory)
+        .expect("configure password on B");
+    vault_b.on_unlocked().expect("init B unlocked");
+
+    let t0 = 1_767_052_800_000_u64;
+    let seed_id = ItemId::new_v7(t0, [0x40; 10]);
+    let seed_item = VaultItem::new(
+        ItemMetadata::new(
+            seed_id,
+            vault_a.vault_id(),
+            ItemType::Login,
+            "Seed Item",
+            t0,
+        ),
+        ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+            username: Some("seed@example.com".to_owned()),
+            password: Some(SecretString::from("seed-pw")),
+            ..LoginItem::default()
+        }))),
+    )
+    .expect("valid seed");
+    vault_a.put_item(&seed_item, t0).await.expect("put seed");
+
+    wait_until("seed synced to B", Duration::from_secs(20), || {
+        item_and_meta_synced(&vault_b, seed_id)
+    })
+    .await;
+
+    // Stop P2P sync before manually seeding deterministic parked batches so live sync does not
+    // deliver the 250 test items out of band while we test the parked-queue drain path.
+    vault_a.stop_sync().await.expect("stop sync A");
+    vault_b.stop_sync().await.expect("stop sync B");
+
+    let db_a = vault_a.privatebase().database().expect("db A");
+    let after_seq = db_a
+        .export_changes_since(0, 100_000)
+        .expect("export baseline on A")
+        .last()
+        .map_or(0, |c| c.seq);
+
+    vault_b
+        .privatebase()
+        .set_lock_config(
+            LockConfig::never().locked_sync_mode(LockedSyncMode::receive_and_park_default()),
+        )
+        .expect("enable ReceiveAndPark on B");
+
+    (dir_a, dir_b, vault_a, vault_b, after_seq)
+}
+
+async fn enqueue_parked_items(
+    vault_a: &ArxiphVault,
+    vault_b: &ArxiphVault,
+    after_seq: &mut i64,
+    start_batch_seq: u64,
+    count: usize,
+) -> Vec<ItemId> {
+    let park_store = vault_b.lock_controller().park_store();
+    let base_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(1_767_052_800_000);
+    let mut ids = Vec::with_capacity(count);
+    for i in 0..count {
+        let idx = u64::try_from(i).unwrap_or(0);
+        let ts = base_ts.saturating_add(idx);
+        let mut rand = [0u8; 10];
+        let bseq = start_batch_seq + idx;
+        rand[..8].copy_from_slice(&bseq.to_be_bytes());
+        rand[8] = 0x55;
+        rand[9] = 0xAA;
+        let item_id = ItemId::new_v7(ts, rand);
+        let item = VaultItem::new(
+            ItemMetadata::new(
+                item_id,
+                vault_a.vault_id(),
+                ItemType::Login,
+                format!("Parked Item #{bseq}"),
+                ts,
+            ),
+            ItemPayload::new(ItemContent::Login(Box::new(LoginItem {
+                username: Some(format!("user{bseq}@example.com")),
+                password: Some(SecretString::from(format!("secret-pass-{bseq}"))),
+                ..LoginItem::default()
+            }))),
+        )
+        .expect("valid parked login");
+        vault_a
+            .put_item(&item, ts)
+            .await
+            .expect("put item on A for parked batch");
+        let record = seal_parked_batch_from_peer(vault_a, after_seq, bseq, ts);
+        let outcome = park_store
+            .append_batch(record, ts)
+            .expect("append parked batch to B");
+        assert!(
+            matches!(
+                outcome,
+                privatebase::sync_engine::app_lock::ParkAppendOutcome::Parked { .. }
+            ),
+            "expected Parked outcome for batch {bseq}, got {outcome:?}"
+        );
+        ids.push(item_id);
+    }
+    ids
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlock_returns_before_250_parked_updates_drain_and_drains_in_background() {
+    const BACKLOG: usize = 250;
+    let (_dir_a, _dir_b, vault_a, vault_b, mut after_seq) =
+        open_paired_vaults_for_park_backlog("bp-park-250").await;
+
+    vault_b.lock().expect("lock B before parking backlog");
+    assert!(vault_b.is_locked());
+
+    let ids = enqueue_parked_items(&vault_a, &vault_b, &mut after_seq, 1, BACKLOG).await;
+    assert_eq!(
+        vault_b.park_status().parked_count,
+        BACKLOG as u64,
+        "expected 250 parked updates before unlock"
+    );
+
+    // Unlock must return immediately after key derivation & DB open without waiting for all 250
+    // PQ-signed parked batches to verify and apply.
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("unlock B with 250 parked batches");
+    assert!(!vault_b.is_locked());
+
+    let remaining_immediately_after_unlock = vault_b.park_status().parked_count;
+    assert!(
+        remaining_immediately_after_unlock > 0,
+        "unlock must return before the 250-batch drain finishes (observed remaining={remaining_immediately_after_unlock})"
+    );
+
+    // The background drainer must drain the entire queue to 0 without blocking unlock or
+    // requiring a restart.
+    wait_until(
+        "250 parked updates drained in background",
+        Duration::from_secs(60),
+        || vault_b.park_status().parked_count == 0,
+    )
+    .await;
+
+    // Spot-check first, middle, and last items decrypted cleanly from the drained batches.
+    for &idx in &[0usize, BACKLOG / 2, BACKLOG - 1] {
+        let loaded = vault_b
+            .get_item(ids[idx])
+            .await
+            .expect("decrypt drained item");
+        let bseq = idx + 1;
+        match loaded.payload.content {
+            ItemContent::Login(l) => {
+                assert_eq!(
+                    l.password.as_ref().map(ExposeSecret::expose_secret),
+                    Some(format!("secret-pass-{bseq}").as_str())
+                );
+            }
+            other => panic!("expected Login, got {other:?}"),
+        }
+    }
+
+    // Also verify a batch that lands in `ParkStore` while the vault is ALREADY unlocked (e.g.
+    // after a transient error or stop race) drains automatically in the background too!
+    let extra_ids = enqueue_parked_items(&vault_a, &vault_b, &mut after_seq, 500, 3).await;
+    vault_b.trigger_park_drain();
+    wait_until(
+        "residual parked batches drained while unlocked",
+        Duration::from_secs(15),
+        || vault_b.park_status().parked_count == 0 && item_and_meta_synced(&vault_b, extra_ids[2]),
+    )
+    .await;
+
+    vault_b.close().await;
+    vault_a.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlock_latency_unaffected_by_250_parked_backlog() {
+    const BACKLOG: usize = 250;
+    let (_dir_a, _dir_b, vault_a, vault_b, mut after_seq) =
+        open_paired_vaults_for_park_backlog("bp-park-timing").await;
+
+    // Warm-up lock/unlock so SQLite page tables and CPU frequency are steady.
+    vault_b.lock().expect("warmup lock");
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("warmup unlock");
+
+    // 1. Baseline unlock with 0 parked updates.
+    vault_b.lock().expect("baseline lock");
+    assert_eq!(vault_b.park_status().parked_count, 0);
+    let baseline_start = std::time::Instant::now();
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("baseline unlock");
+    let baseline_elapsed = baseline_start.elapsed();
+
+    // 2. Unlock with a 250-entry parked backlog.
+    vault_b.lock().expect("backlog lock");
+    let _ids = enqueue_parked_items(&vault_a, &vault_b, &mut after_seq, 1, BACKLOG).await;
+    assert_eq!(vault_b.park_status().parked_count, BACKLOG as u64);
+
+    let backlog_start = std::time::Instant::now();
+    vault_b
+        .unlock_with_password(&SecretString::from(MASTER_PASSWORD))
+        .expect("backlog unlock");
+    let backlog_elapsed = backlog_start.elapsed();
+    let remaining_at_return = vault_b.park_status().parked_count;
+
+    // Wait for the background drain to finish and time how long the full 250-batch drain takes.
+    wait_until(
+        "250-batch background drain completes",
+        Duration::from_secs(60),
+        || vault_b.park_status().parked_count == 0,
+    )
+    .await;
+    let full_drain_elapsed = backlog_start.elapsed();
+
+    assert!(
+        remaining_at_return > 0,
+        "unlock returned only after drain finished (remaining={remaining_at_return})"
+    );
+    // Staging via O(1) rename adds sub-millisecond overhead regardless of backlog size; allow
+    // generous scheduling slack so shared CI hosts never flake while catching synchronous drains.
+    let max_allowed = baseline_elapsed
+        .saturating_mul(3)
+        .max(baseline_elapsed + Duration::from_millis(500));
+    assert!(
+        backlog_elapsed <= max_allowed,
+        "unlock with {BACKLOG} parked entries ({backlog_elapsed:?}) should stay close to baseline ({baseline_elapsed:?}); full drain took {full_drain_elapsed:?}"
+    );
+
+    vault_b.close().await;
+    vault_a.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sqlite_parked_changes_drain_continuously_in_background_while_unlocked() {
+    use privatebase::sync_engine::EngineDatabaseAccess as _;
+
+    let tmp_a = TempDir::new().expect("tempdir A");
+    let tmp_b = TempDir::new().expect("tempdir B");
+    let path_a = tmp_a.path().join("sqlite-parked-src.db");
+    let path_b = tmp_b.path().join("sqlite-parked-bg.db");
+
+    // Source vault generates canonical `ColumnChange` rows for a tag insert.
+    let vault_a = ArxiphVault::open(
+        &path_a,
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_test_pb_options("bp-sqlite-parked-src")),
+    )
+    .await
+    .expect("open source vault");
+
+    let tag = arxiph_store::TagRecord {
+        id: uuid::Uuid::from_bytes([0x42; 16]),
+        name: "Drained In Background".to_owned(),
+        color: Some("#44c4c0".to_owned()),
+        created_at_ms: 1_767_052_900_000,
+    };
+    vault_a.upsert_tag(&tag).await.expect("upsert tag on src");
+    let db_a = vault_a.privatebase().database().expect("db A");
+    let captured_tag_changes: Vec<_> = db_a
+        .export_changes_since(0, 10_000)
+        .expect("export changes from A")
+        .into_iter()
+        .filter(|cc| cc.change.table == "tags")
+        .collect();
+    assert!(
+        !captured_tag_changes.is_empty(),
+        "expected captured changes for tags table"
+    );
+    let origin = db_a.local_device_id();
+
+    let vault = ArxiphVault::open(
+        &path_b,
+        VaultOpenOptions::new("Personal")
+            .with_profile(VaultProfile::Mobile)
+            .with_lock_config(LockConfig::off())
+            .with_privatebase_options(p2p_test_pb_options("bp-sqlite-parked-bg")),
+    )
+    .await
+    .expect("open target vault");
+
+    let reason_blob =
+        postcard::to_allocvec(&crdt_merge::ParkedReason::UnknownTable).expect("encode reason");
+
+    let db = vault.privatebase().database().expect("open db");
+    db.with_connection(|conn| {
+        for (op_idx, cc) in captured_tag_changes.iter().enumerate() {
+            let change_blob = postcard::to_allocvec(&cc.change)
+                .map_err(|e| privatebase::SyncEngineError::Codec(e.to_string()))?;
+            conn.execute(
+                "INSERT INTO _privatebase_parked (
+                     tx_id, origin_device, op_index, table_name, column_name,
+                     reason_blob, change_blob, delete_blob
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+                (
+                    1_i64,
+                    origin.as_bytes().as_slice(),
+                    i64::try_from(op_idx).unwrap_or(0),
+                    cc.change.table.as_str(),
+                    cc.change.column.as_str(),
+                    reason_blob.as_slice(),
+                    change_blob.as_slice(),
+                ),
+            )?;
+        }
+        Ok(())
+    })
+    .expect("seed _privatebase_parked rows");
+
+    // Without locking, unlocking, or restarting, the continuous background drainer must replay
+    // the eligible `_privatebase_parked` rows to 0 while the vault stays unlocked and sync runs.
+    wait_until(
+        "_privatebase_parked drained to 0 in background while unlocked",
+        Duration::from_secs(10),
+        || {
+            vault
+                .privatebase()
+                .status()
+                .is_ok_and(|s| s.parked_change_count == 0)
+        },
+    )
+    .await;
+
+    let tags = vault.list_tags().await.expect("list tags after replay");
+    assert!(
+        tags.iter().any(|t| t.name == "Drained In Background"),
+        "expected replayed tag in vault, got {tags:?}"
+    );
+
+    vault.close().await;
     vault_a.close().await;
 }

@@ -153,7 +153,7 @@ async fn vault_group_locks_and_unlocks_personal_and_shared_atomically() {
     assert!(personal.is_locked());
     assert!(shared.is_locked());
 
-    // 3. Correct password atomically unlocks both vaults and rehydrates search indexes.
+    // 3. Correct password atomically unlocks both vaults; search indexes hydrate lazily on query.
     let ok_pw = SecretString::from(SHARED_MASTER_PW);
     let unlock_report = group
         .unlock_all_with_password(&ok_pw)
@@ -162,6 +162,22 @@ async fn vault_group_locks_and_unlocks_personal_and_shared_atomically() {
     assert!(unlock_report.skipped_vault_ids.is_empty());
     assert!(!personal.is_locked());
     assert!(!shared.is_locked());
+    assert_eq!(
+        personal
+            .search(&SearchQuery::default())
+            .await
+            .expect("post-unlock personal search")
+            .len(),
+        1
+    );
+    assert_eq!(
+        shared
+            .search(&SearchQuery::default())
+            .await
+            .expect("post-unlock shared search")
+            .len(),
+        1
+    );
     assert_eq!(personal.search_index_len(), 1);
     assert_eq!(shared.search_index_len(), 1);
 

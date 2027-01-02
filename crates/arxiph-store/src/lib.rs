@@ -30,6 +30,7 @@ pub mod key_handoffs;
 pub mod lan_status;
 #[cfg(feature = "full")]
 pub mod link_fetch;
+pub mod park_drain;
 pub mod pending_saves;
 #[cfg(feature = "full")]
 pub mod requests;
@@ -79,6 +80,7 @@ pub use lan_status::{
     IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
     lan_discovery_for_os,
 };
+pub use park_drain::{DEFERRED_PARK_DIR_SUFFIX, PARK_DRAIN_BATCH_SIZE, deferred_park_dir_for};
 pub use pending_saves::{
     PENDING_SAVE_PK_SUFFIX, PENDING_SAVES_DIR_SUFFIX, PendingSaveDrainReport, QueuedLoginSave,
     SaveLoginAction, SavedLogin, has_pending_save_public_key, pending_save_public_key_path,

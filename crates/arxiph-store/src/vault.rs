@@ -386,6 +386,10 @@ impl VaultOpenOptions {
 pub struct ArxiphVault {
     pb: Arc<PrivateBase>,
     profile: VaultProfile,
+    /// `true` for local-only mobile extension opens (`VaultProfile::Mobile` with
+    /// `network_enabled = false`), which use the strict 64 KiB SQLite page-cache budget to stay
+    /// inside iOS's 30 MiB AutoFill Jetsam ceiling.
+    low_memory_mobile_cache: bool,
     vault_name: String,
     initial_security_level: SecurityLevel,
     vault_id: RwLock<VaultId>,
@@ -397,7 +401,7 @@ pub struct ArxiphVault {
     allow_loopback_links: AtomicBool,
     /// `true` while the database is open with no unlock method: the handle reports locked and
     /// refuses every data operation until a master password is configured.
-    setup_required: AtomicBool,
+    setup_required: Arc<AtomicBool>,
     /// `true` when the handle opened sealed and sync started before the first unlock (the blob
     /// fetch scheduler cannot start while sealed and needs a sync restart after unlock).
     #[cfg(feature = "sync")]
@@ -412,6 +416,8 @@ pub struct ArxiphVault {
     /// Filesystem path of the encrypted SQLite database when opened from disk (`None` for
     /// in-memory or `from_privatebase` handles).
     db_path: std::sync::OnceLock<PathBuf>,
+    /// O(1) unlock staging and continuous batched background drainer for parked updates.
+    park_drainer: crate::park_drain::ParkDrainCoordinator,
     /// Browser relay WebSocket URL for link relay hints, derived from the sync relay endpoint
     /// at open (`None` when no hosted relay is configured).
     link_relay_ws_url: std::sync::OnceLock<Option<String>>,
@@ -622,9 +628,20 @@ impl ArxiphVault {
         #[cfg(feature = "sync")]
         let sync_started_sealed = opened_sealed && pb.is_sync_running();
 
+        let setup_required = Arc::new(AtomicBool::new(false));
+        let park_drainer = crate::park_drain::ParkDrainCoordinator::new(
+            &pb,
+            Arc::clone(&search_index),
+            changes_tx.clone(),
+            Arc::clone(&revision),
+            Arc::clone(&setup_required),
+        );
+
+        let low_memory_mobile_cache = profile == VaultProfile::Mobile && !install_items_watch;
         let mut vault = Self {
             pb,
             profile,
+            low_memory_mobile_cache,
             vault_name,
             initial_security_level,
             vault_id: RwLock::new(fallback_id),
@@ -632,7 +649,7 @@ impl ArxiphVault {
             allow_unprotected,
             #[cfg(feature = "insecure-unprotected-vaults")]
             allow_loopback_links: AtomicBool::new(false),
-            setup_required: AtomicBool::new(false),
+            setup_required,
             #[cfg(feature = "sync")]
             sync_started_sealed: AtomicBool::new(sync_started_sealed),
             sync_paused: AtomicBool::new(false),
@@ -641,6 +658,7 @@ impl ArxiphVault {
             revision,
             blob_bridge_active: Arc::new(AtomicBool::new(false)),
             db_path: std::sync::OnceLock::new(),
+            park_drainer,
             link_relay_ws_url: std::sync::OnceLock::new(),
             #[cfg(feature = "full")]
             contacts_setup: std::sync::OnceLock::new(),
@@ -656,6 +674,7 @@ impl ArxiphVault {
             vault.refresh_unlock_method_state();
             if !vault.requires_unlock_method_setup() {
                 vault.apply_lock_config_if_ready()?;
+                vault.trigger_park_drain();
             }
         }
 
@@ -940,14 +959,65 @@ impl ArxiphVault {
         self.start_sync().await
     }
 
+    /// Execute a Private Base unlock call (`unlock_with_password`, `unlock_with_biometric`,
+    /// `unlock_with_key_gate`) without synchronously draining disk-parked `.orchpk2` batches on
+    /// the unlock critical path.
+    ///
+    /// Stages `<db_path>.privatebase-parked` in O(1) via `fs::rename` before running `unlock_fn`,
+    /// restores it cleanly if `unlock_fn` returns `Err`, and commits it for continuous batched
+    /// background draining on `Ok` (kicked off by [`Self::on_unlocked`]).
+    pub fn unlock_privatebase_with<T, E>(
+        &self,
+        unlock_fn: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let staged = self.park_drainer.stage_for_unlock();
+        match unlock_fn() {
+            Ok(val) => {
+                if let Some(slot) = staged {
+                    slot.commit();
+                }
+                Ok(val)
+            }
+            Err(err) => {
+                if let Some(slot) = staged {
+                    slot.restore(&self.park_drainer);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    #[cfg(feature = "full")]
+    pub(crate) fn stage_park_store_for_unlock(&self) -> Option<crate::park_drain::StagedParkSlot> {
+        self.park_drainer.stage_for_unlock()
+    }
+
+    #[cfg(feature = "full")]
+    pub(crate) fn restore_staged_park_slot(&self, slot: crate::park_drain::StagedParkSlot) {
+        slot.restore(&self.park_drainer);
+    }
+
+    pub(crate) fn park_status_with_deferred(
+        &self,
+        base: privatebase::ParkStatusSnapshot,
+    ) -> privatebase::ParkStatusSnapshot {
+        self.park_drainer.park_status(base)
+    }
+
+    /// Wake (or start) the continuous background parked-update drainer without blocking.
+    pub fn trigger_park_drain(&self) {
+        if !self.is_locked() {
+            self.park_drainer.trigger();
+        }
+    }
+
     /// Unlock a locked vault using the configured master password.
     pub fn unlock_with_password(
         &self,
         password: &SecretString,
     ) -> Result<LockStateEvent, StoreError> {
         let event = self
-            .pb
-            .unlock_with_password(password.expose_secret())
+            .unlock_privatebase_with(|| self.pb.unlock_with_password(password.expose_secret()))
             .map_err(StoreError::from_privatebase)?;
         self.on_unlocked()?;
         Ok(event)
@@ -956,8 +1026,7 @@ impl ArxiphVault {
     /// Unlock a locked vault using an enrolled composable [`KeyGate`] (e.g. passkey PRF).
     pub fn unlock_with_key_gate(&self, gate: &dyn KeyGate) -> Result<LockStateEvent, StoreError> {
         let event = self
-            .pb
-            .unlock_with_key_gate(gate)
+            .unlock_privatebase_with(|| self.pb.unlock_with_key_gate(gate))
             .map_err(StoreError::from_privatebase)?;
         self.on_unlocked()?;
         Ok(event)
@@ -970,8 +1039,7 @@ impl ArxiphVault {
         provider: &dyn BiometricProvider,
     ) -> Result<LockStateEvent, StoreError> {
         let event = self
-            .pb
-            .unlock_with_biometric(prompt, provider)
+            .unlock_privatebase_with(|| self.pb.unlock_with_biometric(prompt, provider))
             .map_err(StoreError::from_privatebase)?;
         self.on_unlocked()?;
         Ok(event)
@@ -1048,6 +1116,7 @@ impl ArxiphVault {
     /// [`PrivateBase`] handle (in-flight watch callbacks, blob bridge tasks) to drop so the
     /// SQLite file is really closed (required before iOS suspends the process).
     pub async fn close_with_grace(mut self, grace: Duration) -> bool {
+        self.park_drainer.stop();
         self._items_watch.take();
         self._lock_sub.take();
         self.clear_search_index();
@@ -1144,7 +1213,7 @@ impl ArxiphVault {
     }
 
     fn initialize_unlocked(&self, eager_init_meta: bool) -> Result<(), StoreError> {
-        schema::initialize_schema(&self.pb, self.profile)?;
+        schema::initialize_schema_with_cache(&self.pb, self.profile, self.low_memory_mobile_cache)?;
         #[cfg(feature = "full")]
         if let Ok(mut link_cfg) = self.pb.link_config()
             && (link_cfg.hosted_viewer_host.is_none() || link_cfg.branded_viewer.is_none())
@@ -1170,12 +1239,9 @@ impl ArxiphVault {
             let now_ms = system_now_ms();
             let _ = self.ensure_vault_meta(now_ms)?;
         }
+        // Keep the in-RAM search index lazy on unlock for both Desktop and Mobile so unlock
+        // never blocks scanning all vault items, URIs, custom fields, passkeys, and tags.
         self.mark_search_dirty();
-        // Desktop vaults hydrate the in-RAM search index eagerly on unlock; mobile/extension
-        // vaults keep it lazy until explicitly searched to minimize AutoFill extension RSS.
-        if self.profile == VaultProfile::Desktop {
-            let _ = self.ensure_search_index_hydrated();
-        }
         Ok(())
     }
 
@@ -1201,12 +1267,14 @@ impl ArxiphVault {
 
     /// Finalize Arxiph schema, secret-column, merge-rule, blob-policy, and `vault_id`
     /// initialization immediately after unlocking the underlying [`PrivateBase`] handle
-    /// directly (for example via `arxiph-platform`'s `UnlockController` or `RecoveryService`).
+    /// directly (for example via `arxiph-platform`'s `UnlockController` or `RecoveryService`),
+    /// then start background parked-update draining without blocking unlock return.
     pub fn on_unlocked(&self) -> Result<(), StoreError> {
         self.initialize_unlocked(false)?;
         self.refresh_unlock_method_state();
         if !self.requires_unlock_method_setup() {
             self.apply_lock_config_if_ready()?;
+            self.trigger_park_drain();
         }
         Ok(())
     }

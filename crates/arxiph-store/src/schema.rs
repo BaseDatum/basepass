@@ -361,11 +361,24 @@ pub fn blob_settings_for_profile(profile: VaultProfile) -> BlobColumnSettings {
 /// declare secret columns, configure per-column history depths, and set sealed blob column
 /// policies.
 pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), StoreError> {
-    // 0. Bound SQLite page cache immediately on mobile/extension profiles to stay within
-    // iOS 30 MiB AutoFill Jetsam limits (Private Base ffdfe13e / 723a1818 fixes WAL cache-spill
-    // frame authentication during large initial DDL transactions).
+    initialize_schema_with_cache(pb, profile, profile == VaultProfile::Mobile)
+}
+
+/// Same as [`initialize_schema`], with explicit control over whether to apply the 64 KiB
+/// AutoFill-extension page cache cap (`low_memory_cache = true`, used by local-only mobile
+/// extensions under iOS's 30 MiB Jetsam ceiling) vs. a bounded 2 MiB cache for full synced
+/// mobile apps so background parked-update draining does not thrash encrypted SQLite pages.
+pub(crate) fn initialize_schema_with_cache(
+    pb: &PrivateBase,
+    profile: VaultProfile,
+    low_memory_cache: bool,
+) -> Result<(), StoreError> {
+    // 0. Bound SQLite page cache immediately on mobile profiles:
+    // - Local-only mobile extensions (iOS AutoFill, 30 MiB Jetsam limit): 64 KiB + FILE temp store.
+    // - Synced mobile apps: 2 MiB bounded cache with mmap disabled so multi-batch background
+    //   parked-update draining does not thrash encrypted WAL pages on a 16-page cache.
     let db = pb.database().map_err(StoreError::from_privatebase)?;
-    if profile == VaultProfile::Mobile {
+    if low_memory_cache {
         db.with_connection(|conn| {
             conn.execute_batch(
                 "PRAGMA cache_size = -64; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE; PRAGMA shrink_memory;",
@@ -373,23 +386,31 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
-    }
-
-    // 0b. Private Base's own share/request link tables must exist and be registered before any
-    // remote change for them is applied; see [`ensure_private_base_link_tables`]. Runs before the
-    // mobile fast path so already-affected devices heal on their next open or unlock. Builds
-    // without `sync` never receive remote changes, so nothing can park for these tables.
-    #[cfg(feature = "sync")]
-    ensure_private_base_link_tables(&db)?;
-
-    if profile == VaultProfile::Mobile && mobile_schema_already_initialized(&db, profile) {
+    } else if profile == VaultProfile::Mobile {
         db.with_connection(|conn| {
-            conn.execute_batch("PRAGMA shrink_memory;")
+            conn.execute_batch("PRAGMA cache_size = -2048; PRAGMA mmap_size = 0;")
                 .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
         })
         .map_err(|err| StoreError::Schema(err.to_string()))?;
+    }
+
+    if schema_already_initialized(&db, profile) {
+        if low_memory_cache {
+            db.with_connection(|conn| {
+                conn.execute_batch("PRAGMA shrink_memory;")
+                    .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            })
+            .map_err(|err| StoreError::Schema(err.to_string()))?;
+        }
         return Ok(());
     }
+
+    // 0b. On first-ever schema initialization (or upgrade), ensure Private Base's lazily created
+    // share/request link tables exist so subsequent sync never parks rows for them. On normal
+    // unlocks of an already-initialized vault (fast path above), link-table healing and parked
+    // replay run asynchronously in `ParkDrainCoordinator` off the unlock critical path.
+    #[cfg(feature = "sync")]
+    ensure_private_base_link_tables(&db)?;
 
     // 1a. Migrate legacy or `singleton`-PK `vault_meta` schemas before DDL/trigger/sync setup.
     let vault_meta_rebuilt = migrate_vault_meta_schema(&db)?;
@@ -447,8 +468,9 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
         crate::contacts::schema::ensure_schema(pb)?;
     }
 
-    // 6. Release transient DDL/schema-init SQLite page buffers immediately on mobile profiles.
-    if profile == VaultProfile::Mobile {
+    // 6. Release transient DDL/schema-init SQLite page buffers immediately on low-memory
+    // mobile extensions.
+    if low_memory_cache {
         db.with_connection(|conn| {
             conn.execute_batch("PRAGMA shrink_memory;")
                 .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
@@ -543,13 +565,12 @@ const LOCAL_ONLY_TABLES: &[&str] = &[
 #[cfg(not(feature = "full"))]
 const LOCAL_ONLY_TABLES: &[&str] = &[crate::key_handoffs::LOCAL_SIGNING_KEYS_TABLE];
 
-/// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
+/// Fast read-only check verifying that an existing vault already completed all 5 steps of
 /// [`initialize_schema`] (all tables exist, `vault_meta` has the current schema and singleton
 /// trigger, all synced/feature tables are registered, and every blob column already carries the
-/// exact `Mobile` `OnDemand`/`Sealed` policy written at the end of initialization). Avoids
-/// redundant DDL, CRDT trigger, secret-column, history, and policy writes on every AutoFill
-/// extension unlock.
-fn mobile_schema_already_initialized(
+/// exact policy for `profile`). Avoids 60+ redundant DDL, CRDT trigger, secret-column, history,
+/// parked-replay, and policy writes on every unlock (both Desktop and Mobile).
+fn schema_already_initialized(
     db: &privatebase::sync_engine::SyncedDatabase,
     profile: VaultProfile,
 ) -> bool {
