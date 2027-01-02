@@ -3800,7 +3800,8 @@ async fn run_worker_loop(
                                 ),
                             }));
                         }
-                        DesktopCommand::RespondIpcApproval { .. } => {}
+                        DesktopCommand::RespondIpcApproval { .. }
+                        | DesktopCommand::RespondIpcApprovalVerified { .. } => {}
                         DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
                             state.ctap_bridge.submit_pin(prompt_id, pin);
                         }
@@ -4092,6 +4093,40 @@ async fn run_worker_loop(
                                 crate::desktop::agent_proxy::tool_from_slug(&tool_slug),
                                 crate::desktop::agent_proxy::resolve_connect_paths(&data_dir),
                             ) {
+                                let vault_key = state
+                                    .vault_path
+                                    .as_deref()
+                                    .map(crate::desktop::mcp_server::vault_settings_key)
+                                    .unwrap_or_else(|| state.vault_name.clone());
+                                let seat_id = format!("seat-{}", tool.slug());
+                                let mcp_tok = match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                    &vault_key, false,
+                                ) {
+                                    Ok((t, _)) => t,
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "failed to load MCP bearer token for tool plan");
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!(
+                                                "Unable to prepare tool connection: {err}"
+                                            ),
+                                        });
+                                        continue;
+                                    }
+                                };
+                                let proxy_tok = match crate::desktop::agent_proxy::load_or_create_seat_proxy_token(
+                                    &vault_key, &seat_id, false,
+                                ) {
+                                    Ok(t) => t,
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "failed to load per-seat proxy token for tool plan");
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!(
+                                                "Unable to prepare tool connection: {err}"
+                                            ),
+                                        });
+                                        continue;
+                                    }
+                                };
                                 let mcp_url = state
                                     .mcp_server
                                     .as_ref()
@@ -4109,15 +4144,13 @@ async fn run_worker_loop(
                                     .unwrap_or_else(|| {
                                         data_dir.join("ca").join("arxiph-local-ca.pem")
                                     });
-                                let placeholder_tok = arxiph_crypto::secret::secret_string(
-                                    "local-mcp-token".to_owned(),
-                                );
                                 match crate::desktop::agent_proxy::build_connect_plan(
                                     tool,
                                     &paths,
                                     &mcp_url,
-                                    &placeholder_tok,
+                                    &mcp_tok,
                                     &proxy_addr,
+                                    &proxy_tok,
                                     &ca_path,
                                 ) {
                                     Ok(plan) => {
@@ -4153,16 +4186,35 @@ async fn run_worker_loop(
                                     .as_deref()
                                     .map(crate::desktop::mcp_server::vault_settings_key)
                                     .unwrap_or_else(|| state.vault_name.clone());
-                                let mcp_tok =
-                                    crate::desktop::mcp_server::load_or_create_bearer_token(
-                                        &vault_key, false,
-                                    )
-                                    .map(|(t, _)| t)
-                                    .unwrap_or_else(|_| {
-                                        arxiph_crypto::secret::secret_string(
-                                            "local-mcp-token".to_owned(),
-                                        )
-                                    });
+                                let seat_id = format!("seat-{}", tool.slug());
+                                let mcp_tok = match crate::desktop::mcp_server::load_or_create_bearer_token(
+                                    &vault_key, false,
+                                ) {
+                                    Ok((t, _)) => t,
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "refusing to connect tool without keystore MCP bearer token");
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!(
+                                                "Failed to load MCP bearer token from keystore: {err}"
+                                            ),
+                                        });
+                                        continue;
+                                    }
+                                };
+                                let proxy_tok = match crate::desktop::agent_proxy::load_or_create_seat_proxy_token(
+                                    &vault_key, &seat_id, false,
+                                ) {
+                                    Ok(t) => t,
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "refusing to connect tool without per-seat proxy token");
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!(
+                                                "Failed to load per-seat proxy token from keystore: {err}"
+                                            ),
+                                        });
+                                        continue;
+                                    }
+                                };
                                 let mcp_url = state
                                     .mcp_server
                                     .as_ref()
@@ -4180,21 +4232,30 @@ async fn run_worker_loop(
                                     .unwrap_or_else(|| {
                                         data_dir.join("ca").join("arxiph-local-ca.pem")
                                     });
-                                if crate::desktop::agent_proxy::execute_connect(
+                                match crate::desktop::agent_proxy::execute_connect(
                                     tool,
                                     &paths,
                                     &mcp_url,
                                     &mcp_tok,
                                     &proxy_addr,
+                                    &proxy_tok,
                                     &ca_path,
-                                )
-                                .is_ok()
-                                {
-                                    let rows =
-                                        crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
-                                    inbox.push(WorkerEvent::Desktop(
-                                        DesktopEvent::ConnectToolsUpdated(rows),
-                                    ));
+                                ) {
+                                    Ok(_) => {
+                                        let rows =
+                                            crate::desktop::agent_proxy::inspect_all_tool_rows(
+                                                &paths,
+                                            );
+                                        inbox.push(WorkerEvent::Desktop(
+                                            DesktopEvent::ConnectToolsUpdated(rows),
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "failed to connect tool");
+                                        inbox.push(WorkerEvent::Error {
+                                            message: format!("Failed to connect tool: {err}"),
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -4206,6 +4267,15 @@ async fn run_worker_loop(
                             ) && crate::desktop::agent_proxy::execute_disconnect(tool, &paths)
                                 .is_ok()
                             {
+                                let vault_key = state
+                                    .vault_path
+                                    .as_deref()
+                                    .map(crate::desktop::mcp_server::vault_settings_key)
+                                    .unwrap_or_else(|| state.vault_name.clone());
+                                let seat_id = format!("seat-{}", tool.slug());
+                                let _ = crate::desktop::agent_proxy::delete_seat_proxy_token(
+                                    &vault_key, &seat_id,
+                                );
                                 let rows =
                                     crate::desktop::agent_proxy::inspect_all_tool_rows(&paths);
                                 inbox.push(WorkerEvent::Desktop(
@@ -4327,6 +4397,31 @@ async fn run_worker_loop(
                             approved,
                         } => {
                             state.ipc_approvals.resolve(request_id, approved);
+                        }
+                        DesktopCommand::RespondIpcApprovalVerified {
+                            request_id,
+                            password,
+                        } => {
+                            // UV = 1 only after a real Argon2id master-password check against the
+                            // account password envelope; anything else denies (fail closed).
+                            let verified = state.vault.as_ref().is_some_and(|vault| {
+                                !vault.is_locked()
+                                    && matches!(
+                                        vault.verify_account_password(&password),
+                                        Ok(Some(true))
+                                    )
+                            });
+                            drop(password);
+                            state
+                                .ipc_approvals
+                                .resolve_verified(request_id, verified, verified);
+                            if !verified {
+                                inbox.push(WorkerEvent::Error {
+                                    message: "Master password verification failed. The passkey \
+                                              request was denied."
+                                        .to_owned(),
+                                });
+                            }
                         }
                         DesktopCommand::SubmitCtapPin { prompt_id, pin } => {
                             state.ctap_bridge.submit_pin(prompt_id, pin);

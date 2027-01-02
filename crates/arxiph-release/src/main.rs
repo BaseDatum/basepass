@@ -87,6 +87,9 @@ enum Cmd {
         /// Allow missing required platforms (local testing only).
         #[arg(long)]
         allow_partial: bool,
+        /// Manifest validity window in days (`1..=90`, default 30).
+        #[arg(long, default_value_t = 30)]
+        valid_days: u64,
     },
     /// Verify latest.json, SHA256SUMS and every payload in DIST with the compiled-in keys.
     VerifyRelease {
@@ -109,6 +112,7 @@ fn main() -> ExitCode {
             repo,
             base_url,
             allow_partial,
+            valid_days,
         } => sign_release(
             &dist,
             &version,
@@ -116,6 +120,7 @@ fn main() -> ExitCode {
             &repo,
             base_url.as_deref(),
             allow_partial,
+            valid_days,
         )
         .and_then(|()| verify_release(&dist)),
         Cmd::VerifyRelease { dist } => verify_release(&dist),
@@ -210,11 +215,21 @@ fn sign_release(
     repo: &str,
     base_url: Option<&str>,
     allow_partial: bool,
+    valid_days: u64,
 ) -> Result<()> {
     semver::Version::parse(version).map_err(|e| format!("--version {version}: {e}"))?;
     if tag.trim_start_matches('v') != version {
         return Err(format!("tag {tag} does not match version {version}"));
     }
+    let ttl_secs = valid_days
+        .checked_mul(86_400)
+        .filter(|&s| s > 0 && s <= manifest::MAX_MANIFEST_TTL_SECS)
+        .ok_or_else(|| {
+            format!(
+                "--valid-days must be between 1 and {}",
+                manifest::MAX_MANIFEST_TTL_SECS / 86_400
+            )
+        })?;
     let signers = Signers::from_env()?;
     for stale in [LATEST_JSON, SUMS, SUMS_MINISIG, SUMS_MLDSA] {
         let _ = fs::remove_file(dist.join(stale));
@@ -287,11 +302,16 @@ fn sign_release(
     )
     .map_err(|e| format!("{SUMS_MLDSA}: {e}"))?;
 
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "system clock precedes UNIX_EPOCH".to_owned())?
+        .as_secs();
     let manifest = Manifest {
         product: manifest::PRODUCT.to_owned(),
         version: version.to_owned(),
         tag: tag.to_owned(),
-        pub_date: utc_now(),
+        pub_date: manifest::format_rfc3339_utc(now_secs),
+        expires_at: manifest::format_rfc3339_utc(now_secs.saturating_add(ttl_secs)),
         notes_url: format!("https://github.com/{repo}/releases/tag/{tag}"),
         platforms,
     };
@@ -370,28 +390,4 @@ fn digest_file(path: &Path) -> Result<(u64, String, Vec<u8>)> {
         s512.update(&buf[..n]);
     }
     Ok((size, hex(&s256.finalize()), s512.finalize().to_vec()))
-}
-
-/// RFC 3339 UTC timestamp without a date-time dependency.
-fn utc_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    // Civil-from-days (Howard Hinnant).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
 }

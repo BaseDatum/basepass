@@ -82,7 +82,7 @@ impl Signer {
     pub fn envelope(&self, manifest: &Manifest) -> SignedManifest {
         let json = serde_json::to_string(manifest).expect("manifest json");
         SignedManifest {
-            schema: 1,
+            schema: arxiph_update::manifest::SCHEMA,
             signatures: HybridSignature {
                 minisign: self.minisign(json.as_bytes()),
                 ml_dsa_65: self.mldsa(MANIFEST_CONTEXT, json.as_bytes()),
@@ -97,11 +97,17 @@ impl Signer {
 }
 
 pub fn manifest(version: &str, platforms: Vec<(&str, PlatformAsset)>) -> Manifest {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     Manifest {
         product: "arxiph".to_owned(),
         version: version.to_owned(),
         tag: format!("v{version}"),
-        pub_date: "2027-01-02T00:00:00Z".to_owned(),
+        pub_date: arxiph_update::manifest::format_rfc3339_utc(now),
+        expires_at: arxiph_update::manifest::format_rfc3339_utc(
+            now + arxiph_update::manifest::DEFAULT_MANIFEST_TTL_SECS,
+        ),
         notes_url: "https://example.invalid/notes".to_owned(),
         platforms: platforms
             .into_iter()

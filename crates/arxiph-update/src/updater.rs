@@ -400,10 +400,19 @@ impl Worker {
         let install = cfg.install.clone();
         let version_owned = version.to_owned();
         let payload = dest.clone();
-        let staged =
-            tokio::task::spawn_blocking(move || install::stage(&install, &payload, &version_owned))
-                .await
-                .map_err(|err| UpdateError::Install(format!("staging task: {err}")))?;
+        let expected_sha256 = asset.sha256.clone();
+        let expires_at_unix_secs = manifest.expires_at_unix_secs()?;
+        let staged = tokio::task::spawn_blocking(move || {
+            install::stage_verified(
+                &install,
+                &payload,
+                &expected_sha256,
+                &version_owned,
+                expires_at_unix_secs,
+            )
+        })
+        .await
+        .map_err(|err| UpdateError::Install(format!("staging task: {err}")))?;
         let _ = tokio::fs::remove_file(&dest).await;
         staged
     }

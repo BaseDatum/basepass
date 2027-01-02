@@ -52,7 +52,12 @@ pub fn format_ssh_approval_prompt(
         req.key_title, req.algorithm, req.fingerprint
     );
 
-    IpcApprovalPrompt::for_secret_access(request_id, client_label, action_summary)
+    let requester_id = match req.peer_pid {
+        Some(pid) => format!("ssh:pid:{pid}"),
+        None => format!("ssh:req:{request_id}"),
+    };
+
+    IpcApprovalPrompt::for_secret_access(request_id, requester_id, client_label, action_summary)
 }
 
 /// Fail-closed [`SshApprovalGate`] routing every OpenSSH signing request through the desktop
@@ -76,9 +81,13 @@ impl DesktopSshApprovalGate {
 #[arxiph_ssh::async_trait]
 impl SshApprovalGate for DesktopSshApprovalGate {
     async fn request_sign_approval(&self, req: &SshSignApprovalRequest) -> bool {
-        let request_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
-        let decision_rx = self.approvals.register(request_id);
+        let Ok(request_id) = generate_client_id() else {
+            return false;
+        };
         let prompt = format_ssh_approval_prompt(request_id, req);
+        let decision_rx = self
+            .approvals
+            .register_for_requester(request_id, prompt.requester_id.clone());
 
         self.inbox
             .push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(
@@ -87,7 +96,7 @@ impl SshApprovalGate for DesktopSshApprovalGate {
 
         let approved = matches!(
             tokio::time::timeout(self.timeout, decision_rx).await,
-            Ok(Ok(true))
+            Ok(Ok(decision)) if decision.approved
         );
 
         self.approvals.cancel(request_id);

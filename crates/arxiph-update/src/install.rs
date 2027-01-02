@@ -21,6 +21,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::UpdateError;
+use crate::manifest::current_unix_secs;
+use crate::staged_integrity::{self, StagedEntryDigest};
 
 /// Apple Developer ID team that must have signed a macOS update.
 pub const APPLE_TEAM_ID: &str = "8H548FVL95";
@@ -185,6 +187,10 @@ pub struct Staged {
     pub relaunch: PathBuf,
     staging: PathBuf,
     directory: bool,
+    /// Integrity digests captured at staging time and re-verified immediately before swap.
+    expected_digests: Vec<StagedEntryDigest>,
+    /// Optional manifest expiry bound re-checked immediately before swap.
+    expires_at_unix_secs: Option<u64>,
 }
 
 /// Remove what an earlier update left behind (staging folder, Windows `.old` executables).
@@ -218,14 +224,53 @@ fn arx_name() -> &'static str {
 
 /// Unpack the verified `payload` beside the install. Replaces any earlier staging.
 pub fn stage(kind: &InstallKind, payload: &Path, version: &str) -> Result<Staged, UpdateError> {
+    stage_inner(kind, payload, None, version, None)
+}
+
+/// Unpack `payload` after re-verifying its SHA-256 against `expected_payload_sha256`, capture
+/// per-entry digests of every staged file/bundle, and bind the manifest `expires_at_unix_secs`
+/// so [`apply`] fails closed on TOCTOU modification or manifest expiry.
+pub fn stage_verified(
+    kind: &InstallKind,
+    payload: &Path,
+    expected_payload_sha256: &str,
+    version: &str,
+    expires_at_unix_secs: u64,
+) -> Result<Staged, UpdateError> {
+    stage_inner(
+        kind,
+        payload,
+        Some(expected_payload_sha256),
+        version,
+        Some(expires_at_unix_secs),
+    )
+}
+
+fn stage_inner(
+    kind: &InstallKind,
+    payload: &Path,
+    expected_payload_sha256: Option<&str>,
+    version: &str,
+    expires_at_unix_secs: Option<u64>,
+) -> Result<Staged, UpdateError> {
+    if let Some(expected_sha) = expected_payload_sha256 {
+        staged_integrity::verify_file_sha256_hex(payload, expected_sha)?;
+    }
     let staging = kind
         .staging_dir()
         .ok_or_else(|| UpdateError::Unsupported("this install can't update itself".to_owned()))?;
-    if staging.exists() {
-        fs::remove_dir_all(&staging)?;
+    if let Ok(meta) = fs::symlink_metadata(&staging) {
+        if meta.file_type().is_symlink() {
+            fs::remove_file(&staging)?;
+        } else if meta.file_type().is_dir() {
+            fs::remove_dir_all(&staging)?;
+        } else {
+            fs::remove_file(&staging)?;
+        }
     }
     fs::create_dir_all(&staging)?;
-    let staged = match kind {
+    staged_integrity::restrict_staging_dir(&staging)?;
+    let mut staged = match kind {
         InstallKind::MacBundle { bundle } => {
             unpack_tar_gz(payload, &staging, "Arxiph.app", &Extract::Tree)?;
             let new_bundle = staging.join("Arxiph.app");
@@ -241,6 +286,8 @@ pub fn stage(kind: &InstallKind, payload: &Path, version: &str) -> Result<Staged
                 relaunch: bundle.clone(),
                 staging,
                 directory: true,
+                expected_digests: Vec::new(),
+                expires_at_unix_secs,
             }
         }
         InstallKind::AppImage { appimage } => {
@@ -253,6 +300,8 @@ pub fn stage(kind: &InstallKind, payload: &Path, version: &str) -> Result<Staged
                 relaunch: appimage.clone(),
                 staging,
                 directory: false,
+                expected_digests: Vec::new(),
+                expires_at_unix_secs,
             }
         }
         InstallKind::Portable { dir, app } => {
@@ -283,18 +332,49 @@ pub fn stage(kind: &InstallKind, payload: &Path, version: &str) -> Result<Staged
                 relaunch: dir.join(app),
                 staging,
                 directory: false,
+                expected_digests: Vec::new(),
+                expires_at_unix_secs,
             }
         }
         InstallKind::Unsupported { reason } => {
             return Err(UpdateError::Unsupported(reason.clone()));
         }
     };
+    let mut digests = Vec::with_capacity(staged.swaps.len());
+    for (new_path, _) in &staged.swaps {
+        digests.push(staged_integrity::compute_entry_digest(
+            new_path,
+            staged.directory,
+        )?);
+    }
+    staged.expected_digests = digests;
     tracing::info!(target: "arxiph_update", version, staging = %staged.staging.display(), "update staged");
     Ok(staged)
 }
 
-/// Swap the staged files in. On any failure every completed swap is undone.
+/// Re-verify staged artifact integrity and manifest freshness, then swap the staged files in.
+/// On any failure every completed swap is undone.
 pub fn apply(staged: &Staged, exchange: ExchangeFn) -> Result<(), UpdateError> {
+    if let Some(exp) = staged.expires_at_unix_secs
+        && current_unix_secs() >= exp
+    {
+        return Err(UpdateError::Manifest(
+            "staged update manifest has expired; re-check for updates".to_owned(),
+        ));
+    }
+    staged_integrity::verify_staging_dir(&staged.staging)?;
+    if staged.swaps.is_empty() || staged.swaps.len() != staged.expected_digests.len() {
+        return Err(UpdateError::Integrity(
+            "staged update is missing integrity digests".to_owned(),
+        ));
+    }
+    for ((new, _), expected) in staged.swaps.iter().zip(staged.expected_digests.iter()) {
+        staged_integrity::verify_entry_digest(new, expected)?;
+        if staged.directory {
+            verify_macos_signature(new)?;
+        }
+    }
+
     let mut done: Vec<(&Path, &Path, Undo)> = Vec::new();
     for (new, target) in &staged.swaps {
         match swap_one(new, target, staged, exchange) {

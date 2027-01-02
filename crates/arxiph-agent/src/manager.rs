@@ -215,6 +215,12 @@ impl<'a> ArxiphAgentManager<'a> {
 
         let grant_id_hex = hex::encode(offer.grant_id);
         self.save_seat_access_mode(&grant_id_hex, req.access_mode)?;
+        crate::disclosure_policy::save_seat_disclosure_meta(
+            self.vault,
+            &grant_id_hex,
+            &req.scope.item_ids,
+            req.provider_display_name.as_deref(),
+        )?;
 
         let summary = SeatGrantSummary {
             grant_id: grant_id_hex,
@@ -270,17 +276,32 @@ impl<'a> ArxiphAgentManager<'a> {
             .collect())
     }
 
-    /// Look up the persisted [`SeatAccessMode`] for `grant_id`, returning `None` when no grant
-    /// with that identifier exists in this vault.
+    /// Look up the authoritative server-side disclosure record for `grant_id`, returning `None`
+    /// when `grant_id` is malformed or does not exist in this vault.
+    pub fn lookup_seat_disclosure(
+        &self,
+        grant_id: &str,
+    ) -> Result<Option<crate::disclosure_policy::SeatDisclosureRecord>, AgentError> {
+        let access_modes = self.load_seat_access_modes()?;
+        crate::disclosure_policy::lookup_seat_disclosure(self.vault, &access_modes, grant_id)
+    }
+
+    /// Look up the persisted [`SeatAccessMode`] for an active, unexpired `grant_id`, returning
+    /// `None` when no active grant with that identifier exists in this vault.
     pub fn seat_access_mode_opt(
         &self,
         grant_id: &str,
     ) -> Result<Option<SeatAccessMode>, AgentError> {
         let normalized = grant_id.trim().to_ascii_lowercase();
+        let now = now_unix_secs();
         let seats = self.list_seats()?;
         Ok(seats
             .into_iter()
-            .find(|s| s.grant_id.eq_ignore_ascii_case(&normalized))
+            .find(|s| {
+                s.grant_id.eq_ignore_ascii_case(&normalized)
+                    && s.status == "active"
+                    && s.expires_at_unix_secs > now
+            })
             .map(|s| s.access_mode))
     }
 
