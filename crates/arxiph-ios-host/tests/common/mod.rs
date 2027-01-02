@@ -44,6 +44,17 @@ pub fn run_isolated_child(test_name: &str, extra_env: &[(&str, &str)]) -> String
         .env("ARXIPH_TEST_CONTAINER", &container)
         .env("TMPDIR", sandbox.path())
         .current_dir(&readonly_cwd);
+    #[cfg(windows)]
+    {
+        // Windows child processes need SystemRoot/WinDir for Winsock/CNG and TEMP/TMP for
+        // temp files; user profile and desktop data env vars remain unset.
+        for key in ["SYSTEMROOT", "WINDIR"] {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
+        cmd.env("TEMP", sandbox.path()).env("TMP", sandbox.path());
+    }
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -72,6 +83,9 @@ fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
 }
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
 
 /// App Group container directory handed to the child.
 pub fn child_container() -> PathBuf {
