@@ -10,6 +10,8 @@
 //! - Live FIDO2 CTAP2 hardware security key prompt bridge & lock-screen modal (`ctap_prompt`)
 
 #[cfg(not(target_os = "ios"))]
+mod agent_connect;
+#[cfg(not(target_os = "ios"))]
 pub mod agent_proxy;
 pub mod agent_requests;
 pub mod auto_unlock;

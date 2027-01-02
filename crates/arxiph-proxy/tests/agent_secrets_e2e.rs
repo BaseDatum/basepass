@@ -532,8 +532,21 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
 
     let redis_pw = "redis-super-secret-42";
     let pg_pw = "postgres-scram-secret-99";
+    let endpoint_seat_tok = "endpoint-seat-tok-77";
     resolver.insert("cx://Prod/Redis/password", redis_pw);
     resolver.insert("cx://Prod/Postgres/password", pg_pw);
+    policy.add_grant(SeatGrant {
+        seat_id: "seat-claude".to_owned(),
+        seat_label: "Claude Code".to_owned(),
+        proxy_token: secret_string(endpoint_seat_tok.to_owned()),
+        rule_ids: vec![
+            "ep-redis".to_owned(),
+            "ep-pg".to_owned(),
+            "ep-mtls".to_owned(),
+        ],
+        approval_mode: ApprovalMode::Always,
+        expires_at_unix_secs: None,
+    });
 
     // --- 1. In-process Mock Redis server requiring AUTH ---
     let redis_up = TcpListener::bind("127.0.0.1:0").await.expect("bind redis");
@@ -858,16 +871,25 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
     assert_eq!(mgr.bound_addr("ep-pg").unwrap().port(), pg_port);
     assert_eq!(mgr.bound_addr("ep-mtls").unwrap().port(), mtls_port);
 
-    // Test Redis endpoint (no local password -> PING -> +PONG).
+    // Test Redis endpoint (authenticate with seat proxy token -> +OK, then PING -> +PONG).
     let mut r_cli = TcpStream::connect(("127.0.0.1", redis_port))
         .await
         .expect("connect redis ep");
+    let redis_local_auth = format!(
+        "*2\r\n$4\r\nAUTH\r\n${}\r\n{endpoint_seat_tok}\r\n",
+        endpoint_seat_tok.len()
+    );
+    r_cli.write_all(redis_local_auth.as_bytes()).await.unwrap();
+    let mut r_ok = [0u8; 5];
+    r_cli.read_exact(&mut r_ok).await.unwrap();
+    assert_eq!(&r_ok, b"+OK\r\n");
     r_cli.write_all(b"*1\r\n$4\r\nPING\r\n").await.unwrap();
     let mut r_buf = [0u8; 64];
     let n = r_cli.read(&mut r_buf).await.unwrap();
     assert_eq!(&r_buf[..n], b"+PONG\r\n");
 
-    // Test Postgres SCRAM-SHA-256 endpoint (SSLRequest -> 'N', StartupMessage with no password -> AuthOk + ReadyForQuery + relay).
+    // Test Postgres SCRAM-SHA-256 endpoint (SSLRequest -> 'N', StartupMessage -> local cleartext
+    // password challenge for seat token -> AuthOk + ReadyForQuery + relay).
     let mut p_cli = TcpStream::connect(("127.0.0.1", pg_port))
         .await
         .expect("connect pg ep");
@@ -885,6 +907,16 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
     startup.extend_from_slice(&startup_body);
     p_cli.write_all(&startup).await.unwrap();
 
+    // Local endpoint challenges for seat token via AuthenticationCleartextPassword (R, code 3).
+    let mut auth_req = [0u8; 9];
+    p_cli.read_exact(&mut auth_req).await.unwrap();
+    assert_eq!(auth_req, [b'R', 0, 0, 0, 8, 0, 0, 0, 3]);
+    let mut pg_pw_msg = vec![b'p'];
+    pg_pw_msg.extend_from_slice(&((endpoint_seat_tok.len() + 5) as u32).to_be_bytes());
+    pg_pw_msg.extend_from_slice(endpoint_seat_tok.as_bytes());
+    pg_pw_msg.push(0);
+    p_cli.write_all(&pg_pw_msg).await.unwrap();
+
     let mut auth_ok = [0u8; 9];
     p_cli.read_exact(&mut auth_ok).await.unwrap();
     assert_eq!(auth_ok, [b'R', 0, 0, 0, 8, 0, 0, 0, 0]);
@@ -896,18 +928,29 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
     p_cli.read_exact(&mut q_resp).await.unwrap();
     assert_eq!(&q_resp, b"PG_RELAY_OK");
 
-    // Test mTLS endpoint (plain loopback client -> upstream verifies vault client cert!).
+    // Test mTLS endpoint (ARXIPH-AUTH prelude with seat token -> ARXIPH-OK -> upstream mTLS!).
     let mut m_cli = TcpStream::connect(("127.0.0.1", mtls_port))
         .await
         .expect("connect mtls ep");
+    m_cli
+        .write_all(format!("ARXIPH-AUTH {endpoint_seat_tok}\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut m_ok = [0u8; 11];
+    m_cli.read_exact(&mut m_ok).await.unwrap();
+    assert_eq!(&m_ok, b"ARXIPH-OK\r\n");
     m_cli.write_all(b"hello-mtls").await.unwrap();
     let mut m_buf = [0u8; 32];
     let mn = m_cli.read(&mut m_buf).await.unwrap();
     assert_eq!(&m_buf[..mn], b"MTLS_VERIFIED_OK");
 
-    // Test locked-vault refusal (clear protocol-native error for Redis & Postgres).
+    // Test locked-vault refusal (clear protocol-native error after seat auth for Redis & Postgres).
     resolver.set_locked(true);
     let mut r_locked = TcpStream::connect(("127.0.0.1", redis_port)).await.unwrap();
+    r_locked
+        .write_all(redis_local_auth.as_bytes())
+        .await
+        .unwrap();
     let mut rl_buf = [0u8; 64];
     let rln = r_locked.read(&mut rl_buf).await.unwrap();
     let rl_text = String::from_utf8_lossy(&rl_buf[..rln]);
@@ -918,6 +961,10 @@ async fn redis_postgres_scram_mtls_fixed_ports_locked_refusal_and_collisions() {
 
     let mut p_locked = TcpStream::connect(("127.0.0.1", pg_port)).await.unwrap();
     p_locked.write_all(&startup).await.unwrap();
+    let mut pl_req = [0u8; 9];
+    p_locked.read_exact(&mut pl_req).await.unwrap();
+    assert_eq!(pl_req, [b'R', 0, 0, 0, 8, 0, 0, 0, 3]);
+    p_locked.write_all(&pg_pw_msg).await.unwrap();
     let mut pl_buf = [0u8; 128];
     let pln = p_locked.read(&mut pl_buf).await.unwrap();
     assert_eq!(pl_buf[0], b'E');

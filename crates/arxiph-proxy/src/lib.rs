@@ -24,6 +24,22 @@
 
 #![forbid(unsafe_code)]
 
+mod atomic_file;
+mod connect_render;
+mod endpoints_config;
+mod endpoints_mtls;
+mod endpoints_pg;
+mod endpoints_pg_wire;
+mod endpoints_redis;
+mod http_forward;
+mod http_inject;
+mod http_proxy_config;
+mod http_wire;
+mod policy_matching;
+mod policy_rules;
+mod policy_types;
+mod ssrf;
+
 pub mod ca;
 pub mod connect;
 pub mod endpoints;
