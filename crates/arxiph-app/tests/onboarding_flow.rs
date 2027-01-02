@@ -1534,6 +1534,14 @@ fn security_key_enrollment_prompts_for_master_password_and_sends_some_password()
         cmd_rx.try_recv().is_err(),
         "clicking Enroll Security Key must NOT send EnrollPasskeyPrf before master password confirmation"
     );
+    if !arxiph_app::desktop::ctap_prompt::is_passkey_prf_supported_on_platform() {
+        assert_eq!(
+            rt.state.unlocked().map(|u| u.security_prompt.kind),
+            Some(SecurityPromptKind::None),
+            "disabled Enroll Security Key button on unsupported platforms must not open modal"
+        );
+        return;
+    }
     assert_eq!(
         rt.state.unlocked().map(|u| u.security_prompt.kind),
         Some(SecurityPromptKind::EnrollPasskeyPrf),

@@ -290,7 +290,6 @@ async fn reopen_joined_device_b(vault_a: &ArxiphVault, dir_b: &TempDir) -> Runti
                 Options::new()
                     .database_name(arxiph_store::LOCAL_VAULT_DATABASE_NAME)
                     .keystore(QuickstartKeystore::InMemoryTest)
-                    .listen_addr("127.0.0.1:0".parse().expect("addr"))
                     .lan_discovery(false),
             ),
     )

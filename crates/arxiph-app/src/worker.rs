@@ -5416,15 +5416,18 @@ async fn handle_unlock_password(
             if !reconcile_account_password(state, &vault, password, inbox) {
                 return;
             }
-            attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_unlock_snapshot(&vault, &state.vault_name).await {
                 Ok(snapshot) => {
                     inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                    attach_unlocked_subscriptions(state, cmd_tx, inbox);
                     schedule_refresh(cmd_tx, &state.refresh_pending);
                 }
-                Err(err) => inbox.push(WorkerEvent::Error {
-                    message: format!("unlocked vault but failed to load items: {err}"),
-                }),
+                Err(err) => {
+                    attach_unlocked_subscriptions(state, cmd_tx, inbox);
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("unlocked vault but failed to load items: {err}"),
+                    });
+                }
             }
             spawn_restart_sync_after_unlock(Arc::clone(&vault));
             attach_contacts(state, inbox).await;
@@ -6256,15 +6259,18 @@ async fn handle_unlock_biometric(
                 });
                 return;
             }
-            attach_unlocked_subscriptions(state, cmd_tx, inbox);
             match load_unlock_snapshot(&vault, &state.vault_name).await {
                 Ok(snapshot) => {
                     inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+                    attach_unlocked_subscriptions(state, cmd_tx, inbox);
                     schedule_refresh(cmd_tx, &state.refresh_pending);
                 }
-                Err(err) => inbox.push(WorkerEvent::Error {
-                    message: format!("unlocked vault but failed to load items: {err}"),
-                }),
+                Err(err) => {
+                    attach_unlocked_subscriptions(state, cmd_tx, inbox);
+                    inbox.push(WorkerEvent::Error {
+                        message: format!("unlocked vault but failed to load items: {err}"),
+                    });
+                }
             }
             spawn_restart_sync_after_unlock(Arc::clone(&vault));
             attach_contacts(state, inbox).await;
@@ -6439,15 +6445,18 @@ async fn complete_unlock(
         });
         return;
     }
-    attach_unlocked_subscriptions(state, cmd_tx, inbox);
     match load_unlock_snapshot(&vault, &state.vault_name).await {
         Ok(snapshot) => {
             inbox.push(WorkerEvent::Unlocked(Box::new(snapshot)));
+            attach_unlocked_subscriptions(state, cmd_tx, inbox);
             schedule_refresh(cmd_tx, &state.refresh_pending);
         }
-        Err(err) => inbox.push(WorkerEvent::Error {
-            message: format!("unlocked vault but failed to load items: {err}"),
-        }),
+        Err(err) => {
+            attach_unlocked_subscriptions(state, cmd_tx, inbox);
+            inbox.push(WorkerEvent::Error {
+                message: format!("unlocked vault but failed to load items: {err}"),
+            });
+        }
     }
     spawn_restart_sync_after_unlock(Arc::clone(&vault));
     attach_contacts(state, inbox).await;
