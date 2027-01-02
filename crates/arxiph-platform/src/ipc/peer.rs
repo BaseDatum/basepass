@@ -85,6 +85,8 @@ fn verify_unix_peer(
     })?;
     let peer_gid = creds.egid();
 
+    // Only Apple targets fill the PID in below.
+    #[cfg_attr(not(target_vendor = "apple"), allow(unused_mut))]
     let mut peer_pid = creds.pid().and_then(|p| u32::try_from(p).ok());
 
     // On macOS/Apple targets, `LOCAL_PEERCRED` (`xucred`) provides UID/GID while
