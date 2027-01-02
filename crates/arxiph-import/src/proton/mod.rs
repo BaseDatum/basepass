@@ -39,6 +39,7 @@ use crate::util::{
     decode_base64_flexible, derive_item_id, infer_mime_type, parse_card_expiry,
     parse_openssh_public_key_meta, parse_totp, strip_utf8_bom,
 };
+use crate::zeroize_util::{zeroize_json_value, zeroize_opt_string};
 use crate::zip_guard::SafeZipContents;
 
 const PROTON_PGP_MESSAGE: &str = "This Proton Pass export is OpenPGP-encrypted (.pgp). Decrypt the archive locally with your PGP key or re-export from Proton Pass as an unencrypted ZIP/JSON, then import again.";
@@ -324,9 +325,12 @@ fn convert_proton_item(
                 .unwrap_or_default();
 
             let mut totp = extra_totp;
-            if let Some(totp_raw) = json_str(content_obj, "totpUri") {
+            if let Some(mut totp_raw) = json_str(content_obj, "totpUri") {
                 match parse_totp(&totp_raw, Some(raw_title), username.as_deref()) {
-                    Ok(parsed) => totp = Some(parsed),
+                    Ok(parsed) => {
+                        totp_raw.zeroize();
+                        totp = Some(parsed);
+                    }
                     Err(_) => {
                         warnings.push(ImportWarning {
                             code: "proton_unparsed_totp".to_owned(),
@@ -763,6 +767,12 @@ struct ProtonItemData {
     content: JsonValue,
 }
 
+impl Drop for ProtonItemData {
+    fn drop(&mut self) {
+        zeroize_json_value(&mut self.content);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProtonItemMetadata {
@@ -770,6 +780,12 @@ struct ProtonItemMetadata {
     name: String,
     note: Option<String>,
     item_uuid: Option<String>,
+}
+
+impl Drop for ProtonItemMetadata {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.note);
+    }
 }
 
 #[derive(Deserialize)]
@@ -781,4 +797,10 @@ struct ProtonExtraField {
     field_type: String,
     #[serde(default)]
     data: JsonValue,
+}
+
+impl Drop for ProtonExtraField {
+    fn drop(&mut self) {
+        zeroize_json_value(&mut self.data);
+    }
 }

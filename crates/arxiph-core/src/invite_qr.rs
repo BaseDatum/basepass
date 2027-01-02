@@ -802,9 +802,16 @@ pub fn classify_scanned_payload(bytes: &[u8]) -> Result<ScannedInvitePayload, In
             if compact.len() < MIN_TOKEN_LEN {
                 return Err(InviteQrError::NotAnInvite);
             }
-            let decodes = URL_SAFE_NO_PAD.decode(compact.as_bytes()).is_ok()
-                || URL_SAFE.decode(compact.as_bytes()).is_ok()
-                || STANDARD.decode(compact.as_bytes()).is_ok();
+            let decodes = [&URL_SAFE_NO_PAD, &URL_SAFE, &STANDARD]
+                .iter()
+                .any(|engine| {
+                if let Ok(mut decoded) = engine.decode(compact.as_bytes()) {
+                    decoded.zeroize();
+                    true
+                } else {
+                    false
+                }
+            });
             return if decodes {
                 Ok(ScannedInvitePayload::Token(compact))
             } else {

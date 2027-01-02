@@ -18,6 +18,7 @@ use arxiph_core::totp::TotpSecret;
 use arxiph_crypto::{ExposeSecret, SecretString, secret_bytes, secret_string};
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
+use zeroize::Zeroize as _;
 
 use crate::error::ImportError;
 use crate::limits::ImportLimits;
@@ -29,6 +30,7 @@ use crate::util::{
     derive_item_id, infer_mime_type, parse_card_expiry, parse_openssh_public_key_meta,
     parse_ssh_key_type, parse_totp, strip_utf8_bom,
 };
+use crate::zeroize_util::{zeroize_json_value, zeroize_opt_string};
 use crate::zip_guard::SafeZipContents;
 
 /// Import a 1Password `.1pux` ZIP archive from in-memory bytes.
@@ -763,6 +765,13 @@ struct OnePuxDetails {
     document_attributes: Option<OnePuxDocumentAttrs>,
 }
 
+impl Drop for OnePuxDetails {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.notes_plain);
+        zeroize_opt_string(&mut self.password);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OnePuxLoginField {
@@ -771,6 +780,12 @@ struct OnePuxLoginField {
     name: Option<String>,
     field_type: Option<String>,
     designation: Option<String>,
+}
+
+impl Drop for OnePuxLoginField {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.value);
+    }
 }
 
 #[derive(Deserialize)]
@@ -787,10 +802,22 @@ struct OnePuxSectionField {
     value: JsonValue,
 }
 
+impl Drop for OnePuxSectionField {
+    fn drop(&mut self) {
+        zeroize_json_value(&mut self.value);
+    }
+}
+
 #[derive(Deserialize)]
 struct OnePuxPasswordHistory {
     value: String,
     time: Option<u64>,
+}
+
+impl Drop for OnePuxPasswordHistory {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
 }
 
 #[derive(Deserialize)]

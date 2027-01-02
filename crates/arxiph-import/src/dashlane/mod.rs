@@ -19,6 +19,7 @@ use arxiph_core::uri::MatchMode;
 use arxiph_crypto::secret_string;
 use csv::ReaderBuilder;
 use serde_json::Value as JsonValue;
+use zeroize::Zeroize as _;
 
 use crate::error::ImportError;
 use crate::limits::ImportLimits;
@@ -26,6 +27,7 @@ use crate::model::{
     ImportFormat, ImportWarning, ImportedFolder, ImportedItem, ImportedVaultBundle, SkippedItem,
 };
 use crate::util::{derive_item_id, parse_totp, strip_utf8_bom};
+use crate::zeroize_util::ZeroizingJsonValue;
 
 /// Import a Dashlane JSON export from in-memory bytes.
 ///
@@ -56,11 +58,12 @@ pub(crate) fn import_dashlane_json_with_limits(
         });
     }
 
-    let root: JsonValue =
-        serde_json::from_slice(raw).map_err(|err| ImportError::MalformedInput {
+    let root = ZeroizingJsonValue(serde_json::from_slice(raw).map_err(|err| {
+        ImportError::MalformedInput {
             format: ImportFormat::DashlaneJson,
             detail: format!("invalid Dashlane JSON: {err}"),
-        })?;
+        }
+    })?);
 
     let Some(obj) = root.as_object() else {
         return Err(ImportError::MalformedInput {
@@ -135,9 +138,12 @@ pub(crate) fn import_dashlane_json_with_limits(
                 }
 
                 let mut totp = None;
-                if let Some(otp_raw) = json_str(entry, &["otpUrl", "otpSecret", "totp"]) {
+                if let Some(mut otp_raw) = json_str(entry, &["otpUrl", "otpSecret", "totp"]) {
                     match parse_totp(&otp_raw, Some(&title), username.as_deref()) {
-                        Ok(parsed) => totp = Some(parsed),
+                        Ok(parsed) => {
+                            otp_raw.zeroize();
+                            totp = Some(parsed);
+                        }
                         Err(_) => {
                             warnings.push(ImportWarning {
                                 code: "dashlane_unparsed_totp".to_owned(),
@@ -526,9 +532,12 @@ pub(crate) fn import_dashlane_csv_with_limits(
                 }
 
                 let mut totp = None;
-                if let Some(otp) = otp_raw {
+                if let Some(mut otp) = otp_raw {
                     match parse_totp(&otp, Some(&resolved_title), username.as_deref()) {
-                        Ok(parsed) => totp = Some(parsed),
+                        Ok(parsed) => {
+                            otp.zeroize();
+                            totp = Some(parsed);
+                        }
                         Err(_) => {
                             warnings.push(ImportWarning {
                                 code: "dashlane_csv_unparsed_totp".to_owned(),

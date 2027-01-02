@@ -27,6 +27,7 @@ pub mod onepassword;
 pub mod proton;
 pub mod registry;
 pub(crate) mod util;
+pub(crate) mod zeroize_util;
 pub(crate) mod zip_detect;
 pub(crate) mod zip_guard;
 

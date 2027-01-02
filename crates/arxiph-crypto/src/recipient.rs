@@ -66,6 +66,12 @@ const AAD_DOMAIN_WRAP_VAULT_KEY: u8 = 0x04;
 /// Infallible CSPRNG stream backed by BLAKE3 XOF over fresh OS entropy.
 struct EphemeralHpkeRng(blake3::OutputReader);
 
+impl Drop for EphemeralHpkeRng {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 impl EphemeralHpkeRng {
     fn from_os_entropy() -> Result<Self, CryptoError> {
         let mut seed = [0u8; 32];
@@ -76,7 +82,9 @@ impl EphemeralHpkeRng {
         let mut hasher = blake3::Hasher::new_derive_key(CNSA2_EPHEMERAL_RNG_CONTEXT);
         hasher.update(&seed);
         seed.zeroize();
-        Ok(Self(hasher.finalize_xof()))
+        let xof = hasher.finalize_xof();
+        hasher.zeroize();
+        Ok(Self(xof))
     }
 }
 

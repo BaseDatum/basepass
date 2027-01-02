@@ -43,6 +43,7 @@ use crate::model::{
     ImportedVaultBundle, SkippedItem,
 };
 use crate::util::{decode_base64_flexible, derive_item_id, parse_card_expiry, strip_utf8_bom};
+use crate::zeroize_util::{zeroize_json_value, zeroize_opt_string};
 
 /// Import a FIDO Credential Exchange Format (CXF) JSON document from in-memory bytes.
 pub fn import_cxf_json(
@@ -1349,6 +1350,16 @@ struct CxfItemIn {
     credentials: Vec<JsonValue>,
 }
 
+impl Drop for CxfItemIn {
+    fn drop(&mut self) {
+        zeroize_opt_string(&mut self.title);
+        zeroize_opt_string(&mut self.subtitle);
+        for cred in &mut self.credentials {
+            zeroize_json_value(cred);
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct CxfScopeIn {
     #[serde(default)]
@@ -1391,6 +1402,16 @@ struct CxfItemOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<CxfScopeOut>,
     credentials: Vec<JsonValue>,
+}
+
+impl Drop for CxfItemOut {
+    fn drop(&mut self) {
+        self.title.zeroize();
+        zeroize_opt_string(&mut self.subtitle);
+        for cred in &mut self.credentials {
+            zeroize_json_value(cred);
+        }
+    }
 }
 
 #[derive(Serialize)]

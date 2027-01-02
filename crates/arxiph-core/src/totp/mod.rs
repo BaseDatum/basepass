@@ -13,7 +13,9 @@
 
 use core::fmt;
 
-use arxiph_crypto::secret::{ExposeSecret, SecretBox, SecretBytes, SecretString, secret_bytes};
+use arxiph_crypto::secret::{
+    ExposeSecret, SecretBox, SecretBytes, SecretString, secret_bytes, secret_string,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use thiserror::Error;
 use zeroize::Zeroizing;
@@ -335,7 +337,7 @@ impl TotpSecret {
             && let Ok(totp) = self.build_totp_rs(self.period)
             && let Ok(url) = totp.to_url()
         {
-            return SecretString::from(url);
+            return secret_string(url);
         }
 
         // Fallback for credentials with an empty/unset account label so export
@@ -345,45 +347,57 @@ impl TotpSecret {
             _ => "totp",
         };
         let b32 = Zeroizing::new(totp_rs::Secret::from(self.secret.expose_secret()).to_base32());
-        let mut params = Vec::with_capacity(5);
-        params.push(format!("secret={}", b32.as_str()));
+        let account_enc = self
+            .account
+            .as_deref()
+            .map(percent_encode_unreserved)
+            .unwrap_or_default();
+        let issuer_enc = self
+            .issuer
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(percent_encode_unreserved);
+
+        let mut uri = Zeroizing::new(String::with_capacity(96 + b32.len()));
+        uri.push_str("otpauth://");
+        uri.push_str(host);
+        uri.push('/');
+        match (&issuer_enc, account_enc.is_empty()) {
+            (Some(issuer), false) => {
+                uri.push_str(issuer);
+                uri.push(':');
+                uri.push_str(&account_enc);
+            }
+            (Some(_), true) => {}
+            (None, _) => {
+                uri.push_str(&account_enc);
+            }
+        }
+        uri.push_str("?secret=");
+        uri.push_str(b32.as_str());
 
         if self.digits != DEFAULT_DIGITS {
-            params.push(format!("digits={}", self.digits));
+            use core::fmt::Write as _;
+            let _ = write!(&mut *uri, "&digits={}", self.digits);
         }
         if self.algorithm != TotpAlgorithm::Sha1 {
             let wire_alg = match self.algorithm {
                 TotpAlgorithm::Steam => "SHA1",
                 other => other.as_str(),
             };
-            params.push(format!("algorithm={wire_alg}"));
+            uri.push_str("&algorithm=");
+            uri.push_str(wire_alg);
         }
-
-        let account_enc = self
-            .account
-            .as_deref()
-            .map(percent_encode_unreserved)
-            .unwrap_or_default();
-
-        let label = match self.issuer.as_deref().filter(|s| !s.is_empty()) {
-            Some(issuer) => {
-                let issuer_enc = percent_encode_unreserved(issuer);
-                params.push(format!("issuer={issuer_enc}"));
-                if account_enc.is_empty() {
-                    String::new()
-                } else {
-                    format!("{issuer_enc}:{account_enc}")
-                }
-            }
-            None => account_enc,
-        };
-
+        if let Some(issuer) = issuer_enc.as_deref() {
+            uri.push_str("&issuer=");
+            uri.push_str(issuer);
+        }
         if self.period != DEFAULT_PERIOD_SECS {
-            params.push(format!("period={}", self.period));
+            use core::fmt::Write as _;
+            let _ = write!(&mut *uri, "&period={}", self.period);
         }
 
-        let mut uri = Zeroizing::new(format!("otpauth://{host}/{label}?{}", params.join("&")));
-        SecretString::from(core::mem::take(&mut *uri))
+        secret_string(core::mem::take(&mut *uri))
     }
 
     /// Generate the TOTP code and remaining validity window at `unix_secs`.
@@ -570,9 +584,19 @@ fn normalize_uri_secret_param(uri: &str) -> Option<Zeroizing<String>> {
         {
             found = true;
             out.push_str("secret=");
-            let stripped = val.replace("%3D", "").replace("%3d", "").replace("%20", "");
-            let mut clean = Zeroizing::new(String::with_capacity(stripped.len()));
-            for ch in stripped.chars() {
+            let mut clean = Zeroizing::new(String::with_capacity(val.len()));
+            let bytes = val.as_bytes();
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'%' && i + 2 < bytes.len() {
+                    let code = &bytes[i + 1..i + 3];
+                    if code.eq_ignore_ascii_case(b"3d") || code == b"20" {
+                        i += 3;
+                        continue;
+                    }
+                }
+                let ch = val[i..].chars().next().unwrap();
+                i += ch.len_utf8();
                 if ch.is_ascii_whitespace() || ch == '-' {
                     continue;
                 }
@@ -947,5 +971,30 @@ mod tests {
         assert_eq!(totp.code_at(1).expect("t=1").remaining_secs, 29);
         assert_eq!(totp.code_at(29).expect("t=29").remaining_secs, 1);
         assert_eq!(totp.code_at(30).expect("t=30").remaining_secs, 30);
+    }
+
+    #[test]
+    fn otpauth_uri_normalizes_encoded_secret_and_fallback_roundtrips() {
+        let uri = "otpauth://totp/Arxiph:user?secret=jbsw%20y3dp-ehpk%203pxp%3D%3d&issuer=Arxiph";
+        let parsed = TotpSecret::from_otpauth_uri(uri).expect("normalized URI parses");
+        assert_eq!(parsed.secret_base32().expose_secret(), "JBSWY3DPEHPK3PXP");
+
+        // Fallback URI builder (empty account + non-default digits/algorithm/period/issuer)
+        let fallback = TotpSecret::new(
+            secret_bytes(RFC_SECRET_SHA1.to_vec()),
+            TotpAlgorithm::Sha256,
+            8,
+            60,
+            Some("Arxiph".to_owned()),
+            None,
+        )
+        .expect("valid fallback TOTP");
+        let exported = fallback.to_otpauth_uri();
+        let reimported =
+            TotpSecret::from_otpauth_uri(exported.expose_secret()).expect("fallback round-trips");
+        assert!(fallback.ct_eq(&reimported));
+        assert_eq!(reimported.digits(), 8);
+        assert_eq!(reimported.period(), 60);
+        assert_eq!(reimported.algorithm(), TotpAlgorithm::Sha256);
     }
 }

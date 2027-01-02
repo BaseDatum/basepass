@@ -431,8 +431,13 @@ pub fn derive_vault_item_key(vault: &VaultKey, vault_id: Uuid) -> VaultItemKey {
     let mut hasher = blake3::Hasher::new_derive_key(VAULT_ITEM_KEY_CONTEXT);
     hasher.update(vault.as_bytes());
     hasher.update(vault_id.as_bytes());
-    let derived = *hasher.finalize().as_bytes();
-    VaultItemKey::from_bytes(derived)
+    let mut hash = hasher.finalize();
+    hasher.zeroize();
+    let mut derived = *hash.as_bytes();
+    hash.zeroize();
+    let key = VaultItemKey::from_bytes(derived);
+    derived.zeroize();
+    key
 }
 
 /// Build the 37-byte AAD for wrapping/unwrapping an [`ItemKey`]:
@@ -671,8 +676,13 @@ pub fn attachment_key(item: &ItemKey, attachment_id: Uuid) -> ItemKey {
     let mut hasher = blake3::Hasher::new_derive_key(ATTACHMENT_KEY_CONTEXT);
     hasher.update(item.as_bytes());
     hasher.update(attachment_id.as_bytes());
-    let derived = *hasher.finalize().as_bytes();
-    ItemKey::from_bytes(derived)
+    let mut hash = hasher.finalize();
+    hasher.zeroize();
+    let mut derived = *hash.as_bytes();
+    hash.zeroize();
+    let key = ItemKey::from_bytes(derived);
+    derived.zeroize();
+    key
 }
 
 /// Seal an attachment's plaintext bytes under the derived per-attachment key from
