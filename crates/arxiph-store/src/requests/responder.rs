@@ -136,11 +136,11 @@ pub fn delete_request_submission_record(
 
 fn validate_request_url(url: &str) -> Result<&str, StoreError> {
     let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err(StoreError::Validation(
-            "request link URL must not be empty".to_owned(),
-        ));
-    }
+    let _ = crate::sends::payload::validate_https_or_loopback_http_url(
+        trimmed,
+        true,
+        "request link URL",
+    )?;
     Ok(trimmed)
 }
 
@@ -193,12 +193,41 @@ mod tests {
     }
 
     #[test]
-    fn validate_request_url_rejects_empty_or_whitespace() {
-        assert!(validate_request_url("").is_err());
-        assert!(validate_request_url("   ").is_err());
+    fn validate_request_url_rejects_empty_non_loopback_http_and_bad_schemes() {
+        for bad in [
+            "",
+            "   ",
+            "http://evil.example.com/s/abc#1xyz",
+            "http://192.168.1.10:47474/s/abc#1xyz",
+            "http://0.0.0.0:8080/s/abc#1xyz",
+            "http://127.0.0.1@evil.example.com/s/abc#1xyz",
+            "http://localhost.evil.example.com/s/abc#1xyz",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://example.com/s/abc",
+            "HTTP://evil.example.com/s/abc",
+        ] {
+            assert!(
+                validate_request_url(bad).is_err(),
+                "expected request URL {bad:?} to be refused"
+            );
+        }
+
         assert_eq!(
             validate_request_url("  https://link.arxiph.com/s/abc#1xyz  ").unwrap(),
             "https://link.arxiph.com/s/abc#1xyz"
+        );
+        assert_eq!(
+            validate_request_url("http://127.0.0.1:8080/s/abc#1xyz").unwrap(),
+            "http://127.0.0.1:8080/s/abc#1xyz"
+        );
+        assert_eq!(
+            validate_request_url("http://localhost:3000/s/abc#1xyz").unwrap(),
+            "http://localhost:3000/s/abc#1xyz"
+        );
+        assert_eq!(
+            validate_request_url("http://[::1]:8080/s/abc#1xyz").unwrap(),
+            "http://[::1]:8080/s/abc#1xyz"
         );
     }
 }
