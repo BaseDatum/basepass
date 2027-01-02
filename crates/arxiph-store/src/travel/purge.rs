@@ -34,6 +34,11 @@ use crate::{ArxiphVault, StoreError, VaultStore as _};
 /// failing closed on a still-open vault handle during Travel Mode purge.
 const HANDLE_CLOSE_GRACE: Duration = Duration::from_millis(500);
 
+/// Grace period given to detached background sync tasks (such as Private Base's incoming live
+/// responder sessions) to unwind and drop their `Arc<SyncedDatabase>` SQLite handles after
+/// `ArxiphVault::close_with_grace` shuts down the sync service.
+const HANDLE_DRAIN_GRACE: Duration = Duration::from_secs(2);
+
 /// Strictly non-secret record of a vault purged from this device during Travel Mode.
 ///
 /// Returned in memory to the caller (for off-device safekeeping on a trusted peer/backup);
@@ -202,6 +207,17 @@ pub(crate) async fn enable_travel_mode_with_options(
                     "cannot purge vault '{}' ({}): database handle is still open elsewhere",
                     vault.vault_name, vault.vault_id
                 )));
+            }
+            // Detached incoming-session tasks inside Private Base's `SyncService` observe
+            // `shutdown()` asynchronously and may hold `Arc<SyncedDatabase>` briefly after
+            // `close_with_grace` returns. Wait up to `HANDLE_DRAIN_GRACE` for those SQLite
+            // handles to drop; `purge_local_replica` still fails closed with `E1009` if any
+            // real handle remains open afterwards.
+            let drain_deadline = tokio::time::Instant::now() + HANDLE_DRAIN_GRACE;
+            while privatebase::sync_engine::open_local_handle_count(&vault.db_path).unwrap_or(0) > 0
+                && tokio::time::Instant::now() < drain_deadline
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
 
