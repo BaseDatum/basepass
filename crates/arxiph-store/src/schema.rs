@@ -26,21 +26,23 @@ pub const MOBILE_BLOB_CACHE_BUDGET_BYTES: u64 = 128 * 1024 * 1024;
 /// Canonical synced column-history table managed by Private Base (`sqlite-change-capture`).
 pub const COLUMN_HISTORY_TABLE: &str = sqlite_change_capture::COLUMN_HISTORY_TABLE;
 
-/// Canonical singleton primary key for `vault_meta`.
-///
-/// Enforces that `vault_meta` holds at most one row so `ColumnMergeRule::Ranked` on
-/// `security_level` applies across every write and no peer can inject a second row.
-pub const VAULT_META_SINGLETON_KEY: &str = "singleton";
+/// Name of the `BEFORE INSERT` SQLite singleton guard trigger installed on `vault_meta`.
+pub const VAULT_META_SINGLETON_TRIGGER_NAME: &str = "arxiph_vault_meta_singleton_insert";
 
-/// `BEFORE INSERT` SQLite guard refusing any `vault_meta` row whose `singleton` PK is not
-/// [`VAULT_META_SINGLETON_KEY`]. Installed in [`initialize_schema`].
+/// `BEFORE INSERT` SQLite guard enforcing that `vault_meta` holds at most one row with a
+/// non-empty `vault_id` primary key. Installed in [`initialize_schema`].
+///
+/// Keeping `vault_id` as the primary key preserves full Private Base CRDT wire compatibility
+/// with existing pre-A3 vaults, Virtual Devices, and peers while enforcing A3's single-row
+/// invariant alongside Private Base's PK immutability trigger, `Writers::Owner`, and the
+/// strict reader in `crate::vault_meta`.
 pub const VAULT_META_SINGLETON_TRIGGER_DDL: &str = "\
 CREATE TRIGGER IF NOT EXISTS arxiph_vault_meta_singleton_insert
 BEFORE INSERT ON vault_meta
 FOR EACH ROW
-WHEN NEW.singleton != 'singleton'
+WHEN (SELECT COUNT(*) FROM vault_meta) >= 1 OR trim(NEW.vault_id) = ''
 BEGIN
-    SELECT RAISE(ABORT, 'vault_meta singleton key must be ''singleton''');
+    SELECT RAISE(ABORT, 'vault_meta must contain at most one row with a non-empty vault_id');
 END;";
 
 /// All 14 Arxiph synced SQLite table names in canonical initialization order.
@@ -100,10 +102,9 @@ pub const BLOB_COLUMNS: &[(&str, &str)] = &[
 /// Ordered DDL statements creating all 14 synced Arxiph tables and non-unique lookup
 /// indexes. Idempotent (`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`).
 pub const SCHEMA_DDL: &[&str] = &[
-    // 1. vault_meta (singleton row keyed by constant `singleton = 'singleton'`)
+    // 1. vault_meta (singleton row keyed by this vault's deterministic `vault_id` PK)
     "CREATE TABLE IF NOT EXISTS vault_meta (
-        singleton TEXT PRIMARY KEY NOT NULL,
-        vault_id TEXT NOT NULL DEFAULT '',
+        vault_id TEXT PRIMARY KEY NOT NULL,
         vault_name TEXT NOT NULL DEFAULT '',
         vault_item_key BLOB NOT NULL DEFAULT X'',
         key_version INTEGER NOT NULL DEFAULT 1,
@@ -390,17 +391,17 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
         return Ok(());
     }
 
+    // 1a. Migrate legacy or `singleton`-PK `vault_meta` schemas before DDL/trigger/sync setup.
+    let vault_meta_rebuilt = migrate_vault_meta_schema(&db)?;
+
     // 1. Create tables and non-unique indexes.
     for ddl in SCHEMA_DDL {
         pb.execute(ddl, ()).map_err(StoreError::from_privatebase)?;
     }
 
-    // 1b. Enforce `vault_meta` singleton primary key (`singleton = 'singleton'`) at SQLite level.
-    db.with_connection(|conn| {
-        conn.execute_batch(VAULT_META_SINGLETON_TRIGGER_DDL)
-            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
-    })
-    .map_err(|err| StoreError::Schema(format!("install vault_meta singleton trigger: {err}")))?;
+    // 1b. Enforce `vault_meta` singleton row count & non-empty `vault_id` at SQLite level,
+    //     replacing any stale `NEW.singleton` trigger left behind by builds from `35bef6c`..`c175165`.
+    ensure_vault_meta_singleton_trigger(&db)?;
 
     // 2. Register all 14 tables with Private Base CRDT change capture and explicit merge rules.
     let sync_opts = SyncTableOptions::default();
@@ -408,6 +409,9 @@ pub fn initialize_schema(pb: &PrivateBase, profile: VaultProfile) -> Result<(), 
         let rules = merge_rules_for_table(table)?;
         db.sync_table_with_rules(table, &sync_opts, &rules)
             .map_err(StoreError::from_privatebase)?;
+    }
+    if vault_meta_rebuilt {
+        rebuild_reconcile_feed_if_initialized(&db)?;
     }
 
     // 3. Declare all secret columns (idempotent).
@@ -528,24 +532,38 @@ pub fn ensure_private_base_link_tables(
     Ok(())
 }
 
+/// Local-only (never synced) tables created by [`initialize_schema`] in `full` builds.
+#[cfg(feature = "full")]
+const LOCAL_ONLY_TABLES: &[&str] = &[
+    crate::key_handoffs::LOCAL_SIGNING_KEYS_TABLE,
+    "_arxiph_dismissed_offers",
+    "_arxiph_handle_takeovers",
+];
+/// Local-only (never synced) tables created by [`initialize_schema`] outside `full` builds.
+#[cfg(not(feature = "full"))]
+const LOCAL_ONLY_TABLES: &[&str] = &[crate::key_handoffs::LOCAL_SIGNING_KEYS_TABLE];
+
 /// Fast read-only check verifying that an existing mobile vault already completed all 5 steps of
-/// [`initialize_schema`] (all 14 tables exist and every blob column already carries the exact
-/// `Mobile` `OnDemand`/`Sealed` policy written at the end of initialization). Avoids 61 redundant
-/// DDL, CRDT trigger, secret-column, history, and policy writes on every AutoFill extension unlock.
+/// [`initialize_schema`] (all tables exist, `vault_meta` has the current schema and singleton
+/// trigger, all synced/feature tables are registered, and every blob column already carries the
+/// exact `Mobile` `OnDemand`/`Sealed` policy written at the end of initialization). Avoids
+/// redundant DDL, CRDT trigger, secret-column, history, and policy writes on every AutoFill
+/// extension unlock.
 fn mobile_schema_already_initialized(
     db: &privatebase::sync_engine::SyncedDatabase,
     profile: VaultProfile,
 ) -> bool {
-    // Feature tables must be registered for sync (not merely present) so remote rows apply.
-    let expected: Vec<&str> = SYNCED_TABLES
+    // All synced, feature, and local-only tables must exist.
+    let expected_tables: Vec<&str> = SYNCED_TABLES
         .iter()
         .chain(FEATURE_SYNCED_TABLES)
+        .chain(LOCAL_ONLY_TABLES)
         .copied()
         .collect();
     let tables_ok = db
         .with_connection(|conn| {
             let mut present = 0_usize;
-            for &table in &expected {
+            for &table in &expected_tables {
                 let exists: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -559,18 +577,19 @@ fn mobile_schema_already_initialized(
                     present += 1;
                 }
             }
-            Ok(present == expected.len())
+            Ok(present == expected_tables.len())
         })
         .unwrap_or(false);
     let synced_ok = db.list_synced_tables().is_ok_and(|registered| {
-        FEATURE_SYNCED_TABLES
+        SYNCED_TABLES
             .iter()
+            .chain(FEATURE_SYNCED_TABLES)
             .all(|table| registered.iter().any(|info| info.table_name == *table))
     });
     if !synced_ok {
         return false;
     }
-    if !tables_ok || !vault_meta_has_required_columns(db) {
+    if !tables_ok || !vault_meta_schema_is_current(db) {
         return false;
     }
 
@@ -589,28 +608,310 @@ fn mobile_schema_already_initialized(
     })
 }
 
-fn vault_meta_has_required_columns(db: &privatebase::sync_engine::SyncedDatabase) -> bool {
+struct VaultMetaSchemaState {
+    table_exists: bool,
+    pk_columns: Vec<String>,
+    has_singleton: bool,
+    has_security_level: bool,
+    trigger_sql: Option<String>,
+}
+
+fn inspect_vault_meta_schema(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<VaultMetaSchemaState, StoreError> {
     db.with_connection(|conn| {
         let mut stmt = conn
             .prepare("PRAGMA table_info(vault_meta)")
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
         let cols = stmt
-            .query_map([], |row| row.get::<_, String>(1))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?))
+            })
             .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        let mut table_exists = false;
+        let mut pk_pairs: Vec<(i64, String)> = Vec::new();
         let mut has_singleton = false;
         let mut has_security_level = false;
         for col in cols {
-            let name =
+            table_exists = true;
+            let (name, pk) =
                 col.map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+            if pk > 0 {
+                pk_pairs.push((pk, name.clone()));
+            }
             if name == "singleton" {
                 has_singleton = true;
             } else if name == "security_level" {
                 has_security_level = true;
             }
         }
-        Ok(has_singleton && has_security_level)
+        pk_pairs.sort_by_key(|(pk, _)| *pk);
+        let pk_columns: Vec<String> = pk_pairs.into_iter().map(|(_, name)| name).collect();
+
+        let mut trig_stmt = conn
+            .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1")
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        let mut trig_rows = trig_stmt
+            .query([VAULT_META_SINGLETON_TRIGGER_NAME])
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        let trigger_sql = match trig_rows
+            .next()
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?
+        {
+            Some(row) => row
+                .get::<_, Option<String>>(0)
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?,
+            None => None,
+        };
+
+        Ok(VaultMetaSchemaState {
+            table_exists,
+            pk_columns,
+            has_singleton,
+            has_security_level,
+            trigger_sql,
+        })
     })
-    .unwrap_or(false)
+    .map_err(|err| StoreError::Schema(format!("inspect vault_meta schema: {err}")))
+}
+
+fn canonicalize_trigger_sql(sql: &str) -> String {
+    let collapsed = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_end_matches(';').trim_end();
+    const PREFIX: &str = "CREATE TRIGGER IF NOT EXISTS ";
+    if let Some(rest) = trimmed
+        .get(..PREFIX.len())
+        .filter(|p| p.eq_ignore_ascii_case(PREFIX))
+        .and_then(|_| trimmed.get(PREFIX.len()..))
+    {
+        format!("CREATE TRIGGER {rest}")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn vault_meta_trigger_is_current(trigger_sql: Option<&str>) -> bool {
+    let Some(observed) = trigger_sql else {
+        return false;
+    };
+    canonicalize_trigger_sql(observed) == canonicalize_trigger_sql(VAULT_META_SINGLETON_TRIGGER_DDL)
+}
+
+fn vault_meta_schema_is_current(db: &privatebase::sync_engine::SyncedDatabase) -> bool {
+    let Ok(state) = inspect_vault_meta_schema(db) else {
+        return false;
+    };
+    state.table_exists
+        && !state.has_singleton
+        && state.has_security_level
+        && state.pk_columns == ["vault_id"]
+        && vault_meta_trigger_is_current(state.trigger_sql.as_deref())
+}
+
+/// Idempotently migrate existing `vault_meta` tables to the canonical `vault_id`-PK schema:
+///
+/// - **Pre-`35bef6c` vaults** (`vault_id` PK, no `singleton` column): preserved in place with
+///   zero PK rewrite or `_privatebase_clock` disruption. If created before `security_level`
+///   existed, adds `security_level TEXT NOT NULL DEFAULT 'standard'` via M09
+///   `add_synced_column` (when already synced) or `ALTER TABLE`.
+/// - **Vaults created on `35bef6c`..`c175165`** (`singleton` PK): if more than one row exists,
+///   fails closed without guessing which row to keep; otherwise unsyncs `vault_meta`, atomically
+///   rebuilds it back to `vault_id TEXT PRIMARY KEY NOT NULL` preserving the single row, and
+///   returns `Ok(true)` so the caller rebuilds `ReconcileFeed` after re-registering sync.
+fn migrate_vault_meta_schema(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<bool, StoreError> {
+    let state = inspect_vault_meta_schema(db)?;
+    if !state.table_exists {
+        return Ok(false);
+    }
+
+    if state.has_singleton {
+        let row_check = db
+            .with_connection(|conn| {
+                let count: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM vault_meta", [], |row| row.get(0))
+                    .map_err(|err| {
+                        privatebase::SyncEngineError::InvalidArgument(err.to_string())
+                    })?;
+                if count > 1 {
+                    return Ok((count, None));
+                }
+                if count == 1 {
+                    let vid: String = conn
+                        .query_row("SELECT vault_id FROM vault_meta LIMIT 1", [], |row| {
+                            row.get(0)
+                        })
+                        .map_err(|err| {
+                            privatebase::SyncEngineError::InvalidArgument(err.to_string())
+                        })?;
+                    return Ok((count, Some(vid)));
+                }
+                Ok((0, None))
+            })
+            .map_err(|err| StoreError::Schema(format!("inspect vault_meta rows: {err}")))?;
+
+        if row_check.0 > 1 {
+            return Err(StoreError::Schema(format!(
+                "vault_meta must contain a single singleton row, found {}",
+                row_check.0
+            )));
+        }
+        if let Some(ref vid) = row_check.1
+            && vid.trim().is_empty()
+        {
+            return Err(StoreError::Schema(
+                "vault_meta.vault_id is empty and cannot be migrated".to_owned(),
+            ));
+        }
+
+        // Drop the `NEW.singleton` trigger and cleanly unsync before rebuilding the PK.
+        db.with_connection(|conn| {
+            conn.execute_batch(&format!(
+                "DROP TRIGGER IF EXISTS {VAULT_META_SINGLETON_TRIGGER_NAME};"
+            ))
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+        })
+        .map_err(|err| StoreError::Schema(format!("drop vault_meta singleton trigger: {err}")))?;
+
+        let is_synced = db
+            .list_synced_tables()
+            .map_err(StoreError::from_privatebase)?
+            .iter()
+            .any(|info| info.table_name == "vault_meta");
+        if is_synced {
+            db.unsync_table("vault_meta")
+                .map_err(StoreError::from_privatebase)?;
+        }
+
+        let security_level_expr = if state.has_security_level {
+            "security_level"
+        } else {
+            "'standard'"
+        };
+        let rebuild_sql = format!(
+            "SAVEPOINT _arxiph_migrate_vault_meta;
+             DROP TABLE IF EXISTS _arxiph_vault_meta_migrated;
+             CREATE TABLE _arxiph_vault_meta_migrated (
+                 vault_id TEXT PRIMARY KEY NOT NULL,
+                 vault_name TEXT NOT NULL DEFAULT '',
+                 vault_item_key BLOB NOT NULL DEFAULT X'',
+                 key_version INTEGER NOT NULL DEFAULT 1,
+                 security_level TEXT NOT NULL DEFAULT 'cnsa_2_0',
+                 created_at_ms INTEGER NOT NULL DEFAULT 0,
+                 updated_at_ms INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO _arxiph_vault_meta_migrated (
+                 vault_id, vault_name, vault_item_key, key_version,
+                 security_level, created_at_ms, updated_at_ms
+             )
+             SELECT
+                 vault_id, vault_name, vault_item_key, key_version,
+                 {security_level_expr}, created_at_ms, updated_at_ms
+             FROM vault_meta;
+             DROP TABLE vault_meta;
+             ALTER TABLE _arxiph_vault_meta_migrated RENAME TO vault_meta;
+             RELEASE SAVEPOINT _arxiph_migrate_vault_meta;"
+        );
+        db.with_connection(|conn| {
+            if let Err(err) = conn.execute_batch(&rebuild_sql) {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT _arxiph_migrate_vault_meta; \
+                     RELEASE SAVEPOINT _arxiph_migrate_vault_meta;",
+                );
+                return Err(privatebase::SyncEngineError::InvalidArgument(
+                    err.to_string(),
+                ));
+            }
+            Ok(())
+        })
+        .map_err(|err| StoreError::Schema(format!("migrate singleton vault_meta: {err}")))?;
+
+        return Ok(true);
+    }
+
+    if !state.has_security_level {
+        // Drop any stray `NEW.singleton` trigger before altering the table.
+        if state.trigger_sql.is_some()
+            && !vault_meta_trigger_is_current(state.trigger_sql.as_deref())
+        {
+            db.with_connection(|conn| {
+                conn.execute_batch(&format!(
+                    "DROP TRIGGER IF EXISTS {VAULT_META_SINGLETON_TRIGGER_NAME};"
+                ))
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+            })
+            .map_err(|err| {
+                StoreError::Schema(format!(
+                    "drop stale vault_meta trigger before upgrade: {err}"
+                ))
+            })?;
+        }
+
+        let is_synced = db
+            .list_synced_tables()
+            .map_err(StoreError::from_privatebase)?
+            .iter()
+            .any(|info| info.table_name == "vault_meta");
+        db.with_connection(|conn| {
+            if is_synced {
+                sqlite_change_capture::add_synced_column(
+                    conn,
+                    "vault_meta",
+                    "security_level",
+                    "TEXT NOT NULL DEFAULT 'standard'",
+                    crdt_merge::ColumnType::Lww,
+                    crdt_merge::FormatVersion::default(),
+                )
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+            } else {
+                conn.execute(
+                    "ALTER TABLE vault_meta ADD COLUMN security_level TEXT NOT NULL DEFAULT 'standard'",
+                    [],
+                )
+                .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+            }
+            Ok(())
+        })
+        .map_err(|err| StoreError::Schema(format!("upgrade vault_meta.security_level: {err}")))?;
+    }
+
+    Ok(false)
+}
+
+fn ensure_vault_meta_singleton_trigger(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<(), StoreError> {
+    let state = inspect_vault_meta_schema(db)?;
+    if vault_meta_trigger_is_current(state.trigger_sql.as_deref()) {
+        return Ok(());
+    }
+    db.with_connection(|conn| {
+        conn.execute_batch(&format!(
+            "DROP TRIGGER IF EXISTS {VAULT_META_SINGLETON_TRIGGER_NAME};\n{VAULT_META_SINGLETON_TRIGGER_DDL}"
+        ))
+        .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))
+    })
+    .map_err(|err| StoreError::Schema(format!("install vault_meta singleton trigger: {err}")))
+}
+
+fn rebuild_reconcile_feed_if_initialized(
+    db: &privatebase::sync_engine::SyncedDatabase,
+) -> Result<(), StoreError> {
+    db.with_connection(|conn| {
+        let feed_initialized: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'privatebase_reconcile_feed_meta')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|err| privatebase::SyncEngineError::InvalidArgument(err.to_string()))?;
+        if feed_initialized {
+            let _ = privatebase::sync_engine::ReconcileFeed::rebuild_from_clock(conn)?;
+        }
+        Ok(())
+    })
+    .map_err(StoreError::from_privatebase)
 }
 
 /// Run [`sqlite_change_capture::validate_table_for_sync`] against every one of the 14 synced

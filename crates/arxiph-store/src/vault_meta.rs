@@ -9,7 +9,6 @@ use arxiph_crypto::{SecurityLevel, VaultItemKey};
 use privatebase::QueryRowExt as _;
 
 use crate::error::StoreError;
-use crate::schema::VAULT_META_SINGLETON_KEY;
 use crate::vault::{ArxiphVault, vault_id_from_database_id};
 
 /// Validated contents of the single canonical `vault_meta` row.
@@ -25,7 +24,6 @@ pub(crate) struct VaultMetaRow {
 ///
 /// Fails closed with [`StoreError::Schema`] when:
 /// - more than one row exists in `vault_meta` (multi-row CRDT injection),
-/// - the row's `singleton` primary key is not [`VAULT_META_SINGLETON_KEY`],
 /// - `vault_id` does not match this vault's own deterministic [`VaultId`] derived from
 ///   `pb.database_id()`,
 /// - `key_version` is out of valid `u32` (`>= 1`) range, or
@@ -34,7 +32,7 @@ pub(crate) fn load_vault_meta_row(vault: &ArxiphVault) -> Result<Option<VaultMet
     let res = vault
         .privatebase()
         .query(
-            "SELECT singleton, vault_id, vault_name, key_version, security_level FROM vault_meta",
+            "SELECT vault_id, vault_name, key_version, security_level FROM vault_meta",
             (),
         )
         .map_err(StoreError::from_privatebase)?;
@@ -50,17 +48,8 @@ pub(crate) fn load_vault_meta_row(vault: &ArxiphVault) -> Result<Option<VaultMet
     }
 
     let row = &res.rows[0];
-    let singleton = row
-        .as_str(0)
-        .ok_or_else(|| StoreError::Schema("vault_meta.singleton is not TEXT".to_owned()))?;
-    if singleton != VAULT_META_SINGLETON_KEY {
-        return Err(StoreError::Schema(format!(
-            "vault_meta.singleton must be '{VAULT_META_SINGLETON_KEY}', got '{singleton}'"
-        )));
-    }
-
     let id_str = row
-        .as_str(1)
+        .as_str(0)
         .ok_or_else(|| StoreError::Schema("vault_meta.vault_id is not TEXT".to_owned()))?;
     let vault_id = VaultId::parse_str(id_str)
         .map_err(|e| StoreError::Schema(format!("invalid vault_meta.vault_id: {e}")))?;
@@ -72,9 +61,9 @@ pub(crate) fn load_vault_meta_row(vault: &ArxiphVault) -> Result<Option<VaultMet
         )));
     }
 
-    let vault_name = row.as_str(2).unwrap_or("").to_owned();
+    let vault_name = row.as_str(1).unwrap_or("").to_owned();
     let key_ver_i64 = row
-        .as_i64(3)
+        .as_i64(2)
         .ok_or_else(|| StoreError::Schema("vault_meta.key_version is not INTEGER".to_owned()))?;
     if key_ver_i64 < 1 {
         return Err(StoreError::Schema(format!(
@@ -85,7 +74,7 @@ pub(crate) fn load_vault_meta_row(vault: &ArxiphVault) -> Result<Option<VaultMet
         .map_err(|_| StoreError::Schema("vault_meta.key_version out of u32 range".to_owned()))?;
 
     let level_raw = row
-        .as_str(4)
+        .as_str(3)
         .ok_or_else(|| StoreError::Schema("vault_meta.security_level is not TEXT".to_owned()))?;
     let security_level = SecurityLevel::parse_str(level_raw).ok_or_else(|| {
         StoreError::Schema(format!("invalid vault_meta.security_level '{level_raw}'"))
@@ -114,9 +103,10 @@ pub(crate) fn read_vault_item_key(
         )));
     }
 
+    let id_str = meta.vault_id.to_string();
     let handle = vault
         .privatebase()
-        .get_secret("vault_meta", (VAULT_META_SINGLETON_KEY,), "vault_item_key")
+        .get_secret("vault_meta", (&id_str,), "vault_item_key")
         .map_err(StoreError::from_privatebase)?
         .ok_or_else(|| StoreError::Schema("vault_meta.vault_item_key is missing".to_owned()))?;
     let raw = handle

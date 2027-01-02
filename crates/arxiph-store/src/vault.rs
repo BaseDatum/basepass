@@ -1251,10 +1251,9 @@ impl ArxiphVault {
         self.pb
             .execute(
                 "INSERT INTO vault_meta \
-                 (singleton, vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (vault_id, vault_name, key_version, security_level, created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 (
-                    schema::VAULT_META_SINGLETON_KEY,
                     &id_str,
                     &self.vault_name,
                     1_i64,
@@ -1267,7 +1266,7 @@ impl ArxiphVault {
         self.pb
             .set_secret(
                 "vault_meta",
-                (schema::VAULT_META_SINGLETON_KEY,),
+                (&id_str,),
                 "vault_item_key",
                 SecretValue::blob(vault_item_key.as_bytes().to_vec()),
             )

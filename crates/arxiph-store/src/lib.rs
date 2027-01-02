@@ -85,7 +85,6 @@ pub use pending_saves::{
     pending_saves_count, pending_saves_dir, queue_sealed_login_save,
 };
 pub use privatebase;
-pub use schema::VAULT_META_SINGLETON_KEY;
 pub use search::{SearchHit, SearchQuery};
 pub use security_level::{
     EnrolledParticipant, IncompatibleParticipant, LEVEL_HANDOFF_SIG_CONTEXT, ParticipantKind,

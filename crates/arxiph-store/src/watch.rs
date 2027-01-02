@@ -108,8 +108,8 @@ UNION ALL SELECT 'item_passkeys', id, item_id || '|' || rp_id || '|' || IFNULL(u
     || '|' || sign_count || '|' || last_used_at_ms FROM item_passkeys \
 UNION ALL SELECT 'item_attachments', id, item_id || '|' || file_name || '|' || size_bytes || '|' \
     || created_at_ms FROM item_attachments \
-UNION ALL SELECT 'vault_meta', singleton, vault_id || '|' || vault_name || '|' || security_level \
-    || '|' || key_version || '|' || updated_at_ms FROM vault_meta \
+UNION ALL SELECT 'vault_meta', vault_id, vault_name || '|' || security_level || '|' || key_version \
+    || '|' || updated_at_ms FROM vault_meta \
 UNION ALL SELECT * FROM (SELECT 'activity_events', id, action || '|' || occurred_at_ms \
     FROM activity_events ORDER BY occurred_at_ms DESC, id DESC LIMIT 100)";
 

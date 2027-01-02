@@ -237,12 +237,11 @@ pub(crate) async fn evict_member_and_rotate_keys_with_options(
         let meta_affected = tx.execute(
             "UPDATE vault_meta \
              SET key_version = ?1, updated_at_ms = ?2, vault_item_key = ?3 \
-             WHERE singleton = ?4 AND vault_id = ?5",
+             WHERE vault_id = ?4",
             params![
                 new_key_ver_i64,
                 now_i64,
                 new_vik_bytes.as_slice(),
-                crate::schema::VAULT_META_SINGLETON_KEY,
                 vault_id_str.as_str(),
             ],
         )?;

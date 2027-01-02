@@ -978,13 +978,12 @@ impl ArxiphVault {
             let meta_affected = tx.execute(
                 "UPDATE vault_meta \
                  SET security_level = ?1, key_version = ?2, updated_at_ms = ?3, vault_item_key = ?4 \
-                 WHERE singleton = ?5 AND vault_id = ?6",
+                 WHERE vault_id = ?5",
                 params![
                     target_level.as_str(),
                     new_key_ver_i64,
                     now_i64,
                     new_vik_bytes.as_slice(),
-                    crate::schema::VAULT_META_SINGLETON_KEY,
                     vault_id_str.as_str(),
                 ],
             )?;
