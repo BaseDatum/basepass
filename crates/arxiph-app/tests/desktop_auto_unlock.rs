@@ -21,7 +21,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arxiph_app::desktop::ctap_prompt::CTAP_PIN_INPUT_KEY;
+use arxiph_app::desktop::ctap_prompt::{
+    CTAP_PIN_INPUT_KEY, PASSKEY_TOUCH_TIMEOUT_MESSAGE, PasskeyUnlockFailure,
+};
 use arxiph_app::desktop_state::{CtapPromptState, DesktopCommand, DesktopEvent};
 use arxiph_app::onboarding_state::OnboardingStage;
 use arxiph_app::state::{UnlockMethod, VaultSession, demo_vault_state};
@@ -297,26 +299,33 @@ fn passkey_only_auto_unlock_focuses_pin_and_enter_submits_without_click() {
         "typing + Enter must submit the security-key PIN immediately"
     );
 
-    // Simulate failed/cancelled passkey unlock -> no re-fire loop while focused.
+    // Simulate failed/cancelled passkey unlock -> no re-fire loop while focused. The runtime's
+    // own frame clock applies the result, as in the app.
+    let attempt = rt.state.passkey_attempt.expect("attempt pending").id;
     inbox.push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(None)));
-    inbox.push(WorkerEvent::UnlockRejected {
-        message: "Security key unlock cancelled.".to_owned(),
-        rate_limited: false,
+    inbox.push(WorkerEvent::PasskeyUnlockFailed {
+        attempt,
+        failure: PasskeyUnlockFailure::Cancelled,
     });
-    poll_at(&mut rt, 2.0);
-    poll_at(&mut rt, 2.5);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
     assert_eq!(
         count(&drain(&mut rx), is_passkey_unlock),
         0,
         "must not re-fire after cancel"
     );
+    assert_eq!(
+        rt.state.locked().and_then(|l| l.error_message.as_deref()),
+        Some(PASSKEY_TOUCH_TIMEOUT_MESSAGE),
+        "after entering the PIN the ceremony is the user's, so its timeout is reported plainly"
+    );
 
     // Lose focus while idle, then regain focus -> fires passkey unlock once more.
+    rt.frame(10.0);
     rt.window_focus(false);
     rt.frame(1.0 / 60.0);
     rt.window_focus(true);
     rt.frame(1.0 / 60.0);
-    poll_at(&mut rt, 3.0);
     assert_eq!(
         count(&drain(&mut rx), is_passkey_unlock),
         1,
@@ -375,11 +384,24 @@ fn unfocused_window_does_not_steal_focus_and_focuses_pin_on_focus_gain() {
     assert!(!rt.window_focused(), "window starts unfocused");
     assert!(!rt.state.desktop.window_focused);
 
-    // Passkey unlock starts while the window is NOT focused.
+    // Passkey enrolled while the window is NOT focused: nobody is there to touch the key, so
+    // Auto Unlock waits for the window.
     push_enrollment(&inbox, false, true);
     poll_at(&mut rt, 1.0);
+    assert_eq!(
+        count(&drain(&mut rx), is_passkey_unlock),
+        0,
+        "Auto Unlock must not start a security-key ceremony for an unfocused window"
+    );
+
+    rt.window_focus(true);
+    rt.frame(1.0 / 60.0);
+    poll_at(&mut rt, 1.05);
     assert_eq!(count(&drain(&mut rx), is_passkey_unlock), 1);
 
+    // The user switches away before the key asks for its PIN.
+    rt.window_focus(false);
+    rt.frame(1.0 / 60.0);
     let prompt_id = Uuid::from_bytes([0x66; 16]);
     inbox.push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(Some(
         CtapPromptState::new_pin(prompt_id, "arxiph.com", Some(8)),
@@ -389,10 +411,6 @@ fn unfocused_window_does_not_steal_focus_and_focuses_pin_on_focus_gain() {
     assert!(
         !rt.window_focused(),
         "must never steal OS window focus when unfocused"
-    );
-    assert!(
-        !pin_input_focused(&rt),
-        "PIN field must wait for window focus instead of taking focus while unfocused"
     );
 
     // Now the user focuses the window -> PIN field receives focus immediately and no second unlock

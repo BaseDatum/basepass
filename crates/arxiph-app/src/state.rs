@@ -1904,9 +1904,35 @@ pub struct AppState {
     /// host suspends the vault (app backgrounded), consumed by the first prompt it triggers, so a
     /// cancelled prompt never loops and launch + foreground never prompt twice.
     pub auto_biometric_armed: bool,
+    /// Security-key unlock attempt the worker is running for the lock screen, if any. Only this
+    /// attempt's failure may reach the lock screen; results of superseded attempts are dropped.
+    pub passkey_attempt: Option<PasskeyAttempt>,
+    /// Id source for [`PasskeyAttempt::id`] (ids start at 1; the worker bridge starts at 0).
+    pub next_passkey_attempt_id: u64,
     /// `AppSpec::poll` clock of the last automatic sync-status refresh while the Sync & Devices
     /// panel is visible (`None` while hidden so re-entry refreshes immediately).
     pub sync_status_polled_at: Option<f64>,
+}
+
+/// One security-key unlock ceremony started from the lock screen ([`AppState::passkey_attempt`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasskeyAttempt {
+    /// Id the worker echoes back in `WorkerEvent::PasskeyUnlockFailed`.
+    pub id: u64,
+    /// Started by the user (button press, or engaged with by entering the PIN / picking an
+    /// account), rather than by desktop Auto Unlock.
+    pub user_initiated: bool,
+    /// The user left the ceremony ("Use master password instead" or closing the key dialog); it
+    /// may still unlock on a touch, but its failure is no longer reported.
+    pub abandoned: bool,
+}
+
+impl PasskeyAttempt {
+    /// Whether a failure of this attempt is shown on the lock screen.
+    #[must_use]
+    pub const fn reports_failure(&self) -> bool {
+        self.user_initiated && !self.abandoned
+    }
 }
 
 /// Automatic Sync & Devices status refresh interval while the panel is visible.
@@ -2002,6 +2028,8 @@ impl AppState {
             biometric_unlock_enrolled: false,
             passkey_unlock_enrolled: false,
             auto_biometric_armed: true,
+            passkey_attempt: None,
+            next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
         }
     }
@@ -2037,6 +2065,8 @@ impl AppState {
             biometric_unlock_enrolled: false,
             passkey_unlock_enrolled: false,
             auto_biometric_armed: true,
+            passkey_attempt: None,
+            next_passkey_attempt_id: 0,
             sync_status_polled_at: None,
         }
     }
@@ -3033,13 +3063,31 @@ impl AppState {
         }
     }
 
-    /// Trigger Passkey PRF hardware unlock from the lock screen.
+    /// Trigger Passkey PRF hardware unlock from the lock screen (the user pressed the button).
     pub fn trigger_passkey_unlock(&mut self, tx: &mut Tx) {
+        self.start_passkey_unlock(true, tx);
+    }
+
+    /// Start a security-key unlock ceremony; `user_initiated` is `false` for desktop Auto Unlock.
+    ///
+    /// Only one ceremony runs at a time. Auto Unlock never starts one while another is pending,
+    /// and a press never stacks on a ceremony the user already started and is looking at. A press
+    /// while any other ceremony is pending (background Auto Unlock, or one the user left) takes
+    /// over: the worker cancels the older ceremony's pending prompt and the UI drops its result,
+    /// so the press never fails because of the older request.
+    pub fn start_passkey_unlock(&mut self, user_initiated: bool, tx: &mut Tx) {
         let VaultSession::Locked(locked) = &mut self.session else {
             return;
         };
         if locked.worker_startup_error.is_some() {
             return;
+        }
+        if let Some(pending) = self.passkey_attempt {
+            let showing_user_ceremony = pending.reports_failure()
+                && locked.view_mode() == LockScreenMode::Unlocking(UnlockMethod::SecurityKey);
+            if !user_initiated || showing_user_ceremony {
+                return;
+            }
         }
         let now = self.clock;
         // Enter the non-password unlock stage first so the master password prompt is gone
@@ -3048,8 +3096,16 @@ impl AppState {
         self.auto_biometric_armed = false;
         self.desktop.auto_unlock_rearm_on_focus = false;
         if let Some(worker) = &self.worker {
+            self.next_passkey_attempt_id += 1;
+            let attempt = PasskeyAttempt {
+                id: self.next_passkey_attempt_id,
+                user_initiated,
+                abandoned: false,
+            };
+            self.passkey_attempt = Some(attempt);
             let _ = worker.send(WorkerCommand::UnlockPasskeyPrf {
                 rp_id: crate::desktop::ctap_prompt::ARXIPH_UNLOCK_RP_ID.to_owned(),
+                attempt: attempt.id,
             });
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             crate::desktop::auto_unlock::focus_ctap_pin_if_window_focused(self, tx);
@@ -3061,9 +3117,61 @@ impl AppState {
         }
     }
 
+    /// A security-key unlock attempt ended without unlocking (`WorkerEvent::PasskeyUnlockFailed`).
+    ///
+    /// Results of superseded attempts are dropped. A background (Auto Unlock) or abandoned
+    /// attempt ends quietly: the lock screen returns to the password prompt without an error, and
+    /// no new ceremony starts until the next real focus gain or a press.
+    fn handle_passkey_unlock_failed(
+        &mut self,
+        attempt: u64,
+        failure: crate::desktop::ctap_prompt::PasskeyUnlockFailure,
+        now: f64,
+        tx: &mut Tx,
+    ) {
+        let Some(current) = self.passkey_attempt.filter(|a| a.id == attempt) else {
+            tracing::debug!(
+                attempt,
+                "dropping the result of a superseded security-key unlock"
+            );
+            return;
+        };
+        self.passkey_attempt = None;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            self.desktop.auto_unlock_settle_until =
+                now + crate::desktop::auto_unlock::AUTO_UNLOCK_SETTLE_SECS;
+        }
+        let Some(locked) = self.locked_mut() else {
+            return;
+        };
+        if !current.reports_failure() {
+            tracing::info!(
+                attempt,
+                ?failure,
+                "background security-key unlock ended without unlocking"
+            );
+            if locked.view_mode() == LockScreenMode::Unlocking(UnlockMethod::SecurityKey) {
+                locked.clear_unlock_state();
+            }
+            return;
+        }
+        let message = match failure {
+            crate::desktop::ctap_prompt::PasskeyUnlockFailure::Cancelled => {
+                crate::desktop::ctap_prompt::PASSKEY_TOUCH_TIMEOUT_MESSAGE.to_owned()
+            }
+            crate::desktop::ctap_prompt::PasskeyUnlockFailure::Failed(message) => message,
+        };
+        locked.trigger_reject_shake(message, now, tx);
+        tx.announce("Unlock failed", LiveRegion::Assertive);
+    }
+
     /// Leave the non-password unlock stage and show the master password prompt (cancels any
     /// active CTAP2 security-key prompt so the worker stops waiting for a touch).
     pub fn use_password_instead(&mut self, tx: &mut Tx) {
+        if let Some(attempt) = self.passkey_attempt.as_mut() {
+            attempt.abandoned = true;
+        }
         let prompt = self.desktop.ctap_prompt.take();
         if let Some(mut prompt) = prompt {
             prompt.clear_pin();
@@ -4372,6 +4480,8 @@ impl AppState {
                 self.auto_biometric_armed = true;
             }
             WorkerEvent::Unlocked(snapshot) => {
+                // Whichever attempt unlocked, no security-key result is pending any more.
+                self.passkey_attempt = None;
                 let mut st = ZeroizingVaultState::from_snapshot(*snapshot);
 
                 // Hard invariant: never enter the workspace while Recovery Kit confirmation is
@@ -4523,6 +4633,9 @@ impl AppState {
                 if self.session.is_unlocked() {
                     self.lock(tx);
                 }
+            }
+            WorkerEvent::PasskeyUnlockFailed { attempt, failure } => {
+                self.handle_passkey_unlock_failed(attempt, failure, now, tx);
             }
             WorkerEvent::UnlockRejected { message, .. } => {
                 if let Some(locked) = self.locked_mut() {
@@ -5712,10 +5825,8 @@ pub fn scene_lock_passkey_failed(state: &mut AppState) {
         increased_contrast: false,
     }));
     let mut locked = LockedState::default();
-    locked.error_message = Some(
-        "Security key ceremony was cancelled or timed out waiting for touch. Tap your key when it blinks and try again."
-            .to_owned(),
-    );
+    locked.error_message =
+        Some(crate::desktop::ctap_prompt::PASSKEY_TOUCH_TIMEOUT_MESSAGE.to_owned());
     state.session = VaultSession::Locked(locked);
 }
 

@@ -692,6 +692,10 @@ pub struct DesktopState {
     /// Armed when the desktop window loses focus while locked and idle (or locks while unfocused),
     /// so the next focus gain triggers one Auto Unlock attempt without looping after cancel.
     pub auto_unlock_rearm_on_focus: bool,
+    /// `AppSpec::poll` clock until which window blurs do not re-arm Auto Unlock, set when a
+    /// security-key ceremony ends so the focus bounce of its closing prompt is not mistaken for
+    /// the user leaving and coming back.
+    pub auto_unlock_settle_until: f64,
     pub keep_running_in_tray: bool,
     pub ipc_listening: bool,
     pub ssh_agent_listening: bool,
@@ -721,6 +725,7 @@ impl Default for DesktopState {
             window_minimized: false,
             window_focused: false,
             auto_unlock_rearm_on_focus: false,
+            auto_unlock_settle_until: f64::NEG_INFINITY,
             keep_running_in_tray: true,
             ipc_listening: false,
             ssh_agent_listening: false,

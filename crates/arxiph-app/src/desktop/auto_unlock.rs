@@ -14,6 +14,10 @@ use crate::desktop_state::CtapPromptKind;
 use crate::onboarding_state::OnboardingStage;
 use crate::state::{AppState, UnlockMethod};
 
+/// Seconds after a security-key ceremony ends during which window blurs do not re-arm Auto Unlock
+/// (the closing key prompt can bounce window focus; that is not the user coming back).
+pub const AUTO_UNLOCK_SETTLE_SECS: f64 = 3.0;
+
 /// Pure decision produced by [`decide_desktop_auto_unlock`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoUnlockAction {
@@ -45,13 +49,19 @@ pub struct AutoUnlockInputs {
     pub passkey_available: bool,
     pub passkey_enrolled: bool,
     pub passkey_platform_supported: bool,
+    /// The main window is focused, shown, and not minimized (never hidden to the tray).
+    pub window_ready: bool,
+    /// A security-key ceremony is already pending in the worker.
+    pub passkey_in_flight: bool,
 }
 
 /// Decide which desktop Auto Unlock path to start, if any.
 ///
 /// Order:
 /// 1. Biometric unlock when enrolled for this vault and available on the device.
-/// 2. Passkey (security-key PRF) unlock when enrolled for this vault and supported on this build.
+/// 2. Passkey (security-key PRF) unlock when enrolled for this vault and supported on this build,
+///    only while the window is focused and visible and no other ceremony is pending: a key
+///    blinking for a window nobody is looking at just times out.
 /// 3. Nothing otherwise (leaving the master-password field ready).
 #[must_use]
 pub const fn decide_desktop_auto_unlock(inputs: AutoUnlockInputs) -> AutoUnlockAction {
@@ -70,7 +80,12 @@ pub const fn decide_desktop_auto_unlock(inputs: AutoUnlockInputs) -> AutoUnlockA
     if inputs.biometric_enrolled && inputs.biometric_available {
         return AutoUnlockAction::Biometric;
     }
-    if inputs.passkey_enrolled && inputs.passkey_available && inputs.passkey_platform_supported {
+    if inputs.passkey_enrolled
+        && inputs.passkey_available
+        && inputs.passkey_platform_supported
+        && inputs.window_ready
+        && !inputs.passkey_in_flight
+    {
         return AutoUnlockAction::Passkey;
     }
     AutoUnlockAction::None
@@ -95,6 +110,10 @@ pub fn inputs_from_state(state: &AppState) -> AutoUnlockInputs {
         passkey_available: locked.is_some_and(|l| l.passkey_available),
         passkey_enrolled: state.passkey_unlock_enrolled,
         passkey_platform_supported: ctap_prompt::is_passkey_prf_supported_on_platform(),
+        window_ready: state.desktop.window_focused
+            && state.desktop.window_visible
+            && !state.desktop.window_minimized,
+        passkey_in_flight: state.passkey_attempt.is_some(),
     }
 }
 
@@ -121,7 +140,7 @@ pub fn maybe_auto_unlock(state: &mut AppState, tx: &mut Tx) -> bool {
         AutoUnlockAction::Passkey => {
             state.auto_biometric_armed = false;
             state.desktop.auto_unlock_rearm_on_focus = false;
-            state.trigger_passkey_unlock(tx);
+            state.start_passkey_unlock(false, tx);
             true
         }
         AutoUnlockAction::None => false,
@@ -131,8 +150,10 @@ pub fn maybe_auto_unlock(state: &mut AppState, tx: &mut Tx) -> bool {
 /// Handle a desktop window focus transition (`App::on_focus`).
 ///
 /// - On blur (`!focused`): arms re-trigger on the next focus gain only when the vault is locked
-///   and idle (`!unlocking`). Ignoring blurs while an unlock is in flight avoids infinite loops
-///   when an OS biometric sheet (Touch ID / Windows Hello) temporarily deactivates the window.
+///   and idle (`!unlocking`, no security-key ceremony pending in the worker, and not within
+///   [`AUTO_UNLOCK_SETTLE_SECS`] of one ending). Ignoring blurs while an unlock is in flight or
+///   just ended avoids loops when an OS biometric sheet (Touch ID / Windows Hello) or the closing
+///   security-key prompt temporarily deactivates the window.
 /// - On focus gain (`focused`):
 ///   1. If a security-key PIN prompt is open or a security-key unlock is in flight, moves keyboard
 ///      focus to the PIN input without stealing OS focus earlier.
@@ -143,7 +164,10 @@ pub fn maybe_auto_unlock(state: &mut AppState, tx: &mut Tx) -> bool {
 pub fn handle_window_focus(state: &mut AppState, focused: bool, tx: &mut Tx) {
     if !focused {
         state.desktop.window_focused = false;
-        if state.locked().is_some_and(|l| !l.unlocking) {
+        if state.locked().is_some_and(|l| !l.unlocking)
+            && state.passkey_attempt.is_none()
+            && state.clock >= state.desktop.auto_unlock_settle_until
+        {
             state.desktop.auto_unlock_rearm_on_focus = true;
         }
         return;
@@ -208,7 +232,20 @@ mod tests {
             passkey_available: true,
             passkey_enrolled: false,
             passkey_platform_supported: true,
+            window_ready: true,
+            passkey_in_flight: false,
         }
+    }
+
+    #[test]
+    fn passkey_waits_for_a_ready_window_and_never_stacks_on_a_pending_ceremony() {
+        let mut inputs = ready_inputs();
+        inputs.passkey_enrolled = true;
+        inputs.window_ready = false;
+        assert_eq!(decide_desktop_auto_unlock(inputs), AutoUnlockAction::None);
+        inputs.window_ready = true;
+        inputs.passkey_in_flight = true;
+        assert_eq!(decide_desktop_auto_unlock(inputs), AutoUnlockAction::None);
     }
 
     #[test]

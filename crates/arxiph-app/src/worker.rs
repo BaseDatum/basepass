@@ -129,8 +129,13 @@ pub enum WorkerCommand {
     /// Remove the device PIN unlock method.
     RemovePin,
     /// Attempt FIDO2 CTAP2 Passkey PRF hardware security key unlock off the UI thread.
+    ///
+    /// `attempt` supersedes every earlier attempt: their pending prompts are cancelled and their
+    /// failures are never reported. A failure of this one is answered by
+    /// [`WorkerEvent::PasskeyUnlockFailed`] carrying the same id.
     UnlockPasskeyPrf {
         rp_id: String,
+        attempt: u64,
     },
     /// Connect the hosted Virtual Device again ("Retry" where offline Sends explain why they are
     /// unavailable); answered by `WorkerEvent::SyncStatusUpdated`.
@@ -454,9 +459,10 @@ impl fmt::Debug for WorkerCommand {
             Self::UnlockPin { .. } => f.write_str("UnlockPin"),
             Self::EnrollPin { .. } => f.write_str("EnrollPin"),
             Self::RemovePin => f.write_str("RemovePin"),
-            Self::UnlockPasskeyPrf { rp_id } => f
+            Self::UnlockPasskeyPrf { rp_id, attempt } => f
                 .debug_struct("UnlockPasskeyPrf")
                 .field("rp_id", rp_id)
+                .field("attempt", attempt)
                 .finish(),
             Self::CompleteUnlock => f.write_str("CompleteUnlock"),
             Self::ConnectVirtualDevice => f.write_str("ConnectVirtualDevice"),
@@ -771,6 +777,12 @@ pub enum WorkerEvent {
         message: String,
         rate_limited: bool,
     },
+    /// Security-key unlock attempt `attempt` ([`WorkerCommand::UnlockPasskeyPrf`]) ended without
+    /// unlocking. Superseded attempts never send this.
+    PasskeyUnlockFailed {
+        attempt: u64,
+        failure: crate::desktop::ctap_prompt::PasskeyUnlockFailure,
+    },
     /// Single item loaded and decrypted for the detail inspector.
     ItemLoaded(Box<VaultItem>),
     /// Item persisted successfully.
@@ -1027,6 +1039,11 @@ impl fmt::Debug for WorkerEvent {
                 .debug_struct("UnlockRejected")
                 .field("message", message)
                 .field("rate_limited", rate_limited)
+                .finish(),
+            Self::PasskeyUnlockFailed { attempt, failure } => f
+                .debug_struct("PasskeyUnlockFailed")
+                .field("attempt", attempt)
+                .field("failure", failure)
                 .finish(),
             Self::ItemLoaded(item) => f
                 .debug_struct("ItemLoaded")
@@ -1709,38 +1726,40 @@ async fn run_worker_loop(
             WorkerCommand::UnlockBiometric => {
                 handle_unlock_biometric(&mut state, &cmd_tx, &inbox).await;
             }
-            WorkerCommand::UnlockPasskeyPrf { rp_id } => {
+            WorkerCommand::UnlockPasskeyPrf { rp_id, attempt } => {
                 let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
-                    inbox.push(WorkerEvent::UnlockRejected {
-                        message: "No vault database is open.".to_owned(),
-                        rate_limited: false,
+                    inbox.push(WorkerEvent::PasskeyUnlockFailed {
+                        attempt,
+                        failure: crate::desktop::ctap_prompt::PasskeyUnlockFailure::Failed(
+                            "No vault database is open.".to_owned(),
+                        ),
                     });
                     continue;
                 };
+                // Supersede any older ceremony first: its pending PIN / account prompt is
+                // cancelled now, so it frees the single CTAP HID thread for this one.
+                state.ctap_bridge.begin_attempt(attempt);
                 // Spawn onto its own task so `run_worker_loop` stays responsive to
                 // `DesktopCommand::{SubmitCtapPin, SelectCtapAccount, CancelCtapPrompt}`!
                 let bridge = Arc::clone(&state.ctap_bridge);
                 let task_inbox = inbox.clone();
                 let loopback = cmd_tx.clone();
                 tokio::spawn(async move {
+                    use crate::desktop::ctap_prompt::PasskeyUnlockOutcome;
                     match crate::desktop::ctap_prompt::run_passkey_prf_unlock(
-                        Arc::clone(&vault),
-                        bridge,
-                        rp_id,
+                        vault, bridge, rp_id, attempt,
                     )
                     .await
                     {
                         // The worker loop owns the listeners and the contacts state; finishing
                         // there gives this unlock the same steps as password, Touch ID and PIN
                         // (it once skipped Private Base sign-in and handles entirely).
-                        Ok(()) => {
+                        PasskeyUnlockOutcome::Unlocked => {
                             let _ = loopback.send(WorkerCommand::CompleteUnlock);
                         }
-                        Err(message) => {
-                            task_inbox.push(WorkerEvent::UnlockRejected {
-                                message,
-                                rate_limited: false,
-                            });
+                        PasskeyUnlockOutcome::Superseded => {}
+                        PasskeyUnlockOutcome::Failed(failure) => {
+                            task_inbox.push(WorkerEvent::PasskeyUnlockFailed { attempt, failure });
                         }
                     }
                 });

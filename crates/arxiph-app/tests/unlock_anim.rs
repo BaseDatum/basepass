@@ -91,7 +91,7 @@ fn security_key_unlock_never_shows_master_password_prompt() {
     });
 
     // 3. Key ceremony fails / is cancelled -> password prompt returns WITH a clear error.
-    let message = "Security key ceremony was cancelled or timed out waiting for touch. Tap your key when it blinks and try again.";
+    let message = arxiph_app::desktop::ctap_prompt::PASSKEY_TOUCH_TIMEOUT_MESSAGE;
     rt.update(|s, tx| {
         s.inbox.push(WorkerEvent::UnlockRejected {
             message: message.to_owned(),

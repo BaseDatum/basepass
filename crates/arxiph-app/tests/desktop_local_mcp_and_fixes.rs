@@ -484,7 +484,7 @@ fn security_key_enrollment_creates_credential_and_maps_ctap_and_biometric_errors
             PasskeyError::Failed("security key PIN is blocked".to_owned()),
             "blocked",
         ),
-        (PasskeyError::Cancelled, "cancelled or timed out"),
+        (PasskeyError::Cancelled, "not touched in time"),
         (
             PasskeyError::Failed("no matching credential on security key".to_owned()),
             "No matching Arxiph credential",

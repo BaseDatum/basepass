@@ -84,6 +84,13 @@ pub const fn passkey_prf_unavailable_reason() -> &'static str {
 /// cancelling cleanly (120 seconds).
 pub const CTAP_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Plain lock-screen message when a security-key unlock the user started was cancelled on the key
+/// or timed out waiting for the PIN or a touch.
+pub const PASSKEY_TOUCH_TIMEOUT_MESSAGE: &str = "Security key not touched in time. Try again.";
+
+/// Pause before re-opening the security key when a ceremony hit a stale HID device handle.
+pub const PASSKEY_STALE_DEVICE_RETRY_DELAY: Duration = Duration::from_millis(300);
+
 enum PendingCtapWaiter {
     Pin {
         prompt_id: Uuid,
@@ -95,18 +102,40 @@ enum PendingCtapWaiter {
     },
 }
 
+impl PendingCtapWaiter {
+    fn prompt_id(&self) -> Uuid {
+        match self {
+            Self::Pin { prompt_id, .. } | Self::Account { prompt_id, .. } => *prompt_id,
+        }
+    }
+}
+
+/// Waiter slot plus the security-key unlock attempt currently allowed to prompt.
+///
+/// Both live under one lock so [`CtapPromptBridge::begin_attempt`] can never miss a waiter that a
+/// superseded ceremony is about to install.
+struct BridgeSlot {
+    attempt: u64,
+    waiter: Option<PendingCtapWaiter>,
+}
+
 /// Thread-safe synchronous bridge between a blocking FIDO2 CTAP2 thread and the Rune UI thread.
 pub struct CtapPromptBridge {
     inbox: WorkerInbox,
     timeout: Duration,
-    pending: Mutex<Option<PendingCtapWaiter>>,
+    pending: Mutex<BridgeSlot>,
 }
 
 impl std::fmt::Debug for CtapPromptBridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let active = self.pending.lock().map(|g| g.is_some()).unwrap_or(false);
+        let (active, attempt) = self
+            .pending
+            .lock()
+            .map(|g| (g.waiter.is_some(), g.attempt))
+            .unwrap_or((false, 0));
         f.debug_struct("CtapPromptBridge")
             .field("active_waiter", &active)
+            .field("attempt", &attempt)
             .field("timeout", &self.timeout)
             .finish()
     }
@@ -125,12 +154,50 @@ impl CtapPromptBridge {
         Self {
             inbox,
             timeout,
-            pending: Mutex::new(None),
+            pending: Mutex::new(BridgeSlot {
+                attempt: 0,
+                waiter: None,
+            }),
         }
+    }
+
+    /// Make `attempt` the only security-key unlock attempt allowed to prompt.
+    ///
+    /// A PIN or account prompt still waiting for an older attempt is cancelled at once, so that
+    /// ceremony ends and frees the single CTAP HID thread instead of holding it until its
+    /// [`CTAP_PROMPT_TIMEOUT`]. Later prompts from the older attempt are refused.
+    pub fn begin_attempt(&self, attempt: u64) {
+        let taken = {
+            let Ok(mut slot) = self.pending.lock() else {
+                return;
+            };
+            slot.attempt = attempt;
+            slot.waiter.take()
+        };
+        if taken.is_some() {
+            cancel_waiter(taken);
+            self.clear_prompt();
+        }
+    }
+
+    /// Whether `attempt` is still the attempt allowed to prompt (not superseded).
+    #[must_use]
+    pub fn is_current_attempt(&self, attempt: u64) -> bool {
+        self.pending
+            .lock()
+            .map(|slot| slot.attempt == attempt)
+            .unwrap_or(false)
     }
 
     /// Non-blocking touch prompt sent to the lock screen (`CtapUserInteraction::prompt_touch`).
     pub fn prompt_touch_sync(&self, rp_id: &str) {
+        self.prompt_touch_for(None, rp_id);
+    }
+
+    fn prompt_touch_for(&self, attempt: Option<u64>, rp_id: &str) {
+        if attempt.is_some_and(|a| !self.is_current_attempt(a)) {
+            return;
+        }
         let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
         self.inbox
             .push(WorkerEvent::Desktop(DesktopEvent::CtapPromptUpdated(Some(
@@ -146,14 +213,18 @@ impl CtapPromptBridge {
         rp_id: &str,
         retries_left: Option<u32>,
     ) -> Option<Zeroizing<String>> {
+        self.request_pin_for(None, rp_id, retries_left)
+    }
+
+    fn request_pin_for(
+        &self,
+        attempt: Option<u64>,
+        rp_id: &str,
+        retries_left: Option<u32>,
+    ) -> Option<Zeroizing<String>> {
         let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
         let (tx, rx) = mpsc::sync_channel(1);
-        let prev = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return None;
-            };
-            slot.replace(PendingCtapWaiter::Pin { prompt_id, tx })
-        };
+        let prev = self.install_waiter(attempt, PendingCtapWaiter::Pin { prompt_id, tx })?;
         cancel_waiter(prev);
 
         self.inbox
@@ -171,17 +242,21 @@ impl CtapPromptBridge {
     ///
     /// Returns `Some(index)` when a valid account index is chosen, or `None` on cancel/timeout.
     pub fn choose_account_sync(&self, rp_id: &str, accounts: &[String]) -> Option<usize> {
+        self.choose_account_for(None, rp_id, accounts)
+    }
+
+    fn choose_account_for(
+        &self,
+        attempt: Option<u64>,
+        rp_id: &str,
+        accounts: &[String],
+    ) -> Option<usize> {
         if accounts.is_empty() {
             return None;
         }
         let prompt_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
         let (tx, rx) = mpsc::sync_channel(1);
-        let prev = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return None;
-            };
-            slot.replace(PendingCtapWaiter::Account { prompt_id, tx })
-        };
+        let prev = self.install_waiter(attempt, PendingCtapWaiter::Account { prompt_id, tx })?;
         cancel_waiter(prev);
 
         self.inbox
@@ -199,60 +274,74 @@ impl CtapPromptBridge {
         chosen
     }
 
+    /// Install `waiter`, returning the waiter it replaced; `None` when `attempt` was superseded
+    /// (the caller must then answer "cancelled" without prompting).
+    fn install_waiter(
+        &self,
+        attempt: Option<u64>,
+        waiter: PendingCtapWaiter,
+    ) -> Option<Option<PendingCtapWaiter>> {
+        let mut slot = self.pending.lock().ok()?;
+        if attempt.is_some_and(|a| a != slot.attempt) {
+            return None;
+        }
+        Some(slot.waiter.replace(waiter))
+    }
+
+    /// Take the waiter if it belongs to `prompt_id`.
+    fn take_matching(&self, prompt_id: Uuid) -> Option<PendingCtapWaiter> {
+        let mut slot = self.pending.lock().ok()?;
+        if slot
+            .waiter
+            .as_ref()
+            .is_some_and(|w| w.prompt_id() == prompt_id)
+        {
+            slot.waiter.take()
+        } else {
+            None
+        }
+    }
+
     /// Deliver a user-entered FIDO2 PIN (or `None` to cancel) from the UI thread.
     pub fn submit_pin(&self, prompt_id: Uuid, pin: Option<SecretString>) -> bool {
-        let taken = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return false;
-            };
-            match slot.as_ref() {
-                Some(PendingCtapWaiter::Pin { prompt_id: id, .. }) if *id == prompt_id => {
-                    slot.take()
-                }
-                _ => None,
-            }
-        };
-        match taken {
+        match self.take_matching(prompt_id) {
             Some(PendingCtapWaiter::Pin { tx, .. }) => {
                 let z = pin.map(|s| Zeroizing::new(s.expose_secret().to_owned()));
                 tx.send(z).is_ok()
             }
-            _ => false,
+            other => {
+                self.restore(other);
+                false
+            }
         }
     }
 
     /// Deliver the user's chosen discoverable account index (or `None` to cancel).
     pub fn select_account(&self, prompt_id: Uuid, index: Option<usize>) -> bool {
-        let taken = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return false;
-            };
-            match slot.as_ref() {
-                Some(PendingCtapWaiter::Account { prompt_id: id, .. }) if *id == prompt_id => {
-                    slot.take()
-                }
-                _ => None,
-            }
-        };
-        match taken {
+        match self.take_matching(prompt_id) {
             Some(PendingCtapWaiter::Account { tx, .. }) => tx.send(index).is_ok(),
-            _ => false,
+            other => {
+                self.restore(other);
+                false
+            }
+        }
+    }
+
+    /// Put back a waiter taken by id whose kind did not match the reply.
+    fn restore(&self, waiter: Option<PendingCtapWaiter>) {
+        let Some(waiter) = waiter else {
+            return;
+        };
+        if let Ok(mut slot) = self.pending.lock()
+            && slot.waiter.is_none()
+        {
+            slot.waiter = Some(waiter);
         }
     }
 
     /// Cancel an active prompt matching `prompt_id`.
     pub fn cancel(&self, prompt_id: Uuid) -> bool {
-        let taken = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return false;
-            };
-            let matches_id = match slot.as_ref() {
-                Some(PendingCtapWaiter::Pin { prompt_id: id, .. })
-                | Some(PendingCtapWaiter::Account { prompt_id: id, .. }) => *id == prompt_id,
-                None => false,
-            };
-            if matches_id { slot.take() } else { None }
-        };
+        let taken = self.take_matching(prompt_id);
         let cancelled = taken.is_some();
         cancel_waiter(taken);
         self.clear_prompt();
@@ -265,7 +354,7 @@ impl CtapPromptBridge {
             let Ok(mut slot) = self.pending.lock() else {
                 return;
             };
-            slot.take()
+            slot.waiter.take()
         };
         cancel_waiter(taken);
         self.clear_prompt();
@@ -278,24 +367,14 @@ impl CtapPromptBridge {
     }
 
     fn clear_if_matches(&self, prompt_id: Uuid) {
-        let _ = {
-            let Ok(mut slot) = self.pending.lock() else {
-                return;
-            };
-            let matches_id = match slot.as_ref() {
-                Some(PendingCtapWaiter::Pin { prompt_id: id, .. })
-                | Some(PendingCtapWaiter::Account { prompt_id: id, .. }) => *id == prompt_id,
-                None => false,
-            };
-            if matches_id { slot.take() } else { None }
-        };
+        drop(self.take_matching(prompt_id));
     }
 }
 
 impl Drop for CtapPromptBridge {
     fn drop(&mut self) {
         if let Ok(mut slot) = self.pending.lock() {
-            cancel_waiter(slot.take());
+            cancel_waiter(slot.waiter.take());
         }
     }
 }
@@ -310,6 +389,69 @@ fn cancel_waiter(waiter: Option<PendingCtapWaiter>) {
         }
         None => {}
     }
+}
+
+/// [`CtapPromptBridge`] scoped to one security-key unlock attempt: once a newer attempt begins
+/// ([`CtapPromptBridge::begin_attempt`]), this one stops prompting and answers every PIN or
+/// account request with "cancelled", so a superseded background ceremony ends silently.
+pub struct AttemptInteraction {
+    bridge: Arc<CtapPromptBridge>,
+    attempt: u64,
+}
+
+impl std::fmt::Debug for AttemptInteraction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AttemptInteraction")
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AttemptInteraction {
+    /// Scope `bridge` to `attempt`.
+    #[must_use]
+    pub fn new(bridge: Arc<CtapPromptBridge>, attempt: u64) -> Self {
+        Self { bridge, attempt }
+    }
+
+    /// The attempt id this interaction belongs to.
+    #[must_use]
+    pub fn attempt(&self) -> u64 {
+        self.attempt
+    }
+
+    /// Blocking PIN prompt; `None` on cancel, timeout, or once superseded.
+    #[must_use]
+    pub fn request_pin(&self, rp_id: &str, retries_left: Option<u32>) -> Option<Zeroizing<String>> {
+        self.bridge
+            .request_pin_for(Some(self.attempt), rp_id, retries_left)
+    }
+
+    /// Show "touch your key" unless superseded.
+    pub fn prompt_touch(&self, rp_id: &str) {
+        self.bridge.prompt_touch_for(Some(self.attempt), rp_id);
+    }
+
+    /// Blocking account picker; `None` on cancel, timeout, or once superseded.
+    #[must_use]
+    pub fn choose_account(&self, rp_id: &str, accounts: &[String]) -> Option<usize> {
+        self.bridge
+            .choose_account_for(Some(self.attempt), rp_id, accounts)
+    }
+}
+
+#[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+fn ctap_account_labels(accounts: &[privatebase_native::ctap::CtapAccount]) -> Vec<String> {
+    accounts
+        .iter()
+        .map(|acc| {
+            if acc.display_name.is_empty() || acc.display_name == acc.user_name {
+                acc.user_name.clone()
+            } else {
+                format!("{} ({})", acc.display_name, acc.user_name)
+            }
+        })
+        .collect()
 }
 
 #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
@@ -327,17 +469,26 @@ impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
         rp_id: &str,
         accounts: &[privatebase_native::ctap::CtapAccount],
     ) -> Option<usize> {
-        let labels: Vec<String> = accounts
-            .iter()
-            .map(|acc| {
-                if acc.display_name.is_empty() || acc.display_name == acc.user_name {
-                    acc.user_name.clone()
-                } else {
-                    format!("{} ({})", acc.display_name, acc.user_name)
-                }
-            })
-            .collect();
-        self.choose_account_sync(rp_id, &labels)
+        self.choose_account_sync(rp_id, &ctap_account_labels(accounts))
+    }
+}
+
+#[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
+impl privatebase_native::ctap::CtapUserInteraction for AttemptInteraction {
+    fn request_pin(&self, rp_id: &str, retries_left: Option<u32>) -> Option<Zeroizing<String>> {
+        Self::request_pin(self, rp_id, retries_left)
+    }
+
+    fn prompt_touch(&self, rp_id: &str) {
+        Self::prompt_touch(self, rp_id);
+    }
+
+    fn choose_account(
+        &self,
+        rp_id: &str,
+        accounts: &[privatebase_native::ctap::CtapAccount],
+    ) -> Option<usize> {
+        Self::choose_account(self, rp_id, &ctap_account_labels(accounts))
     }
 }
 
@@ -555,10 +706,7 @@ pub fn format_passkey_authenticator_error(
 ) -> String {
     use privatebase::sync_engine::hosted_auth::PasskeyError;
     match err {
-        PasskeyError::Cancelled => {
-            "Security key ceremony was cancelled or timed out waiting for touch. Tap your key when it blinks and try again."
-                .to_owned()
-        }
+        PasskeyError::Cancelled => PASSKEY_TOUCH_TIMEOUT_MESSAGE.to_owned(),
         PasskeyError::Unsupported(msg) => {
             let lower = msg.to_ascii_lowercase();
             if lower.contains("no security key") {
@@ -567,7 +715,10 @@ pub fn format_passkey_authenticator_error(
             } else if lower.contains("set a pin") {
                 "Your security key does not have a FIDO2 PIN set. Set a PIN on the key (for example in YubiKey Manager) before enrolling it."
                     .to_owned()
-            } else if lower.contains("requested option") || lower.contains("prf") || lower.contains("hmac") {
+            } else if lower.contains("requested option")
+                || lower.contains("prf")
+                || lower.contains("hmac")
+            {
                 "This security key does not support FIDO2 hmac-secret / WebAuthn PRF required for vault unlock."
                     .to_owned()
             } else {
@@ -721,83 +872,238 @@ pub(crate) fn format_passkey_unlock_error(err: &arxiph_store::StoreError) -> Str
     }
 }
 
-/// Execute a live Passkey PRF hardware security key unlock off the UI thread.
+/// Why a security-key unlock attempt ended without unlocking the vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasskeyUnlockFailure {
+    /// The key was not touched in time, or the PIN / account prompt was cancelled or timed out.
+    Cancelled,
+    /// Any other failure, already phrased for the lock screen.
+    Failed(String),
+}
+
+/// Result of one security-key unlock attempt ([`run_passkey_unlock_attempt`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasskeyUnlockOutcome {
+    /// The vault is unlocked; the worker finishes the unlock ([`WorkerCommand::CompleteUnlock`]).
+    Unlocked,
+    /// A newer attempt took over, or another attempt already unlocked the vault: report nothing.
+    Superseded,
+    /// The attempt ended without unlocking.
+    Failed(PasskeyUnlockFailure),
+}
+
+/// Error from one security-key ceremony run by [`run_passkey_unlock_attempt`].
+#[derive(Debug, Clone)]
+pub enum PasskeyCeremonyError {
+    /// The authenticator itself failed (captured before Private Base flattens it).
+    Authenticator(privatebase::sync_engine::hosted_auth::PasskeyError),
+    /// The key gate reported no usable authenticator (message phrased for the lock screen).
+    Unavailable(String),
+    /// Any other failure, phrased for the lock screen.
+    Other(String),
+}
+
+impl PasskeyCeremonyError {
+    /// Whether the failure looks like a stale HID device handle or enumeration (sleep/wake,
+    /// USB re-enumeration), which a fresh open of the key usually fixes.
+    #[must_use]
+    pub fn is_stale_device(&self) -> bool {
+        use privatebase::sync_engine::hosted_auth::PasskeyError;
+        match self {
+            Self::Authenticator(PasskeyError::Unsupported(msg)) => {
+                msg.to_ascii_lowercase().contains("no security key")
+            }
+            Self::Authenticator(PasskeyError::Failed(msg)) => {
+                let lower = msg.to_ascii_lowercase();
+                lower.contains("failed to open security key")
+                    || lower == "security key ceremony failed"
+            }
+            Self::Authenticator(PasskeyError::Cancelled) | Self::Other(_) => false,
+            Self::Unavailable(_) => true,
+        }
+    }
+
+    /// Map to the failure the lock screen reports.
+    #[must_use]
+    pub fn into_failure(self) -> PasskeyUnlockFailure {
+        use privatebase::sync_engine::hosted_auth::PasskeyError;
+        match self {
+            Self::Authenticator(PasskeyError::Cancelled) => PasskeyUnlockFailure::Cancelled,
+            Self::Authenticator(err) => {
+                PasskeyUnlockFailure::Failed(format_passkey_authenticator_error(&err))
+            }
+            Self::Unavailable(msg) | Self::Other(msg) => PasskeyUnlockFailure::Failed(msg),
+        }
+    }
+}
+
+/// Run one security-key unlock attempt to completion on the calling (CTAP HID) thread.
+///
+/// `ceremony` performs one full unlock ceremony (open key, PIN, touch, PRF, unlock) prompting only
+/// through the [`AttemptInteraction`] it is given. The attempt:
+/// - ends as [`PasskeyUnlockOutcome::Superseded`] without running when a newer attempt began or
+///   the vault is already unlocked (`still_locked` is `false`), and reports a failure of a
+///   superseded ceremony as `Superseded` too, so only the current attempt ever reaches the UI;
+/// - re-opens the key once after a stale-device failure ([`PasskeyCeremonyError::is_stale_device`]),
+///   so the first unlock after a long idle or sleep/wake works without a second press.
+pub fn run_passkey_unlock_attempt(
+    bridge: &Arc<CtapPromptBridge>,
+    attempt: u64,
+    still_locked: impl Fn() -> bool,
+    mut ceremony: impl FnMut(Arc<AttemptInteraction>) -> Result<(), PasskeyCeremonyError>,
+) -> PasskeyUnlockOutcome {
+    let interaction = Arc::new(AttemptInteraction::new(Arc::clone(bridge), attempt));
+    let mut reopened = false;
+    loop {
+        if !bridge.is_current_attempt(attempt) || !still_locked() {
+            return PasskeyUnlockOutcome::Superseded;
+        }
+        let err = match ceremony(Arc::clone(&interaction)) {
+            Ok(()) => return PasskeyUnlockOutcome::Unlocked,
+            Err(err) => err,
+        };
+        if !bridge.is_current_attempt(attempt) {
+            return PasskeyUnlockOutcome::Superseded;
+        }
+        if !reopened && err.is_stale_device() {
+            reopened = true;
+            tracing::info!(
+                attempt,
+                error = ?err,
+                "security key looked stale; re-opening it once"
+            );
+            std::thread::sleep(PASSKEY_STALE_DEVICE_RETRY_DELAY);
+            continue;
+        }
+        return PasskeyUnlockOutcome::Failed(err.into_failure());
+    }
+}
+
+/// Classify a failed `unlock_with_key_gate`, preferring the authenticator error captured by
+/// [`DiagnosticPasskeyAuthenticator`].
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    all(feature = "fido2", target_os = "linux")
+))]
+fn passkey_ceremony_error(
+    captured: Option<privatebase::sync_engine::hosted_auth::PasskeyError>,
+    err: &arxiph_store::StoreError,
+) -> PasskeyCeremonyError {
+    if let Some(auth_err) = captured {
+        return PasskeyCeremonyError::Authenticator(auth_err);
+    }
+    let message = format_passkey_unlock_error(err);
+    if err.privatebase_code() == Some(privatebase::error_codes::BIOMETRIC_UNAVAILABLE) {
+        PasskeyCeremonyError::Unavailable(message)
+    } else {
+        PasskeyCeremonyError::Other(message)
+    }
+}
+
+/// Execute a live Passkey PRF hardware security key unlock attempt off the UI thread.
 ///
 /// When compiled with `--features fido2` on Linux or macOS, drives `CtapPasskeyAuthenticator`
-/// through `bridge` and `UnlockController::unlock_with_passkey_prf`. Otherwise returns a clean,
-/// actionable error message without panicking or deadlocking.
+/// through `bridge` (scoped to `attempt`) and `ArxiphVault::unlock_with_key_gate` via
+/// [`run_passkey_unlock_attempt`]. Otherwise returns a clean, actionable failure without
+/// panicking or deadlocking.
 pub async fn run_passkey_prf_unlock(
     vault: Arc<ArxiphVault>,
     bridge: Arc<CtapPromptBridge>,
     rp_id: String,
-) -> Result<(), String> {
+    attempt: u64,
+) -> PasskeyUnlockOutcome {
     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
     {
-        let bridge_for_clear = Arc::clone(&bridge);
         // Never `spawn_blocking`: hidapi must stay on its one long-lived thread (see
         // `hid_executor`).
         let join_res = super::hid_executor::ctap_hid_executor()
             .run(move || {
-                let raw_auth = arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
-                let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
-                let gate = privatebase::PasskeyPrfKeyGate::new(
-                    "arxiph-fido2",
-                    "FIDO2 Hardware Security Key",
-                    rp_id,
-                    Arc::clone(&diag_auth)
-                        as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
-                )
-                .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
-                vault
-                    .unlock_with_key_gate(&gate)
-                    .map(|_| ())
-                    .map_err(|err| {
-                        if let Some(auth_err) = diag_auth.take_last_error() {
-                            format_passkey_authenticator_error(&auth_err)
-                        } else {
-                            format_passkey_unlock_error(&err)
-                        }
-                    })
+                let outcome = run_passkey_unlock_attempt(
+                    &bridge,
+                    attempt,
+                    || arxiph_store::VaultStore::is_locked(&*vault),
+                    |interaction| {
+                        // A fresh authenticator per ceremony enumerates and opens the key again.
+                        let raw_auth =
+                            arxiph_platform::unlock::fido2_prf_authenticator(None, interaction);
+                        let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
+                        let gate = privatebase::PasskeyPrfKeyGate::new(
+                            "arxiph-fido2",
+                            "FIDO2 Hardware Security Key",
+                            rp_id.clone(),
+                            Arc::clone(&diag_auth)
+                                as Arc<
+                                    dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                                >,
+                        )
+                        .map_err(|err| {
+                            PasskeyCeremonyError::Other(format!(
+                                "failed to configure Passkey PRF gate: {err}"
+                            ))
+                        })?;
+                        vault
+                            .unlock_with_key_gate(&gate)
+                            .map(|_| ())
+                            .map_err(|err| {
+                                passkey_ceremony_error(diag_auth.take_last_error(), &err)
+                            })
+                    },
+                );
+                // Still on the HID thread, so this clear can never land after the next
+                // attempt's first prompt.
+                bridge.clear_prompt();
+                outcome
             })
             .await;
-        bridge_for_clear.clear_prompt();
         match join_res {
-            Ok(inner) => inner,
-            Err(err) => Err(format!("Passkey PRF unlock task aborted: {err}")),
+            Ok(outcome) => outcome,
+            Err(err) => PasskeyUnlockOutcome::Failed(PasskeyUnlockFailure::Failed(format!(
+                "Passkey PRF unlock task aborted: {err}"
+            ))),
         }
     }
 
     #[cfg(target_os = "ios")]
     {
-        let _ = bridge;
         let Some(raw_auth) = crate::mobile_bridge::passkey_authenticator() else {
-            return Err(passkey_prf_unavailable_reason().to_owned());
+            return PasskeyUnlockOutcome::Failed(PasskeyUnlockFailure::Failed(
+                passkey_prf_unavailable_reason().to_owned(),
+            ));
         };
         let join_res = tokio::task::spawn_blocking(move || {
-            let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
-            let gate = privatebase::PasskeyPrfKeyGate::new(
-                "arxiph.apple.passkey.prf.v1",
-                "Apple Passkey (PRF)",
-                rp_id,
-                Arc::clone(&diag_auth)
-                    as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+            run_passkey_unlock_attempt(
+                &bridge,
+                attempt,
+                || arxiph_store::VaultStore::is_locked(&*vault),
+                |_interaction| {
+                    let diag_auth =
+                        Arc::new(DiagnosticPasskeyAuthenticator::new(Arc::clone(&raw_auth)));
+                    let gate = privatebase::PasskeyPrfKeyGate::new(
+                        "arxiph.apple.passkey.prf.v1",
+                        "Apple Passkey (PRF)",
+                        rp_id.clone(),
+                        Arc::clone(&diag_auth)
+                            as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+                    )
+                    .map_err(|err| {
+                        PasskeyCeremonyError::Other(format!(
+                            "failed to configure Passkey PRF gate: {err}"
+                        ))
+                    })?;
+                    vault
+                        .unlock_with_key_gate(&gate)
+                        .map(|_| ())
+                        .map_err(|err| passkey_ceremony_error(diag_auth.take_last_error(), &err))
+                },
             )
-            .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
-            vault
-                .unlock_with_key_gate(&gate)
-                .map(|_| ())
-                .map_err(|err| {
-                    if let Some(auth_err) = diag_auth.take_last_error() {
-                        format_passkey_authenticator_error(&auth_err)
-                    } else {
-                        format_passkey_unlock_error(&err)
-                    }
-                })
         })
         .await;
         match join_res {
-            Ok(inner) => inner,
-            Err(err) => Err(format!("Passkey PRF unlock task aborted: {err}")),
+            Ok(outcome) => outcome,
+            Err(err) => PasskeyUnlockOutcome::Failed(PasskeyUnlockFailure::Failed(format!(
+                "Passkey PRF unlock task aborted: {err}"
+            ))),
         }
     }
 
@@ -807,8 +1113,10 @@ pub async fn run_passkey_prf_unlock(
         all(feature = "fido2", target_os = "linux")
     )))]
     {
-        let _ = (vault, bridge, rp_id);
-        Err(passkey_prf_unavailable_reason().to_owned())
+        let _ = (vault, bridge, rp_id, attempt);
+        PasskeyUnlockOutcome::Failed(PasskeyUnlockFailure::Failed(
+            passkey_prf_unavailable_reason().to_owned(),
+        ))
     }
 }
 
@@ -835,6 +1143,11 @@ pub fn submit_pin(state: &mut AppState, tx: &mut Tx) {
 
     let prompt_id = prompt.prompt_id;
     let raw = std::mem::take(&mut prompt.pin_edit.text);
+    // Entering the PIN takes over a background Auto Unlock ceremony: from here on its outcome is
+    // the user's and is reported on the lock screen.
+    if let Some(attempt) = state.passkey_attempt.as_mut() {
+        attempt.user_initiated = true;
+    }
     prompt.pin_edit.replace_text(String::new());
     let pin = secret_string(raw);
 
@@ -857,6 +1170,9 @@ pub fn submit_selected_account(state: &mut AppState, tx: &mut Tx) {
         return;
     };
     let index = prompt.selected_account_index;
+    if let Some(attempt) = state.passkey_attempt.as_mut() {
+        attempt.user_initiated = true;
+    }
     if let Some(worker) = &state.worker {
         let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::SelectCtapAccount {
             prompt_id: prompt.prompt_id,
@@ -879,11 +1195,18 @@ pub fn cancel_prompt(state: &mut AppState, tx: &mut Tx) {
         }));
     }
     let now = state.clock;
+    // The ceremony now ends on its own; its result must not surface a second time.
+    let background = state.passkey_attempt.as_mut().map(|attempt| {
+        attempt.abandoned = true;
+        !attempt.user_initiated
+    });
     if let Some(locked) = state.locked_mut() {
-        if matches!(
-            locked.view_mode(),
-            crate::state::LockScreenMode::Unlocking(crate::state::UnlockMethod::SecurityKey)
-        ) {
+        if background != Some(true)
+            && matches!(
+                locked.view_mode(),
+                crate::state::LockScreenMode::Unlocking(crate::state::UnlockMethod::SecurityKey)
+            )
+        {
             // Dropping out of the security-key ceremony returns to the master password prompt
             // with an explicit, actionable error instead of silently flipping views.
             locked.trigger_reject_shake(
