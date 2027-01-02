@@ -269,6 +269,9 @@ pub fn format_rfc3339_utc(unix_secs: u64) -> String {
 /// Strictly parse an RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) into Unix seconds.
 pub fn parse_rfc3339_utc(raw: &str) -> Result<u64, UpdateError> {
     let bad = || UpdateError::Manifest(format!("invalid RFC 3339 UTC timestamp {raw:?}"));
+    if !raw.is_ascii() {
+        return Err(bad());
+    }
     let b = raw.as_bytes();
     if b.len() != 20
         || b[4] != b'-'
