@@ -149,8 +149,21 @@ pub mod ipc_server {
     #[derive(Debug)]
     pub struct IpcServerHandle;
 
+    pub fn respond_approval_for(
+        state: &mut AppState,
+        request_id: Uuid,
+        _approved: bool,
+        _tx: &mut Tx,
+    ) -> bool {
+        state
+            .desktop
+            .ipc_approvals
+            .take_if_active(request_id)
+            .is_some()
+    }
+
     pub fn respond_approval(state: &mut AppState, _approved: bool, _tx: &mut Tx) {
-        state.desktop.pending_ipc_approval = None;
+        state.desktop.ipc_approvals.clear();
     }
 
     pub fn approval_dialog_view(

@@ -17,6 +17,7 @@ pub mod ctap_prompt;
 pub mod hid_executor;
 #[cfg(target_os = "ios")]
 mod ios_stubs;
+pub mod ipc_approval;
 #[cfg(not(target_os = "ios"))]
 pub mod ipc_server;
 #[cfg(not(target_os = "ios"))]
@@ -136,7 +137,7 @@ pub fn mount_workspace_overlays(
     if state.desktop.security.settings_modal_open {
         security::settings_modal_view(state, k, ext, layer);
     }
-    if state.desktop.pending_ipc_approval.is_some() {
+    if state.desktop.ipc_approvals.current().is_some() {
         ipc_server::approval_dialog_view(state, k, ext, layer);
     }
     if state.desktop.agent_requests.presented().is_some() {
@@ -163,22 +164,51 @@ pub fn apply_desktop_event(state: &mut AppState, event: DesktopEvent, now: f64, 
             }
         }
         DesktopEvent::IpcApprovalRequested(prompt) => {
+            let was_empty = state.desktop.ipc_approvals.is_empty();
+            let request_id = prompt.request_id;
             let announcement = format!(
                 "Local IPC request from {}: {}",
                 prompt.client_label, prompt.action_summary
             );
-            state.desktop.pending_ipc_approval = Some(prompt);
-            tx.focus_window("main");
-            tx.announce(announcement, LiveRegion::Assertive);
+            if !state.desktop.ipc_approvals.enqueue(prompt) {
+                if !request_id.is_nil()
+                    && let Some(worker) = &state.worker
+                {
+                    let _ = worker.send(crate::worker::WorkerCommand::Desktop(
+                        crate::desktop_state::DesktopCommand::RespondIpcApproval {
+                            request_id,
+                            approved: false,
+                        },
+                    ));
+                }
+            } else if was_empty {
+                tx.focus_window("main");
+                tx.announce(announcement, LiveRegion::Assertive);
+            } else {
+                let queued = state.desktop.ipc_approvals.queued_behind();
+                tx.announce(
+                    format!("Queued local IPC request ({queued} waiting behind active prompt)"),
+                    LiveRegion::Polite,
+                );
+            }
         }
         DesktopEvent::IpcApprovalCleared { request_id } => {
-            if state
+            let was_active = state
                 .desktop
-                .pending_ipc_approval
-                .as_ref()
-                .is_some_and(|p| p.request_id == request_id)
+                .ipc_approvals
+                .current()
+                .is_some_and(|p| p.request_id == request_id);
+            state.desktop.ipc_approvals.remove(request_id);
+            if was_active
+                && let Some(next) = state.desktop.ipc_approvals.current()
             {
-                state.desktop.pending_ipc_approval = None;
+                tx.announce(
+                    format!(
+                        "Next local IPC request from {}: {}",
+                        next.client_label, next.action_summary
+                    ),
+                    LiveRegion::Assertive,
+                );
             }
         }
         DesktopEvent::IpcClipboardCopy {
@@ -457,8 +487,8 @@ pub fn handle_capture_key(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> b
             ctap_prompt::cancel_prompt(state, tx);
             return true;
         }
-        if state.desktop.pending_ipc_approval.is_some() {
-            ipc_server::respond_approval(state, false, tx);
+        if let Some(active_id) = state.desktop.ipc_approvals.current().map(|p| p.request_id) {
+            let _ = ipc_server::respond_approval_for(state, active_id, false, tx);
             return true;
         }
         if state.desktop.agent_requests.presented().is_some() {

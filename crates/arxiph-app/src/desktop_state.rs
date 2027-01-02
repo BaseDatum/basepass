@@ -273,6 +273,9 @@ impl fmt::Debug for QuickAccessState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IpcApprovalPrompt {
     pub request_id: Uuid,
+    /// Authenticated requester identity bound to this prompt (`client:<uuid>`, `pairing:<uuid>`,
+    /// or `ssh:pid:<pid>`).
+    pub requester_id: String,
     pub client_label: String,
     pub action_summary: String,
     /// 6-digit SAS code (`"NNN-NNN"`) during X-Wing pairing.
@@ -284,11 +287,13 @@ impl IpcApprovalPrompt {
     #[must_use]
     pub fn for_pairing(
         request_id: Uuid,
+        requester_id: impl Into<String>,
         client_label: impl Into<String>,
         code: PairingCode,
     ) -> Self {
         Self {
             request_id,
+            requester_id: requester_id.into(),
             client_label: client_label.into(),
             action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
                 .to_owned(),
@@ -300,11 +305,13 @@ impl IpcApprovalPrompt {
     #[must_use]
     pub fn for_secret_access(
         request_id: Uuid,
+        requester_id: impl Into<String>,
         client_label: impl Into<String>,
         action_summary: impl Into<String>,
     ) -> Self {
         Self {
             request_id,
+            requester_id: requester_id.into(),
             client_label: client_label.into(),
             action_summary: action_summary.into(),
             sas_code: None,
@@ -644,7 +651,9 @@ pub struct DesktopState {
     pub clipboard_countdown: Option<ClipboardCountdownState>,
     pub shortcuts: ShortcutConfigState,
     pub quick_access: QuickAccessState,
-    pub pending_ipc_approval: Option<IpcApprovalPrompt>,
+    /// FIFO queue of pending local IPC / OpenSSH approval prompts; the front entry is displayed
+    /// in the approval modal and is never overwritten by subsequent arrivals.
+    pub ipc_approvals: desktop::ipc_approval::IpcApprovalQueue,
     /// Pending AI-agent requests shared by the in-window dialog, tray menu and notifications.
     pub agent_requests: desktop::agent_requests::AgentRequestQueue,
     /// Post a native notification when an agent request arrives while the window is hidden or
@@ -689,7 +698,7 @@ impl Default for DesktopState {
             clipboard_countdown: None,
             shortcuts: ShortcutConfigState::default(),
             quick_access: QuickAccessState::default(),
-            pending_ipc_approval: None,
+            ipc_approvals: desktop::ipc_approval::IpcApprovalQueue::default(),
             agent_requests: desktop::agent_requests::AgentRequestQueue::default(),
             notify_agent_requests: true,
             locked_pending_counts: (0, 0),
@@ -731,14 +740,14 @@ impl DesktopState {
         for ep in &mut self.protocol_endpoints {
             ep.listening = false;
         }
-        if self
-            .pending_ipc_approval
-            .as_ref()
-            .is_some_and(|prompt| prompt.sas_code.is_none())
-        {
-            self.pending_ipc_approval = None;
-        }
+        self.ipc_approvals.clear_non_pairing();
         desktop::security::cancel_desktop_wakes(tx);
+    }
+
+    /// Borrow the currently displayed (front) local IPC approval prompt, if any.
+    #[must_use]
+    pub fn pending_ipc_approval(&self) -> Option<&IpcApprovalPrompt> {
+        self.ipc_approvals.current()
     }
 
     /// Returns `true` when closing the main window should hide/keep running instead of exiting.
@@ -758,7 +767,7 @@ impl fmt::Debug for DesktopState {
             .field("clipboard_countdown", &self.clipboard_countdown)
             .field("shortcuts", &self.shortcuts)
             .field("quick_access", &self.quick_access)
-            .field("pending_ipc_approval", &self.pending_ipc_approval)
+            .field("ipc_approvals", &self.ipc_approvals)
             .field("ctap_prompt", &self.ctap_prompt)
             .field("tray_host_shown", &self.tray_host_shown)
             .field("window_visible", &self.window_visible)
@@ -1199,8 +1208,10 @@ pub fn scene_desktop_ipc_approval(state: &mut AppState) {
     state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
     state.desktop = DesktopState::default();
     state.desktop.ipc_listening = true;
-    state.desktop.pending_ipc_approval = Some(IpcApprovalPrompt {
-        request_id: Uuid::from_bytes([0xe2; 16]),
+    let req_id = Uuid::from_bytes([0xe2; 16]);
+    state.desktop.ipc_approvals.enqueue(IpcApprovalPrompt {
+        request_id: req_id,
+        requester_id: format!("pairing:{req_id}"),
         client_label: "arx CLI (macOS)".to_owned(),
         action_summary: "Pair local client over post-quantum X-Wing (X25519 + ML-KEM-768)"
             .to_owned(),

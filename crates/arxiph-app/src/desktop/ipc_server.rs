@@ -48,7 +48,6 @@ use arxiph_ssh::{
     sign_ssh_payload,
 };
 use arxiph_store::{ArxiphVault, ItemFilter, StoreError, VaultPasskeyStorage, VaultStore};
-use arxiph_theme::{ArxiphExt, Kit, icons};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use passkey_crypto::PublicKeyT;
@@ -59,17 +58,17 @@ use passkey_crypto::rust_crypto::{RustCryptoPublicKey, RustCryptoSha2};
 use passkey_types::Bytes as PasskeyBytes;
 use passkey_types::ctap2::{Ctap2Error, StatusCode, get_assertion, make_credential};
 use passkey_types::webauthn;
-use rune::{El, LiveRegion, Tx, col, row, text};
-use rune_kit_core::{Badge, BadgeVariant, Button, ButtonVariant, Callout, Dialog};
 use serde::Serialize;
 use tokio::sync::{oneshot, watch};
 use url::Url;
 use uuid::Uuid;
 
 use crate::desktop::agent_requests::{AgentRequest, AgentRequestKind, AgentRequestSource};
-use crate::desktop_state::{DesktopCommand, DesktopEvent, IpcApprovalPrompt};
-use crate::state::AppState;
-use crate::worker::{WorkerCommand, WorkerEvent, WorkerInbox};
+pub use crate::desktop::ipc_approval::{
+    approval_dialog_view, respond_approval, respond_approval_for,
+};
+use crate::desktop_state::{DesktopEvent, IpcApprovalPrompt};
+use crate::worker::{WorkerEvent, WorkerInbox};
 
 /// Timeout for an interactive secret-access approval modal before failing closed.
 pub const SECRET_APPROVAL_TIMEOUT_SECS: u64 = 60;
@@ -83,11 +82,16 @@ const MAX_IPC_CLIPBOARD_CLEAR_SECS: u32 = 300;
 /// Maximum decoded SSH signing payload size accepted over IPC (1 MiB).
 const MAX_SSH_SIGN_DATA_BYTES: usize = 1024 * 1024;
 
+struct PendingApprovalWaiter {
+    requester_id: Option<String>,
+    tx: oneshot::Sender<bool>,
+}
+
 /// Thread-safe bridge correlating pending desktop IPC approval modals with awaiting IPC handler
 /// tasks on the background Tokio worker.
 #[derive(Default)]
 pub struct IpcApprovalBridge {
-    waiters: Mutex<HashMap<Uuid, oneshot::Sender<bool>>>,
+    waiters: Mutex<HashMap<Uuid, PendingApprovalWaiter>>,
 }
 
 impl std::fmt::Debug for IpcApprovalBridge {
@@ -110,9 +114,38 @@ impl IpcApprovalBridge {
     /// resolves to `true` (approved) or `false` (denied).
     #[must_use]
     pub fn register(&self, request_id: Uuid) -> oneshot::Receiver<bool> {
+        self.register_bound(request_id, None)
+    }
+
+    /// Register a new pending approval waiter bound to both a unique `request_id` and an
+    /// authenticated `requester_id`. Refuses nil or duplicate `request_id`s fail-closed.
+    #[must_use]
+    pub fn register_for_requester(
+        &self,
+        request_id: Uuid,
+        requester_id: impl Into<String>,
+    ) -> oneshot::Receiver<bool> {
+        self.register_bound(request_id, Some(requester_id.into()))
+    }
+
+    fn register_bound(
+        &self,
+        request_id: Uuid,
+        requester_id: Option<String>,
+    ) -> oneshot::Receiver<bool> {
         let (tx, rx) = oneshot::channel();
+        if request_id.is_nil() {
+            let _ = tx.send(false);
+            return rx;
+        }
         if let Ok(mut map) = self.waiters.lock() {
-            map.insert(request_id, tx);
+            if map.contains_key(&request_id) {
+                let _ = tx.send(false);
+                return rx;
+            }
+            map.insert(request_id, PendingApprovalWaiter { requester_id, tx });
+        } else {
+            let _ = tx.send(false);
         }
         rx
     }
@@ -121,41 +154,65 @@ impl IpcApprovalBridge {
     ///
     /// Returns `true` if a waiting IPC handler received the decision.
     pub fn resolve(&self, request_id: Uuid, approved: bool) -> bool {
-        let sender = {
+        let waiter = {
             let Ok(mut map) = self.waiters.lock() else {
                 return false;
             };
             map.remove(&request_id)
         };
-        match sender {
-            Some(tx) => tx.send(approved).is_ok(),
+        match waiter {
+            Some(w) => w.tx.send(approved).is_ok(),
             None => false,
         }
     }
 
     /// Remove and deny a pending waiter (used on timeout or disconnect).
     pub fn cancel(&self, request_id: Uuid) {
-        let sender = {
+        let waiter = {
             let Ok(mut map) = self.waiters.lock() else {
                 return;
             };
             map.remove(&request_id)
         };
-        if let Some(tx) = sender {
-            let _ = tx.send(false);
+        if let Some(w) = waiter {
+            let _ = w.tx.send(false);
         }
+    }
+
+    /// Remove and deny every pending waiter bound to `requester_id` (used when a paired client
+    /// is revoked), returning the cancelled request IDs so UI modals can be cleared immediately.
+    pub fn cancel_for_requester(&self, requester_id: &str) -> Vec<Uuid> {
+        let cancelled: Vec<(Uuid, PendingApprovalWaiter)> = {
+            let Ok(mut map) = self.waiters.lock() else {
+                return Vec::new();
+            };
+            let ids: Vec<Uuid> = map
+                .iter()
+                .filter(|(_, w)| w.requester_id.as_deref() == Some(requester_id))
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| map.remove(&id).map(|w| (id, w)))
+                .collect()
+        };
+        let mut ids = Vec::with_capacity(cancelled.len());
+        for (id, w) in cancelled {
+            let _ = w.tx.send(false);
+            ids.push(id);
+        }
+        ids
     }
 
     /// Deny and drop every pending waiter (used on server shutdown or vault lock).
     pub fn cancel_all(&self) {
-        let drained: Vec<oneshot::Sender<bool>> = {
+        let drained: Vec<PendingApprovalWaiter> = {
             let Ok(mut map) = self.waiters.lock() else {
                 return;
             };
-            map.drain().map(|(_, tx)| tx).collect()
+            map.drain().map(|(_, w)| w).collect()
         };
-        for tx in drained {
-            let _ = tx.send(false);
+        for w in drained {
+            let _ = w.tx.send(false);
         }
     }
 }
@@ -551,11 +608,20 @@ async fn handle_pairing_connection(
     }
 
     let prompt = pairing.prompt();
-    let request_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
-    let decision_rx = approvals.register(request_id);
+    let Ok(request_id) = generate_client_id() else {
+        let _ = conn
+            .send_wire(&WireFrame::error(
+                IpcErrorCode::Internal,
+                "failed to generate unique pairing request id",
+            ))
+            .await;
+        return;
+    };
+    let requester_id = format!("pairing:{request_id}");
+    let decision_rx = approvals.register_for_requester(request_id, requester_id.clone());
 
     inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(
-        IpcApprovalPrompt::for_pairing(request_id, prompt.client_label, prompt.code),
+        IpcApprovalPrompt::for_pairing(request_id, requester_id, prompt.client_label, prompt.code),
     )));
 
     let approved = matches!(
@@ -649,6 +715,7 @@ async fn handle_authenticated_connection(
             }
         };
 
+    let client_id = handshake.client_id();
     let client_label = handshake.client_label().to_owned();
     if conn.send_wire(&server_hello).await.is_err() {
         return;
@@ -684,8 +751,15 @@ async fn handle_authenticated_connection(
             }
         };
 
-        let response =
-            dispatch_rpc_request(env.payload, &client_label, vault_slot, inbox, approvals).await;
+        let response = dispatch_rpc_request(
+            env.payload,
+            client_id,
+            &client_label,
+            vault_slot,
+            inbox,
+            approvals,
+        )
+        .await;
 
         let sealed = match session.seal_response(env.id, &response) {
             Ok(frame) => frame,
@@ -705,7 +779,7 @@ async fn request_owner_approval_prompt(
     approvals: &Arc<IpcApprovalBridge>,
 ) -> bool {
     let request_id = prompt.request_id;
-    let rx = approvals.register(request_id);
+    let rx = approvals.register_for_requester(request_id, prompt.requester_id.clone());
     inbox.push(WorkerEvent::Desktop(DesktopEvent::IpcApprovalRequested(
         prompt,
     )));
@@ -722,15 +796,27 @@ async fn request_owner_approval_prompt(
     approved
 }
 
+fn ipc_client_requester_id(client_id: Uuid) -> String {
+    format!("client:{client_id}")
+}
+
 async fn request_owner_approval(
+    client_id: Uuid,
     client_label: &str,
     action_summary: String,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
 ) -> bool {
-    let request_id = generate_client_id().unwrap_or_else(|_| Uuid::nil());
+    let Ok(request_id) = generate_client_id() else {
+        return false;
+    };
     request_owner_approval_prompt(
-        IpcApprovalPrompt::for_secret_access(request_id, client_label, action_summary),
+        IpcApprovalPrompt::for_secret_access(
+            request_id,
+            ipc_client_requester_id(client_id),
+            client_label,
+            action_summary,
+        ),
         inbox,
         approvals,
     )
@@ -741,12 +827,13 @@ async fn request_owner_approval(
 /// notification) and wait for the owner's answer on `approvals`. Times out after
 /// [`SECRET_APPROVAL_TIMEOUT_SECS`] like every other IPC approval.
 async fn request_agent_owner_approval(
+    client_id: Uuid,
     request: AgentRequest,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
 ) -> bool {
     let request_id = request.id;
-    let rx = approvals.register(request_id);
+    let rx = approvals.register_for_requester(request_id, ipc_client_requester_id(client_id));
     inbox.push(WorkerEvent::Desktop(DesktopEvent::AgentRequestArrived(
         request,
     )));
@@ -763,7 +850,9 @@ async fn request_agent_owner_approval(
 
 /// Ask the owner to approve a secret read: through the agent request queue when an agent seat
 /// made it, else through the local IPC approval dialog.
+#[allow(clippy::too_many_arguments)]
 async fn request_secret_read_approval(
+    client_id: Uuid,
     client_label: &str,
     agent_seat: Option<&(String, String)>,
     item_title: &str,
@@ -774,8 +863,11 @@ async fn request_secret_read_approval(
 ) -> bool {
     match agent_seat {
         Some((_, seat_label)) => {
-            let request_id = generate_client_id().unwrap_or_else(|_| Uuid::now_v7());
+            let Ok(request_id) = generate_client_id() else {
+                return false;
+            };
             request_agent_owner_approval(
+                client_id,
                 AgentRequest {
                     id: request_id,
                     seat_label: seat_label.clone(),
@@ -793,7 +885,9 @@ async fn request_secret_read_approval(
             )
             .await
         }
-        None => request_owner_approval(client_label, action_summary, inbox, approvals).await,
+        None => {
+            request_owner_approval(client_id, client_label, action_summary, inbox, approvals).await
+        }
     }
 }
 
@@ -1026,6 +1120,7 @@ async fn check_ipc_seat_reveal_policy(
 
 async fn dispatch_rpc_request(
     req: IpcRequest,
+    client_id: Uuid,
     client_label: &str,
     vault_slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: &WorkerInbox,
@@ -1219,6 +1314,7 @@ async fn dispatch_rpc_request(
 
             if include_secrets {
                 let approved = request_secret_read_approval(
+                    client_id,
                     client_label,
                     active_reveal_seat.as_ref(),
                     &item_title,
@@ -1354,6 +1450,7 @@ async fn dispatch_rpc_request(
             drop(vault);
 
             let approved = request_secret_read_approval(
+                client_id,
                 client_label,
                 active_reveal_seat.as_ref(),
                 &item_title,
@@ -1548,7 +1645,7 @@ async fn dispatch_rpc_request(
             };
             drop(item);
             drop(vault);
-            let approved = request_agent_owner_approval(request, inbox, approvals).await;
+            let approved = request_agent_owner_approval(client_id, request, inbox, approvals).await;
             if !approved {
                 if let Some(v) = current_vault(vault_slot)
                     && !v.is_locked()
@@ -1650,6 +1747,7 @@ async fn dispatch_rpc_request(
                 value,
                 concealed,
                 clear_after_secs,
+                client_id,
                 client_label,
                 inbox,
                 approvals,
@@ -1687,6 +1785,7 @@ async fn dispatch_rpc_request(
                     discoverable,
                     prf_eval_first_b64,
                 },
+                client_id,
                 client_label,
                 vault_slot,
                 inbox,
@@ -1715,6 +1814,7 @@ async fn dispatch_rpc_request(
                     prf_eval_first_b64,
                     prf_eval_second_b64,
                 },
+                client_id,
                 client_label,
                 vault_slot,
                 inbox,
@@ -1736,6 +1836,7 @@ async fn dispatch_rpc_request(
                 data_b64,
                 flags,
                 reason,
+                client_id,
                 client_label,
                 vault_slot,
                 inbox,
@@ -1953,6 +2054,7 @@ async fn handle_clipboard_copy(
     value: SecretString,
     concealed: bool,
     clear_after_secs: Option<u32>,
+    client_id: Uuid,
     client_label: &str,
     inbox: &WorkerInbox,
     approvals: &Arc<IpcApprovalBridge>,
@@ -1962,7 +2064,7 @@ async fn handle_clipboard_copy(
         .clamp(MIN_IPC_CLIPBOARD_CLEAR_SECS, MAX_IPC_CLIPBOARD_CLEAR_SECS);
     let summary = format!("Copy secret to concealed clipboard (auto-clear in {secs}s)");
 
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    if !request_owner_approval(client_id, client_label, summary, inbox, approvals).await {
         // Explicit drop immediately zeroizes `SecretString` without touching the clipboard.
         drop(value);
         return IpcResponse::Error {
@@ -1985,6 +2087,7 @@ async fn handle_clipboard_copy(
 
 async fn handle_passkey_create(
     input: PasskeyCreateInput,
+    client_id: Uuid,
     client_label: &str,
     vault_slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: &WorkerInbox,
@@ -2101,7 +2204,7 @@ async fn handle_passkey_create(
         "Create passkey for \"{rp_id_lower}\" ({}) on {}",
         input.user_name, input.origin
     );
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    if !request_owner_approval(client_id, client_label, summary, inbox, approvals).await {
         if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
             return IpcResponse::Error {
                 code: IpcErrorCode::VaultLocked,
@@ -2255,6 +2358,7 @@ async fn handle_passkey_create(
 
 async fn handle_passkey_get(
     input: PasskeyGetInput,
+    client_id: Uuid,
     client_label: &str,
     vault_slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: &WorkerInbox,
@@ -2365,7 +2469,7 @@ async fn handle_passkey_get(
         "Sign in with passkey for \"{rp_id_lower}\" on {}",
         input.origin
     );
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    if !request_owner_approval(client_id, client_label, summary, inbox, approvals).await {
         if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
             return IpcResponse::Error {
                 code: IpcErrorCode::VaultLocked,
@@ -2490,6 +2594,7 @@ async fn handle_ssh_sign(
     data_b64: String,
     flags: u32,
     reason: Option<String>,
+    client_id: Uuid,
     client_label: &str,
     vault_slot: &Arc<RwLock<Option<Arc<ArxiphVault>>>>,
     inbox: &WorkerInbox,
@@ -2563,7 +2668,7 @@ async fn handle_ssh_sign(
     // Drop the decrypted SSH item before waiting on owner interaction.
     drop(item);
 
-    if !request_owner_approval(client_label, summary, inbox, approvals).await {
+    if !request_owner_approval(client_id, client_label, summary, inbox, approvals).await {
         if current_vault(vault_slot).is_none_or(|v| v.is_locked()) {
             return IpcResponse::Error {
                 code: IpcErrorCode::VaultLocked,
@@ -2851,187 +2956,4 @@ fn extract_agent_disclosure_field(
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Desktop UI Approval Dialog (`"desktop/ipc-approval-dialog"`)
-// ---------------------------------------------------------------------------
-
-/// Deliver the user's Approve/Deny choice for `state.desktop.pending_ipc_approval` to the
-/// background IPC server and close the modal.
-pub fn respond_approval(state: &mut AppState, approved: bool, tx: &mut Tx) {
-    let Some(prompt) = state.desktop.pending_ipc_approval.take() else {
-        return;
-    };
-    if let Some(worker) = &state.worker {
-        let _ = worker.send(WorkerCommand::Desktop(DesktopCommand::RespondIpcApproval {
-            request_id: prompt.request_id,
-            approved,
-        }));
-    }
-    let msg = if approved {
-        format!("Approved local IPC request from {}", prompt.client_label)
-    } else {
-        format!("Denied local IPC request from {}", prompt.client_label)
-    };
-    let now = state.clock;
-    if let Some(unlocked) = state.unlocked_mut() {
-        unlocked.set_toast(msg.clone(), now, tx);
-    } else {
-        tx.announce(msg, LiveRegion::Polite);
-    }
-}
-
-/// Mount the incoming local IPC pairing / secret-access approval dialog into `layer`.
-pub fn approval_dialog_view(state: &AppState, k: &Kit, ext: &ArxiphExt, layer: &mut Vec<El>) {
-    let Some(prompt) = &state.desktop.pending_ipc_approval else {
-        return;
-    };
-
-    let is_pairing = prompt.sas_code.is_some();
-    let title = if is_pairing {
-        "Pair Local Client (X-Wing IPC)"
-    } else {
-        "Approve Secret Access Request"
-    };
-
-    let mut body = col()
-        .key("desktop/ipc-approval-body")
-        .w_full()
-        .gap(12.0)
-        .child(
-            row()
-                .key("desktop/ipc-client-row")
-                .w_full()
-                .justify_between()
-                .items_center()
-                .gap(8.0)
-                .child(
-                    row()
-                        .key("desktop/ipc-client-id")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(8.0)
-                        .items_center()
-                        .child(icons::terminal(16.0, k.c.icon_accent).key("icon"))
-                        .child(
-                            text(prompt.client_label.clone())
-                                .key("label")
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_strong)
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        ),
-                )
-                .child(
-                    Badge::new(if is_pairing {
-                        "X-Wing Pairing"
-                    } else {
-                        "Authenticated IPC"
-                    })
-                    .variant(BadgeVariant::Accent)
-                    .icon(&icons::raw::SHIELD_CHECK)
-                    .build(k)
-                    .key("desktop/ipc-kind-badge"),
-                ),
-        )
-        .child(
-            text(prompt.action_summary.clone())
-                .key("desktop/ipc-action-summary")
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .wrap()
-                .w_full(),
-        );
-
-    if let Some(code) = &prompt.sas_code {
-        body = body.child(
-            col()
-                .key("desktop/ipc-sas-well")
-                .w_full()
-                .padding(16.0)
-                .items_center()
-                .gap(6.0)
-                .radius(k.radius.lg)
-                .fill(k.c.layer_03)
-                .border(
-                    1.0,
-                    if k.is_increased_contrast() {
-                        k.c.border_strong
-                    } else {
-                        k.c.border_base
-                    },
-                )
-                .child(
-                    text("6-Digit Verification Code (SAS)")
-                        .key("desktop/ipc-sas-heading")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    text(code.clone())
-                        .key("desktop/ipc-sas-code")
-                        .font(ext.totp_hero)
-                        .color(k.c.text_accent),
-                )
-                .child(
-                    text("Confirm this exact code is shown in your CLI or browser extension before approving.")
-                        .key("desktop/ipc-sas-help")
-                        .font(k.ty.text_xsmall)
-                        .color(k.c.text_muted)
-                        .wrap()
-                        .w_full(),
-                ),
-        );
-    } else {
-        body = body.child(
-            Callout::warning()
-                .title("Verify Request Origin")
-                .description("Approving authorizes ONLY this single requested operation for this local process over an encrypted X-Wing session.")
-                .build(k)
-                .key("desktop/ipc-secret-warning"),
-        );
-    }
-
-    let footer = row()
-        .key("desktop/ipc-approval-footer")
-        .gap(8.0)
-        .items_center()
-        .child(
-            Button::new("Deny")
-                .variant(ButtonVariant::Outline)
-                .icon(&icons::raw::X)
-                .press_on_return(true)
-                .on_press(|s: &mut AppState, tx: &mut Tx| respond_approval(s, false, tx))
-                .build(k)
-                .key("desktop/ipc-deny-btn"),
-        )
-        .child(
-            Button::new(if is_pairing {
-                "Approve Pairing"
-            } else {
-                "Approve Access"
-            })
-            .variant(ButtonVariant::Contrast)
-            .icon(&icons::raw::SHIELD_CHECK)
-            .press_on_return(true)
-            .on_press(|s: &mut AppState, tx: &mut Tx| respond_approval(s, true, tx))
-            .build(k)
-            .key("desktop/ipc-approve-btn")
-            .default_button(),
-        );
-
-    Dialog::new("desktop/ipc-approval-dialog", title)
-        .content_key("desktop/ipc-approval-dialog")
-        .description("Local OS-authenticated client request over Arxiph IPC.")
-        .open(true)
-        .width(480.0)
-        .fit()
-        .body_padded(true)
-        .body_scrollable(true)
-        .child(body)
-        .footer(footer)
-        .on_close_tx(|s: &mut AppState, tx: &mut Tx| respond_approval(s, false, tx))
-        .build(k, layer);
 }

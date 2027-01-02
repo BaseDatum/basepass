@@ -1399,7 +1399,101 @@ fn ipc_approval_modal_displays_sas_and_clears_on_deny() {
 
     rt.update(|s, tx| ipc_server::respond_approval(s, false, tx));
     rt.frame(1.0 / 60.0);
-    assert!(rt.state.desktop.pending_ipc_approval.is_none());
+    assert!(rt.state.desktop.ipc_approvals.is_empty());
+}
+
+#[test]
+fn ipc_approval_modal_cannot_be_hijacked_by_competing_request() {
+    let size = DEFAULT_WINDOW_SIZE;
+    let mut state = AppState::default();
+    state.session = VaultSession::Unlocked(Box::new(demo_vault_state("Personal Vault")));
+    let mut rt = build_app(state).headless_runtime(size, Env::new(true, 2.0));
+
+    let legit_id = Uuid::from_bytes([0x41; 16]);
+    let rogue_id = Uuid::from_bytes([0x42; 16]);
+    let legit_prompt = arxiph_app::desktop_state::IpcApprovalPrompt::for_secret_access(
+        legit_id,
+        format!("client:{legit_id}"),
+        "Legitimate CLI",
+        "Generate live TOTP code for \"GitHub\"",
+    );
+    let rogue_prompt = arxiph_app::desktop_state::IpcApprovalPrompt {
+        request_id: rogue_id,
+        requester_id: format!("pairing:{rogue_id}"),
+        client_label: "Rogue PairStart".to_owned(),
+        action_summary: "Pair rogue local client".to_owned(),
+        sas_code: Some("999-111".to_owned()),
+    };
+
+    // 1. Legitimate prompt arrives first and becomes active.
+    rt.update(|s, tx| {
+        arxiph_app::desktop::apply_desktop_event(
+            s,
+            DesktopEvent::IpcApprovalRequested(legit_prompt.clone()),
+            0.0,
+            tx,
+        );
+    });
+    // 2. Attacker injects a competing PairStart prompt before the user clicks Approve.
+    rt.update(|s, tx| {
+        arxiph_app::desktop::apply_desktop_event(
+            s,
+            DesktopEvent::IpcApprovalRequested(rogue_prompt.clone()),
+            0.1,
+            tx,
+        );
+    });
+
+    rt.frame(1.0 / 60.0);
+    rt.settle_all();
+    let snap = rt.frame_snapshot(1.0 / 60.0);
+    let rendered = painted_texts(&snap).join(" ");
+
+    // Modal MUST still show the legitimate prompt, NOT the attacker's SAS pairing prompt.
+    assert_eq!(rt.state.desktop.ipc_approvals.len(), 2);
+    assert_eq!(
+        rt.state
+            .desktop
+            .ipc_approvals
+            .current()
+            .map(|p| p.request_id),
+        Some(legit_id)
+    );
+    assert!(rendered.contains("Legitimate CLI"));
+    assert!(
+        !rendered.contains("999-111"),
+        "competing PairStart must not replace the active approval modal"
+    );
+
+    // 3. Mismatched request_id response MUST be rejected without disturbing the active prompt.
+    let mut rogue_resolved = true;
+    rt.update(|s, tx| {
+        rogue_resolved = ipc_server::respond_approval_for(s, rogue_id, true, tx);
+    });
+    assert!(!rogue_resolved, "non-active request_id must not resolve");
+    assert_eq!(rt.state.desktop.ipc_approvals.len(), 2);
+
+    // 4. Approving the displayed legit_id resolves ONLY legit_id and advances to rogue_id.
+    let mut legit_resolved = false;
+    rt.update(|s, tx| {
+        legit_resolved = ipc_server::respond_approval_for(s, legit_id, true, tx);
+    });
+    assert!(legit_resolved);
+    assert_eq!(rt.state.desktop.ipc_approvals.len(), 1);
+    assert_eq!(
+        rt.state
+            .desktop
+            .ipc_approvals
+            .current()
+            .map(|p| p.request_id),
+        Some(rogue_id)
+    );
+
+    // 5. Denying the now-active rogue_id drains the queue cleanly.
+    rt.update(|s, tx| {
+        assert!(ipc_server::respond_approval_for(s, rogue_id, false, tx));
+    });
+    assert!(rt.state.desktop.ipc_approvals.is_empty());
 }
 
 #[test]
