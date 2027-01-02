@@ -4,6 +4,7 @@
 //! Emergency Access owner decisions, waiting-period expiration evaluation, and envelope release
 //! (`T40`).
 
+use arxiph_crypto::CryptoError;
 use privatebase::{SecretValue, params};
 use uuid::Uuid;
 
@@ -328,6 +329,12 @@ pub(crate) fn release_envelope(
     drop(raw);
     handle.close();
 
+    let security_level = vault.security_level()?;
+    if !envelope.security_level.meets(security_level) {
+        return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
+            envelope.alg_id,
+        )));
+    }
     if envelope.grant_id != grant.grant_id
         || envelope.vault_id != grant.vault_id
         || envelope.guardian_id != grant.guardian_id

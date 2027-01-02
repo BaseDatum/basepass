@@ -5,7 +5,7 @@
 //! and recovery request submission (`T40`).
 
 use arxiph_crypto::recipient::RecipientPublicKey;
-use arxiph_crypto::signature::{HybridSigningKey, TaggedVerifyingKey};
+use arxiph_crypto::signature::{VaultSigningKey, VaultVerifyingKey};
 use privatebase::{SecretValue, params};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -112,20 +112,22 @@ pub(crate) fn invite_guardian(
     })
 }
 
-/// Confirm an invited guardian once their PQ X-Wing public key and ML-DSA-65 + Ed25519 verifying
-/// key are verified, pinning `guardian_vk`, sealing [`EmergencyRecoverySecret`] into
-/// `sealed_envelope_secret`, and signing the manifest with `grantor_signing_key`.
+/// Confirm an invited guardian once their PQ public key and level-bound verifying key are
+/// verified, pinning `guardian_vk`, sealing [`EmergencyRecoverySecret`] into
+/// `sealed_envelope_secret`, and signing the manifest with `grantor_signing_key` under the vault's
+/// active [`arxiph_crypto::SecurityLevel`] suite.
 pub(crate) fn confirm_guardian_and_seal(
     vault: &ArxiphVault,
     grant_id: Uuid,
     guardian_pk: &RecipientPublicKey,
-    guardian_vk: &TaggedVerifyingKey,
+    guardian_vk: &VaultVerifyingKey,
     recovery_secret: &EmergencyRecoverySecret,
-    grantor_signing_key: &HybridSigningKey,
+    grantor_signing_key: &VaultSigningKey,
     now_ms: u64,
 ) -> Result<EmergencyGrantRecord, StoreError> {
     vault.ensure_unlocked()?;
-    validate_guardian_verifying_key(guardian_vk)?;
+    let security_level = vault.security_level()?;
+    validate_guardian_verifying_key(guardian_vk, security_level)?;
 
     let mut grant = load_grant(vault, grant_id)?;
     if grant.status != EmergencyGrantStatus::Invited {
@@ -137,6 +139,7 @@ pub(crate) fn confirm_guardian_and_seal(
     }
 
     let envelope = seal_emergency_envelope(SealEnvelopeParams {
+        security_level,
         grant_id: grant.grant_id,
         vault_id: grant.vault_id,
         guardian_id: &grant.guardian_id,
@@ -187,15 +190,15 @@ pub(crate) fn confirm_guardian_and_seal(
     Ok(grant)
 }
 
-/// Pin or rotate a guardian's verified ML-DSA-65 + Ed25519 verifying key onto a grant so
-/// subsequent [`submit_recovery_request`] calls require that exact signing key.
+/// Pin or rotate a guardian's verified level-bound verifying key onto a grant so subsequent
+/// [`submit_recovery_request`] calls require that exact signing key.
 pub(crate) fn pin_guardian_verifying_key(
     vault: &ArxiphVault,
     grant_id: Uuid,
-    guardian_vk: &TaggedVerifyingKey,
+    guardian_vk: &VaultVerifyingKey,
 ) -> Result<(), StoreError> {
     vault.ensure_unlocked()?;
-    validate_guardian_verifying_key(guardian_vk)?;
+    validate_guardian_verifying_key(guardian_vk, vault.security_level()?)?;
     let _ = load_grant(vault, grant_id)?;
 
     let vk_json = serde_json::to_string(guardian_vk)
@@ -213,7 +216,7 @@ pub(crate) fn pin_guardian_verifying_key(
 
 /// Record a signed guardian recovery request (`Confirmed -> RecoveryRequested`), verifying:
 /// 1. The grant has a pinned guardian verifying key (fail closed; TOFU is refused).
-/// 2. `transition` is validly signed by that exact pinned ML-DSA-65 + Ed25519 key.
+/// 2. `transition` is validly signed by that exact pinned level-bound key.
 /// 3. Both owner local receipt time `now_ms` and `transition.occurred_at_ms` are at or after
 ///    confirmation and within [`MAX_EMERGENCY_REQUEST_SKEW_MS`].
 /// 4. The waiting period is measured strictly from owner local receipt time `now_ms`, never from
@@ -231,7 +234,8 @@ pub(crate) fn submit_recovery_request(
             transition.action
         )));
     }
-    verify_emergency_transition(transition)?;
+    let security_level = vault.security_level()?;
+    verify_emergency_transition(transition, security_level)?;
 
     let mut grant = load_grant(vault, transition.grant_id)?;
     if grant.status != EmergencyGrantStatus::Confirmed {
@@ -266,7 +270,7 @@ pub(crate) fn submit_recovery_request(
             "emergency grant has no pinned guardian verifying key".to_owned(),
         ));
     };
-    validate_guardian_verifying_key(&pinned_vk)?;
+    validate_guardian_verifying_key(&pinned_vk, security_level)?;
     if pinned_vk != transition.signer_verifying_key {
         return Err(StoreError::Validation(
             "recovery request signer_verifying_key does not match pinned guardian key".to_owned(),

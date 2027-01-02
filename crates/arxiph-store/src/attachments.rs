@@ -11,10 +11,12 @@ use std::time::Duration;
 use arxiph_core::ids::{AttachmentId, ItemId};
 use arxiph_core::item::AttachmentMeta;
 use arxiph_crypto::secret::{ExposeSecret, SecretBytes};
-use arxiph_crypto::{attachment_key, open_attachment, seal_attachment, wrap_item_key_with};
+use arxiph_crypto::{
+    ItemKey, open_attachment_with_key, seal_attachment_with_key, wrap_item_key_with,
+};
 use privatebase::{
     BlobEvent, BlobRef, BlobStatus, BlobSubscription, DatabaseBlobStatus, OpenBlobOptions,
-    PrivateBase, QueryRowExt, SecretValue, SyncEngineError, params,
+    PrivateBase, QueryRowExt, SyncEngineError, params,
 };
 use tokio::sync::broadcast;
 use zeroize::Zeroizing;
@@ -50,7 +52,7 @@ pub(crate) fn put_attachment(
     }
 
     let (vault_id, vault_item_key, key_ver) = vault.require_vault_meta()?;
-    let item_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+    let _existing_item_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
 
     let attachment_id = AttachmentId::from_uuid(new_uuid_v7(now_ms)?);
     let att_id_str = attachment_id.to_string();
@@ -61,9 +63,12 @@ pub(crate) fn put_attachment(
     let size_i64 = u64_to_i64(size_bytes, "item_attachments.size_bytes")?;
     let created_i64 = u64_to_i64(now_ms, "item_attachments.created_at_ms")?;
 
-    // Defense-in-depth: seal attachment plaintext under per-attachment derived key + AAD.
-    let sealed = seal_attachment(
-        &item_key,
+    // Defense-in-depth: seal attachment plaintext under a fresh independent per-attachment
+    // random 256-bit key (never derived from the parent ItemKey, so ItemKey compromise or
+    // rotation never compromises or breaks attachments).
+    let file_key = ItemKey::try_generate()?;
+    let sealed = seal_attachment_with_key(
+        &file_key,
         vault_id.as_uuid(),
         item_id.as_uuid(),
         attachment_id.as_uuid(),
@@ -78,8 +83,7 @@ pub(crate) fn put_attachment(
         .map_err(StoreError::from_privatebase)?;
     let key_ref = privatebase::blob_id_hex(&blob_ref.blob_id);
 
-    // Wrap the derived per-attachment key under VaultItemKey into wrapped_file_key secret column.
-    let file_key = attachment_key(&item_key, attachment_id.as_uuid());
+    // Wrap the independent per-attachment key under VaultItemKey into wrapped_file_key.
     let wrapped_file_key = wrap_item_key_with(
         &vault_item_key,
         vault_id.as_uuid(),
@@ -87,11 +91,13 @@ pub(crate) fn put_attachment(
         key_ver,
         &file_key,
     )?;
+    drop(file_key);
+    let encoded_wrapped_file_key = encode_wrapped_item_key(&wrapped_file_key);
 
     pb.execute(
         "INSERT INTO item_attachments ( \
-            id, item_id, file_name, media_type, size_bytes, blob_ref, created_at_ms \
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            id, item_id, file_name, media_type, size_bytes, blob_ref, wrapped_file_key, created_at_ms \
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             att_id_str.as_str(),
             item_id_str.as_str(),
@@ -99,16 +105,9 @@ pub(crate) fn put_attachment(
             mime_type,
             size_i64,
             &blob_ref,
+            encoded_wrapped_file_key.as_slice(),
             created_i64,
         ],
-    )
-    .map_err(StoreError::from_privatebase)?;
-
-    pb.set_secret(
-        "item_attachments",
-        (&att_id_str,),
-        "wrapped_file_key",
-        SecretValue::blob(encode_wrapped_item_key(&wrapped_file_key)),
     )
     .map_err(StoreError::from_privatebase)?;
 
@@ -162,7 +161,7 @@ pub(crate) fn read_attachment(
         })?;
 
     let (vault_id, vault_item_key, _) = vault.require_vault_meta()?;
-    let item_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+    let file_key = vault.unwrap_stored_attachment_key(vault_id, &vault_item_key, attachment_id)?;
 
     let mut reader = pb
         .open_blob(&blob_ref, OpenBlobOptions::fail_fast())
@@ -180,8 +179,8 @@ pub(crate) fn read_attachment(
     }
 
     let sealed = decode_sealed_payload(sealed_bytes.as_slice())?;
-    let plaintext = open_attachment(
-        &item_key,
+    let plaintext = open_attachment_with_key(
+        &file_key,
         vault_id.as_uuid(),
         item_id.as_uuid(),
         attachment_id.as_uuid(),

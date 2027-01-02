@@ -17,7 +17,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use arxiph_core::ids::ItemId;
 use arxiph_core::item::{ItemContent, VaultItem};
 use arxiph_crypto::secret::{ExposeSecret, SecretBytes, secret_string};
-use arxiph_crypto::signature::generate_signing_key;
 use arxiph_import::{
     ExportFormat, ImportCommitOptions, ImportWarning, ImportedAttachment, commit_import,
 };
@@ -574,12 +573,29 @@ pub async fn handle_feature_views_command(
             member_id_hex,
         } => {
             let mgr = SharedVaultManager::new(vault);
-            let issuer_sk = match generate_signing_key() {
+            let now_ms = now_unix_ms();
+            let security_level = match vault.security_level() {
+                Ok(level) => level,
+                Err(err) => {
+                    push_store_error(inbox, "Failed to read vault security level", err);
+                    return false;
+                }
+            };
+            let recipients = match vault.resolve_share_recipient_keys(&share_id, &member_id_hex) {
+                Ok(recipients) => recipients,
+                Err(err) => {
+                    push_store_error(
+                        inbox,
+                        "Cannot evict member: missing or incompatible recipient keys",
+                        err,
+                    );
+                    return false;
+                }
+            };
+            let issuer_sk = match vault.load_or_create_signing_key(security_level, now_ms) {
                 Ok(sk) => sk,
                 Err(err) => {
-                    inbox.push(WorkerEvent::Error {
-                        message: format!("Failed to generate signing key: {err}"),
-                    });
+                    push_store_error(inbox, "Failed to load vault signing key", err);
                     return false;
                 }
             };
@@ -587,9 +603,9 @@ pub async fn handle_feature_views_command(
                 .evict_member_and_rotate_keys(
                     &share_id,
                     &member_id_hex,
-                    &[],
+                    &recipients,
                     &issuer_sk,
-                    now_unix_ms(),
+                    now_ms,
                 )
                 .await
             {

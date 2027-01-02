@@ -26,6 +26,7 @@ pub mod hosted_sign_in;
 #[cfg(feature = "sync")]
 pub mod invite_transfer;
 pub mod items;
+pub mod key_handoffs;
 pub mod lan_status;
 #[cfg(feature = "full")]
 pub mod link_fetch;
@@ -59,14 +60,18 @@ pub use device_names::{DeviceLabel, DeviceNames, MAX_DEVICE_NAME_CHARS};
 #[cfg(feature = "full")]
 pub use emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,
-    EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
-    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret,
+    EMERGENCY_WRAP_ALG_MLKEM1024_V2, EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel,
+    EmergencyAccessManager, EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret,
     MAX_EMERGENCY_REQUEST_SKEW_MS, MAX_EMERGENCY_WAIT_SECS, MIN_EMERGENCY_WAIT_SECS,
     PqEmergencyEnvelope, SignedEmergencyTransition, sign_emergency_transition,
     verify_emergency_transition,
 };
 pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
+pub use key_handoffs::{
+    StoredKeyHandoff, VAULT_KEY_HANDOFF_SECRET_COLUMN, VAULT_KEY_HANDOFFS_TABLE,
+    VAULT_KEY_PARTICIPANTS_TABLE,
+};
 pub use lan_status::{
     IOS_LAN_DISCOVERY, LanDiscoverySummary, LanHealthState, LanReason, lan_discovery_enabled,
     lan_discovery_for_os,

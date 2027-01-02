@@ -188,24 +188,26 @@ pub(crate) fn put_item(
 
     let existing = pb
         .query(
-            "SELECT rev, key_version, created_at_ms, password_changed_at_ms \
+            "SELECT rev, created_at_ms, password_changed_at_ms \
              FROM vault_items WHERE id = ?1",
             (&id_str,),
         )
         .map_err(StoreError::from_privatebase)?;
 
+    // Always generate a fresh per-item 256-bit ItemKey on both insert and update so an evicted
+    // member who captured an older ItemKey can never decrypt subsequent revisions, and always
+    // advance key_version to the active vault_meta.key_version.
     let (is_update, item_key, key_version, rev, created_at_ms, existing_pw_changed_ms, prev_pw) =
         if let Some(row) = existing.rows.first() {
             let old_rev = i64_to_u64(row.as_i64(0).unwrap_or(0), "vault_items.rev")?;
-            let old_kv_i64 = row.as_i64(1).unwrap_or(i64::from(vault_key_ver));
-            let old_kv = u32::try_from(old_kv_i64).unwrap_or(vault_key_ver);
-            let old_created = i64_to_u64(row.as_i64(2).unwrap_or(0), "vault_items.created_at_ms")?;
+            let old_created = i64_to_u64(row.as_i64(1).unwrap_or(0), "vault_items.created_at_ms")?;
             let old_pw_changed = i64_to_u64(
-                row.as_i64(3).unwrap_or(0),
+                row.as_i64(2).unwrap_or(0),
                 "vault_items.password_changed_at_ms",
             )?;
 
-            let key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+            let _existing_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+            let key = ItemKey::try_generate()?;
             let next_rev = if item.metadata.rev > old_rev {
                 item.metadata.rev
             } else {
@@ -223,7 +225,7 @@ pub(crate) fn put_item(
             (
                 true,
                 key,
-                old_kv,
+                vault_key_ver,
                 next_rev,
                 created,
                 old_pw_changed,
@@ -282,6 +284,7 @@ pub(crate) fn put_item(
         rev,
         sealable_json.expose_secret(),
     )?;
+    let encoded_wrapped_key = encode_wrapped_item_key(&wrapped_key);
     let encoded_payload = encode_sealed_payload(&sealed_payload);
 
     let folder_str = item.metadata.folder_id.map(|f| f.to_string());
@@ -294,13 +297,16 @@ pub(crate) fn put_item(
     let updated_i64 = u64_to_i64(now_ms, "vault_items.updated_at_ms")?;
     let trashed_i64 = u64_to_i64(trashed_at_ms, "vault_items.trashed_at_ms")?;
 
+    // Persist metadata, rotated wrapped_item_key, and re-sealed payload_secret atomically so
+    // key_version, rev, wrapped_item_key, and payload_secret can never diverge on disk.
     if is_update {
         pb.execute(
             "UPDATE vault_items \
              SET item_type = ?1, folder_id = ?2, title = ?3, subtitle = ?4, \
                  favorite = ?5, reprompt = ?6, has_totp = ?7, key_version = ?8, rev = ?9, \
-                 password_changed_at_ms = ?10, updated_at_ms = ?11, trashed_at_ms = ?12 \
-             WHERE id = ?13",
+                 password_changed_at_ms = ?10, updated_at_ms = ?11, trashed_at_ms = ?12, \
+                 wrapped_item_key = ?13, payload_secret = ?14 \
+             WHERE id = ?15",
             params![
                 item_type_i64,
                 folder_str.as_deref(),
@@ -314,6 +320,8 @@ pub(crate) fn put_item(
                 pw_changed_i64,
                 updated_i64,
                 trashed_i64,
+                encoded_wrapped_key.as_slice(),
+                encoded_payload.as_slice(),
                 id_str.as_str(),
             ],
         )
@@ -322,8 +330,9 @@ pub(crate) fn put_item(
         pb.execute(
             "INSERT INTO vault_items ( \
                 id, item_type, folder_id, title, subtitle, favorite, reprompt, has_totp, \
-                key_version, rev, password_changed_at_ms, created_at_ms, updated_at_ms, trashed_at_ms \
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                key_version, rev, password_changed_at_ms, created_at_ms, updated_at_ms, \
+                trashed_at_ms, wrapped_item_key, payload_secret \
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 id_str.as_str(),
                 item_type_i64,
@@ -339,29 +348,12 @@ pub(crate) fn put_item(
                 created_i64,
                 updated_i64,
                 trashed_i64,
+                encoded_wrapped_key.as_slice(),
+                encoded_payload.as_slice(),
             ],
         )
         .map_err(StoreError::from_privatebase)?;
     }
-
-    // Write secret columns via Private Base secret-column API.
-    if !is_update {
-        pb.set_secret(
-            "vault_items",
-            (&id_str,),
-            "wrapped_item_key",
-            SecretValue::blob(encode_wrapped_item_key(&wrapped_key)),
-        )
-        .map_err(StoreError::from_privatebase)?;
-    }
-
-    pb.set_secret(
-        "vault_items",
-        (&id_str,),
-        "payload_secret",
-        SecretValue::blob(encoded_payload.to_vec()),
-    )
-    .map_err(StoreError::from_privatebase)?;
 
     write_secret_text_if_changed(
         vault,
@@ -450,21 +442,33 @@ impl ArxiphVault {
     }
 }
 
-/// Re-seal `vault_items.payload_secret` and bump `rev` / `updated_at_ms` without rewriting
-/// `password_secret` (used after [`crate::history::restore_password_history`]).
+/// Re-seal `vault_items.payload_secret` under a fresh [`ItemKey`] and bump `rev` / `key_version`
+/// / `updated_at_ms` without rewriting `password_secret` (used after
+/// [`crate::history::restore_password_history`]).
 pub(crate) fn reseal_item_payload_after_password_restore(
     vault: &ArxiphVault,
     item: &mut VaultItem,
     now_ms: u64,
 ) -> Result<(), StoreError> {
     vault.ensure_unlocked()?;
-    let (vault_id, vault_item_key, _) = vault.require_vault_meta()?;
+    let (vault_id, vault_item_key, vault_key_ver) = vault.require_vault_meta()?;
     let item_id = item.metadata.id;
     let id_str = item_id.to_string();
-    let item_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+    let _existing_key = vault.unwrap_stored_item_key(vault_id, &vault_item_key, item_id)?;
+    let item_key = ItemKey::try_generate()?;
 
     item.metadata.rev = item.metadata.rev.saturating_add(1);
+    item.metadata.key_version = vault_key_ver;
     item.metadata.updated_at_ms = now_ms;
+
+    let wrapped_key = wrap_item_key_with(
+        &vault_item_key,
+        vault_id.as_uuid(),
+        item_id.as_uuid(),
+        vault_key_ver,
+        &item_key,
+    )?;
+    let encoded_wrapped = encode_wrapped_item_key(&wrapped_key);
 
     let sealable_json = item.to_sealable_json()?;
     let sealed = seal_item(
@@ -477,24 +481,25 @@ pub(crate) fn reseal_item_payload_after_password_restore(
     )?;
     let encoded = encode_sealed_payload(&sealed);
 
+    let key_ver_i64 = i64::from(vault_key_ver);
     let rev_i64 = u64_to_i64(item.metadata.rev, "vault_items.rev")?;
     let now_i64 = u64_to_i64(now_ms, "vault_items.updated_at_ms")?;
 
     vault
         .privatebase()
         .execute(
-            "UPDATE vault_items SET rev = ?1, password_changed_at_ms = ?2, updated_at_ms = ?2 \
-             WHERE id = ?3",
-            (rev_i64, now_i64, &id_str),
-        )
-        .map_err(StoreError::from_privatebase)?;
-    vault
-        .privatebase()
-        .set_secret(
-            "vault_items",
-            (&id_str,),
-            "payload_secret",
-            SecretValue::blob(encoded.to_vec()),
+            "UPDATE vault_items \
+             SET key_version = ?1, rev = ?2, password_changed_at_ms = ?3, updated_at_ms = ?3, \
+                 wrapped_item_key = ?4, payload_secret = ?5 \
+             WHERE id = ?6",
+            params![
+                key_ver_i64,
+                rev_i64,
+                now_i64,
+                encoded_wrapped.as_slice(),
+                encoded.as_slice(),
+                id_str.as_str(),
+            ],
         )
         .map_err(StoreError::from_privatebase)?;
 

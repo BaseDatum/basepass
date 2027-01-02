@@ -12,9 +12,9 @@ pub mod rotation;
 pub mod tenant;
 pub mod vault_group;
 
-use arxiph_crypto::VaultItemKey;
 use arxiph_crypto::recipient::{RecipientPublicKey, RecipientSecretKey};
-use arxiph_crypto::signature::HybridSigningKey;
+use arxiph_crypto::signature::{VaultSigningKey, VaultVerifyingKey};
+use arxiph_crypto::{SecurityLevel, VaultItemKey};
 use privatebase::evidence::Period;
 use privatebase::roles::{Action, Permissions, PermissionsChange};
 use privatebase::shares::{AcceptShareDestination, ShareInfo, ShareOptions};
@@ -45,11 +45,15 @@ pub const MAX_SHARED_VAULT_MEMBERS: usize = 50;
 /// Reserved filename / database name for the user's personal vault (never tenant-escrowed).
 pub const PERSONAL_VAULT_DB_NAME: &str = "personal.db";
 
-/// Algorithm ID byte for X-Wing recipient-wrapped shared vault key handoffs.
+/// Algorithm ID byte for Standard X-Wing recipient-wrapped shared vault key handoffs.
 pub const SHARED_VAULT_WRAP_ALG_XWING_V1: u8 = 0x01;
 
-/// Domain tag signed with ML-DSA-65 + Ed25519 composite keys on `VaultItemKey` rotation receipts.
-pub const KEY_ROTATION_RECEIPT_DOMAIN: &str = "Arxiph 2026 shared-vault key-rotation v1";
+/// Algorithm ID byte for CNSA 2.0 ML-KEM-1024 recipient-wrapped shared vault key handoffs.
+pub const SHARED_VAULT_WRAP_ALG_MLKEM1024_V2: u8 = 0x02;
+
+/// Domain tag signed with vault security-level keys (`ML-DSA-87` on CNSA 2.0, `ML-DSA-65 + Ed25519`
+/// on Standard) on `VaultItemKey` rotation receipts.
+pub const KEY_ROTATION_RECEIPT_DOMAIN: &str = "Arxiph 2026 shared-vault key-rotation v2";
 
 /// High-level manager for Shared Vaults, RBAC, post-eviction PQ key rotation,
 /// agent-seat role enforcement, Enterprise Tenant hooks, and `.pbevidence` export.
@@ -148,15 +152,15 @@ impl<'a> SharedVaultManager<'a> {
     }
 
     /// Evict `member_id_hex` via `pb.remove_member`, immediately rotate `vault_meta.vault_item_key`
-    /// (incrementing `key_version`), re-wrap every `vault_items.wrapped_item_key` under the new
-    /// `VaultItemKey`, and produce X-Wing `PqVaultKeyEnvelope`s for remaining `recipient_keys`
-    /// signed with `issuer_signing_key` (ML-DSA-65 + Ed25519).
+    /// (`key_version + 1`), generate fresh per-item `ItemKey`s and per-attachment keys, re-encrypt
+    /// every item body and attachment atomically, and produce level-matched [`PqVaultKeyEnvelope`]s
+    /// (`ML-KEM-1024 + ML-DSA-87` on `CNSA 2.0`, `X-Wing + ML-DSA-65/Ed25519` on `Standard`).
     pub async fn evict_member_and_rotate_keys(
         &self,
         share_id: &str,
         member_id_hex: &str,
         remaining_recipients: &[(String, RecipientPublicKey)],
-        issuer_signing_key: &HybridSigningKey,
+        issuer_signing_key: &VaultSigningKey,
         now_ms: u64,
     ) -> Result<EvictionRotationReport, StoreError> {
         rotation::evict_member_and_rotate_keys(
@@ -170,12 +174,43 @@ impl<'a> SharedVaultManager<'a> {
         .await
     }
 
-    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient (X-Wing + ML-DSA-65).
+    /// Evict `member_id_hex` with explicit `ask_to_wipe` option, performing full key rotation,
+    /// item/attachment re-encryption, and level-matched envelope sealing.
+    pub async fn evict_member_and_rotate_keys_with_options(
+        &self,
+        share_id: &str,
+        member_id_hex: &str,
+        remaining_recipients: &[(String, RecipientPublicKey)],
+        issuer_signing_key: &VaultSigningKey,
+        now_ms: u64,
+        ask_to_wipe: bool,
+    ) -> Result<EvictionRotationReport, StoreError> {
+        rotation::evict_member_and_rotate_keys_with_options(
+            self.vault,
+            share_id,
+            member_id_hex,
+            remaining_recipients,
+            issuer_signing_key,
+            now_ms,
+            ask_to_wipe,
+        )
+        .await
+    }
+
+    /// Verify and unwrap a [`PqVaultKeyEnvelope`] for a remaining recipient, enforcing
+    /// `expected_min_level` and pinned `expected_issuer_vk`.
     pub fn open_vault_key_envelope(
         envelope: &PqVaultKeyEnvelope,
         recipient_sk: &RecipientSecretKey,
+        expected_min_level: SecurityLevel,
+        expected_issuer_vk: &VaultVerifyingKey,
     ) -> Result<VaultItemKey, StoreError> {
-        rotation::open_vault_key_envelope(envelope, recipient_sk)
+        rotation::open_vault_key_envelope(
+            envelope,
+            recipient_sk,
+            expected_min_level,
+            expected_issuer_vk,
+        )
     }
 
     /// Create an enterprise tenant (`pb.tenant().create`), refusing if `self.vault` is `personal.db`.

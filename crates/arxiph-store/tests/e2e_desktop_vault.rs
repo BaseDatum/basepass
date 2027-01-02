@@ -41,11 +41,13 @@ use arxiph_crypto::sealed_envelope::{
     DataKey, generate_wrapping_key, wrapping_key_from_seed_deterministic,
 };
 use arxiph_crypto::secret::{ExposeSecret, REDACTED, SecretString, secret_bytes, secret_string};
-use arxiph_crypto::signature::{TaggedVerifyingKey, signing_key_from_seeds_deterministic};
-use arxiph_crypto::{VaultItemKey, VaultKey, derive_vault_item_key};
+use arxiph_crypto::signature::{
+    TaggedVerifyingKey, VaultSigningKey, signing_key_from_seeds_deterministic,
+};
+use arxiph_crypto::{SecurityLevel, VaultItemKey, VaultKey, derive_vault_item_key};
 use arxiph_store::emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SEALED_ENVELOPE_COLUMN,
-    EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
+    EMERGENCY_WRAP_ALG_MLKEM1024_V2, EmergencyAccessLevel, EmergencyAccessManager,
     EmergencyGrantStatus, EmergencyRecoverySecret, MIN_EMERGENCY_WAIT_SECS,
     sign_emergency_transition, verify_emergency_transition,
 };
@@ -59,7 +61,7 @@ use arxiph_store::sends::{
     VdShareLinkBackend, decode_send_payload_json,
 };
 use arxiph_store::shared::{
-    PERSONAL_VAULT_DB_NAME, SHARED_VAULT_WRAP_ALG_XWING_V1, SharedVaultManager,
+    PERSONAL_VAULT_DB_NAME, SHARED_VAULT_WRAP_ALG_MLKEM1024_V2, SharedVaultManager,
     TenantAnchorOptions, VaultRole, verify_evidence_pack_offline,
 };
 use arxiph_store::travel::{
@@ -844,10 +846,11 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
         .expect("promote bob");
     assert_eq!(promoted.role, VaultRole::Admin);
 
-    let bob_sk = RecipientSecretKey::from_seed_deterministic(&[0x55; 32]);
-    let carol_sk = RecipientSecretKey::from_seed_deterministic(&[0x66; 32]);
-    let issuer_sk =
-        signing_key_from_seeds_deterministic([0x77; 32], [0x88; 32]).expect("issuer sk");
+    let bob_sk = RecipientSecretKey::from_seed_cnsa2(&[0x55; 32]);
+    let carol_sk = RecipientSecretKey::from_seed_cnsa2(&[0x66; 32]);
+    let issuer_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x77; 32])
+        .expect("CNSA 2.0 issuer sk");
+    let issuer_vk = issuer_sk.verifying_key();
 
     let rot = alice_mgr
         .evict_member_and_rotate_keys(
@@ -862,6 +865,7 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
     assert_eq!(rot.previous_key_version, 1);
     assert_eq!(rot.new_key_version, 2);
     assert_eq!(rot.items_rewrapped, 1);
+    assert_eq!(rot.security_level, SecurityLevel::Cnsa2);
 
     let new_vik = read_vault_item_key_raw(&alice);
     assert_ne!(old_vik, new_vik);
@@ -869,16 +873,34 @@ async fn e2e_shared_vault_rbac_eviction_rotation_personal_isolation_and_offline_
     assert_eq!(reloaded.metadata.key_version, 2);
 
     let env = &rot.recipient_envelopes[0];
-    assert_eq!(env.alg_id, SHARED_VAULT_WRAP_ALG_XWING_V1);
+    assert_eq!(env.alg_id, SHARED_VAULT_WRAP_ALG_MLKEM1024_V2);
+    assert_eq!(env.signature_alg_id, 0x12);
     assert_eq!(
-        SharedVaultManager::open_vault_key_envelope(env, &bob_sk).expect("bob unwraps"),
+        SharedVaultManager::open_vault_key_envelope(env, &bob_sk, SecurityLevel::Cnsa2, &issuer_vk)
+            .expect("bob unwraps"),
         new_vik
     );
-    assert!(SharedVaultManager::open_vault_key_envelope(env, &carol_sk).is_err());
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(
+            env,
+            &carol_sk,
+            SecurityLevel::Cnsa2,
+            &issuer_vk
+        )
+        .is_err()
+    );
 
-    let mut bad_ml = env.clone();
-    bad_ml.attestation.signature.ml_dsa_65[0] ^= 0xff;
-    assert!(SharedVaultManager::open_vault_key_envelope(&bad_ml, &bob_sk).is_err());
+    let mut bad_sig = env.clone();
+    bad_sig.attestation.signature[0] ^= 0xff;
+    assert!(
+        SharedVaultManager::open_vault_key_envelope(
+            &bad_sig,
+            &bob_sk,
+            SecurityLevel::Cnsa2,
+            &issuer_vk
+        )
+        .is_err()
+    );
 
     // 3c. Anchor shared vault to enterprise tenant and export offline-verified .pbevidence pack.
     let tenant = alice_mgr
@@ -1861,19 +1883,19 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     let mgr = EmergencyAccessManager::new(&vault);
     mgr.ensure_schema().expect("ensure emergency schema");
 
-    let grantor_sk = signing_key_from_seeds_deterministic([0x21; 32], [0x22; 32]).expect("sk");
-    let grantor_vk =
-        TaggedVerifyingKey::from_hybrid(grantor_sk.verifying_key().clone()).expect("vk");
+    let grantor_sk =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x21; 32]).expect("sk");
+    let grantor_vk = grantor_sk.verifying_key();
 
-    let g1_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x31; 32]);
-    let g1_sig_sk = signing_key_from_seeds_deterministic([0x32; 32], [0x33; 32]).expect("g1 sig");
-    let g1_sig_vk =
-        TaggedVerifyingKey::from_hybrid(g1_sig_sk.verifying_key().clone()).expect("g1 vk");
+    let g1_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x31; 32]);
+    let g1_sig_sk =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x32; 32]).expect("g1 sig");
+    let g1_sig_vk = g1_sig_sk.verifying_key();
 
-    let g2_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x41; 32]);
-    let g2_sig_sk = signing_key_from_seeds_deterministic([0x42; 32], [0x43; 32]).expect("g2 sig");
-    let g2_sig_vk =
-        TaggedVerifyingKey::from_hybrid(g2_sig_sk.verifying_key().clone()).expect("g2 vk");
+    let g2_kem_sk = RecipientSecretKey::from_seed_cnsa2(&[0x41; 32]);
+    let g2_sig_sk =
+        VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x42; 32]).expect("g2 sig");
+    let g2_sig_vk = g2_sig_sk.verifying_key();
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x9e; 32]),
@@ -1916,6 +1938,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
 
     let t_req = TEST_NOW_MS + 5_000;
     let req1 = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g1.grant_id,
         "request",
         "spouse@example.com",
@@ -1923,7 +1946,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
         &g1_sig_sk,
     )
     .expect("sign g1 request");
-    verify_emergency_transition(&req1).expect("verify transition");
+    verify_emergency_transition(&req1, SecurityLevel::Cnsa2).expect("verify transition");
     let req_rec = mgr
         .submit_recovery_request(&req1, t_req)
         .expect("submit g1 request");
@@ -1948,10 +1971,16 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     let env1 = mgr
         .release_envelope(g1.grant_id, expires_at + 100)
         .expect("release envelope");
-    assert_eq!(env1.alg_id, EMERGENCY_WRAP_ALG_XWING_V1);
+    assert_eq!(env1.alg_id, EMERGENCY_WRAP_ALG_MLKEM1024_V2);
+    assert_eq!(env1.signature_alg_id, 0x12);
 
-    let opened = EmergencyAccessManager::open_emergency_envelope(&env1, &g1_kem_sk, &grantor_vk)
-        .expect("guardian 1 opens PQ envelope offline");
+    let opened = EmergencyAccessManager::open_emergency_envelope(
+        &env1,
+        &g1_kem_sk,
+        &grantor_vk,
+        SecurityLevel::Cnsa2,
+    )
+    .expect("guardian 1 opens PQ envelope offline");
     assert_eq!(opened.vault_item_key, vik);
     assert_eq!(
         opened
@@ -1961,19 +1990,26 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
         Some(kit_words)
     );
 
-    // Cross-guardian & strict AND-gate PQ tamper resistance.
+    // Cross-guardian & PQ signature tamper resistance.
     assert!(
-        EmergencyAccessManager::open_emergency_envelope(&env1, &g2_kem_sk, &grantor_vk).is_err()
+        EmergencyAccessManager::open_emergency_envelope(
+            &env1,
+            &g2_kem_sk,
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
     );
-    let mut bad_ml = env1.clone();
-    bad_ml.manifest_signature.signature.ml_dsa_65[0] ^= 0x01;
+    let mut bad_sig = env1;
+    bad_sig.manifest_signature.signature[0] ^= 0x01;
     assert!(
-        EmergencyAccessManager::open_emergency_envelope(&bad_ml, &g1_kem_sk, &grantor_vk).is_err()
-    );
-    let mut bad_ed = env1;
-    bad_ed.manifest_signature.signature.ed25519[0] ^= 0x01;
-    assert!(
-        EmergencyAccessManager::open_emergency_envelope(&bad_ed, &g1_kem_sk, &grantor_vk).is_err()
+        EmergencyAccessManager::open_emergency_envelope(
+            &bad_sig,
+            &g1_kem_sk,
+            &grantor_vk,
+            SecurityLevel::Cnsa2,
+        )
+        .is_err()
     );
 
     // Path B: Guardian 2 (ViewOnly) -> invite -> confirm -> request -> owner vetoes (reject) ->
@@ -2004,6 +2040,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     )
     .expect("confirm g2");
     let req2 = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         g2.grant_id,
         "request",
         "attorney@example.com",
@@ -2149,13 +2186,12 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     //     blocks wait-period auto-approval and envelope release.
     let em_mgr = EmergencyAccessManager::new(&personal);
     em_mgr.ensure_schema().expect("emergency schema");
-    let grantor_sk =
-        signing_key_from_seeds_deterministic([0x61; 32], [0x62; 32]).expect("grantor signing key");
-    let guardian_kem_sk = RecipientSecretKey::generate().expect("guardian x-wing key");
-    let guardian_sig_sk =
-        signing_key_from_seeds_deterministic([0x63; 32], [0x64; 32]).expect("guardian signing key");
-    let guardian_sig_vk = TaggedVerifyingKey::from_hybrid(guardian_sig_sk.verifying_key().clone())
-        .expect("guardian verifying key");
+    let grantor_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x61; 32])
+        .expect("grantor signing key");
+    let guardian_kem_sk = RecipientSecretKey::generate_cnsa2().expect("guardian ML-KEM-1024 key");
+    let guardian_sig_sk = VaultSigningKey::from_seed_deterministic(SecurityLevel::Cnsa2, [0x63; 32])
+        .expect("guardian signing key");
+    let guardian_sig_vk = guardian_sig_sk.verifying_key();
 
     let grant = em_mgr
         .invite_guardian(
@@ -2185,6 +2221,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
         )
         .expect("confirm guardian");
     let req_sig = sign_emergency_transition(
+        SecurityLevel::Cnsa2,
         grant.grant_id,
         "request",
         "revoked-guardian@example.com",

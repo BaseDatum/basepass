@@ -5,9 +5,8 @@
 
 use arxiph_core::ids::VaultId;
 use arxiph_crypto::CryptoError;
-use arxiph_crypto::signature::{
-    SignatureAlgorithm, TaggedVerifyingKey, validate_hybrid_verifying_key,
-};
+use arxiph_crypto::SecurityLevel;
+use arxiph_crypto::signature::VaultVerifyingKey;
 use privatebase::{QueryRow, QueryRowExt as _, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -39,18 +38,18 @@ pub(crate) const SELECT_GRANT_COLUMNS: &str = "grant_id, vault_id, guardian_id, 
     access_level, wait_period_secs, status, created_at_ms, confirmed_at_ms, \
     requested_at_ms, request_expires_at_ms, resolved_at_ms, has_sealed_envelope";
 
-/// Validate a guardian's ML-DSA-65 + Ed25519 verifying key before pinning or comparison.
+/// Validate a guardian's level-bound verifying key (algorithm id, length, key encoding) and
+/// require that its suite meets the vault's active `security_level` before pinning or comparison.
 pub(crate) fn validate_guardian_verifying_key(
-    guardian_vk: &TaggedVerifyingKey,
+    guardian_vk: &VaultVerifyingKey,
+    security_level: SecurityLevel,
 ) -> Result<(), StoreError> {
-    if guardian_vk.algorithm()? != SignatureAlgorithm::MlDsa65Ed25519 {
+    guardian_vk.validate()?;
+    if !guardian_vk.security_level()?.meets(security_level) {
         return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
             guardian_vk.alg_id,
         )));
     }
-    validate_hybrid_verifying_key(&guardian_vk.key)
-        .map_err(|_| StoreError::Crypto(CryptoError::InvalidEncoding))?;
-    let _ = guardian_vk.to_concat_bytes()?;
     Ok(())
 }
 
@@ -106,7 +105,7 @@ pub(crate) fn load_grant(
 pub(crate) fn load_pinned_guardian_vk(
     vault: &ArxiphVault,
     grant_id_str: &str,
-) -> Result<Option<TaggedVerifyingKey>, StoreError> {
+) -> Result<Option<VaultVerifyingKey>, StoreError> {
     let vault_id_str = vault.vault_id().to_string();
     let res = vault
         .privatebase()
@@ -122,7 +121,7 @@ pub(crate) fn load_pinned_guardian_vk(
     let Some(raw) = row.as_str(0).map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let vk: TaggedVerifyingKey = serde_json::from_str(raw).map_err(|err| {
+    let vk: VaultVerifyingKey = serde_json::from_str(raw).map_err(|err| {
         StoreError::Schema(format!(
             "invalid emergency_access_grants.guardian_verifying_key_json: {err}"
         ))

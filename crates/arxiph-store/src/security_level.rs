@@ -18,7 +18,7 @@
 //! - Shared vaults converge to the stricter level (`Cnsa2` dominates `Standard`) via both
 //!   [`effective_shared_vault_security_level`] and the `vault_meta.security_level` CRDT rank table.
 
-use arxiph_core::ids::{ItemId, VaultId};
+use arxiph_core::ids::{AttachmentId, ItemId, VaultId};
 use arxiph_crypto::recipient::{
     RecipientPublicKey, RecipientSecretKey, RecipientWrappedKey, unwrap_from_recipient,
     wrap_for_recipient,
@@ -30,8 +30,9 @@ use arxiph_crypto::signature::{
 use arxiph_crypto::{
     CryptoError, SecurityLevel, VaultItemKey, VaultKey, derive_vault_item_key, wrap_item_key_with,
 };
-use privatebase::{QueryRowExt as _, SecretValue};
+use privatebase::{QueryRowExt as _, SyncEngineError, params};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::activity::{self, ActivityAction, ActivityEvent};
 use crate::error::StoreError;
@@ -328,6 +329,16 @@ impl EnrolledParticipant {
     #[must_use]
     pub fn incompatibility_reason(&self, target: SecurityLevel) -> Option<String> {
         if self.wrap_public_key.validate().is_err() {
+            if self.wrap_public_key.public_key.is_empty() {
+                return Some(format!(
+                    "{} '{}' ({}) has no enrolled {} recipient key; re-enrol at {}",
+                    self.kind.as_label(),
+                    self.label,
+                    self.id,
+                    target.display_label(),
+                    target.display_label()
+                ));
+            }
             return Some(format!(
                 "{} '{}' ({}) has an invalid recipient key; re-enrol at {}",
                 self.kind.as_label(),
@@ -769,6 +780,14 @@ impl ArxiphVault {
         self.ensure_unlocked()?;
         let now_i64 = u64_to_i64(now_ms, "vault_meta.updated_at_ms")?;
 
+        // 0. Enforce one-way CNSA 2.0 upgrade monotonicity (matches vault_meta CRDT RankTable).
+        let previous_level = self.security_level()?;
+        if previous_level == SecurityLevel::Cnsa2 && target_level == SecurityLevel::Standard {
+            return Err(StoreError::Validation(
+                "cannot downgrade a CNSA 2.0 vault to Standard".to_owned(),
+            ));
+        }
+
         // 1. Refuse immediately if the issuer signing key does not match the target level.
         let expected_sig_alg = target_level.signature_algorithm();
         if issuer_signing_key.alg_id() != expected_sig_alg.as_u8() {
@@ -791,7 +810,6 @@ impl ArxiphVault {
 
         // 3. Load current vault metadata + VaultItemKey and allocate rotated VaultItemKey.
         let (vault_id, old_vik, old_key_ver) = self.ensure_vault_meta(now_ms)?;
-        let previous_level = self.security_level()?;
         let new_key_ver = old_key_ver
             .checked_add(1)
             .ok_or_else(|| StoreError::Validation("vault key_version overflow".to_owned()))?;
@@ -800,19 +818,14 @@ impl ArxiphVault {
         let new_vik = derive_vault_item_key(&fresh_vault_key, vault_id.as_uuid());
         drop(fresh_vault_key);
 
-        // 4. Pre-compute re-wrapped ItemKey blobs for every item before any SQLite write.
+        // 4. Pre-compute re-wrapped ItemKey & attachment file-key blobs before any SQLite write.
         let pb = self.privatebase();
         let item_rows = pb
-            .query(
-                "SELECT id, key_version FROM vault_items ORDER BY id ASC",
-                (),
-            )
+            .query("SELECT id FROM vault_items ORDER BY id ASC", ())
             .map_err(StoreError::from_privatebase)?;
 
-        struct RewrappedItem {
+        struct RewrappedEntry {
             id_str: String,
-            old_key_version: i64,
-            old_wrapped_blob: Vec<u8>,
             new_wrapped_blob: Vec<u8>,
         }
 
@@ -822,32 +835,11 @@ impl ArxiphVault {
                 .as_str(0)
                 .ok_or_else(|| StoreError::Schema("vault_items.id is not TEXT".to_owned()))?
                 .to_owned();
-            let old_item_kv = row.as_i64(1).unwrap_or(i64::from(old_key_ver));
             let item_id = ItemId::parse_str(&id_str).map_err(|e| {
                 StoreError::Schema(format!("invalid vault_items.id '{id_str}': {e}"))
             })?;
 
-            let existing_handle = pb
-                .get_secret("vault_items", (&id_str,), "wrapped_item_key")
-                .map_err(StoreError::from_privatebase)?
-                .ok_or_else(|| StoreError::NotFound {
-                    kind: "item",
-                    id: id_str.clone(),
-                })?;
-            let old_raw = existing_handle
-                .reveal_bytes()
-                .map_err(StoreError::from_privatebase)?;
-            let old_wrapped_blob = old_raw.to_vec();
-            let old_wrapped = crate::vault::decode_wrapped_item_key(old_raw.as_slice())?;
-            drop(old_raw);
-            existing_handle.close();
-
-            let item_key = arxiph_crypto::unwrap_item_key_with(
-                &old_vik,
-                vault_id.as_uuid(),
-                item_id.as_uuid(),
-                &old_wrapped,
-            )?;
+            let item_key = self.unwrap_stored_item_key(vault_id, &old_vik, item_id)?;
             let new_wrapped = wrap_item_key_with(
                 &new_vik,
                 vault_id.as_uuid(),
@@ -857,10 +849,37 @@ impl ArxiphVault {
             )?;
             drop(item_key);
 
-            rewrapped_items.push(RewrappedItem {
+            rewrapped_items.push(RewrappedEntry {
                 id_str,
-                old_key_version: old_item_kv,
-                old_wrapped_blob,
+                new_wrapped_blob: crate::vault::encode_wrapped_item_key(&new_wrapped),
+            });
+        }
+
+        let att_rows = pb
+            .query("SELECT id FROM item_attachments ORDER BY id ASC", ())
+            .map_err(StoreError::from_privatebase)?;
+        let mut rewrapped_attachments = Vec::with_capacity(att_rows.rows.len());
+        for row in &att_rows.rows {
+            let att_id_str = row
+                .as_str(0)
+                .ok_or_else(|| StoreError::Schema("item_attachments.id is not TEXT".to_owned()))?
+                .to_owned();
+            let att_id = AttachmentId::parse_str(&att_id_str).map_err(|e| {
+                StoreError::Schema(format!("invalid item_attachments.id '{att_id_str}': {e}"))
+            })?;
+
+            let file_key = self.unwrap_stored_attachment_key(vault_id, &old_vik, att_id)?;
+            let new_wrapped = wrap_item_key_with(
+                &new_vik,
+                vault_id.as_uuid(),
+                att_id.as_uuid(),
+                new_key_ver,
+                &file_key,
+            )?;
+            drop(file_key);
+
+            rewrapped_attachments.push(RewrappedEntry {
+                id_str: att_id_str,
                 new_wrapped_blob: crate::vault::encode_wrapped_item_key(&new_wrapped),
             });
         }
@@ -880,96 +899,67 @@ impl ArxiphVault {
             handoff_envelopes.push(envelope);
         }
 
-        // 6. Apply item re-wraps + vault_meta update with rollback on error.
+        // 6. Apply all item re-wraps, attachment key re-wraps, vault_meta update, and persisted
+        //    handoff envelopes inside ONE atomic SQLite transaction (all-or-nothing).
         let new_key_ver_i64 = i64::from(new_key_ver);
-        for (applied_count, entry) in rewrapped_items.iter().enumerate() {
-            let write_res = pb
-                .execute(
-                    "UPDATE vault_items SET key_version = ?1, updated_at_ms = ?2 WHERE id = ?3",
-                    (new_key_ver_i64, now_i64, &entry.id_str),
-                )
-                .and_then(|_| {
-                    pb.set_secret(
-                        "vault_items",
-                        (&entry.id_str,),
-                        "wrapped_item_key",
-                        SecretValue::blob(entry.new_wrapped_blob.clone()),
-                    )
-                })
-                .map_err(StoreError::from_privatebase);
-
-            if let Err(err) = write_res {
-                for prev in &rewrapped_items[..=applied_count] {
-                    let _ = pb.execute(
-                        "UPDATE vault_items SET key_version = ?1 WHERE id = ?2",
-                        (prev.old_key_version, &prev.id_str),
-                    );
-                    let _ = pb.set_secret(
-                        "vault_items",
-                        (&prev.id_str,),
-                        "wrapped_item_key",
-                        SecretValue::blob(prev.old_wrapped_blob.clone()),
-                    );
-                }
-                return Err(err);
-            }
-        }
-
         let vault_id_str = vault_id.to_string();
-        let meta_res = pb
-            .execute(
-                "UPDATE vault_meta SET security_level = ?1, key_version = ?2, updated_at_ms = ?3 \
-                 WHERE singleton = ?4 AND vault_id = ?5",
-                (
+        let new_vik_bytes = Zeroizing::new(new_vik.as_bytes().to_vec());
+        pb.transaction(|tx| {
+            for entry in &rewrapped_items {
+                let affected = tx.execute(
+                    "UPDATE vault_items \
+                     SET key_version = ?1, updated_at_ms = ?2, wrapped_item_key = ?3 \
+                     WHERE id = ?4",
+                    params![
+                        new_key_ver_i64,
+                        now_i64,
+                        entry.new_wrapped_blob.as_slice(),
+                        entry.id_str.as_str(),
+                    ],
+                )?;
+                if affected != 1 {
+                    return Err(SyncEngineError::InvalidArgument(format!(
+                        "expected 1 vault_items row for '{}' during security level change, updated {affected}",
+                        entry.id_str
+                    )));
+                }
+            }
+            for entry in &rewrapped_attachments {
+                let affected = tx.execute(
+                    "UPDATE item_attachments SET wrapped_file_key = ?1 WHERE id = ?2",
+                    params![entry.new_wrapped_blob.as_slice(), entry.id_str.as_str()],
+                )?;
+                if affected != 1 {
+                    return Err(SyncEngineError::InvalidArgument(format!(
+                        "expected 1 item_attachments row for '{}' during security level change, updated {affected}",
+                        entry.id_str
+                    )));
+                }
+            }
+            let meta_affected = tx.execute(
+                "UPDATE vault_meta \
+                 SET security_level = ?1, key_version = ?2, updated_at_ms = ?3, vault_item_key = ?4 \
+                 WHERE singleton = ?5 AND vault_id = ?6",
+                params![
                     target_level.as_str(),
                     new_key_ver_i64,
                     now_i64,
+                    new_vik_bytes.as_slice(),
                     crate::schema::VAULT_META_SINGLETON_KEY,
-                    &vault_id_str,
-                ),
-            )
-            .and_then(|_| {
-                pb.set_secret(
-                    "vault_meta",
-                    (crate::schema::VAULT_META_SINGLETON_KEY,),
-                    "vault_item_key",
-                    SecretValue::blob(new_vik.as_bytes().to_vec()),
-                )
-            })
-            .map_err(StoreError::from_privatebase);
-
-        if let Err(err) = meta_res {
-            let _ = pb.execute(
-                "UPDATE vault_meta SET security_level = ?1, key_version = ?2 \
-                 WHERE singleton = ?3 AND vault_id = ?4",
-                (
-                    previous_level.as_str(),
-                    i64::from(old_key_ver),
-                    crate::schema::VAULT_META_SINGLETON_KEY,
-                    &vault_id_str,
-                ),
-            );
-            let _ = pb.set_secret(
-                "vault_meta",
-                (crate::schema::VAULT_META_SINGLETON_KEY,),
-                "vault_item_key",
-                SecretValue::blob(old_vik.as_bytes().to_vec()),
-            );
-            for prev in &rewrapped_items {
-                let _ = pb.execute(
-                    "UPDATE vault_items SET key_version = ?1 WHERE id = ?2",
-                    (prev.old_key_version, &prev.id_str),
-                );
-                let _ = pb.set_secret(
-                    "vault_items",
-                    (&prev.id_str,),
-                    "wrapped_item_key",
-                    SecretValue::blob(prev.old_wrapped_blob.clone()),
-                );
+                    vault_id_str.as_str(),
+                ],
+            )?;
+            if meta_affected != 1 {
+                return Err(SyncEngineError::InvalidArgument(format!(
+                    "expected 1 vault_meta row for '{vault_id_str}' during security level change, updated {meta_affected}"
+                )));
             }
-            return Err(err);
-        }
+            crate::key_handoffs::persist_level_handoffs_in_tx(tx, &handoff_envelopes, now_i64)?;
+            Ok(())
+        })
+        .map_err(StoreError::from_privatebase)?;
 
+        drop(new_vik_bytes);
         drop(old_vik);
         drop(new_vik);
 

@@ -2181,12 +2181,19 @@ pub fn dispatch_feature_views_command(state: &mut AppState, cmd: FeatureViewsCom
                 })
                 .unwrap_or(1);
             let item_count = state.unlocked().map_or(0, |u| u.items.len());
+            let security_level = state
+                .unlocked()
+                .map_or(arxiph_crypto::SecurityLevel::Cnsa2, |u| u.security_level);
             let report = EvictionRotationReport {
                 share_id,
                 removed_member_id_hex: member_id_hex,
+                security_level,
+                wrap_alg_id: security_level.wrap_algorithm().as_u8(),
+                signature_alg_id: security_level.signature_algorithm().as_u8(),
                 previous_key_version: prev_ver,
                 new_key_version: prev_ver.saturating_add(1),
                 items_rewrapped: item_count,
+                attachments_reencrypted: 0,
                 recipient_envelopes: Vec::new(),
                 pb_removal_summary: "Removed member and rotated share epoch key.".to_owned(),
             };
@@ -3381,9 +3388,15 @@ pub fn scene_views_shared_vaults(state: &mut AppState) {
     unlocked.feature_views.shared_vaults.last_rotation_report = Some(EvictionRotationReport {
         share_id: eng_share_id.clone(),
         removed_member_id_hex: "f0e1d2c3b4a5968778695a4b3c2d1e0f".to_owned(),
+        security_level: arxiph_crypto::SecurityLevel::Cnsa2,
+        wrap_alg_id: arxiph_crypto::SecurityLevel::Cnsa2.wrap_algorithm().as_u8(),
+        signature_alg_id: arxiph_crypto::SecurityLevel::Cnsa2
+            .signature_algorithm()
+            .as_u8(),
         previous_key_version: 2,
         new_key_version: 3,
         items_rewrapped: 18,
+        attachments_reencrypted: 4,
         recipient_envelopes: Vec::new(),
         pb_removal_summary: "member=f0e1d2c3 new_epoch=4 keeps_copies=false: epoch rotated"
             .to_owned(),

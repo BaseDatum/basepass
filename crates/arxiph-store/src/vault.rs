@@ -1263,6 +1263,43 @@ impl ArxiphVault {
         )
         .map_err(StoreError::Crypto)
     }
+
+    /// Unwrap an attachment's independent per-attachment [`ItemKey`] from
+    /// `item_attachments.wrapped_file_key`.
+    pub(crate) fn unwrap_stored_attachment_key(
+        &self,
+        vault_id: VaultId,
+        vault_item_key: &VaultItemKey,
+        attachment_id: AttachmentId,
+    ) -> Result<ItemKey, StoreError> {
+        let id_str = attachment_id.to_string();
+        let handle = self
+            .pb
+            .get_secret("item_attachments", (&id_str,), "wrapped_file_key")
+            .map_err(StoreError::from_privatebase)?
+            .ok_or_else(|| StoreError::NotFound {
+                kind: "attachment",
+                id: id_str.clone(),
+            })?;
+        let raw = handle
+            .reveal_bytes()
+            .map_err(StoreError::from_privatebase)?;
+        if raw.as_slice().is_empty() {
+            return Err(StoreError::NotYetSynced(format!(
+                "attachment {id_str} key"
+            )));
+        }
+        let wrapped = decode_wrapped_item_key(raw.as_slice())?;
+        drop(raw);
+        handle.close();
+        arxiph_crypto::unwrap_item_key_with(
+            vault_item_key,
+            vault_id.as_uuid(),
+            attachment_id.as_uuid(),
+            &wrapped,
+        )
+        .map_err(StoreError::Crypto)
+    }
 }
 
 #[async_trait::async_trait]

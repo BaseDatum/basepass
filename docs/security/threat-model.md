@@ -103,17 +103,21 @@ Arxiph enforces a strict **post-quantum wherever possible, never downgrade** man
   - Enforces **sole-factor refusal (`E2007`)** on both enrollment (`enroll_passkey_prf:92-98`, refusing if no non-passkey gate exists) and removal (`remove_key_gate:123-138`, refusing removal of the last non-passkey gate while any `PasskeyPrf` gate remains).
   - Enforces **double-ceremony reproducibility (`E2006`)** during enrollment (via Private Base) and live 90-day periodic self-tests (`run_passkey_self_test:177-220`, executing two independent PRF evaluations over a fresh 32-byte CSPRNG `salt_nonce` and verifying constant-time non-zero equality).
 
-### 2.3 Post-Quantum Hybrid Asymmetric Primitives
+### 2.3 Post-Quantum Asymmetric Primitives (Level-Polymorphic CNSA 2.0 & Standard)
 
-- **HPKE X-Wing (`X25519 + ML-KEM-768`, `crates/arxiph-crypto/src/recipient.rs`):** Built directly over `sealed_envelope::hpke_wrap` (`XWingRejectNonContrib` + `HkdfSha256` + `ChaCha20Poly1305`, RFC 9180 Base mode, `draft-connolly-cfrg-xwing-kem-09`, `alg_id = 0x01` authenticated in AAD). Used for:
-  - Local desktop IPC pairing and per-connection forward-secret sessions (`arxiph-ipc`, `KEM_ALG_XWING_V1 = 0x01`).
-  - Shared Vault post-eviction `VaultItemKey` rotation envelopes (`crates/arxiph-store/src/shared/rotation.rs`).
-  - Emergency Access guardian envelopes (`crates/arxiph-store/src/emergency/crypto.rs`, `EMERGENCY_WRAP_ALG_XWING_V1 = 0x01`, AAD binding `grant_id`, `vault_id`, `guardian_id`, `access_level`, `wait_period_secs`, `issued_at_ms`).
-  - Request link responder submissions (`CollectManifestV1.request_key` via `link_core::seal_collect_submission`).
-- **RFC 10073 Composite Signatures (`ML-DSA-65 + Ed25519`, `crates/arxiph-crypto/src/signature.rs`):** Strict AND-gate verification (`id-MLDSA65-Ed25519-SHA512`, `alg_id = 0x01` prepended into domain context `<= 254` B). Both classical and post-quantum signatures MUST verify. Used for:
-  - Shared Vault key-rotation attestations (`KEY_ROTATION_RECEIPT_DOMAIN`).
+- **Level-Polymorphic Recipient Wrapping (`crates/arxiph-crypto/src/recipient.rs`):** Dispatches strictly on the vault's active `SecurityLevel`:
+  - **`CNSA 2.0` (default):** Pure FIPS 203 `HPKE ML-KEM-1024 + HKDF-SHA384 + AES-256-GCM` (`alg_id = 0x02`), refusing classical/hybrid `0x01` keys.
+  - **`Standard`:** Hybrid `HPKE X-Wing (X25519 + ML-KEM-768)` (`XWingRejectNonContrib` + `HkdfSha256` + `ChaCha20Poly1305`, RFC 9180 Base mode, `draft-connolly-cfrg-xwing-kem-09`, `alg_id = 0x01`).
+  - Used for:
+    - Local desktop IPC pairing and per-connection forward-secret sessions (`arxiph-ipc`, `KEM_ALG_XWING_V1 = 0x01`).
+    - Shared Vault post-eviction `VaultItemKey` rotation envelopes (`crates/arxiph-store/src/shared/rotation/`, `SHARED_VAULT_WRAP_ALG_MLKEM1024_V2 = 0x02` on CNSA 2.0, `0x01` on Standard; persists envelopes into `vault_key_handoffs` and commits fresh `ItemKey`s, re-encrypted item bodies, fresh independent attachment keys/blobs, and `vault_meta` inside one atomic SQLite transaction).
+    - Emergency Access guardian envelopes (`crates/arxiph-store/src/emergency/crypto/`, `EMERGENCY_WRAP_ALG_MLKEM1024_V2 = 0x02` on CNSA 2.0, `0x01` on Standard; AAD binds `security_level`, `grant_id`, `vault_id`, `guardian_id`, `access_level`, `wait_period_secs`, `issued_at_ms`).
+    - Security-level upgrade handoffs (`crates/arxiph-store/src/security_level.rs`, atomic SQLite transaction over `vault_items`, `item_attachments`, `vault_meta`, and `vault_key_handoffs`; one-way `Standard -> CNSA 2.0`, refusing downgrades).
+    - Request link responder submissions (`CollectManifestV1.request_key` via `link_core::seal_collect_submission`).
+- **Level-Polymorphic Post-Quantum Signatures (`crates/arxiph-crypto/src/signature.rs`):** Pure FIPS 204 `ML-DSA-87` (`alg_id = 0x12`) on `CNSA 2.0` vaults and RFC 10073 strict AND-gate `ML-DSA-65 + Ed25519` (`alg_id = 0x01`) on `Standard` vaults (`alg_id` prepended into domain context `<= 254` B). Used for:
+  - Shared Vault key-rotation attestations (`KEY_ROTATION_RECEIPT_DOMAIN = "Arxiph 2026 shared-vault key-rotation v2"`, verified against pinned issuer key and minimum security level).
   - Offline `.pbevidence` compliance pack seals (`evidence_verify::verify_pack_jsonl`, `crates/arxiph-store/src/shared/evidence.rs`).
-  - Emergency Access envelopes and signed lifecycle transitions (`EMERGENCY_SIG_CONTEXT`, verified *before* HPKE decapsulation at `emergency/crypto.rs:358-375`).
+  - Emergency Access envelopes and signed lifecycle transitions (`EMERGENCY_SIG_CONTEXT = "Arxiph 2026 emergency-access v2"`, verified *before* HPKE decapsulation against pinned grantor key and minimum security level).
   - Travel Mode metadata-only audit manifests (`TRAVEL_AUDIT_SIG_CONTEXT`, `travel/purge.rs:136-203`).
   - Branded Link Viewer theme releases (`VIEWER_RELEASE_SIG_CONTEXT` via `link_core::{sign_viewer_release, verify_viewer_release}`).
 - **Post-Quantum Website Passkeys (`crates/arxiph-core/Cargo.toml:18-20`, `crates/arxiph-core/src/passkey/authenticator.rs:212-222`):** Default feature `pq-passkeys` is ON; prefers FIPS 204 `ML-DSA-65` (COSE `-49`) and `ML-DSA-44` (COSE `-48`) whenever advertised by the Relying Party in `pubKeyCredParams` (sorted ahead of classical algorithms in `ipc_server.rs:1417-1422` as well).
