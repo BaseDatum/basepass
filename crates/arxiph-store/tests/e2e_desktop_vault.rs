@@ -1872,6 +1872,8 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
 
     let g2_kem_sk = RecipientSecretKey::from_seed_deterministic(&[0x41; 32]);
     let g2_sig_sk = signing_key_from_seeds_deterministic([0x42; 32], [0x43; 32]).expect("g2 sig");
+    let g2_sig_vk =
+        TaggedVerifyingKey::from_hybrid(g2_sig_sk.verifying_key().clone()).expect("g2 vk");
 
     let vik = derive_vault_item_key(
         &VaultKey::from_bytes([0x9e; 32]),
@@ -1903,6 +1905,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     mgr.confirm_guardian_and_seal(
         g1.grant_id,
         &g1_kem_sk.public_key(),
+        &g1_sig_vk,
         &secret1,
         &grantor_sk,
         TEST_NOW_MS + 1_000,
@@ -1922,7 +1925,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     .expect("sign g1 request");
     verify_emergency_transition(&req1).expect("verify transition");
     let req_rec = mgr
-        .submit_recovery_request(&req1)
+        .submit_recovery_request(&req1, t_req)
         .expect("submit g1 request");
     assert_eq!(req_rec.status, EmergencyGrantStatus::RecoveryRequested);
 
@@ -1994,6 +1997,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
     mgr.confirm_guardian_and_seal(
         g2.grant_id,
         &g2_kem_sk.public_key(),
+        &g2_sig_vk,
         &secret2,
         &grantor_sk,
         TEST_NOW_MS + 11_000,
@@ -2007,7 +2011,7 @@ async fn e2e_pq_emergency_access_invite_confirm_request_veto_expiry_and_open() {
         &g2_sig_sk,
     )
     .expect("sign g2 request");
-    mgr.submit_recovery_request(&req2)
+    mgr.submit_recovery_request(&req2, TEST_NOW_MS + 12_000)
         .expect("submit g2 request");
 
     let vetoed = mgr
@@ -2150,6 +2154,8 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     let guardian_kem_sk = RecipientSecretKey::generate().expect("guardian x-wing key");
     let guardian_sig_sk =
         signing_key_from_seeds_deterministic([0x63; 32], [0x64; 32]).expect("guardian signing key");
+    let guardian_sig_vk = TaggedVerifyingKey::from_hybrid(guardian_sig_sk.verifying_key().clone())
+        .expect("guardian verifying key");
 
     let grant = em_mgr
         .invite_guardian(
@@ -2172,6 +2178,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
         .confirm_guardian_and_seal(
             grant.grant_id,
             &guardian_kem_sk.public_key(),
+            &guardian_sig_vk,
             &recovery_secret,
             &grantor_sk,
             TEST_NOW_MS + 200,
@@ -2186,7 +2193,7 @@ async fn e2e_travel_safe_filtering_emergency_revoke_and_send_expiry_hard_delete(
     )
     .expect("sign request");
     em_mgr
-        .submit_recovery_request(&req_sig)
+        .submit_recovery_request(&req_sig, TEST_NOW_MS + 300)
         .expect("submit recovery request");
 
     let revoked = em_mgr

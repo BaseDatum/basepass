@@ -15,7 +15,9 @@
 
 pub mod crypto;
 pub mod grant;
+pub mod resolution;
 pub mod schema;
+pub mod store;
 
 use std::fmt;
 
@@ -31,7 +33,7 @@ pub use crypto::{
     open_emergency_envelope, sign_emergency_transition, verify_emergency_transition,
 };
 pub use grant::{
-    DEFAULT_EMERGENCY_WAIT_SECS, EmergencyGrantRecord, MAX_EMERGENCY_WAIT_SECS,
+    DEFAULT_EMERGENCY_WAIT_SECS, MAX_EMERGENCY_REQUEST_SKEW_MS, MAX_EMERGENCY_WAIT_SECS,
     MIN_EMERGENCY_WAIT_SECS,
 };
 pub use schema::{
@@ -39,6 +41,7 @@ pub use schema::{
     EMERGENCY_GRANT_STATUS_RANK_ORDER, EMERGENCY_SEALED_ENVELOPE_COLUMN,
     emergency_access_merge_rules, ensure_schema, validate_emergency_access_table,
 };
+pub use store::EmergencyGrantRecord;
 
 /// Manager for post-quantum Emergency Access & guardian recovery (`T40`).
 pub struct EmergencyAccessManager<'a> {
@@ -86,13 +89,15 @@ impl<'a> EmergencyAccessManager<'a> {
         )
     }
 
-    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) is verified,
-    /// sealing [`EmergencyRecoverySecret`] via X-Wing and signing the manifest with
-    /// `grantor_signing_key` (ML-DSA-65 + Ed25519).
+    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) and
+    /// [`TaggedVerifyingKey`] (ML-DSA-65 + Ed25519) are verified, pinning `guardian_vk`,
+    /// sealing [`EmergencyRecoverySecret`] via X-Wing, and signing the manifest with
+    /// `grantor_signing_key`.
     pub fn confirm_guardian_and_seal(
         &self,
         grant_id: Uuid,
         guardian_pk: &RecipientPublicKey,
+        guardian_vk: &TaggedVerifyingKey,
         recovery_secret: &EmergencyRecoverySecret,
         grantor_signing_key: &HybridSigningKey,
         now_ms: u64,
@@ -101,13 +106,14 @@ impl<'a> EmergencyAccessManager<'a> {
             self.vault,
             grant_id,
             guardian_pk,
+            guardian_vk,
             recovery_secret,
             grantor_signing_key,
             now_ms,
         )
     }
 
-    /// Optionally pin a guardian's ML-DSA-65 + Ed25519 verifying key on `grant_id` so subsequent
+    /// Pin or rotate a guardian's ML-DSA-65 + Ed25519 verifying key on `grant_id` so subsequent
     /// [`Self::submit_recovery_request`] calls require that exact signing key.
     pub fn pin_guardian_verifying_key(
         &self,
@@ -119,22 +125,24 @@ impl<'a> EmergencyAccessManager<'a> {
 
     /// List all Emergency Access grants for this vault (strictly metadata-only).
     pub fn list_grants(&self) -> Result<Vec<EmergencyGrantRecord>, StoreError> {
-        grant::list_grants(self.vault)
+        store::list_grants(self.vault)
     }
 
     /// Fetch a single Emergency Access grant record by `grant_id` (metadata-only).
     pub fn get_grant(&self, grant_id: Uuid) -> Result<EmergencyGrantRecord, StoreError> {
         self.vault.ensure_unlocked()?;
-        grant::load_grant(self.vault, grant_id)
+        store::load_grant(self.vault, grant_id)
     }
 
     /// Record a signed guardian emergency access request (`Confirmed -> RecoveryRequested`),
-    /// verifying `transition` with ML-DSA-65 + Ed25519 and starting `wait_period_secs`.
+    /// requiring a pinned guardian verifying key, verifying `transition` with ML-DSA-65 + Ed25519,
+    /// and starting `wait_period_secs` from the owner's local receipt time `now_ms`.
     pub fn submit_recovery_request(
         &self,
         transition: &SignedEmergencyTransition,
+        now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError> {
-        grant::submit_recovery_request(self.vault, transition)
+        grant::submit_recovery_request(self.vault, transition, now_ms)
     }
 
     /// Owner rejects an active recovery request (`RecoveryRequested -> Rejected`) and wipes the
@@ -144,7 +152,7 @@ impl<'a> EmergencyAccessManager<'a> {
         grant_id: Uuid,
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError> {
-        grant::reject_recovery_request(self.vault, grant_id, now_ms)
+        resolution::reject_recovery_request(self.vault, grant_id, now_ms)
     }
 
     /// Owner approves a pending request immediately (`RecoveryRequested -> Approved`), bypassing
@@ -154,7 +162,7 @@ impl<'a> EmergencyAccessManager<'a> {
         grant_id: Uuid,
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError> {
-        grant::approve_recovery_request_early(self.vault, grant_id, now_ms)
+        resolution::approve_recovery_request_early(self.vault, grant_id, now_ms)
     }
 
     /// Owner permanently revokes a guardian grant (`* -> Revoked`) and wipes its sealed envelope.
@@ -163,7 +171,7 @@ impl<'a> EmergencyAccessManager<'a> {
         grant_id: Uuid,
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError> {
-        grant::revoke_grant(self.vault, grant_id, now_ms)
+        resolution::revoke_grant(self.vault, grant_id, now_ms)
     }
 
     /// Evaluate wait-period expiration at `now_ms`: transitions `RecoveryRequested -> Approved`
@@ -172,7 +180,7 @@ impl<'a> EmergencyAccessManager<'a> {
         &self,
         now_ms: u64,
     ) -> Result<Vec<EmergencyGrantRecord>, StoreError> {
-        grant::evaluate_wait_periods(self.vault, now_ms)
+        resolution::evaluate_wait_periods(self.vault, now_ms)
     }
 
     /// Release the PQ sealed [`PqEmergencyEnvelope`] ONLY if `status == Approved` (or wait period
@@ -182,7 +190,7 @@ impl<'a> EmergencyAccessManager<'a> {
         grant_id: Uuid,
         now_ms: u64,
     ) -> Result<PqEmergencyEnvelope, StoreError> {
-        grant::release_envelope(self.vault, grant_id, now_ms)
+        resolution::release_envelope(self.vault, grant_id, now_ms)
     }
 
     /// Offline guardian-side verification & decryption:

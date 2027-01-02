@@ -57,9 +57,10 @@ pub use device_names::{DeviceLabel, DeviceNames, MAX_DEVICE_NAME_CHARS};
 pub use emergency::{
     DEFAULT_EMERGENCY_WAIT_SECS, EMERGENCY_ACCESS_TABLE, EMERGENCY_SIG_CONTEXT,
     EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyAccessManager,
-    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret, MAX_EMERGENCY_WAIT_SECS,
-    MIN_EMERGENCY_WAIT_SECS, PqEmergencyEnvelope, SignedEmergencyTransition,
-    sign_emergency_transition, verify_emergency_transition,
+    EmergencyGrantRecord, EmergencyGrantStatus, EmergencyRecoverySecret,
+    MAX_EMERGENCY_REQUEST_SKEW_MS, MAX_EMERGENCY_WAIT_SECS, MIN_EMERGENCY_WAIT_SECS,
+    PqEmergencyEnvelope, SignedEmergencyTransition, sign_emergency_transition,
+    verify_emergency_transition,
 };
 pub use error::StoreError;
 pub use history::PasswordHistorySnapshot;
