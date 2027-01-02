@@ -325,10 +325,13 @@ jobs:
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             shared-key: desktop-windows-x64
+            cache-targets: 'true'
           - arch: aarch64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             shared-key: desktop-windows-arm64
+            # Lowest-value target/ cache; dropped to keep the release caches under 10 GiB.
+            cache-targets: 'false'
     defaults:
       run:
         shell: pwsh
@@ -346,6 +349,7 @@ jobs:
         with:
           shared-key: ${{ matrix.shared-key }}
           target: ${{ matrix.target }}
+          cache-targets: ${{ matrix.cache-targets }}
           release-version: ${{ needs.prepare.outputs.version }}
       - name: Package zip
         run: pwsh -NoProfile -File scripts/package-windows.ps1 -Arch ${{ matrix.arch }} -BinDir target/${{ matrix.target }}/release -OutDir dist

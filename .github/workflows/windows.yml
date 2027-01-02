@@ -38,6 +38,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           shared-key: windows-2025-msvc
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy arxiph-win-plugin

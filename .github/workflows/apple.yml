@@ -54,8 +54,10 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           shared-key: macos-15-apple-ci
-          cache-targets: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Record Xcode version & ensure XcodeGen is installed
         run: |
@@ -158,8 +160,10 @@ jobs:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           shared-key: macos-15-apple-testflight
-          cache-targets: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Record Xcode version & ensure XcodeGen is installed
         run: |

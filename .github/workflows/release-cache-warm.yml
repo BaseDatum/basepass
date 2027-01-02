@@ -59,6 +59,8 @@ jobs:
           - runner: windows-11-arm
             shared-key: desktop-windows-arm64
             target: aarch64-pc-windows-msvc
+            # Lowest-value target/ cache; dropped to keep the release caches under 10 GiB.
+            cache-targets: 'false'
             release-tool: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +76,7 @@ jobs:
           shared-key: ${{ matrix.shared-key }}
           target: ${{ matrix.target }}
           release-tool: ${{ matrix.release-tool }}
+          cache-targets: ${{ matrix.cache-targets || 'true' }}
 
   ios:
     name: ios-testflight

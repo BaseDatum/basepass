@@ -78,6 +78,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           shared-key: linux-rust-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy (workspace)
@@ -138,6 +141,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           shared-key: linux-wasm32
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cross-check wasm32-unknown-unknown crates
@@ -178,6 +184,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Registry/git sources only: target/ caches here would evict the release caches
+          # (desktop-*/ios-testflight) from the repo's 10 GiB Actions cache.
+          cache-targets: false
           workspaces: |
             .
             fuzz -> fuzz/target
