@@ -5,8 +5,9 @@
 //! and metadata-only activity auditing (`T40`).
 
 use arxiph_core::ids::VaultId;
+use arxiph_crypto::CryptoError;
 use arxiph_crypto::recipient::RecipientPublicKey;
-use arxiph_crypto::signature::{HybridSigningKey, TaggedVerifyingKey};
+use arxiph_crypto::signature::{VaultSigningKey, VaultVerifyingKey};
 use privatebase::{QueryRow, QueryRowExt as _, SecretValue, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -126,17 +127,19 @@ pub(crate) fn invite_guardian(
     })
 }
 
-/// Confirm an invited guardian once their PQ X-Wing public key is verified, seal the
-/// [`EmergencyRecoverySecret`] into `sealed_envelope_secret`, and sign with ML-DSA-65 + Ed25519.
+/// Confirm an invited guardian once their PQ public key is verified, seal the
+/// [`EmergencyRecoverySecret`] into `sealed_envelope_secret`, and sign under the vault's
+/// active [`arxiph_crypto::SecurityLevel`] suite.
 pub(crate) fn confirm_guardian_and_seal(
     vault: &ArxiphVault,
     grant_id: Uuid,
     guardian_pk: &RecipientPublicKey,
     recovery_secret: &EmergencyRecoverySecret,
-    grantor_signing_key: &HybridSigningKey,
+    grantor_signing_key: &VaultSigningKey,
     now_ms: u64,
 ) -> Result<EmergencyGrantRecord, StoreError> {
     vault.ensure_unlocked()?;
+    let security_level = vault.security_level()?;
 
     let mut grant = load_grant(vault, grant_id)?;
     if grant.status != EmergencyGrantStatus::Invited {
@@ -148,6 +151,7 @@ pub(crate) fn confirm_guardian_and_seal(
     }
 
     let envelope = seal_emergency_envelope(SealEnvelopeParams {
+        security_level,
         grant_id: grant.grant_id,
         vault_id: grant.vault_id,
         guardian_id: &grant.guardian_id,
@@ -194,15 +198,21 @@ pub(crate) fn confirm_guardian_and_seal(
     Ok(grant)
 }
 
-/// Optionally pin a guardian's verified ML-DSA-65 + Ed25519 verifying key onto a grant so
-/// subsequent [`submit_recovery_request`] calls require that exact signing key.
+/// Pin a guardian's verified level-bound verifying key onto a grant so subsequent
+/// [`submit_recovery_request`] calls require that exact signing key.
 pub(crate) fn pin_guardian_verifying_key(
     vault: &ArxiphVault,
     grant_id: Uuid,
-    guardian_vk: &TaggedVerifyingKey,
+    guardian_vk: &VaultVerifyingKey,
 ) -> Result<(), StoreError> {
     vault.ensure_unlocked()?;
-    let _ = guardian_vk.to_concat_bytes()?;
+    let security_level = vault.security_level()?;
+    guardian_vk.validate()?;
+    if !guardian_vk.security_level()?.meets(security_level) {
+        return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
+            guardian_vk.alg_id,
+        )));
+    }
     let _ = load_grant(vault, grant_id)?;
 
     let vk_json = serde_json::to_string(guardian_vk)
@@ -254,7 +264,8 @@ pub(crate) fn submit_recovery_request(
             transition.action
         )));
     }
-    verify_emergency_transition(transition)?;
+    let security_level = vault.security_level()?;
+    verify_emergency_transition(transition, security_level)?;
 
     let mut grant = load_grant(vault, transition.grant_id)?;
     if grant.status != EmergencyGrantStatus::Confirmed {
@@ -666,6 +677,12 @@ pub(crate) fn release_envelope(
     drop(raw);
     handle.close();
 
+    let security_level = vault.security_level()?;
+    if !envelope.security_level.meets(security_level) {
+        return Err(StoreError::Crypto(CryptoError::UnsupportedAlgorithm(
+            envelope.alg_id,
+        )));
+    }
     if envelope.grant_id != grant.grant_id
         || envelope.vault_id != grant.vault_id
         || envelope.guardian_id != grant.guardian_id
@@ -735,7 +752,7 @@ pub(crate) fn load_grant(
 fn load_pinned_guardian_vk(
     vault: &ArxiphVault,
     grant_id_str: &str,
-) -> Result<Option<TaggedVerifyingKey>, StoreError> {
+) -> Result<Option<VaultVerifyingKey>, StoreError> {
     let res = vault
         .privatebase()
         .query(
@@ -749,7 +766,7 @@ fn load_pinned_guardian_vk(
     let Some(raw) = row.as_str(0).map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let vk: TaggedVerifyingKey = serde_json::from_str(raw).map_err(|err| {
+    let vk: VaultVerifyingKey = serde_json::from_str(raw).map_err(|err| {
         StoreError::Schema(format!(
             "invalid emergency_access_grants.guardian_verifying_key_json: {err}"
         ))

@@ -19,16 +19,18 @@ pub mod schema;
 
 use std::fmt;
 
+use arxiph_crypto::SecurityLevel;
 use arxiph_crypto::recipient::{RecipientPublicKey, RecipientSecretKey};
-use arxiph_crypto::signature::{HybridSigningKey, TaggedVerifyingKey};
+use arxiph_crypto::signature::{VaultSigningKey, VaultVerifyingKey};
 use uuid::Uuid;
 
 use crate::{ArxiphVault, StoreError, VaultStore as _};
 
 pub use crypto::{
-    EMERGENCY_SIG_CONTEXT, EMERGENCY_WRAP_ALG_XWING_V1, EmergencyAccessLevel, EmergencyGrantStatus,
-    EmergencyRecoverySecret, PqEmergencyEnvelope, SignedEmergencyTransition,
-    open_emergency_envelope, sign_emergency_transition, verify_emergency_transition,
+    EMERGENCY_SIG_CONTEXT, EMERGENCY_WRAP_ALG_MLKEM1024_V2, EMERGENCY_WRAP_ALG_XWING_V1,
+    EmergencyAccessLevel, EmergencyGrantStatus, EmergencyRecoverySecret, PqEmergencyEnvelope,
+    SignedEmergencyTransition, open_emergency_envelope, sign_emergency_transition,
+    verify_emergency_transition,
 };
 pub use grant::{
     DEFAULT_EMERGENCY_WAIT_SECS, EmergencyGrantRecord, MAX_EMERGENCY_WAIT_SECS,
@@ -86,15 +88,16 @@ impl<'a> EmergencyAccessManager<'a> {
         )
     }
 
-    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] (X-Wing) is verified,
-    /// sealing [`EmergencyRecoverySecret`] via X-Wing and signing the manifest with
-    /// `grantor_signing_key` (ML-DSA-65 + Ed25519).
+    /// Confirm an invited guardian once their PQ [`RecipientPublicKey`] is verified,
+    /// sealing [`EmergencyRecoverySecret`] and signing the manifest under the vault's active
+    /// [`SecurityLevel`] suite (`ML-KEM-1024 + ML-DSA-87` on `CNSA 2.0`, `X-Wing + ML-DSA-65/Ed25519`
+    /// on `Standard`).
     pub fn confirm_guardian_and_seal(
         &self,
         grant_id: Uuid,
         guardian_pk: &RecipientPublicKey,
         recovery_secret: &EmergencyRecoverySecret,
-        grantor_signing_key: &HybridSigningKey,
+        grantor_signing_key: &VaultSigningKey,
         now_ms: u64,
     ) -> Result<EmergencyGrantRecord, StoreError> {
         grant::confirm_guardian_and_seal(
@@ -107,12 +110,12 @@ impl<'a> EmergencyAccessManager<'a> {
         )
     }
 
-    /// Optionally pin a guardian's ML-DSA-65 + Ed25519 verifying key on `grant_id` so subsequent
+    /// Pin a guardian's level-bound verifying key on `grant_id` so subsequent
     /// [`Self::submit_recovery_request`] calls require that exact signing key.
     pub fn pin_guardian_verifying_key(
         &self,
         grant_id: Uuid,
-        guardian_vk: &TaggedVerifyingKey,
+        guardian_vk: &VaultVerifyingKey,
     ) -> Result<(), StoreError> {
         grant::pin_guardian_verifying_key(self.vault, grant_id, guardian_vk)
     }
@@ -186,14 +189,22 @@ impl<'a> EmergencyAccessManager<'a> {
     }
 
     /// Offline guardian-side verification & decryption:
-    /// 1. Verifies ML-DSA-65 + Ed25519 composite signature against `expected_grantor_vk`.
-    /// 2. Unwraps X-Wing envelope with `guardian_sk` checking domain AAD.
-    /// 3. Zeroizes intermediate buffers on drop.
+    /// 1. Enforces `envelope.security_level.meets(expected_min_level)`.
+    /// 2. Verifies the level-bound signature (`ML-DSA-87` or `ML-DSA-65 + Ed25519`) against
+    ///    `expected_grantor_vk`.
+    /// 3. Unwraps the HPKE envelope with `guardian_sk` checking domain AAD.
+    /// 4. Zeroizes intermediate buffers on drop.
     pub fn open_emergency_envelope(
         envelope: &PqEmergencyEnvelope,
         guardian_sk: &RecipientSecretKey,
-        expected_grantor_vk: &TaggedVerifyingKey,
+        expected_grantor_vk: &VaultVerifyingKey,
+        expected_min_level: SecurityLevel,
     ) -> Result<EmergencyRecoverySecret, StoreError> {
-        crypto::open_emergency_envelope(envelope, guardian_sk, expected_grantor_vk)
+        crypto::open_emergency_envelope(
+            envelope,
+            guardian_sk,
+            expected_grantor_vk,
+            expected_min_level,
+        )
     }
 }
