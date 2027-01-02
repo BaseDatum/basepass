@@ -675,6 +675,45 @@ pub fn attachment_key(item: &ItemKey, attachment_id: Uuid) -> ItemKey {
     ItemKey::from_bytes(derived)
 }
 
+/// Seal an attachment's plaintext bytes directly under an independent per-attachment
+/// 256-bit `file_key` with AAD `0x03 || vault_id || item_id || attachment_id`.
+///
+/// Derives a dedicated attachment payload AEAD subkey via `BLAKE3::derive_key` with
+/// [`ATTACHMENT_PAYLOAD_KEY_CONTEXT`].
+pub fn seal_attachment_with_key(
+    file_key: &ItemKey,
+    vault_id: Uuid,
+    item_id: Uuid,
+    attachment_id: Uuid,
+    plaintext: &[u8],
+) -> Result<SealedPayload, CryptoError> {
+    let subkey = Zeroizing::new(blake3::derive_key(
+        ATTACHMENT_PAYLOAD_KEY_CONTEXT,
+        file_key.as_bytes(),
+    ));
+    let aad = attachment_payload_aad(vault_id, item_id, attachment_id);
+    let (nonce, ciphertext) = xchacha_seal(&subkey, &aad, plaintext)?;
+    Ok(SealedPayload { nonce, ciphertext })
+}
+
+/// Authenticate and open a sealed attachment payload directly under its independent
+/// per-attachment 256-bit `file_key` for `(vault_id, item_id, attachment_id)`.
+pub fn open_attachment_with_key(
+    file_key: &ItemKey,
+    vault_id: Uuid,
+    item_id: Uuid,
+    attachment_id: Uuid,
+    sealed: &SealedPayload,
+) -> Result<SecretBytes, CryptoError> {
+    let subkey = Zeroizing::new(blake3::derive_key(
+        ATTACHMENT_PAYLOAD_KEY_CONTEXT,
+        file_key.as_bytes(),
+    ));
+    let aad = attachment_payload_aad(vault_id, item_id, attachment_id);
+    let plaintext = xchacha_open(&subkey, sealed.nonce, &aad, &sealed.ciphertext)?;
+    Ok(secret_bytes(plaintext))
+}
+
 /// Seal an attachment's plaintext bytes under the derived per-attachment key from
 /// [`attachment_key`] with AAD `0x03 || vault_id || item_id || attachment_id`.
 pub fn seal_attachment(
@@ -685,13 +724,7 @@ pub fn seal_attachment(
     plaintext: &[u8],
 ) -> Result<SealedPayload, CryptoError> {
     let derived = attachment_key(item, attachment_id);
-    let subkey = Zeroizing::new(blake3::derive_key(
-        ATTACHMENT_PAYLOAD_KEY_CONTEXT,
-        derived.as_bytes(),
-    ));
-    let aad = attachment_payload_aad(vault_id, item_id, attachment_id);
-    let (nonce, ciphertext) = xchacha_seal(&subkey, &aad, plaintext)?;
-    Ok(SealedPayload { nonce, ciphertext })
+    seal_attachment_with_key(&derived, vault_id, item_id, attachment_id, plaintext)
 }
 
 /// Authenticate and open a sealed attachment payload under the derived per-attachment key
@@ -704,13 +737,7 @@ pub fn open_attachment(
     sealed: &SealedPayload,
 ) -> Result<SecretBytes, CryptoError> {
     let derived = attachment_key(item, attachment_id);
-    let subkey = Zeroizing::new(blake3::derive_key(
-        ATTACHMENT_PAYLOAD_KEY_CONTEXT,
-        derived.as_bytes(),
-    ));
-    let aad = attachment_payload_aad(vault_id, item_id, attachment_id);
-    let plaintext = xchacha_open(&subkey, sealed.nonce, &aad, &sealed.ciphertext)?;
-    Ok(secret_bytes(plaintext))
+    open_attachment_with_key(&derived, vault_id, item_id, attachment_id, sealed)
 }
 
 #[cfg(test)]

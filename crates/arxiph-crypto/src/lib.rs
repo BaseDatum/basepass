@@ -52,9 +52,9 @@ pub use item::{
     ITEM_PAYLOAD_AAD_LEN, ITEM_PAYLOAD_KEY_CONTEXT, ItemKey, ItemType, SYMMETRIC_KEY_LEN,
     SealedPayload, VAULT_ITEM_KEY_CONTEXT, VaultItemKey, VaultKey, WRAP_ITEM_KEY_AAD_LEN,
     WrappedItemKey, XCHACHA20_NONCE_LEN, attachment_key, attachment_payload_aad,
-    derive_vault_item_key, item_payload_aad, open_attachment, open_item, seal_attachment,
-    seal_item, unwrap_item_key, unwrap_item_key_with, wrap_item_key, wrap_item_key_aad,
-    wrap_item_key_with,
+    derive_vault_item_key, item_payload_aad, open_attachment, open_attachment_with_key, open_item,
+    seal_attachment, seal_attachment_with_key, seal_item, unwrap_item_key, unwrap_item_key_with,
+    wrap_item_key, wrap_item_key_aad, wrap_item_key_with,
 };
 pub use profile::SecurityLevel;
 pub use recipient::{
