@@ -33,6 +33,31 @@ use contacts_support::{
     start_directory, wait_until,
 };
 
+/// Copy `from`'s post-release `_privatebase_handle_state` row (no active handle, one expired hold
+/// carrying the release binding hash) into `to`, so `to`'s claim chains to the release binding.
+fn seed_released_handle_state(from: &arxiph_store::ArxiphVault, to: &arxiph_store::ArxiphVault) {
+    use privatebase::QueryRowExt as _;
+
+    let rows = from
+        .privatebase()
+        .query(
+            "SELECT app_id, state_blob, updated_at_unix_secs FROM _privatebase_handle_state",
+            (),
+        )
+        .expect("read released handle state");
+    let row = rows.rows.first().expect("released handle state row");
+    let app_id = row.as_bytes(0).expect("app_id").to_vec();
+    let state_blob = row.as_bytes(1).expect("state_blob").to_vec();
+    let updated_at = row.as_i64(2).expect("updated_at_unix_secs");
+    to.privatebase()
+        .execute(
+            "INSERT OR REPLACE INTO _privatebase_handle_state \
+             (app_id, state_blob, updated_at_unix_secs) VALUES (?1, ?2, ?3)",
+            (app_id, state_blob, updated_at),
+        )
+        .expect("seed handle state");
+}
+
 fn build_crafted_link(hints: Vec<LinkHint>) -> String {
     let raw_hints = hints
         .into_iter()
@@ -308,6 +333,12 @@ async fn r9_handle_takeover_blocks_silent_autoconnect_and_secret_delivery() {
 
     let carol = open_vault(tmp.path(), "carol").await;
     configure_contacts(&carol, setup_for(&dir, "user-carol")).expect("configure carol");
+    // The pinned Private Base engine only chains a claim to a label's published release binding
+    // when the claimant's synced handle state holds that release (`claim_handle` starts a label
+    // unknown to the account at prev_binding_hash = 0, which the directory refuses with
+    // `non_genesis_prev_hash_zero`). An attacker's client can chain to the public release
+    // binding; model that by seeding Carol's handle state with the released hold record.
+    seed_released_handle_state(&pair.bob, &carol);
     HandleService::new(&carol)
         .claim("bob", TEST_NOW_MS + 2_000)
         .await
