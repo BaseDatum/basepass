@@ -399,8 +399,11 @@ pub fn relaunch_after_exit(staged: &Staged, pid: u32) -> Result<(), UpdateError>
         ]);
         cmd
     } else {
+        // `open` starts the app through LaunchServices with launchd's environment, so the
+        // `ARXIPH_*` overrides this process runs with (data dir, keystore, update URL) are
+        // forwarded explicitly; `-n` starts this bundle even if another copy of the app runs.
         let launch = if cfg!(target_os = "macos") {
-            r#"exec /usr/bin/open "$1""#
+            r#"exec /usr/bin/open -n "$@""#
         } else {
             r#"exec "$1" >/dev/null 2>&1"#
         };
@@ -409,8 +412,18 @@ pub fn relaunch_after_exit(staged: &Staged, pid: u32) -> Result<(), UpdateError>
             .arg(format!(
                 r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; {launch}"#
             ))
-            .arg(pid.to_string())
-            .arg(target);
+            .arg(pid.to_string());
+        if cfg!(target_os = "macos") {
+            for (key, value) in std::env::vars_os() {
+                if key.to_str().is_some_and(|k| k.starts_with("ARXIPH_")) {
+                    let mut pair = key;
+                    pair.push("=");
+                    pair.push(value);
+                    cmd.arg("--env").arg(pair);
+                }
+            }
+        }
+        cmd.arg(target);
         cmd
     };
     hide_console(&mut cmd);
