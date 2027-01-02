@@ -230,6 +230,35 @@ impl<B: PasskeyStorage> ArxiphCredentialStore<B> {
     pub fn into_backend(self) -> B {
         self.backend
     }
+
+    /// Returns `true` when at least one valid matching credential exists for `(ids, rp_id)` and
+    /// every valid matching credential has exhausted its `u32` signature counter (`u32::MAX`).
+    pub(crate) async fn all_valid_matches_exhausted_sign_count(
+        &self,
+        ids: Option<&[PublicKeyCredentialDescriptor]>,
+        rp_id: &str,
+    ) -> bool {
+        let normalized_rp = rp_id.to_ascii_lowercase();
+        let Ok(candidates) = self.backend.list_for_rp(&normalized_rp).await else {
+            return false;
+        };
+        let matched: Vec<StoredPasskey> = match ids {
+            Some(descriptors) if !descriptors.is_empty() => candidates
+                .into_iter()
+                .filter(|cred| {
+                    descriptors
+                        .iter()
+                        .any(|d| d.is_known() && d.id.as_slice() == cred.credential_id.as_slice())
+                })
+                .collect(),
+            _ => candidates,
+        };
+        let valid: Vec<StoredPasskey> = matched
+            .into_iter()
+            .filter(|cred| cred.validate().is_ok())
+            .collect();
+        !valid.is_empty() && valid.iter().all(|cred| cred.sign_count == u32::MAX)
+    }
 }
 
 #[async_trait::async_trait]
@@ -267,10 +296,21 @@ impl<B: PasskeyStorage> CredentialStore for ArxiphCredentialStore<B> {
             },
         };
 
-        for cred in &matched {
-            if cred.validate().is_err() {
-                return Err(Ctap2Error::InvalidCredential.into());
-            }
+        let had_matches = !matched.is_empty();
+        matched.retain(|cred| cred.validate().is_ok());
+        if matched.is_empty() {
+            return Err(if had_matches {
+                Ctap2Error::InvalidCredential.into()
+            } else {
+                Ctap2Error::NoCredentials.into()
+            });
+        }
+
+        // Skip exhausted credentials (sign_count == u32::MAX) so one poisoned row cannot DoS
+        // other legitimate credentials for the same RP or overflow `u32::MAX + 1` on selection.
+        matched.retain(|cred| cred.sign_count < u32::MAX);
+        if matched.is_empty() {
+            return Err(Ctap2Error::InvalidParameter.into());
         }
 
         matched.sort_by(|a, b| {
@@ -279,11 +319,7 @@ impl<B: PasskeyStorage> CredentialStore for ArxiphCredentialStore<B> {
                 .then_with(|| a.credential_id.cmp(&b.credential_id))
         });
 
-        if matched.is_empty() {
-            Err(Ctap2Error::NoCredentials.into())
-        } else {
-            Ok(matched)
-        }
+        Ok(matched)
     }
 
     async fn save_credential(

@@ -986,3 +986,70 @@ fn pq_mldsa_44_and_65_registration_assertion_and_preference() {
             .expect("ML-DSA signature verifies");
     }
 }
+
+#[test]
+fn stored_passkey_rejects_public_suffix_rp_id_and_skips_poisoned_rows_without_rp_dos() {
+    let mut auth = make_authenticator();
+    let orig = origin("https://example.com");
+    let make_res = block_on(auth.make_credential(
+        &orig,
+        sample_make_request("example.com", b"legit-user", &[iana::Algorithm::ES256], None),
+        1_735_000_100_000,
+    ))
+    .expect("create legit passkey");
+    let legit_id = make_res
+        .auth_data
+        .attested_credential_data
+        .as_ref()
+        .expect("ACD")
+        .credential_id()
+        .to_vec();
+    let legit = auth
+        .store()
+        .backend()
+        .get_by_id(&legit_id)
+        .expect("stored legit")
+        .clone();
+
+    // Public-suffix and malformed rp_id values MUST fail StoredPasskey::validate().
+    for bad_rp in ["com", "co.uk", ".example.com", "example.com.", "127.0.0.1", ""] {
+        let mut bad = legit.clone();
+        bad.rp_id = bad_rp.to_owned();
+        assert!(
+            matches!(bad.validate(), Err(PasskeyError::InvalidRpId { .. })),
+            "expected InvalidRpId for '{bad_rp}'"
+        );
+    }
+
+    // Poisoned credential (created_at_ms = i64::MAX, sign_count = u32::MAX) + corrupt row
+    // alongside legitimate credential MUST NOT cause RP-wide login DoS.
+    let mut poisoned = legit.clone();
+    poisoned.credential_id = vec![0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4];
+    poisoned.user_handle = Some(b"attacker-user".to_vec());
+    poisoned.created_at_ms = i64::MAX;
+    poisoned.sign_count = u32::MAX;
+
+    let mut backend = InMemoryPasskeyStorage::new();
+    backend.insert(legit.clone()).expect("insert legit");
+    backend.insert(poisoned).expect("insert poisoned");
+
+    let mut auth2 = PasskeyAuthenticator::new(
+        ArxiphCredentialStore::new(backend),
+        StaticUserValidation::verified(),
+        PasskeyAuthenticatorConfig::default(),
+    )
+    .expect("authenticator");
+    let hash = [0x44; 32];
+    let res = block_on(auth2.get_assertion(
+        &orig,
+        sample_get_request("example.com", hash, None, None, true),
+    ))
+    .expect("legitimate credential must remain usable despite poisoned u32::MAX sibling");
+    assert_eq!(
+        res.credential.as_ref().map(|c| c.id.as_slice()),
+        Some(legit_id.as_slice())
+    );
+    legit
+        .verify_assertion(&res.auth_data, &hash, &res.signature)
+        .expect("assertion verified under legitimate credential");
+}

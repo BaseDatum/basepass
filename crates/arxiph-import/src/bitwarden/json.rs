@@ -799,12 +799,19 @@ fn map_fido2_credential(raw: RawFido2Credential, now_ms: u64) -> Result<StoredPa
     let user_handle = clean_opt_string(raw.user_handle)
         .map(|uh| decode_base64_flexible(&uh).unwrap_or_else(|| uh.into_bytes()));
 
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let created_at_ms = raw
         .creation_date
         .as_deref()
         .and_then(parse_iso8601_ms)
         .and_then(|ms| i64::try_from(ms).ok())
-        .unwrap_or_else(|| i64::try_from(now_ms).unwrap_or(0));
+        .unwrap_or(now_i64)
+        .clamp(0, now_i64);
+
+    let sign_count = raw.counter.unwrap_or(0);
+    if sign_count == u32::MAX {
+        return Err("passkey counter is exhausted (u32::MAX)".to_owned());
+    }
 
     let _discoverable = raw.discoverable;
 
@@ -817,7 +824,7 @@ fn map_fido2_credential(raw: RawFido2Credential, now_ms: u64) -> Result<StoredPa
         display_name: clean_opt_string(raw.user_display_name),
         algorithm,
         private_key: secret_bytes(cose_bytes),
-        sign_count: raw.counter.unwrap_or(0),
+        sign_count,
         backup_flags: BackupFlags::SYNCED_DEFAULT,
         created_at_ms,
         prf_seeds: None,

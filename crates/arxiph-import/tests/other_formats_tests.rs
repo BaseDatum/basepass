@@ -1324,3 +1324,143 @@ async fn privatebase_backup_export_recover_warning_and_errors() {
 
     recovered.close().await;
 }
+
+#[test]
+fn cxf_import_never_reuses_untrusted_item_ids_and_validates_passkeys() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let vault_id = test_vault_id();
+    let victim_item_id = arxiph_core::ids::ItemId::new_v7(TEST_NOW_MS, [0x42; 10]);
+    let valid_pk = rfc6979_p256_passkey();
+    let valid_cose_b64 = URL_SAFE_NO_PAD.encode(valid_pk.private_key.expose_secret());
+
+    let crafted_cxf = serde_json::json!({
+        "version": { "major": 0, "minor": 1 },
+        "exporterName": "Untrusted",
+        "timestamp": 1767052800,
+        "accounts": [{
+            "id": "acct-1",
+            "collections": [],
+            "items": [
+                {
+                    "id": victim_item_id.to_string(),
+                    "title": "Overwrite Attempt 1",
+                    "credentials": [{
+                        "type": "basic-auth",
+                        "username": "attacker",
+                        "password": "pw1"
+                    }]
+                },
+                {
+                    "id": victim_item_id.to_string(),
+                    "title": "Overwrite Attempt 2",
+                    "credentials": [{
+                        "type": "basic-auth",
+                        "username": "attacker2",
+                        "password": "pw2"
+                    }]
+                },
+                {
+                    "id": "pk-bad-format",
+                    "title": "Opaque Non-COSE Passkey",
+                    "credentials": [{
+                        "type": "passkey",
+                        "credentialId": URL_SAFE_NO_PAD.encode(b"cred-bad"),
+                        "rpId": "example.com",
+                        "key": URL_SAFE_NO_PAD.encode(b"not-valid-cose-or-pkcs8")
+                    }]
+                },
+                {
+                    "id": "pk-max-counter",
+                    "title": "Exhausted Counter Passkey",
+                    "credentials": [{
+                        "type": "passkey",
+                        "credentialId": URL_SAFE_NO_PAD.encode(b"cred-max"),
+                        "rpId": "example.com",
+                        "key": valid_cose_b64,
+                        "keyFormat": "cose",
+                        "signCount": u32::MAX,
+                        "createdAtMs": i64::MAX
+                    }]
+                },
+                {
+                    "id": "pk-public-suffix",
+                    "title": "Public Suffix Passkey",
+                    "credentials": [{
+                        "type": "passkey",
+                        "credentialId": URL_SAFE_NO_PAD.encode(b"cred-psl"),
+                        "rpId": "com",
+                        "key": valid_cose_b64,
+                        "keyFormat": "cose"
+                    }]
+                },
+                {
+                    "id": "pk-clamped-ts",
+                    "title": "Future Timestamp Passkey",
+                    "credentials": [{
+                        "type": "passkey",
+                        "credentialId": URL_SAFE_NO_PAD.encode(b"cred-valid"),
+                        "rpId": "example.com",
+                        "key": valid_cose_b64,
+                        "keyFormat": "cose",
+                        "signCount": 5,
+                        "createdAtMs": i64::MAX
+                    }]
+                }
+            ]
+        }]
+    });
+
+    let bytes = serde_json::to_vec(&crafted_cxf).expect("serialize crafted CXF");
+    let bundle = import_cxf_json(&bytes, vault_id, TEST_NOW_MS).expect("parse crafted CXF");
+
+    // 1. Neither login item may adopt the victim's ItemId, and duplicate IDs must stay distinct.
+    let attempt1 = bundle
+        .items
+        .iter()
+        .find(|i| i.item.metadata.title == "Overwrite Attempt 1")
+        .expect("attempt 1");
+    let attempt2 = bundle
+        .items
+        .iter()
+        .find(|i| i.item.metadata.title == "Overwrite Attempt 2")
+        .expect("attempt 2");
+    assert_ne!(attempt1.item.metadata.id, victim_item_id);
+    assert_ne!(attempt2.item.metadata.id, victim_item_id);
+    assert_ne!(attempt1.item.metadata.id, attempt2.item.metadata.id);
+
+    // 2. Non-COSE, u32::MAX signCount, and public-suffix passkey items must be rejected/skipped.
+    assert!(
+        !bundle
+            .items
+            .iter()
+            .any(|i| i.item.metadata.title == "Opaque Non-COSE Passkey")
+    );
+    assert!(
+        !bundle
+            .items
+            .iter()
+            .any(|i| i.item.metadata.title == "Exhausted Counter Passkey")
+    );
+    assert!(
+        !bundle
+            .items
+            .iter()
+            .any(|i| i.item.metadata.title == "Public Suffix Passkey")
+    );
+
+    // 3. Valid passkey's i64::MAX createdAtMs is clamped to now_ms.
+    let clamped = bundle
+        .items
+        .iter()
+        .find(|i| i.item.metadata.title == "Future Timestamp Passkey")
+        .expect("clamped passkey item");
+    match &clamped.item.payload.content {
+        ItemContent::Passkey(pk) => {
+            assert_eq!(pk.passkey.created_at_ms, TEST_NOW_MS as i64);
+            assert_eq!(pk.passkey.sign_count, 5);
+        }
+        other => panic!("expected Passkey, got {other:?}"),
+    }
+}

@@ -636,11 +636,13 @@ fn parse_proton_passkey(entry: &JsonValue, now_ms: u64) -> Result<StoredPasskey,
         .map_err(|_| "failed to serialize COSE_Key to CBOR".to_owned())?;
     zeroize_cose_key(&mut cose_key);
 
+    let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
     let created_at_ms = entry
         .get("createTime")
         .and_then(JsonValue::as_i64)
         .map(|s| s.saturating_mul(1000))
-        .unwrap_or(now_ms as i64);
+        .unwrap_or(now_i64)
+        .clamp(0, now_i64);
 
     let stored = StoredPasskey {
         credential_id: cred_id,
