@@ -219,7 +219,7 @@ Entry: Contacts › "Add contact" (key `contacts/add-btn`), or the empty-state C
    - `New` → preview card with the 60-digit code and "Send request" (optional message ≤ 280 bytes).
    - `KnownContact` → "already your contact", button "Open".
    - `Rotated` / `KeyChanged` → "security code changed", button "Review" (opens the key-change modal for that contact).
-   - `OwnerChanged` → "now belongs to someone else; your existing contact is not affected", button "Send request" (new person).
+   - `OwnerChanged` → danger warning "now belongs to someone else; your existing contact is not affected; verify the new owner's 60-digit security code before connecting"; "Send request" stays disabled until the user explicitly confirms the 60-digit code and connects via `ContactsService::connect_owner_changed_lookup`.
    - `Unavailable` → `E6205` text.
 3. "Send request" → `ContactsService::connect_lookup(lookup_id, intro)` → contact in `WaitingForThem`.
 4. **In person:** "Add in person" shows `lan_show()` as a static QR on one device and "Scan" on the other (phone camera via the existing native scanner hooks; desktop paste). `lan_scan` adds the contact as Verified. Works without sign-in and without the internet when both devices are on the same LAN.
@@ -279,7 +279,7 @@ Item-share defaults (ruling R7): `expires = 7 days`, `max_opens = Some(5)`, `pas
 `ShareRecipient::Contact { contact_id }` uses the contact as is. `ShareRecipient::Handle { input }`:
 1. `parse_recipient(input)` → `RecipientAddress { handle, for_agent }`.
 2. If an existing non-removed contact has `handle == Some(handle)` and `handle_checked` → use it.
-3. Else `lookup_handle` → if `New`/`OwnerChanged` → `connect_lookup(intro = SHARE_AUTO_INTRO)`; the payload is then **queued** by PB until they accept (`DeliveryState::QueuedUntilAccepted`). `KeyChanged`/`Rotated` → error `E6219` text. `Unavailable` → `E6205` text. `KnownContact` → use it.
+3. Else `lookup_handle` → if `New` → `connect_lookup(intro = SHARE_AUTO_INTRO)`; the payload is then **queued** by PB until they accept (`DeliveryState::QueuedUntilAccepted`). `OwnerChanged` → stop and fail closed (`StoreError::ContactOwnerChanged`; no auto-connect, no secret delivery until explicit re-verification via Contacts). `KeyChanged`/`Rotated` → error `E6219` text. `Unavailable` → `E6205` text. `KnownContact` → use it.
 4. Blocked → `E6218` text.
 
 ### 7.3 Delivery note (Arxiph metadata inside the E2E envelope)

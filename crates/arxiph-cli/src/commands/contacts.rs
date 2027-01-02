@@ -55,6 +55,10 @@ pub enum ContactsCommand {
         /// Send the contact request without prompting for confirmation.
         #[arg(long)]
         yes: bool,
+        /// Explicitly confirm connecting to a handle whose owner changed after verifying the
+        /// new owner's 60-digit security code (`--yes` alone never bypasses takeover protection).
+        #[arg(long)]
+        confirm_owner_change: bool,
         #[arg(long)]
         vault: Option<PathBuf>,
         #[arg(long)]
@@ -211,9 +215,21 @@ pub async fn execute_contacts(
             target,
             intro,
             yes,
+            confirm_owner_change,
             json,
             ..
-        } => execute_add(&service, &target, intro.as_deref(), yes, json, now_ms).await,
+        } => {
+            execute_add(
+                &service,
+                &target,
+                intro.as_deref(),
+                yes,
+                confirm_owner_change,
+                json,
+                now_ms,
+            )
+            .await
+        }
         ContactsCommand::Requests { json, .. } => {
             let requests = service.requests().map_err(cli_error_from_contacts)?;
             format_requests_list(&requests, json)
@@ -410,6 +426,7 @@ async fn execute_add(
     target: &str,
     intro: Option<&str>,
     yes: bool,
+    confirm_owner_change: bool,
     json: bool,
     now_ms: u64,
 ) -> Result<CommandOutput, CliError> {
@@ -434,7 +451,17 @@ async fn execute_add(
                 .lookup_handle(&handle_input, &mut cache)
                 .await
                 .map_err(cli_error_from_contacts)?;
-            finish_lookup_add(service, lookup, &mut cache, intro, yes, json, now_ms).await
+            finish_lookup_add(
+                service,
+                lookup,
+                &mut cache,
+                intro,
+                yes,
+                confirm_owner_change,
+                json,
+                now_ms,
+            )
+            .await
         }
         ContactQrPayload::ContactLink(url) => {
             let mut cache = LookupCache::default();
@@ -442,7 +469,17 @@ async fn execute_add(
                 .open_contact_link(&url, &mut cache)
                 .await
                 .map_err(cli_error_from_contacts)?;
-            finish_lookup_add(service, lookup, &mut cache, intro, yes, json, now_ms).await
+            finish_lookup_add(
+                service,
+                lookup,
+                &mut cache,
+                intro,
+                yes,
+                confirm_owner_change,
+                json,
+                now_ms,
+            )
+            .await
         }
         ContactQrPayload::VerifyCode(_) | ContactQrPayload::NotContact => {
             Err(CliError::usage(MSG_NOT_A_CONTACT_PAYLOAD))
@@ -450,12 +487,14 @@ async fn execute_add(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_lookup_add(
     service: &ContactsService<'_>,
     lookup: LookupView,
     cache: &mut LookupCache,
     intro: Option<&str>,
     yes: bool,
+    confirm_owner_change: bool,
     json: bool,
     now_ms: u64,
 ) -> Result<CommandOutput, CliError> {
@@ -505,35 +544,68 @@ async fn finish_lookup_add(
         None
     };
 
-    if !yes {
-        if stdin_is_interactive() && !json {
-            println!("Found {target_label}.");
-            if lookup.status == LookupStatus::OwnerChanged {
+    let contact = if lookup.status == LookupStatus::OwnerChanged {
+        // Never allow plain `--yes` to silently connect after handle takeover; require either
+        // `--confirm-owner-change` or explicit interactive re-verification defaulting to false.
+        if !confirm_owner_change {
+            if !yes && !json && stdin_is_interactive() {
                 println!(
-                    "{target_label} now belongs to someone else. \
+                    "WARNING: {target_label} now belongs to someone else. \
                      Your existing contact isn't affected."
                 );
+                if let Some(ref note) = agent_note {
+                    println!("{note}");
+                }
+                println!("New owner security code:\n{formatted_code}");
+                if !prompt_confirm(
+                    "Did you verify this 60-digit security code with the new owner and want to send a contact request?",
+                    false,
+                )? {
+                    return Ok(CommandOutput::stdout("Canceled."));
+                }
+            } else {
+                let _ = cache.take(lookup.lookup_id);
+                return Err(CliError::policy_denied(format!(
+                    "{target_label} now belongs to someone else. \
+                     Verify the new owner's 60-digit security code and re-run with --confirm-owner-change to connect.\n\
+                     New owner security code:\n{formatted_code}"
+                )));
             }
-            if let Some(ref note) = agent_note {
-                println!("{note}");
+        }
+        service
+            .connect_owner_changed_lookup(
+                lookup.lookup_id,
+                &lookup.security_code,
+                intro,
+                cache,
+                now_ms,
+            )
+            .await
+            .map_err(cli_error_from_contacts)?
+    } else {
+        if !yes {
+            if stdin_is_interactive() && !json {
+                println!("Found {target_label}.");
+                if let Some(ref note) = agent_note {
+                    println!("{note}");
+                }
+                println!("Security code:\n{formatted_code}");
             }
-            println!("Security code:\n{formatted_code}");
+            if !prompt_confirm("Send contact request?", true)? {
+                return Ok(CommandOutput::stdout("Canceled."));
+            }
         }
-        if !prompt_confirm("Send contact request?", true)? {
-            return Ok(CommandOutput::stdout("Canceled."));
-        }
-    }
-
-    let contact = service
-        .connect_lookup(lookup.lookup_id, intro, cache, now_ms)
-        .await
-        .map_err(cli_error_from_contacts)?;
+        service
+            .connect_lookup(lookup.lookup_id, intro, cache, now_ms)
+            .await
+            .map_err(cli_error_from_contacts)?
+    };
 
     if json {
         return to_pretty_json(&contact);
     }
     let mut out = String::new();
-    if yes {
+    if yes || confirm_owner_change {
         let _ = writeln!(out, "Security code:\n{formatted_code}");
     }
     if let Some(ref note) = agent_note {

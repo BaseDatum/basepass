@@ -379,6 +379,9 @@ impl<'a> ShareService<'a> {
             }
             ShareRecipient::Handle { input } => {
                 let addr = parse_recipient(&input).map_err(errors::validation)?;
+                if schema::has_pending_handle_takeover(self.vault, &addr.handle)? {
+                    return Err(StoreError::ContactOwnerChanged);
+                }
                 let existing = contacts_svc.list()?.into_iter().find(|c| {
                     c.status != ContactStatus::Removed
                         && c.handle_checked
@@ -391,12 +394,16 @@ impl<'a> ShareService<'a> {
 
                 let lookup = contacts_svc.lookup_handle(&addr.handle, cache).await?;
                 match lookup.status {
-                    LookupStatus::New | LookupStatus::OwnerChanged => {
+                    LookupStatus::New => {
                         let contact = contacts_svc
                             .connect_lookup(lookup.lookup_id, Some(SHARE_AUTO_INTRO), cache, now_ms)
                             .await?;
                         ensure_deliverable(&contact)?;
                         Ok((contact, addr.for_agent))
+                    }
+                    LookupStatus::OwnerChanged => {
+                        let _ = cache.take(lookup.lookup_id);
+                        Err(StoreError::ContactOwnerChanged)
                     }
                     LookupStatus::KnownContact => {
                         let _ = cache.take(lookup.lookup_id);

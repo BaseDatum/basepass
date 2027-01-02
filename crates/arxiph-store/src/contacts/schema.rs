@@ -56,10 +56,21 @@ const DISMISSED_OFFERS_DDL: &str = "CREATE TABLE IF NOT EXISTS _arxiph_dismissed
     dismissed_at_ms INTEGER NOT NULL DEFAULT 0
 )";
 
+/// Local-only table remembering handles whose owner changed (`LookupStatus::OwnerChanged`) until
+/// the user explicitly verifies the new owner's 60-digit security code or the original owner
+/// reclaims the handle. Prevents a second lookup from downgrading to `New` after Private Base
+/// clears the old contact's handle label on the first lookup.
+const HANDLE_TAKEOVERS_DDL: &str = "CREATE TABLE IF NOT EXISTS _arxiph_handle_takeovers (
+    handle TEXT PRIMARY KEY NOT NULL,
+    previous_contact_id TEXT NOT NULL DEFAULT '',
+    detected_at_ms INTEGER NOT NULL DEFAULT 0
+)";
+
 /// Idempotently create the contacts tables and register the synced tables with default
 /// column-level last-writer-wins CRDT merge rules.
 ///
-/// `_arxiph_dismissed_offers` is strictly device-local and is never registered for sync.
+/// `_arxiph_dismissed_offers` and `_arxiph_handle_takeovers` are strictly device-local and are
+/// never registered for sync.
 pub fn ensure_schema(pb: &PrivateBase) -> Result<(), StoreError> {
     pb.execute(CONTACT_LABELS_DDL, ())
         .map_err(StoreError::from_privatebase)?;
@@ -68,6 +79,8 @@ pub fn ensure_schema(pb: &PrivateBase) -> Result<(), StoreError> {
     pb.execute(CONTACT_DELIVERIES_INDEX_DDL, ())
         .map_err(StoreError::from_privatebase)?;
     pb.execute(DISMISSED_OFFERS_DDL, ())
+        .map_err(StoreError::from_privatebase)?;
+    pb.execute(HANDLE_TAKEOVERS_DDL, ())
         .map_err(StoreError::from_privatebase)?;
 
     let db = pb.database().map_err(StoreError::from_privatebase)?;
@@ -339,6 +352,69 @@ fn decode_delivery_row(row: &QueryRow) -> Result<DeliveryRecord, StoreError> {
         created_at_ms,
         updated_at_ms,
     })
+}
+
+/// Record a detected handle ownership change locally so subsequent lookups continue reporting
+/// `OwnerChanged` until the user explicitly confirms the new owner's security code.
+pub(crate) fn record_handle_takeover(
+    vault: &ArxiphVault,
+    handle: &str,
+    previous_contact_id: &str,
+    now_ms: u64,
+) -> Result<(), StoreError> {
+    vault.ensure_unlocked()?;
+    let canonical = handle.trim().trim_start_matches('@').to_ascii_lowercase();
+    if canonical.is_empty() {
+        return Ok(());
+    }
+    let now_i64 = u64_to_i64(now_ms, "_arxiph_handle_takeovers.detected_at_ms")?;
+    vault
+        .privatebase()
+        .execute(
+            "INSERT OR REPLACE INTO _arxiph_handle_takeovers \
+             (handle, previous_contact_id, detected_at_ms) VALUES (?1, ?2, ?3)",
+            params![canonical.as_str(), previous_contact_id, now_i64],
+        )
+        .map_err(StoreError::from_privatebase)?;
+    Ok(())
+}
+
+/// Return `true` when `handle` has an unacknowledged ownership change recorded locally.
+pub(crate) fn has_pending_handle_takeover(
+    vault: &ArxiphVault,
+    handle: &str,
+) -> Result<bool, StoreError> {
+    vault.ensure_unlocked()?;
+    let canonical = handle.trim().trim_start_matches('@').to_ascii_lowercase();
+    if canonical.is_empty() {
+        return Ok(false);
+    }
+    let res = vault
+        .privatebase()
+        .query(
+            "SELECT 1 FROM _arxiph_handle_takeovers WHERE handle = ?1 LIMIT 1",
+            (canonical.as_str(),),
+        )
+        .map_err(StoreError::from_privatebase)?;
+    Ok(!res.rows.is_empty())
+}
+
+/// Clear any pending handle-takeover record for `handle` once the user explicitly verified the
+/// new owner's security code (or the original owner reclaimed the handle).
+pub(crate) fn clear_handle_takeover(vault: &ArxiphVault, handle: &str) -> Result<(), StoreError> {
+    vault.ensure_unlocked()?;
+    let canonical = handle.trim().trim_start_matches('@').to_ascii_lowercase();
+    if canonical.is_empty() {
+        return Ok(());
+    }
+    vault
+        .privatebase()
+        .execute(
+            "DELETE FROM _arxiph_handle_takeovers WHERE handle = ?1",
+            (canonical.as_str(),),
+        )
+        .map_err(StoreError::from_privatebase)?;
+    Ok(())
 }
 
 fn parse_optional_uuid(

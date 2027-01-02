@@ -90,6 +90,7 @@ fn set_pending_busy_flags(state: &mut AppState, cmd: &ContactsCommand) {
                 ContactsCommand::LookupHandle { .. }
                 | ContactsCommand::OpenContactLink { .. }
                 | ContactsCommand::ConnectLookup { .. }
+                | ContactsCommand::ConnectOwnerChangedLookup { .. }
                 | ContactsCommand::SubmitContactPayload { .. } => {
                     c.add_busy = true;
                     c.error_message = None;
@@ -447,7 +448,8 @@ fn dispatch_contacts_command_inner(state: &mut AppState, cmd: ContactsCommand, t
                 );
             }
         }
-        ContactsCommand::ConnectLookup { .. } => {
+        ContactsCommand::ConnectLookup { .. }
+        | ContactsCommand::ConnectOwnerChangedLookup { .. } => {
             let (handle, seq) = state.unlocked().map_or((None, 1usize), |u| {
                 (
                     u.contacts.lookup.as_ref().and_then(|l| l.handle.clone()),
@@ -1355,6 +1357,7 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
         ContactsEvent::LookupReady(view) => {
             let c = &mut unlocked.contacts;
             c.add_busy = false;
+            c.add_owner_changed_confirmed = false;
             c.error_message = None;
             c.lookup = Some(*view);
         }
@@ -1387,6 +1390,7 @@ fn apply_contacts_event_inner(state: &mut AppState, ev: ContactsEvent, now: f64,
 
             if c.add_modal_open && contact.status == ContactStatus::WaitingForThem {
                 c.add_modal_open = false;
+                c.add_owner_changed_confirmed = false;
                 c.add_input_edit.replace_text(String::new());
                 c.add_intro_edit.replace_text(String::new());
                 c.lookup = None;

@@ -36,6 +36,9 @@ const CONTACTS_STARTING: &str = "Handles and contacts are still starting. Try ag
 /// Fallback string for Private Base hosted-auth sign-in failures (§10.1, §10.3 `SIGN_IN_FAILED`).
 const SIGN_IN_FAILED: &str = "Couldn't sign in. Check your connection and try again.";
 
+/// Handle ownership changed since this contact was pinned.
+const OWNER_CHANGED: &str = "That handle now belongs to someone else. Verify their security code in Contacts before connecting or sharing.";
+
 /// Map a [`StoreError`] to the exact user-facing message specified in §10.1 / §10.2.
 ///
 /// Maps Private Base error codes first (`E6200`–`E6227`, `E7200` locked, hosted-auth `E8200`–
@@ -48,6 +51,9 @@ pub fn user_message(err: &StoreError) -> String {
     }
     if matches!(err, StoreError::ContactsNotAttached) {
         return CONTACTS_STARTING.to_owned();
+    }
+    if matches!(err, StoreError::ContactOwnerChanged) {
+        return OWNER_CHANGED.to_owned();
     }
 
     if let Some(code) = err.privatebase_code() {
@@ -170,6 +176,12 @@ pub fn is_auth_required(err: &StoreError) -> bool {
 #[must_use]
 pub fn is_key_changed(err: &StoreError) -> bool {
     err.privatebase_code() == Some(PB_CODE_HANDLES_CONTACT_KEY_CHANGED)
+}
+
+/// Returns `true` when `err` is [`StoreError::ContactOwnerChanged`] (handle changed hands).
+#[must_use]
+pub fn is_owner_changed(err: &StoreError) -> bool {
+    matches!(err, StoreError::ContactOwnerChanged)
 }
 
 /// Convert a client-policy [`HandleInputError`] into [`StoreError::Validation`].

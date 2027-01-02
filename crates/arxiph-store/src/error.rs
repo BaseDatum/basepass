@@ -88,6 +88,10 @@ pub enum StoreError {
     /// lock out the one allowed `handles().configure()`.
     #[error("handles and contacts are not attached yet")]
     ContactsNotAttached,
+    /// A handle's owner changed since this contact was pinned; stop and require explicit
+    /// re-verification of the new owner's 60-digit security code before connecting or sharing.
+    #[error("handle owner changed; explicit re-verification required before connecting or sharing")]
+    ContactOwnerChanged,
 }
 
 impl StoreError {
@@ -144,7 +148,8 @@ impl StoreError {
             | Self::Passkey(_)
             | Self::Blob(_)
             | Self::Io(_)
-            | Self::ContactsNotAttached => None,
+            | Self::ContactsNotAttached
+            | Self::ContactOwnerChanged => None,
         }
     }
 }

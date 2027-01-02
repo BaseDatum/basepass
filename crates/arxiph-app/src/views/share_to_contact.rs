@@ -268,16 +268,21 @@ pub fn mount_share_modal(
 
     let has_recipient =
         modal.selected_contact_id.is_some() || !modal.recipient_edit.text.trim().is_empty();
-    let resolved_unavailable = recipient_check == ShareRecipientCheck::Resolved
-        && modal
-            .resolved
-            .as_ref()
-            .is_some_and(|(_, v)| v.status == LookupStatus::Unavailable);
+    let resolved_blocked = recipient_check == ShareRecipientCheck::Resolved
+        && modal.resolved.as_ref().is_some_and(|(_, v)| {
+            matches!(
+                v.status,
+                LookupStatus::OwnerChanged
+                    | LookupStatus::KeyChanged
+                    | LookupStatus::Rotated
+                    | LookupStatus::Unavailable
+            )
+        });
     let can_submit = has_recipient
         && !modal.busy
         && !modal.resolving
         && !agent_vault_refused
-        && !resolved_unavailable
+        && !resolved_blocked
         && !matches!(recipient_check, ShareRecipientCheck::LookUp(_));
 
     let footer = if modal.done_message.is_some() {
@@ -397,9 +402,13 @@ fn build_resolve_row(
                 },
             );
             let (message, callout) = match view.status {
-                LookupStatus::New | LookupStatus::OwnerChanged => (
+                LookupStatus::New => (
                     strings::SHARE_RESOLVED_NEW.replace("{handle}", &handle),
                     Callout::info(),
+                ),
+                LookupStatus::OwnerChanged => (
+                    strings::SHARE_RESOLVED_OWNER_CHANGED.replace("{handle}", &handle),
+                    Callout::danger(),
                 ),
                 LookupStatus::KnownContact | LookupStatus::Rotated => (
                     strings::SHARE_RESOLVED_KNOWN.replace("{handle}", &handle),

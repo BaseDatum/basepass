@@ -775,6 +775,23 @@ pub async fn handle_contacts_command(
             emit_contact_updated(vault, inbox, res).await;
             false
         }
+        ContactsCommand::ConnectOwnerChangedLookup {
+            lookup_id,
+            confirmed_security_code,
+            intro,
+        } => {
+            let res = ContactsService::new(vault)
+                .connect_owner_changed_lookup(
+                    lookup_id,
+                    &confirmed_security_code,
+                    intro.as_deref(),
+                    &mut state.lookups,
+                    now_unix_ms(),
+                )
+                .await;
+            emit_contact_updated(vault, inbox, res).await;
+            false
+        }
         ContactsCommand::ShowLanOffer => {
             match ContactsService::new(vault).lan_offer() {
                 Ok(payload) => {

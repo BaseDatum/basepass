@@ -159,7 +159,9 @@ impl CliError {
                 Self::not_found(format!("{kind} '{id}' was not found"))
             }
             StoreError::Validation(msg) => Self::usage(msg),
-            StoreError::IncompatibleParticipants { .. } => Self::policy_denied(err.to_string()),
+            StoreError::IncompatibleParticipants { .. } | StoreError::ContactOwnerChanged => {
+                Self::policy_denied(err.to_string())
+            }
             StoreError::Item(err) => Self::usage(err.to_string()),
             StoreError::Uri(err) => Self::usage(err.to_string()),
             StoreError::SendPlanRequired { code, .. } => Self::policy_denied(format!(
