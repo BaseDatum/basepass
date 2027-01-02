@@ -7,18 +7,37 @@
 //! Security invariants:
 //! - `arx env check` checks resolution and grant status **without ever returning or printing raw
 //!   secret values**.
-//! - Shell hooks export proxy, CA, endpoint, and `cx://` reference variables when entering a
-//!   directory with a `.arxiph` file, unset them cleanly when leaving, and leave shells with no
-//!   `.arxiph` file completely untouched.
+//! - Shell hooks **fail closed** on any `.arxiph` file that has not been explicitly approved via
+//!   `arx hook allow` (canonical path + BLAKE3 content hash stored in owner-only `0o600` state),
+//!   and require re-approval whenever the file's contents change.
+//! - Only safe variable names are permitted — `PATH`, `LD_*`, `DYLD_*`, shell startup/prompt
+//!   variables, and arbitrary proxy/CA overrides are unconditionally refused.
+//! - Shell quoting safely handles hostile values across `bash`, `zsh`, `fish`, and `powershell`.
+
+pub mod policy;
+pub mod quote;
+pub mod trust;
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ca::proxy_and_ca_env_vars;
 use crate::policy::{PolicyEngine, SecretResolver};
+
+pub use policy::{
+    is_allowed_hook_env_name, is_valid_env_identifier, validate_ca_path, validate_env_value,
+    validate_loopback_endpoint_url, validate_loopback_proxy_url, validate_manifest,
+    validate_seat_name,
+};
+pub use quote::{fish_single_quote, posix_single_quote, ps_single_quote};
+pub use trust::{
+    HOOK_TRUST_STORE_FILENAME, HookTrustStatus, HookTrustStore, MAX_ARXIPH_MANIFEST_BYTES,
+};
+
+use quote::render_shell_mutations;
+use trust::read_and_hash_manifest;
 
 /// Name of the direnv-style project manifest file checked by the shell hook.
 pub const ARXIPH_PROJECT_FILE: &str = ".arxiph";
@@ -115,9 +134,14 @@ impl ArxiphProjectManifest {
         Ok(manifest)
     }
 
-    /// Compute all non-secret environment variables declared by this manifest.
-    #[must_use]
-    pub fn to_env_map(&self) -> BTreeMap<String, String> {
+    /// Validate this manifest against security policy and compute all non-secret environment
+    /// variables it declares. Fails closed on any forbidden variable, non-loopback proxy or
+    /// endpoint, or unauthorized CA path.
+    pub fn to_validated_env_map(
+        &self,
+        allowed_ca_dir: Option<&Path>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        validate_manifest(self, allowed_ca_dir)?;
         let mut vars = BTreeMap::new();
         if let Some(seat) = &self.seat {
             vars.insert("ARXIPH_SEAT".to_owned(), seat.clone());
@@ -144,7 +168,7 @@ impl ArxiphProjectManifest {
         for (k, v) in &self.env {
             vars.insert(k.clone(), v.clone());
         }
-        vars
+        Ok(vars)
     }
 }
 
@@ -182,7 +206,7 @@ pub fn render_shell_hook(shell: HookShell) -> String {
     match shell {
         HookShell::Zsh => r#"_arxiph_hook() {
   local _arx_out
-  _arx_out="$(command arx hook eval --shell zsh 2>/dev/null)" || return 0
+  _arx_out="$(command arx hook eval --shell zsh)" || return 0
   [ -n "$_arx_out" ] && eval "$_arx_out"
 }
 typeset -ag chpwd_functions
@@ -194,7 +218,7 @@ _arxiph_hook
         .to_owned(),
         HookShell::Bash => r#"_arxiph_hook() {
   local _arx_out
-  _arx_out="$(command arx hook eval --shell bash 2>/dev/null)" || return 0
+  _arx_out="$(command arx hook eval --shell bash)" || return 0
   [ -n "$_arx_out" ] && eval "$_arx_out"
 }
 case ";${PROMPT_COMMAND:-};" in
@@ -205,7 +229,7 @@ _arxiph_hook
 "#
         .to_owned(),
         HookShell::Fish => r#"function _arxiph_hook --on-variable PWD
-  set -l _arx_out (command arx hook eval --shell fish 2>/dev/null | string collect)
+  set -l _arx_out (command arx hook eval --shell fish | string collect)
   if test -n "$_arx_out"
     eval $_arx_out
   end
@@ -214,7 +238,7 @@ _arxiph_hook
 "#
         .to_owned(),
         HookShell::PowerShell => r#"function Invoke-ArxiphHook {
-  $out = & arx hook eval --shell powershell 2>$null | Out-String
+  $out = & arx hook eval --shell powershell | Out-String
   if (-not [string]::IsNullOrWhiteSpace($out)) {
     Invoke-Expression $out
   }
@@ -236,16 +260,23 @@ Invoke-ArxiphHook
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookEvalResult {
     pub manifest_path: Option<PathBuf>,
+    pub trust_status: HookTrustStatus,
     pub exported_vars: BTreeMap<String, String>,
     pub unset_vars: Vec<String>,
-    /// Shell commands to `eval` (empty string when no `.arxiph` and nothing to clean up).
+    /// Shell commands to `eval` (empty string when no `.arxiph` and nothing to clean up, or when
+    /// `.arxiph` is untrusted/modified and nothing was previously exported).
     pub shell_script: String,
+    /// Optional stderr notice explaining why a `.arxiph` manifest was not evaluated.
+    pub notice: Option<String>,
 }
 
-/// Evaluate the shell hook for `cwd`, given `prev_exported_vars` from `ARXIPH_HOOK_VARS`.
+/// Evaluate the shell hook for `cwd`, enforcing explicit hashed trust approval via `trust_store`.
 ///
-/// - Entering a directory with `.arxiph`: exports proxy/CA/endpoint/ref variables and updates
-///   `ARXIPH_HOOK_VARS`.
+/// - Entering a directory with an **approved** `.arxiph`: validates manifest policy, exports
+///   permitted proxy/CA/endpoint/ref variables, and updates `ARXIPH_HOOK_VARS`.
+/// - Entering a directory with an **untrusted or modified** `.arxiph`: fails closed — exports
+///   nothing, unsets any previously exported variables, and returns a notice instructing the user
+///   to run `arx hook allow`.
 /// - Leaving to a directory without `.arxiph`: unsets all previously exported variables and
 ///   unsets `ARXIPH_HOOK_VARS`.
 /// - In a directory without `.arxiph` and empty `prev_exported_vars`: emits an empty script
@@ -255,32 +286,52 @@ pub fn eval_hook_for_dir(
     stop_at: Option<&Path>,
     prev_exported_vars: &[String],
     shell: HookShell,
+    trust_store: &HookTrustStore,
 ) -> Result<HookEvalResult, String> {
     let manifest_path = find_arxiph_file(cwd, stop_at);
     let Some(path) = manifest_path else {
-        if prev_exported_vars.is_empty() {
-            return Ok(HookEvalResult {
-                manifest_path: None,
-                exported_vars: BTreeMap::new(),
-                unset_vars: Vec::new(),
-                shell_script: String::new(),
-            });
-        }
-        let mut unsets = prev_exported_vars.to_vec();
-        unsets.push(HOOK_TRACKING_VAR.to_owned());
-        let script = render_shell_mutations(&BTreeMap::new(), &unsets, shell);
-        return Ok(HookEvalResult {
-            manifest_path: None,
-            exported_vars: BTreeMap::new(),
-            unset_vars: unsets,
-            shell_script: script,
-        });
+        return cleanup_only_result(None, HookTrustStatus::NoManifest, prev_exported_vars, shell, None);
     };
 
-    let raw =
-        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    let manifest = ArxiphProjectManifest::parse(&raw)?;
-    let mut exported = manifest.to_env_map();
+    let (canonical_path, raw_bytes, content_hash) = read_and_hash_manifest(&path)?;
+    let trust_status = trust_store.check_hash(&canonical_path, &content_hash)?;
+    match trust_status {
+        HookTrustStatus::Approved => {}
+        HookTrustStatus::Untrusted => {
+            let notice = format!(
+                "arx hook: '{}' is not approved; run `arx hook allow` to trust this .arxiph file.",
+                canonical_path.display()
+            );
+            return cleanup_only_result(
+                Some(canonical_path),
+                HookTrustStatus::Untrusted,
+                prev_exported_vars,
+                shell,
+                Some(notice),
+            );
+        }
+        HookTrustStatus::Modified => {
+            let notice = format!(
+                "arx hook: '{}' changed since approval; run `arx hook allow` to re-approve.",
+                canonical_path.display()
+            );
+            return cleanup_only_result(
+                Some(canonical_path),
+                HookTrustStatus::Modified,
+                prev_exported_vars,
+                shell,
+                Some(notice),
+            );
+        }
+        HookTrustStatus::NoManifest => {
+            return Err("unexpected NoManifest trust state for existing .arxiph".to_owned());
+        }
+    }
+
+    let raw = std::str::from_utf8(&raw_bytes)
+        .map_err(|e| format!("failed decoding {} as UTF-8: {e}", canonical_path.display()))?;
+    let manifest = ArxiphProjectManifest::parse(raw)?;
+    let mut exported = manifest.to_validated_env_map(trust_store.allowed_ca_dir())?;
 
     let tracked_keys: Vec<String> = exported.keys().cloned().collect();
     if !tracked_keys.is_empty() {
@@ -293,64 +344,45 @@ pub fn eval_hook_for_dir(
         .cloned()
         .collect();
 
-    let shell_script = render_shell_mutations(&exported, &unset_vars, shell);
+    let shell_script = render_shell_mutations(&exported, &unset_vars, shell)?;
     Ok(HookEvalResult {
-        manifest_path: Some(path),
+        manifest_path: Some(canonical_path),
+        trust_status: HookTrustStatus::Approved,
         exported_vars: exported,
         unset_vars,
         shell_script,
+        notice: None,
     })
 }
 
-fn render_shell_mutations(
-    exports: &BTreeMap<String, String>,
-    unsets: &[String],
+fn cleanup_only_result(
+    manifest_path: Option<PathBuf>,
+    trust_status: HookTrustStatus,
+    prev_exported_vars: &[String],
     shell: HookShell,
-) -> String {
-    let mut out = String::new();
-    for key in unsets {
-        if !is_safe_env_name(key) {
-            continue;
-        }
-        match shell {
-            HookShell::Zsh | HookShell::Bash => out.push_str(&format!("unset {key}\n")),
-            HookShell::Fish => out.push_str(&format!("set -e {key}\n")),
-            HookShell::PowerShell => out.push_str(&format!(
-                "Remove-Item -ErrorAction SilentlyContinue Env:{key}\n"
-            )),
-        }
+    notice: Option<String>,
+) -> Result<HookEvalResult, String> {
+    if prev_exported_vars.is_empty() {
+        return Ok(HookEvalResult {
+            manifest_path,
+            trust_status,
+            exported_vars: BTreeMap::new(),
+            unset_vars: Vec::new(),
+            shell_script: String::new(),
+            notice,
+        });
     }
-    for (key, val) in exports {
-        if !is_safe_env_name(key) {
-            continue;
-        }
-        match shell {
-            HookShell::Zsh | HookShell::Bash => {
-                out.push_str(&format!("export {key}={}\n", posix_single_quote(val)));
-            }
-            HookShell::Fish => {
-                out.push_str(&format!("set -gx {key} {}\n", posix_single_quote(val)));
-            }
-            HookShell::PowerShell => {
-                out.push_str(&format!("$env:{key} = {}\n", ps_single_quote(val)));
-            }
-        }
-    }
-    out
-}
-
-fn is_safe_env_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !name.as_bytes()[0].is_ascii_digit()
-}
-
-fn posix_single_quote(val: &str) -> String {
-    format!("'{}'", val.replace('\'', "'\"'\"'"))
-}
-
-fn ps_single_quote(val: &str) -> String {
-    format!("'{}'", val.replace('\'', "''"))
+    let mut unsets = prev_exported_vars.to_vec();
+    unsets.push(HOOK_TRACKING_VAR.to_owned());
+    let script = render_shell_mutations(&BTreeMap::new(), &unsets, shell)?;
+    Ok(HookEvalResult {
+        manifest_path,
+        trust_status,
+        exported_vars: BTreeMap::new(),
+        unset_vars: unsets,
+        shell_script: script,
+        notice,
+    })
 }
 
 /// Kind of reference discovered by `arx env check`.

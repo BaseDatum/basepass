@@ -455,22 +455,31 @@ pub fn run_agent_launch(
         .ok_or_else(|| CliError::usage("arx agent launch requires a command after `--`"))?;
 
     let mut env_vars = std::collections::BTreeMap::new();
-    let discovered = match manifest {
-        Some(path) => Some(path.to_path_buf()),
-        None => std::env::current_dir()
-            .ok()
-            .and_then(|cwd| arxiph_proxy::env_hook::find_arxiph_file(&cwd, None)),
-    };
-    if let Some(mpath) = discovered {
-        let raw = std::fs::read_to_string(&mpath).map_err(|err| {
-            CliError::general(format!(
-                "failed reading .arxiph manifest '{}': {err}",
-                mpath.display()
-            ))
-        })?;
-        let parsed =
-            arxiph_proxy::env_hook::ArxiphProjectManifest::parse(&raw).map_err(CliError::usage)?;
-        env_vars.extend(parsed.to_env_map());
+    match manifest {
+        Some(path) => {
+            let raw = std::fs::read_to_string(path).map_err(|err| {
+                CliError::general(format!(
+                    "failed reading .arxiph manifest '{}': {err}",
+                    path.display()
+                ))
+            })?;
+            let parsed = arxiph_proxy::env_hook::ArxiphProjectManifest::parse(&raw)
+                .map_err(CliError::usage)?;
+            let validated = parsed.to_validated_env_map(None).map_err(CliError::usage)?;
+            env_vars.extend(validated);
+        }
+        None => {
+            if let Some(mpath) = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| arxiph_proxy::env_hook::find_arxiph_file(&cwd, None))
+            {
+                let trust_store = crate::commands::env_hook::default_hook_trust_store()?;
+                let validated = trust_store
+                    .load_approved_env_map(&mpath)
+                    .map_err(CliError::usage)?;
+                env_vars.extend(validated);
+            }
+        }
     }
 
     env_vars.insert("ARXIPH_SEAT".to_owned(), seat.to_owned());

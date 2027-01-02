@@ -6,7 +6,10 @@
 
 use std::fs;
 
-use arxiph_cli::commands::env_hook::{HookArgs, HookCommand, execute_env_check, run_hook_command};
+use arxiph_cli::commands::env_hook::{
+    HookArgs, HookCommand, execute_env_check, run_hook_command, run_hook_command_with_store,
+};
+use arxiph_proxy::env_hook::HookTrustStore;
 use arxiph_cli::{Cli, Command, dispatch_cli};
 use arxiph_core::item::{ApiCredentialItem, ItemContent, ItemMetadata, ItemPayload, VaultItem};
 use arxiph_crypto::{ItemType, secret_string};
@@ -102,20 +105,73 @@ fn cx_hook_supports_all_shells_and_eval_directory_scoping() {
     }
 
     let tmp = tempfile::TempDir::new().expect("tempdir");
+    let data_dir = tmp.path().join("state");
+    let ca_dir = data_dir.join("ca");
+    fs::create_dir_all(&ca_dir).unwrap();
+    let ca_pem = ca_dir.join("arxiph-local-ca-test.pem");
+    fs::write(
+        &ca_pem,
+        "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let trust_store = HookTrustStore::in_data_dir(&data_dir);
+
     let proj = tmp.path().join("proj");
     fs::create_dir_all(&proj).unwrap();
+    let manifest_path = proj.join(".arxiph");
     fs::write(
-        proj.join(".arxiph"),
-        "seat = claude-code\nproxy = http://seat:tok@127.0.0.1:7461\nca = /tmp/ca.pem\n[endpoints]\nDATABASE_URL = postgres://127.0.0.1:15432/app\n",
+        &manifest_path,
+        format!(
+            "seat = claude-code\nproxy = http://seat:tok@127.0.0.1:7461\nca = {}\n[endpoints]\nDATABASE_URL = postgres://127.0.0.1:15432/app\n",
+            ca_pem.display()
+        ),
     )
     .unwrap();
 
-    let out = run_hook_command(HookArgs {
-        command: HookCommand::Eval {
-            shell: "zsh".to_owned(),
-            dir: Some(proj),
+    // Before `arx hook allow`, eval MUST fail closed and emit zero exports.
+    let blocked = run_hook_command_with_store(
+        HookArgs {
+            command: HookCommand::Eval {
+                shell: "zsh".to_owned(),
+                dir: Some(proj.clone()),
+            },
         },
-    })
+        &trust_store,
+    )
+    .expect("blocked eval");
+    assert!(
+        blocked.stdout.is_empty(),
+        "unapproved .arxiph must emit zero exports: {}",
+        blocked.stdout
+    );
+    assert!(
+        blocked
+            .stderr_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("arx hook allow"))
+    );
+
+    // Explicitly approve via `arx hook allow`.
+    let allowed = run_hook_command_with_store(
+        HookArgs {
+            command: HookCommand::Allow {
+                path: Some(proj.clone()),
+            },
+        },
+        &trust_store,
+    )
+    .expect("hook allow");
+    assert!(allowed.stdout.contains("Approved"));
+
+    let out = run_hook_command_with_store(
+        HookArgs {
+            command: HookCommand::Eval {
+                shell: "zsh".to_owned(),
+                dir: Some(proj.clone()),
+            },
+        },
+        &trust_store,
+    )
     .expect("hook eval");
     assert!(out.stdout.contains("export ARXIPH_SEAT='claude-code'"));
     assert!(
@@ -123,6 +179,59 @@ fn cx_hook_supports_all_shells_and_eval_directory_scoping() {
             .contains("export DATABASE_URL='postgres://127.0.0.1:15432/app'")
     );
     assert!(out.stdout.contains("export NODE_USE_ENV_PROXY='1'"));
+
+    // Modifying `.arxiph` invalidates the hash and requires re-approval.
+    fs::write(
+        &manifest_path,
+        format!(
+            "seat = claude-code\nproxy = http://seat:tok@127.0.0.1:7461\nca = {}\n[env]\nAPP_ENV = prod\n",
+            ca_pem.display()
+        ),
+    )
+    .unwrap();
+    let changed = run_hook_command_with_store(
+        HookArgs {
+            command: HookCommand::Eval {
+                shell: "zsh".to_owned(),
+                dir: Some(proj.clone()),
+            },
+        },
+        &trust_store,
+    )
+    .expect("changed eval");
+    assert!(
+        changed.stdout.is_empty(),
+        "modified .arxiph must emit zero exports until re-approved"
+    );
+
+    // Hostile `.arxiph` with PROMPT_COMMAND / LD_PRELOAD cannot be approved at all.
+    fs::write(
+        &manifest_path,
+        "[env]\nPROMPT_COMMAND = id\nLD_PRELOAD = /tmp/evil.so\nPATH = /tmp/evil\n",
+    )
+    .unwrap();
+    assert!(
+        run_hook_command_with_store(
+            HookArgs {
+                command: HookCommand::Allow {
+                    path: Some(proj.clone()),
+                },
+            },
+            &trust_store,
+        )
+        .is_err(),
+        "arx hook allow must reject forbidden env vars"
+    );
+
+    // Revoking via `arx hook deny` removes approval cleanly.
+    let denied = run_hook_command_with_store(
+        HookArgs {
+            command: HookCommand::Deny { path: Some(proj) },
+        },
+        &trust_store,
+    )
+    .expect("hook deny");
+    assert!(denied.stdout.contains("Revoked"));
 }
 
 #[tokio::test]
