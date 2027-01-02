@@ -55,12 +55,12 @@ pub struct FfiVirtualDeviceStatus {
     pub headline: String,
     /// One plain line explaining the state (never an error).
     pub detail: String,
-    /// Private Base detail code (`5010`..`5027`), when reported.
+    /// Private Base detail code (`5010`..`5029`), when reported.
     pub code: Option<u32>,
 }
 
 fn map_status(status: &VirtualDeviceAccessStatus, signed_in: bool) -> FfiVirtualDeviceStatus {
-    let (headline, detail) = status.access.status_text(signed_in);
+    let (headline, detail) = status.status_text(signed_in);
     FfiVirtualDeviceStatus {
         access: status.access.into(),
         signed_in,

@@ -1235,7 +1235,12 @@ fn mount_create_send_modal(
             .wrap()
             .w_full(),
         );
-        if !needs_sign_in && unlocked.contacts.account.signed_in {
+        // E5029: the account's month is held by another vault; a retry is refused the same way.
+        let claimed_elsewhere = unlocked
+            .sync_summary
+            .as_ref()
+            .is_some_and(|s| s.virtual_device.is_claimed_by_other_storage());
+        if !needs_sign_in && !claimed_elsewhere && unlocked.contacts.account.signed_in {
             let connecting = unlocked.vd_connecting;
             // Honour the connect backoff (rate limit, renewal not due): never a retry loop.
             let held = crate::views::sync_diagnostics::vd_retry_text(
@@ -1782,6 +1787,13 @@ pub fn offline_send_unavailable_text(unlocked: &ZeroizingVaultState) -> String {
         .as_ref()
         .map(|s| s.virtual_device.clone())
         .unwrap_or_default();
+    if vd.is_claimed_by_other_storage() {
+        return format!(
+            "Offline Sends need your Virtual Device. {} (E{})",
+            arxiph_store::VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL,
+            arxiph_store::VD_CODE_CLAIMED_BY_OTHER_STORAGE
+        );
+    }
     let state = match vd.access {
         A::Unknown => "not connected yet",
         A::Connected | A::GracePeriod => "connecting",

@@ -323,9 +323,7 @@ fn build_sync_status_card(
             .as_deref()
             .or(state.client_config.virtual_device.as_deref())
             .filter(|_| !hosted.is_attached());
-        let (vd_headline, vd_detail) = hosted
-            .access
-            .status_text(unlocked.contacts.account.signed_in);
+        let (vd_headline, vd_detail) = hosted.status_text(unlocked.contacts.account.signed_in);
         // Not connected: the Private Base code says which step refused (support can act on it).
         let vd_detail = match hosted.code {
             Some(code)
@@ -336,11 +334,14 @@ fn build_sync_status_card(
             }
             _ => vd_detail.to_owned(),
         };
-        let vd_detail =
-            match vd_retry_text(hosted.retry_after_unix_secs, unlocked.totp_now_unix_secs) {
-                Some(retry) => format!("{vd_detail} {retry}"),
-                None => vd_detail,
-            };
+        // E5029 has no date to wait for: never a countdown.
+        let vd_retry = hosted
+            .retry_after_unix_secs
+            .filter(|_| !hosted.is_claimed_by_other_storage());
+        let vd_detail = match vd_retry_text(vd_retry, unlocked.totp_now_unix_secs) {
+            Some(retry) => format!("{vd_detail} {retry}"),
+            None => vd_detail,
+        };
         let vd_value = match vd_endpoint {
             Some(endpoint) => text(endpoint)
                 .key("sync-diag/vd-value")

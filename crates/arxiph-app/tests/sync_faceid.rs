@@ -24,6 +24,7 @@ use arxiph_app::{AppState, DEFAULT_WINDOW_SIZE, build_app};
 use arxiph_crypto::secret::secret_string;
 use arxiph_platform::unlock::{KdfTargetProfile, KeystoreBackendStatus, UnlockController};
 use arxiph_store::{
+    VD_CODE_CLAIMED_BY_OTHER_STORAGE, VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL,
     VIRTUAL_DEVICE_NOT_SET_UP_DETAIL as VD_NOT_SET_UP_DETAIL, VirtualDeviceAccess,
     VirtualDeviceAccessStatus,
 };
@@ -175,6 +176,57 @@ fn hosted_virtual_device_status_renders_neutral_one_liners() {
     assert_eq!(
         VirtualDeviceAccess::Unknown.status_text(false).1,
         VD_NOT_SET_UP_DETAIL
+    );
+}
+
+/// `E5029`: the account's month is held by another vault. Sync & Devices says so, with no
+/// "Next try in …" countdown even when the connect gate is holding; `E5013` keeps its countdown.
+#[test]
+fn virtual_device_claimed_by_other_storage_renders_text_without_countdown() {
+    let render = |code: u32| {
+        let mut state = sync_panel_state();
+        let unlocked = state.unlocked_mut().expect("unlocked demo vault");
+        unlocked.contacts.account.configured = true;
+        unlocked.contacts.account.signed_in = true;
+        let now = unlocked.totp_now_unix_secs;
+        unlocked
+            .sync_summary
+            .as_mut()
+            .expect("demo sync summary")
+            .virtual_device = VirtualDeviceAccessStatus {
+            access: VirtualDeviceAccess::Unavailable,
+            endpoint: None,
+            code: Some(code),
+            retry_after_unix_secs: Some(now + 3_600),
+        };
+        let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        (
+            text_of(&rt, "sync-diag/vd-status"),
+            text_of(&rt, "sync-diag/vd-detail").expect("Virtual Device detail"),
+        )
+    };
+
+    let (headline, detail) = render(VD_CODE_CLAIMED_BY_OTHER_STORAGE);
+    assert_eq!(headline.as_deref(), Some("Not connected"));
+    assert_eq!(
+        detail,
+        format!("{VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL} (E5029)")
+    );
+    assert_eq!(
+        VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL,
+        "The included month for this account is in use by another vault."
+    );
+    assert!(!detail.contains("Next try"), "no countdown: {detail}");
+
+    let (_, not_due) = render(5013);
+    assert!(
+        not_due.starts_with(VirtualDeviceAccess::Unavailable.status_text(true).1)
+            && not_due.contains("(E5013)")
+            && not_due.contains("Next try in"),
+        "E5013 unchanged: {not_due}"
     );
 }
 

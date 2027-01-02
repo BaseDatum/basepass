@@ -53,11 +53,12 @@ pub struct VirtualDeviceAccessStatus {
     /// Virtual Device endpoint the engine resolved, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// Private Base detail code (`5010`..`5027`), when the engine reported one.
+    /// Private Base detail code (`5010`..`5029`), when the engine reported one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<u32>,
     /// Earliest time (Unix seconds) Arxiph asks Private Base to connect again
-    /// ([`VdConnectGate`]); `None` when a connect may run now.
+    /// ([`VdConnectGate`]); `None` when a connect may run now, and always `None` for
+    /// [`VD_CODE_CLAIMED_BY_OTHER_STORAGE`] (no date to wait for, so no countdown is shown).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_unix_secs: Option<u64>,
 }
@@ -66,6 +67,10 @@ pub struct VirtualDeviceAccessStatus {
 pub const VD_CODE_RENEWAL_NOT_DUE: u32 = 5013;
 /// Private Base `E5017` (`PB_VD_RATE_LIMITED`): token issuance rate limit (10 an hour per user).
 pub const VD_CODE_RATE_LIMITED: u32 = 5017;
+/// Private Base `E5029` (`PB_VD_CLAIMED_BY_OTHER_STORAGE`): this storage is unpaid while the
+/// account's current month is held by another storage (vault) of the same account. Reported as
+/// `Unavailable` with no `renew_after`: nothing to count down to.
+pub const VD_CODE_CLAIMED_BY_OTHER_STORAGE: u32 = 5029;
 
 /// First wait after a rate limit (`E5017`): the control plane allows 10 token calls an hour per
 /// user, and the engine does not pass `retry_after_ms` through, so wait one slot (6 min).
@@ -136,6 +141,12 @@ impl VdConnectGate {
                 self.failures = self.failures.saturating_add(1);
                 let wait = match code {
                     Some(VD_CODE_RENEWAL_NOT_DUE) => 0,
+                    // Asking again is refused the same way until the month or plan changes;
+                    // hold quietly for the cap (no growing backoff, no countdown shown).
+                    Some(VD_CODE_CLAIMED_BY_OTHER_STORAGE) => {
+                        self.failures = 0;
+                        BACKOFF_CAP_SECS
+                    }
                     Some(VD_CODE_RATE_LIMITED) => backoff(RATE_LIMIT_BASE_SECS, self.failures),
                     _ => backoff(FAILURE_BASE_SECS, self.failures),
                 };
@@ -169,6 +180,10 @@ pub const VIRTUAL_DEVICE_NOT_SET_UP_DETAIL: &str = "Peer-to-peer sync · no off-
 
 /// `SignInRequired` while signed in: the account has no verified contact (passkey-only).
 pub const VIRTUAL_DEVICE_NEEDS_VERIFIED_EMAIL_DETAIL: &str = "Peer-to-peer sync · no off-device copy. Your account has no verified email: sign out, then sign in with your email.";
+
+/// `Unavailable` with [`VD_CODE_CLAIMED_BY_OTHER_STORAGE`] (`E5029`).
+pub const VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL: &str =
+    "The included month for this account is in use by another vault.";
 
 impl VirtualDeviceAccess {
     /// Headline and one-line detail for the Virtual Device row, identical on every platform.
@@ -221,6 +236,38 @@ impl VirtualDeviceAccessStatus {
             VirtualDeviceAccess::Connected | VirtualDeviceAccess::GracePeriod
         )
     }
+
+    /// `true` for `Unavailable` / `E5029`: the account's month is held by another vault, so
+    /// there is no date to wait for and retrying does not help.
+    #[must_use]
+    pub const fn is_claimed_by_other_storage(&self) -> bool {
+        matches!(self.access, VirtualDeviceAccess::Unavailable)
+            && matches!(self.code, Some(VD_CODE_CLAIMED_BY_OTHER_STORAGE))
+    }
+
+    /// Headline and detail for the Virtual Device row ([`VirtualDeviceAccess::status_text`],
+    /// refined by the Private Base code where the code changes what the user should know).
+    #[must_use]
+    pub const fn status_text(&self, signed_in: bool) -> (&'static str, &'static str) {
+        if self.is_claimed_by_other_storage() {
+            return (
+                "Not connected",
+                VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL,
+            );
+        }
+        self.access.status_text(signed_in)
+    }
+
+    /// This status with the gate's next-connect time, dropped for `E5029` (no countdown).
+    #[cfg(feature = "sync")]
+    fn with_retry_after(self, retry_after_unix_secs: Option<u64>) -> Self {
+        let retry_after_unix_secs =
+            retry_after_unix_secs.filter(|_| !self.is_claimed_by_other_storage());
+        Self {
+            retry_after_unix_secs,
+            ..self
+        }
+    }
 }
 
 #[cfg(feature = "sync")]
@@ -234,7 +281,9 @@ impl From<&privatebase::VirtualDeviceStatus> for VirtualDeviceAccessStatus {
             S::SignInRequired => VirtualDeviceAccess::SignInRequired,
             S::NeedsPurchase => VirtualDeviceAccess::NeedsPurchase,
             S::Revoked => VirtualDeviceAccess::Revoked,
-            S::Unavailable => VirtualDeviceAccess::Unavailable,
+            // Ephemeral storage without virtual-device credit (`E5028`, client-side only):
+            // Arxiph opens ephemeral storage only in tests; no copy is possible on it.
+            S::Unavailable | S::EphemeralStorage => VirtualDeviceAccess::Unavailable,
         };
         Self {
             access,
@@ -307,10 +356,7 @@ impl ArxiphVault {
             storage_id_prefix = storage.as_deref().unwrap_or("-"),
             "hosted virtual device connect"
         );
-        Ok(VirtualDeviceAccessStatus {
-            retry_after_unix_secs: retry_after,
-            ..mapped
-        })
+        Ok(mapped.with_retry_after(retry_after))
     }
 
     /// Let the next Virtual Device connect run at once (after a new sign-in).
@@ -348,10 +394,7 @@ impl ArxiphVault {
             }
             gate.retry_after(unix_now_secs())
         };
-        VirtualDeviceAccessStatus {
-            retry_after_unix_secs: retry_after,
-            ..mapped
-        }
+        mapped.with_retry_after(retry_after)
     }
 }
 
@@ -400,6 +443,10 @@ mod tests {
                 VirtualDeviceState::Unavailable,
                 VirtualDeviceAccess::Unavailable,
             ),
+            (
+                VirtualDeviceState::EphemeralStorage,
+                VirtualDeviceAccess::Unavailable,
+            ),
         ];
         for (state, expected) in cases {
             let mapped = VirtualDeviceAccessStatus::from(&engine_status(state, Some(5010)));
@@ -438,6 +485,37 @@ mod tests {
             };
             assert!(status.is_attached(), "{access:?}");
         }
+    }
+
+    #[test]
+    fn claimed_by_other_storage_has_its_own_text_and_no_countdown() {
+        let mapped = VirtualDeviceAccessStatus::from(&engine_status(
+            VirtualDeviceState::Unavailable,
+            Some(VD_CODE_CLAIMED_BY_OTHER_STORAGE),
+        ))
+        .with_retry_after(Some(u64::MAX));
+        assert!(mapped.is_claimed_by_other_storage());
+        assert_eq!(mapped.retry_after_unix_secs, None);
+        assert_eq!(
+            mapped.status_text(true),
+            (
+                "Not connected",
+                VIRTUAL_DEVICE_CLAIMED_BY_OTHER_STORAGE_DETAIL
+            )
+        );
+
+        // E5013 keeps the generic unavailable line and its renew countdown.
+        let not_due = VirtualDeviceAccessStatus::from(&engine_status(
+            VirtualDeviceState::Unavailable,
+            Some(VD_CODE_RENEWAL_NOT_DUE),
+        ))
+        .with_retry_after(Some(42));
+        assert!(!not_due.is_claimed_by_other_storage());
+        assert_eq!(not_due.retry_after_unix_secs, Some(42));
+        assert_eq!(
+            not_due.status_text(true),
+            VirtualDeviceAccess::Unavailable.status_text(true)
+        );
     }
 
     #[test]
@@ -517,6 +595,23 @@ mod gate_tests {
         assert_eq!(gate.retry_after(T), None);
 
         // A new sign-in or sign-out starts clean.
+        gate.reset();
+        assert!(gate.allows(T));
+    }
+
+    #[test]
+    fn claimed_by_other_storage_holds_for_the_cap_without_growing() {
+        let mut gate = VdConnectGate::default();
+        for _ in 0..5 {
+            gate.record(
+                VirtualDeviceAccess::Unavailable,
+                Some(VD_CODE_CLAIMED_BY_OTHER_STORAGE),
+                None,
+                T,
+            );
+            assert_eq!(gate.retry_after(T), Some(T + BACKOFF_CAP_SECS));
+        }
+        assert!(gate.allows(T + BACKOFF_CAP_SECS));
         gate.reset();
         assert!(gate.allows(T));
     }

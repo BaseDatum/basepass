@@ -487,6 +487,34 @@ fn offline_send_explains_unavailable_virtual_device_with_code_and_retry() {
     assert!(rt.find("sends/offline-sign-in-btn").is_some());
 }
 
+/// `E5029`: offline Sends explain that another vault holds the account's month, with no
+/// countdown and no Retry (a retry is refused the same way).
+#[test]
+fn claimed_by_other_storage_offline_send_has_no_retry_or_countdown() {
+    let rt = runtime(
+        |state: &mut AppState| {
+            arxiph_app::views_state::scene_views_sends_create_vd_unavailable(state);
+            if let Some(u) = state.unlocked_mut() {
+                let now = u.totp_now_unix_secs;
+                if let Some(summary) = u.sync_summary.as_mut() {
+                    summary.virtual_device.code = Some(5029);
+                    summary.virtual_device.retry_after_unix_secs = Some(now + 3_600);
+                }
+            }
+        },
+        DEFAULT_WINDOW_SIZE,
+    );
+    assert_eq!(
+        text_of(&rt, "sends/offline-disabled-note").as_deref(),
+        Some(
+            "Offline Sends need your Virtual Device. The included month for this account is in \
+             use by another vault. (E5029)"
+        )
+    );
+    assert!(rt.find("sends/offline-retry-after").is_none());
+    assert!(rt.find("sends/offline-retry-btn").is_none());
+}
+
 // ── PB desk 20:43: a 429 is never retried at once ───────────────────────────────────────────
 
 #[test]
