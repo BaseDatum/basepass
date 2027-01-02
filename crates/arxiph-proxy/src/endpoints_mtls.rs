@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::endpoints::{
     EndpointTlsOverrides, ProtocolEndpointConfig, connect_upstream_tls, is_http_request_prefix,
-    read_crlf_line_bounded,
+    read_crlf_line_bounded, reject_and_close,
 };
 use crate::policy::{PolicyEngine, ProxyAuditAction, SecretResolver};
 
@@ -62,17 +62,11 @@ pub(crate) async fn handle_mtls_client(
                 ProxyAuditAction::BlockedUnauthorized,
                 "missing ARXIPH-AUTH prelude on mTLS endpoint",
             );
-            let _ = client
-                .write_all(b"ARXIPH-ERR authentication required\r\n")
-                .await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, b"ARXIPH-ERR authentication required\r\n").await;
             return Err(err);
         }
         Err(_) => {
-            let _ = client
-                .write_all(b"ARXIPH-ERR authentication timed out\r\n")
-                .await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, b"ARXIPH-ERR authentication timed out\r\n").await;
             return Ok(());
         }
     };
@@ -87,10 +81,11 @@ pub(crate) async fn handle_mtls_client(
             ProxyAuditAction::BlockedUnauthorized,
             "rejected cross-protocol HTTP request on mTLS endpoint",
         );
-        let _ = client
-            .write_all(b"ARXIPH-ERR cross-protocol HTTP request rejected\r\n")
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(
+            &mut client,
+            b"ARXIPH-ERR cross-protocol HTTP request rejected\r\n",
+        )
+        .await;
         return Ok(());
     }
 
@@ -104,10 +99,7 @@ pub(crate) async fn handle_mtls_client(
             ProxyAuditAction::BlockedUnauthorized,
             "missing ARXIPH-AUTH prefix on mTLS endpoint",
         );
-        let _ = client
-            .write_all(b"ARXIPH-ERR authentication required\r\n")
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, b"ARXIPH-ERR authentication required\r\n").await;
         return Ok(());
     };
 
@@ -125,10 +117,7 @@ pub(crate) async fn handle_mtls_client(
                 ProxyAuditAction::BlockedUnauthorized,
                 "malformed ARXIPH-AUTH prelude on mTLS endpoint",
             );
-            let _ = client
-                .write_all(b"ARXIPH-ERR invalid authentication header\r\n")
-                .await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, b"ARXIPH-ERR invalid authentication header\r\n").await;
             return Ok(());
         }
     };
@@ -143,10 +132,7 @@ pub(crate) async fn handle_mtls_client(
             ProxyAuditAction::BlockedUnauthorized,
             "invalid, expired, or unknown seat proxy token on mTLS endpoint",
         );
-        let _ = client
-            .write_all(b"ARXIPH-ERR invalid or expired seat token\r\n")
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, b"ARXIPH-ERR invalid or expired seat token\r\n").await;
         return Ok(());
     };
     drop(client_token);
@@ -156,10 +142,7 @@ pub(crate) async fn handle_mtls_client(
         .authorize_endpoint_use(&seat, &cfg.id, &cfg.name, &cfg.upstream_host, "MTLS")
         .await
     {
-        let _ = client
-            .write_all(format!("ARXIPH-ERR {reason}\r\n").as_bytes())
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, format!("ARXIPH-ERR {reason}\r\n").as_bytes()).await;
         return Ok(());
     }
 
@@ -174,10 +157,7 @@ pub(crate) async fn handle_mtls_client(
             ProxyAuditAction::BlockedLocked,
             "vault is locked",
         );
-        let _ = client
-            .write_all(b"ARXIPH-ERR Arxiph vault is locked\r\n")
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, b"ARXIPH-ERR Arxiph vault is locked\r\n").await;
         return Ok(());
     }
 

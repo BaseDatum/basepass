@@ -16,7 +16,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -263,6 +263,27 @@ pub(crate) fn is_http_request_prefix(line: &str) -> bool {
         || upper.starts_with("HOST:")
         || upper.contains(" HTTP/1.")
         || upper.contains(" HTTP/2")
+}
+
+/// Write a rejection reply, half-close the write side (`FIN`), and briefly drain any unread
+/// client bytes before dropping the socket. On Windows Winsock2, closing a TCP socket while
+/// unread bytes remain in the receive buffer sends TCP `RST` (`WSAECONNRESET`), which can
+/// discard the just-flushed rejection message before the client reads it.
+pub(crate) async fn reject_and_close(client: &mut TcpStream, message: &[u8]) {
+    let _ = client.write_all(message).await;
+    let _ = client.flush().await;
+    let _ = client.shutdown().await;
+    let mut drain = [0u8; 512];
+    let mut drained = 0usize;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(50), async {
+        while drained < 4096 {
+            match client.read(&mut drain).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained += n,
+            }
+        }
+    })
+    .await;
 }
 
 pub(crate) async fn read_crlf_line_bounded<R: AsyncRead + Unpin>(

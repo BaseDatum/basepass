@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::endpoints::{
     EndpointTlsOverrides, ProtocolEndpointConfig, connect_upstream_tls, is_http_request_prefix,
-    read_crlf_line_bounded,
+    read_crlf_line_bounded, reject_and_close,
 };
 use crate::policy::{PolicyEngine, ProxyAuditAction, SecretResolver};
 
@@ -58,10 +58,11 @@ pub(crate) async fn handle_redis_client(
                 ProxyAuditAction::BlockedUnauthorized,
                 "rejected cross-protocol HTTP request on Redis endpoint",
             );
-            let _ = client
-                .write_all(b"-ERR cross-protocol HTTP request rejected\r\n")
-                .await;
-            let _ = client.flush().await;
+            reject_and_close(
+                &mut client,
+                b"-ERR cross-protocol HTTP request rejected\r\n",
+            )
+            .await;
             return Ok(());
         }
         Ok(Err(RedisClientAuthError::MissingAuth)) => {
@@ -74,21 +75,16 @@ pub(crate) async fn handle_redis_client(
                 ProxyAuditAction::BlockedUnauthorized,
                 "local Redis client did not authenticate with seat token",
             );
-            let _ = client
-                .write_all(b"-NOAUTH Authentication required.\r\n")
-                .await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, b"-NOAUTH Authentication required.\r\n").await;
             return Ok(());
         }
         Ok(Err(RedisClientAuthError::InvalidSyntax(msg))) => {
-            let _ = client.write_all(format!("-ERR {msg}\r\n").as_bytes()).await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, format!("-ERR {msg}\r\n").as_bytes()).await;
             return Ok(());
         }
         Ok(Err(RedisClientAuthError::Io(err))) => return Err(err),
         Err(_) => {
-            let _ = client.write_all(b"-ERR authentication timed out\r\n").await;
-            let _ = client.flush().await;
+            reject_and_close(&mut client, b"-ERR authentication timed out\r\n").await;
             return Ok(());
         }
     };
@@ -103,10 +99,11 @@ pub(crate) async fn handle_redis_client(
             ProxyAuditAction::BlockedUnauthorized,
             "invalid, expired, or unknown seat proxy token on Redis endpoint",
         );
-        let _ = client
-            .write_all(b"-WRONGPASS invalid or expired Arxiph seat token\r\n")
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(
+            &mut client,
+            b"-WRONGPASS invalid or expired Arxiph seat token\r\n",
+        )
+        .await;
         return Ok(());
     };
     drop(client_token);
@@ -116,10 +113,7 @@ pub(crate) async fn handle_redis_client(
         .authorize_endpoint_use(&seat, &cfg.id, &cfg.name, &cfg.upstream_host, "REDIS")
         .await
     {
-        let _ = client
-            .write_all(format!("-ERR {reason}\r\n").as_bytes())
-            .await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, format!("-ERR {reason}\r\n").as_bytes()).await;
         return Ok(());
     }
 
@@ -134,8 +128,7 @@ pub(crate) async fn handle_redis_client(
             ProxyAuditAction::BlockedLocked,
             "vault is locked",
         );
-        let _ = client.write_all(b"-ERR Arxiph vault is locked\r\n").await;
-        let _ = client.flush().await;
+        reject_and_close(&mut client, b"-ERR Arxiph vault is locked\r\n").await;
         return Ok(());
     }
 
