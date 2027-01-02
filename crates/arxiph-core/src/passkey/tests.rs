@@ -868,13 +868,13 @@ fn verified_android_asset_links_enforces_package_cert_relation_and_rp_id() {
             .expect("DAL-verified make_credential must succeed");
     assert!(created.auth_data.attested_credential_data.is_some());
 
-    let bad_get = sample_get_request("other.com", None, None, true);
+    let bad_get = sample_get_request("other.com", [0xCD; 32], None, None, true);
     assert!(matches!(
         block_on(auth.get_assertion_for_verified_android_app(&verified, bad_get)),
         Err(PasskeyError::InvalidRpId { .. })
     ));
 
-    let ok_get = sample_get_request("example.com", None, None, true);
+    let ok_get = sample_get_request("example.com", [0xCD; 32], None, None, true);
     let asserted = block_on(auth.get_assertion_for_verified_android_app(&verified, ok_get))
         .expect("DAL-verified get_assertion must succeed");
     assert!(!asserted.signature.is_empty());
