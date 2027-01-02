@@ -310,6 +310,19 @@ pub enum WorkerCommand {
     SetLiveWatches {
         on: bool,
     },
+    /// Internal loopback: attach handles/contacts after onboarding Recovery Kit preparation.
+    #[doc(hidden)]
+    AttachContacts,
+    /// Internal loopback: adopt an already-open recovered `PrivateBase` handle without closing
+    /// and reopening it (preserves the approver's live peer address in `SyncService`).
+    #[doc(hidden)]
+    AdoptRecoveredVault {
+        path: PathBuf,
+        pb: Arc<privatebase::PrivateBase>,
+        vault_name: String,
+        profile: VaultProfile,
+        client_config: PrivateBaseProjectConfig,
+    },
     CreateLanPairingOffer,
     ConfirmLanPairing {
         nonce: [u8; 16],
@@ -620,6 +633,18 @@ impl fmt::Debug for WorkerCommand {
             Self::SetLiveWatches { on } => {
                 f.debug_struct("SetLiveWatches").field("on", on).finish()
             }
+            Self::AttachContacts => f.write_str("AttachContacts"),
+            Self::AdoptRecoveredVault {
+                path,
+                vault_name,
+                profile,
+                ..
+            } => f
+                .debug_struct("AdoptRecoveredVault")
+                .field("path", path)
+                .field("vault_name", vault_name)
+                .field("profile", profile)
+                .finish(),
             Self::CreateLanPairingOffer => f.write_str("CreateLanPairingOffer"),
             Self::ConfirmLanPairing { approve, .. } => f
                 .debug_struct("ConfirmLanPairing")
@@ -1436,16 +1461,27 @@ impl VaultWorkerHandle {
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 ON_VAULT_WORKER_THREAD.set(true);
-                let rt = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt,
-                    Err(err) => {
-                        worker_inbox.push(WorkerEvent::Error {
-                            message: format!("failed to start vault worker runtime: {err}"),
-                        });
-                        return;
+                let rt = {
+                    #[cfg(any(target_os = "ios", target_os = "android"))]
+                    let mut builder = tokio::runtime::Builder::new_current_thread();
+                    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+                    let mut builder = {
+                        // Keep `iroh` QUIC transport and `SyncService` tasks responsive while
+                        // `run_worker_loop` executes synchronous SQLite DDL or Argon2id KDF.
+                        let mut b = tokio::runtime::Builder::new_multi_thread();
+                        b.worker_threads(2)
+                            .thread_name("arxiph-vault-io")
+                            .thread_stack_size(8 * 1024 * 1024);
+                        b
+                    };
+                    match builder.enable_all().build() {
+                        Ok(rt) => rt,
+                        Err(err) => {
+                            worker_inbox.push(WorkerEvent::Error {
+                                message: format!("failed to start vault worker runtime: {err}"),
+                            });
+                            return;
+                        }
                     }
                 };
                 rt.block_on(run_worker_loop(
@@ -1479,6 +1515,9 @@ impl VaultWorkerHandle {
     pub fn send(&self, cmd: WorkerCommand) -> bool {
         if matches!(cmd, WorkerCommand::Suspend { .. }) {
             self.lock_open_vault_for_suspend();
+            return self.urgent_tx.send(cmd).is_ok();
+        }
+        if matches!(cmd, WorkerCommand::PrepareRecoveryKit) {
             return self.urgent_tx.send(cmd).is_ok();
         }
         self.tx.send(cmd).is_ok()
@@ -1595,6 +1634,9 @@ struct WorkerState {
     /// Live park-while-locked and background-drain counter updates.
     park_status_sub: Option<ParkStatusSubscription>,
     contacts: crate::contacts_worker::ContactsWorkerState,
+    /// `true` when post-unlock `attach_contacts` was deferred during onboarding Step 3 -> Step 4
+    /// so `PrepareRecoveryKit` runs immediately without waiting on contacts/handles DDL.
+    contacts_attach_pending: bool,
     change_task: Option<tokio::task::JoinHandle<()>>,
     watchtower: WatchtowerEngine,
     client_config: PrivateBaseProjectConfig,
@@ -1717,6 +1759,7 @@ async fn run_worker_loop(
         recovery_status_sub: None,
         park_status_sub: None,
         contacts: crate::contacts_worker::ContactsWorkerState::default(),
+        contacts_attach_pending: false,
         change_task: None,
         watchtower: WatchtowerEngine::new(),
         client_config: PrivateBaseProjectConfig::default(),
@@ -1869,7 +1912,7 @@ async fn run_worker_loop(
                 handle_prepare_recovery_kit(&mut state, &inbox);
             }
             WorkerCommand::ConfirmRecoveryKit { answers } => {
-                handle_confirm_recovery_kit(&mut state, &answers, &inbox);
+                handle_confirm_recovery_kit(&mut state, &answers, &inbox).await;
             }
             WorkerCommand::Lock => {
                 state.ipc_approvals.cancel_all();
@@ -2425,6 +2468,34 @@ async fn run_worker_loop(
                     state.display_watches.clear();
                 }
             }
+            WorkerCommand::AttachContacts => {
+                if state.contacts_attach_pending {
+                    state.contacts_attach_pending = false;
+                    attach_contacts(&mut state, &inbox).await;
+                }
+            }
+            WorkerCommand::AdoptRecoveredVault {
+                path,
+                pb,
+                vault_name,
+                profile,
+                client_config,
+            } => {
+                state.client_config = client_config;
+                state.vault_name = vault_name.clone();
+                state.vault_profile = profile;
+                let open_opts = VaultOpenOptions::new(vault_name)
+                    .with_profile(profile)
+                    .with_privatebase_options(local_vault_privatebase_options(&state));
+                match ArxiphVault::from_recovered_privatebase(pb, open_opts)
+                    .and_then(|joined| adopt_joined_vault(&mut state, path, joined, false, &inbox))
+                {
+                    Ok(()) => {}
+                    Err(err) => inbox.push(WorkerEvent::Error {
+                        message: format!("unable to adopt recovered vault: {err}"),
+                    }),
+                }
+            }
             WorkerCommand::CreateDeviceInvite => {
                 // The new device must adopt this account's master password: never invite while
                 // this device's password was never shared (set before account-wide passwords).
@@ -2434,7 +2505,8 @@ async fn run_worker_loop(
                     inbox.push(WorkerEvent::AccountPasswordNeededForInvite);
                     continue;
                 }
-                if let Some(vault) = state.vault.as_ref() {
+                if let Some(vault) = state.vault.as_ref().map(Arc::clone) {
+                    wait_for_reopened_sync(&vault).await;
                     match vault.create_device_invite() {
                         Ok(invite_token) => {
                             if let Some(prev) = state.invite_broadcast.take() {
@@ -3205,11 +3277,9 @@ async fn run_worker_loop(
                         state.qr_request_task = Some(tokio::spawn(async move {
                             match req.wait().await {
                                 Ok(recovered_pb) => {
-                                    recovered_pb.close().await;
-                                    // Private Base Recovery Kits belong to the account, not per
-                                    // device: joining never generates a second Recovery Kit. The
-                                    // joined vault has no unlock method yet, so onboarding stays
-                                    // on mandatory master-password creation until one exists.
+                                    // Keep `recovered_pb` open so `SyncService` retains the
+                                    // approver's live peer address in its bootstrap peers instead
+                                    // of dropping it on close/reopen.
                                     if let Err(err) = save_onboarding_stage(
                                         &target_path,
                                         OnboardingStage::MasterPasswordRequired,
@@ -3225,12 +3295,14 @@ async fn run_worker_loop(
                                     task_inbox.push(WorkerEvent::QrRecoveryCompleted {
                                         device_id_hex: "recovered".to_owned(),
                                     });
-                                    let _ = refresh_cmd_tx.send(WorkerCommand::OpenVault {
-                                        path: target_path,
-                                        vault_name,
-                                        profile,
-                                        client_config,
-                                    });
+                                    let _ =
+                                        refresh_cmd_tx.send(WorkerCommand::AdoptRecoveredVault {
+                                            path: target_path,
+                                            pb: Arc::new(recovered_pb),
+                                            vault_name,
+                                            profile,
+                                            client_config,
+                                        });
                                 }
                                 Err(err) => task_inbox.push(WorkerEvent::Error {
                                     message: format!("QR device recovery did not complete: {err}"),
@@ -3680,6 +3752,10 @@ async fn run_worker_loop(
                 }
             }
             WorkerCommand::Contacts(cmd) => {
+                if state.contacts_attach_pending {
+                    state.contacts_attach_pending = false;
+                    attach_contacts(&mut state, &inbox).await;
+                }
                 if crate::contacts_worker::handle_contacts_command(
                     state.vault.as_ref(),
                     cmd,
@@ -4512,9 +4588,9 @@ pub fn vault_requires_first_run_setup(db_path: &std::path::Path) -> bool {
 }
 
 /// Remove an unconfigured, zero-item first-run placeholder database and its Private Base sidecar
-/// files before starting a QR device-join recovery request on `db_path`.
-fn remove_empty_first_run_placeholder(db_path: &Path) {
-    let _ = fs::remove_file(db_path);
+/// files before starting a QR device-join recovery request or invite join on `db_path`.
+async fn remove_empty_first_run_placeholder(db_path: &Path) {
+    remove_file_retry_sharing(db_path).await;
     for suffix in [
         "-wal",
         "-shm",
@@ -4531,7 +4607,27 @@ fn remove_empty_first_run_placeholder(db_path: &Path) {
     ] {
         let mut sidecar = db_path.as_os_str().to_os_string();
         sidecar.push(suffix);
-        let _ = fs::remove_file(PathBuf::from(sidecar));
+        remove_file_retry_sharing(&PathBuf::from(sidecar)).await;
+    }
+}
+
+async fn remove_file_retry_sharing(path: &Path) {
+    #[cfg(not(windows))]
+    {
+        let _ = fs::remove_file(path);
+    }
+    #[cfg(windows)]
+    {
+        for _ in 0..80 {
+            match fs::remove_file(path) {
+                Ok(()) => return,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+                Err(err) if matches!(err.raw_os_error(), Some(32 | 33)) => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(_) => return,
+            }
+        }
     }
 }
 
@@ -4602,12 +4698,25 @@ async fn release_first_run_placeholder(state: &mut WorkerState, target_path: &Pa
     if let Ok(mut slot) = state.shared_vault.write() {
         *slot = None;
     }
-    if let Some(arc_vault) = state.vault.take()
-        && let Ok(v) = Arc::try_unwrap(arc_vault)
-    {
-        v.close().await;
+    if let Some(mut arc_vault) = state.vault.take() {
+        let unwrap_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            match Arc::try_unwrap(arc_vault) {
+                Ok(v) => {
+                    let _ = v.close_with_grace(Duration::from_millis(500)).await;
+                    break;
+                }
+                Err(shared) => {
+                    if tokio::time::Instant::now() >= unwrap_deadline {
+                        break;
+                    }
+                    arc_vault = shared;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
     }
-    remove_empty_first_run_placeholder(target_path);
+    remove_empty_first_run_placeholder(target_path).await;
     true
 }
 
@@ -5430,7 +5539,17 @@ async fn handle_unlock_password(
                 }
             }
             spawn_restart_sync_after_unlock(Arc::clone(&vault));
-            attach_contacts(state, inbox).await;
+            if state.onboarding_stage == OnboardingStage::RecoveryKitPending {
+                state.contacts_attach_pending = true;
+                let loopback = cmd_tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let _ = loopback.send(WorkerCommand::AttachContacts);
+                });
+            } else {
+                state.contacts_attach_pending = false;
+                attach_contacts(state, inbox).await;
+            }
         }
         Err(UnlockError::WrongMasterPassword) if !configured_new_vault => {
             // The typed password may be the account password changed on another device.
@@ -6224,6 +6343,20 @@ fn spawn_restart_sync_after_unlock(vault: Arc<ArxiphVault>) {
     });
 }
 
+/// Let `QuickstartHost::after_reopen`'s spawned `SyncService::start` task complete on this
+/// single-threaded worker runtime before emitting `Unlocked` or minting a device invite so
+/// `local_peer_addr()` is populated instead of `None`.
+async fn wait_for_reopened_sync(vault: &ArxiphVault) {
+    let pb = vault.privatebase();
+    if pb.is_locked() || pb.is_sync_running() {
+        return;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !pb.is_locked() && !pb.is_sync_running() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+}
+
 async fn handle_unlock_biometric(
     state: &mut WorkerState,
     cmd_tx: &mpsc::UnboundedSender<WorkerCommand>,
@@ -6384,12 +6517,12 @@ pub(crate) fn recovery_kit_error_message(
     }
 }
 
-fn handle_confirm_recovery_kit(
+async fn handle_confirm_recovery_kit(
     state: &mut WorkerState,
     answers: &[(u8, String); 3],
     inbox: &WorkerInbox,
 ) {
-    let Some(vault) = state.vault.as_ref() else {
+    let Some(vault) = state.vault.as_ref().map(Arc::clone) else {
         inbox.push(WorkerEvent::Error {
             message: "No vault database is open.".to_owned(),
         });
@@ -6414,8 +6547,12 @@ fn handle_confirm_recovery_kit(
                 let _ = save_onboarding_stage(path, OnboardingStage::Complete);
             }
             inbox.push(WorkerEvent::RecoveryKitConfirmed);
-            refresh_recovery_center_state(vault, inbox);
+            refresh_recovery_center_state(&vault, inbox);
             attach_recovery_status(state, inbox);
+            if state.contacts_attach_pending {
+                state.contacts_attach_pending = false;
+                attach_contacts(state, inbox).await;
+            }
         }
         Err(err) => inbox.push(WorkerEvent::RecoveryKitConfirmRejected {
             message: format!("Recovery Kit confirmation failed: {err}"),
@@ -6550,6 +6687,7 @@ pub(crate) fn spawn_virtual_device_connect(vault: Arc<ArxiphVault>, inbox: Worke
 /// Drop the contact-notice subscription and wipe in-memory lookups and delivery URLs (lock,
 /// suspend, close).
 fn detach_contacts(state: &mut WorkerState) {
+    state.contacts_attach_pending = false;
     if let (Some(sub_id), Some(vault)) = (
         state.contacts.notice_subscription.take(),
         state.vault.as_ref(),

@@ -150,12 +150,16 @@ pub fn poll_until(
 ) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
+        let mut changed = false;
         rt.update(|s, tx| {
             let now = s.clock + 0.016;
-            let _ = s.poll(now, tx);
+            changed = s.poll(now, tx);
         });
-        settle(rt);
+        if changed || rt.animating() {
+            settle(rt);
+        }
         if pred(&rt.state) {
+            settle(rt);
             return true;
         }
         std::thread::sleep(Duration::from_millis(15));

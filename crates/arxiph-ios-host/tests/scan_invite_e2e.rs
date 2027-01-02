@@ -299,10 +299,14 @@ fn run_join() {
                     && o.account_password_shared
                     && o.step == OnboardingStep::MasterPassword
             })),
-        "phone did not reach 'Enter your master password': {:?}",
+        "phone did not reach 'Enter your master password': {:?}; first_sync={:?}; desk_addr={:?}",
         rt.state
             .onboarding()
-            .map(|o| (&o.scan.phase, &o.error_message, o.account_password_shared))
+            .map(|o| (&o.scan.phase, &o.error_message, o.account_password_shared)),
+        rt.state.first_sync,
+        desk.worker
+            .open_vault_handle()
+            .map(|v| v.privatebase().local_peer_addr())
     );
     assert!(!rt.state.session.is_unlocked());
     if let Some(ob) = rt.state.onboarding_mut() {

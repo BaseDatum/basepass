@@ -521,7 +521,18 @@ fn run_desktop_to_phone() {
                 false
             }
         }),
-        "phone never asked for the account password; modes {modes:?}"
+        "phone never asked for the account password; modes {modes:?}; first_sync={:?}; phone_peers={:?}; desk_addr={:?}",
+        rt.state.first_sync,
+        rt.state
+            .worker
+            .as_ref()
+            .and_then(|w| w.open_vault_handle())
+            .map(|v| v.privatebase().status().map(|st| st
+                .peers
+                .iter()
+                .map(|p| (p.state, p.pending_inbound_records, p.last_error.clone()))
+                .collect::<Vec<_>>())),
+        desk.vault().privatebase().local_peer_addr()
     );
     assert!(
         !modes.contains(&JoinPasswordMode::CreateNew),
