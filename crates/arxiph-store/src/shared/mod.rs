@@ -6,6 +6,7 @@
 //! hooks (`tenant-v1`), and offline-verifiable `.pbevidence` compliance export (BP-21, Seam W3-S1).
 
 pub mod evidence;
+pub mod policy;
 pub mod rbac;
 pub mod rotation;
 pub mod tenant;
@@ -22,6 +23,11 @@ use privatebase::tenant::{CreateTenantOptions, TenantSummary};
 use crate::{ArxiphVault, StoreError};
 
 pub use evidence::{EvidenceExportReport, verify_evidence_pack_offline};
+pub use policy::{
+    PERSONAL_VAULT_SHARE_REFUSAL, SHARED_VAULT_ALLOWED_TABLES, SHARED_VAULT_ITEM_TABLES,
+    SHARED_VAULTS_SUBDIR, allocate_shared_vault_db_path, ensure_not_personal_vault_for_sharing,
+    is_allowed_shared_vault_table,
+};
 pub use rbac::{
     SharedMemberInfo, SharedVaultSummary, VaultRole, create_shared_vault_with_id,
     leave_shared_vault, list_pending_share_offers, list_rejected_writes,
@@ -30,7 +36,7 @@ pub use rbac::{
 pub use rotation::{
     EvictionRotationReport, PqVaultKeyEnvelope, open_vault_key_envelope, seal_vault_key_envelope,
 };
-pub use tenant::TenantAnchorOptions;
+pub use tenant::{TenantAnchorOptions, is_personal_vault_name, is_personal_vault_path};
 pub use vault_group::{VaultGroup, VaultGroupLockReport};
 
 /// Maximum members permitted in a single Arxiph Shared Vault / Collection.
@@ -59,8 +65,8 @@ impl<'a> SharedVaultManager<'a> {
         Self { vault }
     }
 
-    /// Share all synced tables of this vault in Private Base `roles-v1` mode.
-    /// Returns a single-use `privatebase://share/v1/...` invite URI.
+    /// Share the allowlisted item tables of this dedicated non-personal vault in Private Base
+    /// `roles-v1` mode. Returns a single-use `privatebase://share/v1/...` invite URI.
     pub async fn create_shared_vault_invite(
         &self,
         options: ShareOptions,
@@ -199,7 +205,8 @@ impl<'a> SharedVaultManager<'a> {
         evidence::export_and_verify_evidence(self.vault, share_id, period).await
     }
 
-    /// Share all synced tables and return both the share ID and the single-use invite URI.
+    /// Share the allowlisted item tables of this dedicated non-personal vault and return both
+    /// the share ID and the single-use invite URI.
     pub async fn create_shared_vault_with_id(
         &self,
         options: ShareOptions,
