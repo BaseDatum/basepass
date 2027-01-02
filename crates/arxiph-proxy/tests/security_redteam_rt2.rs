@@ -86,9 +86,11 @@ fn client_tls_trusting(certs: &[CertificateDer<'static>]) -> Arc<rustls::ClientC
     )
 }
 
+type RawResponseFn = Arc<dyn Fn(&str) -> Vec<u8> + Send + Sync>;
+
 async fn spawn_raw_https_server(
     server_cfg: Arc<rustls::ServerConfig>,
-    raw_response_fn: Arc<dyn Fn(&str) -> Vec<u8> + Send + Sync>,
+    raw_response_fn: RawResponseFn,
 ) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");

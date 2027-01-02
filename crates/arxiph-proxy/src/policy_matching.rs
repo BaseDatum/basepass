@@ -33,14 +33,12 @@ pub fn parse_host_and_optional_port(raw: &str) -> Option<(String, Option<u16>)> 
         }
         let port = if after.is_empty() {
             None
-        } else if let Some(port_str) = after.strip_prefix(':') {
-            let p = port_str.parse::<u16>().ok()?;
+        } else {
+            let p = after.strip_prefix(':')?.parse::<u16>().ok()?;
             if p == 0 {
                 return None;
             }
             Some(p)
-        } else {
-            return None;
         };
         (ip.to_owned(), port)
     } else if let Some((h, port_str)) = lowered.rsplit_once(':')

@@ -122,10 +122,7 @@ async fn start_auth_stub(status: &'static str, body: String) -> (String, Arc<Mut
             let mut buf = Vec::new();
             let mut chunk = [0u8; 4096];
             // Read the headers, then the declared body.
-            loop {
-                let Ok(n) = sock.read(&mut chunk).await else {
-                    break;
-                };
+            while let Ok(n) = sock.read(&mut chunk).await {
                 if n == 0 {
                     break;
                 }
