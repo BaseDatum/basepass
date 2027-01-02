@@ -2376,11 +2376,11 @@ impl AppState {
         }
     }
 
-    /// Settings > Sync & Devices **Scan Device Invite**, after the owner picked where the joined
-    /// vault goes (the dialog **Join with Clipboard Invite** uses): start a fresh worker scan
-    /// bound to `join_path`, then open the native camera scanner. Payloads go through the same
-    /// `InviteScanSubmit` validation, 4-word SAS, and `JoinVaultWithInvite` join as the other
-    /// entry points.
+    /// Settings > Sync & Devices **Scan Device Invite** / **Scan LAN Pairing QR**: start a fresh
+    /// worker scan bound to `join_path` (resolved via [`crate::resolve_join_vault_path`] with no
+    /// file dialog), then open the camera scanner directly. Payloads go through the same
+    /// `InviteScanSubmit` validation, 4-word SAS / 6-digit code, and `JoinVaultWithInvite` / LAN
+    /// join as the other entry points.
     pub fn begin_settings_invite_scan(&mut self, join_path: std::path::PathBuf, tx: &mut Tx) {
         let Some(worker) = &self.worker else {
             return;

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 //! Settings > Sync & Devices **Scan Device Invite** (receiving side of **Create Device Invite**):
-//! - the button sits in the link card's action row only when a native camera scanner exists;
-//! - starting it binds a fresh worker scan to the chosen join path, opens the same native
-//!   scanner, and camera payloads reach the worker as the same `InviteScanSubmit` the
-//!   onboarding scan uses;
+//! - the button sits in the link card's action row only when a camera scanner is available;
+//! - pressing **Scan Device Invite**, **Scan LAN Pairing QR**, **Join with Clipboard Invite**, or
+//!   **Join with Clipboard Code** starts straight away with no file dialog, targeting the app's
+//!   default vault path (or the next non-colliding numbered sibling if a vault already exists
+//!   there), and camera payloads reach the worker as the same `InviteScanSubmit` the onboarding
+//!   scan uses;
 //! - a verified invite joins through `JoinVaultWithInvite`'s join (not the first-run join);
 //! - either scan button takes either code: a LAN pairing QR in the invite scanner (Settings or
 //!   onboarding) starts the LAN join instead of a wrong-type error, and **Scan LAN Pairing QR**
@@ -47,13 +49,22 @@ fn scanner_test_guard() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn register_camera_scanner() {
+fn register_camera_scanner(vault_path: PathBuf) {
     mobile_bridge::register_hooks(MobileHostHooks {
+        vault_path: Some(vault_path),
         open_invite_scanner: Some(Arc::new(|| {
             SCANNER_OPENS.fetch_add(1, Ordering::SeqCst);
         })),
         ..MobileHostHooks::default()
     });
+}
+
+fn click_button(rt: &mut Runtime<AppState>, key: &'static str) {
+    rt.update(move |_s, tx| tx.scroll_into_view(key));
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
 }
 
 fn shown(rt: &Runtime<AppState>, key: &str) -> bool {
@@ -62,7 +73,7 @@ fn shown(rt: &Runtime<AppState>, key: &str) -> bool {
         .any(|el| !el.exiting && el.key.as_deref() == Some(key))
 }
 
-/// Drain queued commands, keeping only the scan ones (the visible panel also polls sync status).
+/// Drain queued commands, keeping only the scan and join ones (the visible panel also polls sync status).
 fn scan_commands(rx: &mut UnboundedReceiver<WorkerCommand>) -> Vec<WorkerCommand> {
     let mut out = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
@@ -71,6 +82,7 @@ fn scan_commands(rx: &mut UnboundedReceiver<WorkerCommand>) -> Vec<WorkerCommand
             WorkerCommand::InviteScanBegin { .. }
                 | WorkerCommand::InviteScanSubmit { .. }
                 | WorkerCommand::InviteScanCancel
+                | WorkerCommand::JoinVaultWithInvite { .. }
         ) {
             out.push(cmd);
         }
@@ -92,7 +104,9 @@ fn fake_invite_token() -> String {
 #[test]
 fn settings_scan_opens_the_native_scanner_and_feeds_the_invite_scan_handler() {
     let _serial = scanner_test_guard();
-    register_camera_scanner();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let join_path = dir.path().join("Personal.sqlite3");
+    register_camera_scanner(join_path.clone());
     let mut state = AppState::default();
     arxiph_app::state::scene_settings_sync_no_vd(&mut state);
     // The desktop idle auto-lock reads the host's real OS idle time; keep it out of this test.
@@ -117,12 +131,14 @@ fn settings_scan_opens_the_native_scanner_and_feeds_the_invite_scan_handler() {
         "clipboard join stays"
     );
 
-    // The save dialog answer (same dialog as Join with Clipboard Invite) starts the scan.
-    let join_path = PathBuf::from("/tmp/arxiph-settings-scan/personal.db");
+    // Clicking Scan Device Invite opens the camera scanner straight away with no file dialog,
+    // targeting the default vault path.
     let before = SCANNER_OPENS.load(Ordering::SeqCst);
-    let path = join_path.clone();
-    rt.update(move |s, tx| s.begin_settings_invite_scan(path, tx));
-    rt.frame(1.0 / 60.0);
+    click_button(&mut rt, "sync-diag/scan-invite-btn");
+    assert!(
+        rt.file_dialog().is_none(),
+        "Scan Device Invite must not open a file dialog"
+    );
     assert_eq!(SCANNER_OPENS.load(Ordering::SeqCst), before + 1);
     match scan_commands(&mut rx).as_slice() {
         [WorkerCommand::InviteScanBegin { join_path: got }] => assert_eq!(got, &join_path),
@@ -236,7 +252,13 @@ fn worker_routes_a_lan_pairing_qr_from_any_scan_into_the_lan_join() {
 #[test]
 fn scan_lan_pairing_qr_sits_beside_show_lan_pairing_qr_and_uses_the_same_scanner() {
     let _serial = scanner_test_guard();
-    register_camera_scanner();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let default_path = dir.path().join("personal.db");
+    // Simulate an already-existing personal vault at the default path: joining must pick a
+    // non-colliding numbered sibling rather than silently overwriting or opening a file dialog.
+    std::fs::write(&default_path, b"existing vault").expect("seed existing vault");
+    let expected_join_path = dir.path().join("personal-2.db");
+    register_camera_scanner(default_path);
     let mut state = AppState::default();
     arxiph_app::state::scene_settings_sync_no_vd(&mut state);
     state.desktop.security.auto_lock_enabled = false;
@@ -246,6 +268,8 @@ fn scan_lan_pairing_qr_sits_beside_show_lan_pairing_qr_and_uses_the_same_scanner
     state.attach_worker(worker.clone());
     mobile_bridge::register_active_worker(worker);
     let mut rt = build_app(state).headless_runtime(DEFAULT_WINDOW_SIZE, Env::new(true, 1.0));
+    let clip = rune::clipboard::memory();
+    rt.use_clipboard(&clip);
     rt.frame(0.0);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
@@ -259,30 +283,84 @@ fn scan_lan_pairing_qr_sits_beside_show_lan_pairing_qr_and_uses_the_same_scanner
         "clipboard fallback"
     );
 
-    // The button's save-dialog answer starts the same scan (same scanner, same session).
-    let join_path = PathBuf::from("/tmp/arxiph-lan-scan/personal.db");
+    // Clicking Scan LAN Pairing QR opens the same scanner directly with no file dialog and
+    // targets the non-colliding sibling path.
     let before = SCANNER_OPENS.load(Ordering::SeqCst);
-    let path = join_path.clone();
-    rt.update(move |s, tx| s.begin_settings_invite_scan(path, tx));
-    rt.frame(1.0 / 60.0);
+    click_button(&mut rt, "sync-diag/lan-scan-btn");
+    assert!(
+        rt.file_dialog().is_none(),
+        "Scan LAN Pairing QR must not open a file dialog"
+    );
     assert_eq!(SCANNER_OPENS.load(Ordering::SeqCst), before + 1);
-    assert!(matches!(
-        scan_commands(&mut rx).as_slice(),
-        [WorkerCommand::InviteScanBegin { .. }]
-    ));
+    match scan_commands(&mut rx).as_slice() {
+        [WorkerCommand::InviteScanBegin { join_path: got }] => {
+            assert_eq!(got, &expected_join_path);
+        }
+        other => panic!("expected one InviteScanBegin, got {other:?}"),
+    }
 
-    // A pasted LAN code joins at the chosen path through the same scan session.
-    let path = join_path.clone();
-    rt.update(move |s, tx| s.join_settings_with_code(path, LAN_QR.to_owned(), tx));
+    // Clicking Join with Clipboard Code reads the clipboard and joins immediately with no file
+    // dialog, targeting the same non-colliding default path.
+    clip.set_content(rune::ClipboardContent::new(LAN_QR));
+    click_button(&mut rt, "sync-diag/lan-join-clipboard-btn");
     rt.frame(1.0 / 60.0);
+    assert!(
+        rt.file_dialog().is_none(),
+        "Join with Clipboard Code must not open a file dialog"
+    );
     match scan_commands(&mut rx).as_slice() {
         [
             WorkerCommand::InviteScanBegin { join_path: got },
             WorkerCommand::InviteScanSubmit { pasted: false, .. },
-        ] => assert_eq!(got, &join_path),
-        other => panic!("expected Begin + Submit, got {other:?}"),
+        ] => assert_eq!(got, &expected_join_path),
+        other => panic!("expected Begin + Submit from clipboard code click, got {other:?}"),
     }
     assert_eq!(settings_scan_phase(&rt), Some(PhoneScanPhase::Joining));
+
+    // Clicking Join with Clipboard Invite also joins immediately with no file dialog and targets
+    // the non-colliding default path.
+    clip.set_content(rune::ClipboardContent::new(fake_invite_token()));
+    click_button(&mut rt, "sync-diag/join-invite-btn");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.file_dialog().is_none(),
+        "Join with Clipboard Invite must not open a file dialog"
+    );
+    match scan_commands(&mut rx).as_slice() {
+        [WorkerCommand::JoinVaultWithInvite { path, .. }] => {
+            assert_eq!(path, &expected_join_path);
+        }
+        other => panic!("expected JoinVaultWithInvite from clipboard invite click, got {other:?}"),
+    }
+}
+
+#[test]
+fn next_available_vault_path_avoids_overwriting_existing_vaults_and_sidecars() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // Empty directory: uses the default path itself.
+    let desktop = dir.path().join("personal.db");
+    assert_eq!(arxiph_app::next_available_vault_path(&desktop), desktop);
+
+    // Existing vault at default path -> numbered sibling `personal-2.db`.
+    std::fs::write(&desktop, b"vault-1").expect("write vault 1");
+    let second = dir.path().join("personal-2.db");
+    assert_eq!(arxiph_app::next_available_vault_path(&desktop), second);
+
+    // Existing sidecar at `personal-2.db` (even without the `.db` file itself) -> `personal-3.db`.
+    let sidecar = dir.path().join("personal-2.db.privatebase-account.json");
+    std::fs::write(&sidecar, b"{}").expect("write sidecar");
+    let third = dir.path().join("personal-3.db");
+    assert_eq!(arxiph_app::next_available_vault_path(&desktop), third);
+
+    // Mobile App Group naming (`Personal.sqlite3`) preserves stem and `.sqlite3` extension.
+    let ios = dir.path().join("Personal.sqlite3");
+    assert_eq!(arxiph_app::next_available_vault_path(&ios), ios);
+    std::fs::write(&ios, b"ios-vault").expect("write ios vault");
+    assert_eq!(
+        arxiph_app::next_available_vault_path(&ios),
+        dir.path().join("Personal-2.sqlite3")
+    );
 }
 
 #[test]

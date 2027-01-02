@@ -267,9 +267,10 @@ pub enum WorkerCommand {
         /// invites are ignored silently.
         pasted: bool,
     },
-    /// Settings > Sync & Devices **Scan Device Invite**: start a fresh camera invite scan whose
-    /// verified invite joins at `join_path` exactly like [`Self::JoinVaultWithInvite`] (the
-    /// path the owner picked in the same dialog **Join with Clipboard Invite** uses).
+    /// Settings > Sync & Devices **Scan Device Invite** / **Scan LAN Pairing QR**: start a fresh
+    /// camera invite scan whose verified invite joins at `join_path` (the resolved default vault
+    /// path, or a non-colliding numbered sibling if one already exists) exactly like
+    /// [`Self::JoinVaultWithInvite`].
     InviteScanBegin {
         join_path: PathBuf,
     },
@@ -4436,6 +4437,11 @@ async fn join_vault_with_invite(
     completes_onboarding: bool,
     inbox: &WorkerInbox,
 ) -> Result<(), StoreError> {
+    let path = if completes_onboarding {
+        path
+    } else {
+        crate::next_available_vault_path(&path)
+    };
     let pb_opts = local_vault_privatebase_options(state);
     let open_opts = VaultOpenOptions::new(state.vault_name.clone())
         .with_profile(state.vault_profile)
@@ -4602,7 +4608,7 @@ async fn publish_scan_status(
                 inbox.push(WorkerEvent::InviteScanUpdate(failed));
             };
             if let Some(path) = state.invite_scan_join_path.take() {
-                // Settings scan: the same join `JoinVaultWithInvite` runs, at the chosen path.
+                // Settings scan: the same join `JoinVaultWithInvite` runs, at the resolved default path.
                 if let Err(err) =
                     join_vault_with_invite(state, path, token.as_str(), false, inbox).await
                 {

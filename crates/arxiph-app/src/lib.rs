@@ -294,6 +294,74 @@ pub fn resolve_mobile_vault_path() -> std::path::PathBuf {
     arxiph_platform::default_personal_vault_path()
 }
 
+fn append_vault_suffix(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    std::path::PathBuf::from(os)
+}
+
+fn vault_path_in_use(path: &std::path::Path) -> bool {
+    if path.exists() || privatebase::sync_engine::app_lock::envelope_path_for(path).exists() {
+        return true;
+    }
+    const SIDECARS: &[&str] = &["-wal", "-shm", "-journal", ".privatebase-account.json"];
+    SIDECARS
+        .iter()
+        .any(|suffix| append_vault_suffix(path, suffix).exists())
+}
+
+/// Choose a non-colliding vault path starting from `default_path`.
+///
+/// Returns `default_path` itself when no vault database or sidecar exists there yet. When a file
+/// already occupies `default_path` (for example, joining another account from Settings while a
+/// personal vault is already open), picks the first free numbered sibling in the same directory
+/// (`personal-2.db`, `personal-3.db`, … or `Personal-2.sqlite3`, …) so an existing vault is never
+/// silently overwritten.
+#[must_use]
+pub fn next_available_vault_path(default_path: &std::path::Path) -> std::path::PathBuf {
+    if !vault_path_in_use(default_path) {
+        return default_path.to_path_buf();
+    }
+    let parent = default_path.parent();
+    let stem = default_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("personal");
+    let ext = default_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty());
+
+    let mut attempt = 2_u32;
+    loop {
+        let name = match ext {
+            Some(ext) => format!("{stem}-{attempt}.{ext}"),
+            None => format!("{stem}-{attempt}"),
+        };
+        let candidate = match parent {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.join(&name),
+            _ => std::path::PathBuf::from(&name),
+        };
+        if !vault_path_in_use(&candidate) || attempt == u32::MAX {
+            return candidate;
+        }
+        attempt = attempt.saturating_add(1);
+    }
+}
+
+/// Resolve the default local vault path for joining an account (Settings > Sync & Devices
+/// **Scan Device Invite**, **Scan LAN Pairing QR**, **Join with Clipboard Invite**, and **Join
+/// with Clipboard Code**).
+///
+/// Reuses [`resolve_mobile_vault_path`] (host container path on mobile, `ARXIPH_DATA_DIR/personal.db`
+/// when overridden, or [`arxiph_platform::default_personal_vault_path`] on desktop) and picks the
+/// next non-colliding numbered sibling in the same directory if a vault already exists there.
+#[must_use]
+pub fn resolve_join_vault_path() -> std::path::PathBuf {
+    next_available_vault_path(&resolve_mobile_vault_path())
+}
+
 /// Prepare live [`AppState`] for mobile interactive launch backed by a real
 /// [`worker::VaultWorkerHandle`] (`VaultProfile::Mobile`), enforcing the Wave-13 onboarding
 /// invariant synchronously before Frame 1 so a fresh install NEVER opens unlocked.

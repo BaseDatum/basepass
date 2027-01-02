@@ -191,7 +191,7 @@ async fn open_joined(
     inbox: &WorkerInbox,
 ) -> Result<(), String> {
     let (path, completes_onboarding) = match join_path {
-        Some(path) => (path, false),
+        Some(path) => (crate::next_available_vault_path(&path), false),
         None => {
             let Some(path) = state.vault_path.clone() else {
                 return Err("No local vault path is configured.".to_owned());
