@@ -2698,53 +2698,54 @@ async fn run_worker_loop(
                     {
                         let bridge_for_clear = Arc::clone(&bridge);
                         let v = Arc::clone(&vault);
-                        let res = tokio::task::spawn_blocking(move || {
-                            let raw_auth =
-                                arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
-                            let diag = Arc::new(
+                        let res = crate::desktop::hid_executor::ctap_hid_executor()
+                            .run(move || {
+                                let raw_auth =
+                                    arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
+                                let diag = Arc::new(
                                 crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
                                     raw_auth,
                                 ),
                             );
-                            let cred_id =
+                                let cred_id =
                                 crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
                                     diag.as_ref(),
                                     &rp_id,
                                     &vault_name,
                                 )?;
-                            let gate_auth: Arc<
-                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
-                            > = diag.clone();
-                            let gate = privatebase::PasskeyPrfKeyGate::new(
-                                "arxiph-fido2",
-                                "FIDO2 Hardware Security Key",
-                                rp_id,
-                                gate_auth,
-                            )
-                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
-                            .with_credential_id(cred_id);
-                            UnlockController::enroll_passkey_prf(
-                                v.privatebase(),
-                                &gate,
-                                current_password.as_ref(),
-                            )
-                            .map(|_| ())
-                            .map_err(|e| {
-                                let captured = diag.take_last_error();
-                                let formatted =
+                                let gate_auth: Arc<
+                                    dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                                > = diag.clone();
+                                let gate = privatebase::PasskeyPrfKeyGate::new(
+                                    "arxiph-fido2",
+                                    "FIDO2 Hardware Security Key",
+                                    rp_id,
+                                    gate_auth,
+                                )
+                                .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                                .with_credential_id(cred_id);
+                                UnlockController::enroll_passkey_prf(
+                                    v.privatebase(),
+                                    &gate,
+                                    current_password.as_ref(),
+                                )
+                                .map(|_| ())
+                                .map_err(|e| {
+                                    let captured = diag.take_last_error();
+                                    let formatted =
                                     crate::desktop::ctap_prompt::format_passkey_enrollment_error(
                                         &e,
                                         captured.as_ref(),
                                     );
-                                tracing::warn!(
-                                    error = %e,
-                                    captured_ctap_error = ?captured,
-                                    "Passkey PRF enrollment failed"
-                                );
-                                formatted
+                                    tracing::warn!(
+                                        error = %e,
+                                        captured_ctap_error = ?captured,
+                                        "Passkey PRF enrollment failed"
+                                    );
+                                    formatted
+                                })
                             })
-                        })
-                        .await;
+                            .await;
                         bridge_for_clear.clear_prompt();
                         match res {
                             Ok(Ok(())) => {
@@ -2852,20 +2853,28 @@ async fn run_worker_loop(
                     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
                     {
                         let bridge_for_clear = Arc::clone(&bridge);
-                        let res = tokio::task::spawn_blocking(move || {
-                            let auth =
-                                arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
-                            let gate = privatebase::PasskeyPrfKeyGate::new(
-                                "arxiph-fido2",
-                                "FIDO2 Hardware Security Key",
-                                rp_id,
-                                auth,
-                            )
-                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?;
-                            UnlockController::run_passkey_self_test(&gate, &credential_id)
-                                .map_err(|e| e.to_string())
-                        })
-                        .await;
+                        let res = crate::desktop::hid_executor::ctap_hid_executor()
+                            .run(move || {
+                                let auth: Arc<
+                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                            > = Arc::new(
+                                crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
+                                    arxiph_platform::unlock::fido2_prf_authenticator(None, bridge),
+                                ),
+                            );
+                                let gate = privatebase::PasskeyPrfKeyGate::new(
+                                    "arxiph-fido2",
+                                    "FIDO2 Hardware Security Key",
+                                    rp_id,
+                                    auth,
+                                )
+                                .map_err(|e| {
+                                    format!("failed to configure Passkey PRF gate: {e}")
+                                })?;
+                                UnlockController::run_passkey_self_test(&gate, &credential_id)
+                                    .map_err(|e| e.to_string())
+                            })
+                            .await;
                         bridge_for_clear.clear_prompt();
                         match res {
                             Ok(Ok(())) => task_inbox.push(WorkerEvent::Error {
@@ -3172,53 +3181,54 @@ async fn run_worker_loop(
                     {
                         let bridge_for_clear = Arc::clone(&bridge);
                         let v = Arc::clone(&vault);
-                        let res = tokio::task::spawn_blocking(move || {
-                            let raw_auth =
-                                arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
-                            let diag = Arc::new(
+                        let res = crate::desktop::hid_executor::ctap_hid_executor()
+                            .run(move || {
+                                let raw_auth =
+                                    arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
+                                let diag = Arc::new(
                                 crate::desktop::ctap_prompt::DiagnosticPasskeyAuthenticator::new(
                                     raw_auth,
                                 ),
                             );
-                            let cred_id =
+                                let cred_id =
                                 crate::desktop::ctap_prompt::create_prf_credential_for_enrollment(
                                     diag.as_ref(),
                                     &rp_id,
                                     &vault_name,
                                 )?;
-                            let gate_auth: Arc<
-                                dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
-                            > = diag.clone();
-                            let gate = privatebase::PasskeyPrfKeyGate::new(
-                                "arxiph-fido2",
-                                "FIDO2 Hardware Security Key",
-                                rp_id,
-                                gate_auth,
-                            )
-                            .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
-                            .with_credential_id(cred_id);
-                            UnlockController::enroll_passkey_prf(
-                                v.privatebase(),
-                                &gate,
-                                Some(&current_password),
-                            )
-                            .map(|_| ())
-                            .map_err(|e| {
-                                let captured = diag.take_last_error();
-                                let formatted =
+                                let gate_auth: Arc<
+                                    dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator,
+                                > = diag.clone();
+                                let gate = privatebase::PasskeyPrfKeyGate::new(
+                                    "arxiph-fido2",
+                                    "FIDO2 Hardware Security Key",
+                                    rp_id,
+                                    gate_auth,
+                                )
+                                .map_err(|e| format!("failed to configure Passkey PRF gate: {e}"))?
+                                .with_credential_id(cred_id);
+                                UnlockController::enroll_passkey_prf(
+                                    v.privatebase(),
+                                    &gate,
+                                    Some(&current_password),
+                                )
+                                .map(|_| ())
+                                .map_err(|e| {
+                                    let captured = diag.take_last_error();
+                                    let formatted =
                                     crate::desktop::ctap_prompt::format_passkey_enrollment_error(
                                         &e,
                                         captured.as_ref(),
                                     );
-                                tracing::warn!(
-                                    error = %e,
-                                    captured_ctap_error = ?captured,
-                                    "onboarding Passkey PRF enrollment failed"
-                                );
-                                formatted
+                                    tracing::warn!(
+                                        error = %e,
+                                        captured_ctap_error = ?captured,
+                                        "onboarding Passkey PRF enrollment failed"
+                                    );
+                                    formatted
+                                })
                             })
-                        })
-                        .await;
+                            .await;
                         bridge_for_clear.clear_prompt();
                         match res {
                             Ok(Ok(())) => {

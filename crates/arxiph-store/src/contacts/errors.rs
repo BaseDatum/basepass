@@ -21,6 +21,8 @@ const PB_CODE_HANDLES_CONTACT_KEY_CHANGED: u32 = 6219;
 /// Inclusive range of Private Base hosted-auth error codes (`E8200..=E8226`).
 const PB_CODE_AUTH_MIN: u32 = 8200;
 const PB_CODE_AUTH_MAX: u32 = 8226;
+/// Hosted-auth `Network` (`E8201`): the only auth failure that really is a connection problem.
+const PB_CODE_AUTH_NETWORK: u32 = 8201;
 /// Custom-domain hosted-auth errors (`E8913`, `E8914`).
 const PB_CODE_AUTH_CUSTOM_DOMAIN_MISMATCH: u32 = 8913;
 const PB_CODE_AUTH_CUSTOM_DOMAIN_SUSPENDED: u32 = 8914;
@@ -83,9 +85,16 @@ pub fn user_message(err: &StoreError) -> String {
             crate::error::PB_CODE_DATABASE_LOCKED => "Unlock your vault first.",
             PB_CODE_AUTH_MIN..=PB_CODE_AUTH_MAX
             | PB_CODE_AUTH_CUSTOM_DOMAIN_MISMATCH
-            | PB_CODE_AUTH_CUSTOM_DOMAIN_SUSPENDED => SIGN_IN_FAILED,
+            | PB_CODE_AUTH_CUSTOM_DOMAIN_SUSPENDED => {
+                let mapped = sign_in_message(code);
+                log_collapsed(err, code, mapped);
+                mapped
+            }
             // 6224, 6226, and any other unmapped Private Base code.
-            _ => GENERIC_ERROR,
+            _ => {
+                log_collapsed(err, code, GENERIC_ERROR);
+                GENERIC_ERROR
+            }
         };
         return mapped.to_owned();
     }
@@ -95,8 +104,47 @@ pub fn user_message(err: &StoreError) -> String {
         StoreError::NotFound {
             kind: "contact", ..
         } => "That contact no longer exists.".to_owned(),
-        _ => GENERIC_ERROR.to_owned(),
+        _ => {
+            tracing::warn!(error = %err, "error shown as the generic message");
+            GENERIC_ERROR.to_owned()
+        }
     }
+}
+
+/// Plain message for a Private Base hosted-auth code (`E8200`–`E8226`, `E8913`, `E8914`).
+///
+/// Only `E8201` (network) says "check your connection"; every other auth failure is local,
+/// account, or service state and gets its own message.
+fn sign_in_message(code: u32) -> &'static str {
+    match code {
+        PB_CODE_AUTH_NETWORK => SIGN_IN_FAILED,
+        8200 => "Sign-in isn't set up in this build of Arxiph.",
+        8203 => "That sign-in method is turned off. Try another way to sign in.",
+        8204 => "That code is not correct. Check it and try again, or request a new code.",
+        8205 => "That code has expired. Request a new code.",
+        8206 => "Too many attempts. Wait a moment and try again.",
+        8208..=8211 => "Passkey sign-in isn't available here. Sign in with email instead.",
+        8212 | 8213 => "Your sign-in expired. Sign in again.",
+        8214 => {
+            "Your account data is locked on this device. Unlock your vault, then sign in again."
+        }
+        8217 => "Your account changed on another device while signing in. Try again.",
+        8219 => "This account has been disabled.",
+        8220 => "This device was signed out of your account. Sign in again.",
+        8222 | 8223 => {
+            "This vault is already linked to a different Private Base account. Sign in with the email you used for it."
+        }
+        8225 => "This needs your Recovery Kit on this device first.",
+        8226 => "Save your Recovery Kit or add a passkey before signing out.",
+        // 8202 server, 8215/8216/8218 envelope, 8207/8221/8224, custom domains.
+        _ => "Couldn't sign in. The sign-in service had a problem; try again later.",
+    }
+}
+
+/// Keep the underlying cause of a collapsed user message in the log (no secrets: Private Base
+/// error texts carry codes and server reasons, never key material).
+fn log_collapsed(err: &StoreError, code: u32, shown: &str) {
+    tracing::warn!(code, error = %err, shown, "Private Base error mapped to a plain message");
 }
 
 /// Returns `true` when `err` is Private Base `E6212` (handle directory unreachable).

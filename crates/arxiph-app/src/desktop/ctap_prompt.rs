@@ -3,8 +3,8 @@
 
 //! Live FIDO2 CTAP2 hardware security key prompt bridge and lock-screen dialog.
 //!
-//! Bridges `privatebase_native::ctap::CtapUserInteraction` (invoked synchronously on a blocking
-//! worker thread during `UnlockPasskeyPrf`) to the Rune UI thread via [`CtapPromptBridge`] and
+//! Bridges `privatebase_native::ctap::CtapUserInteraction` (invoked synchronously on the dedicated
+//! `arxiph-ctap-hid` thread during `UnlockPasskeyPrf`) to the Rune UI thread via [`CtapPromptBridge`] and
 //! [`WorkerInbox`], without ever blocking the UI thread or leaking PIN bytes in logs.
 //!
 //! - When compiled with `--features fido2` on Linux or macOS, implements
@@ -15,7 +15,7 @@
 //!   lock-screen dialog 100% testable across all OSes.
 
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arxiph_crypto::SecretString;
 use arxiph_crypto::secret::{ExposeSecret, secret_string};
@@ -342,10 +342,24 @@ impl privatebase_native::ctap::CtapUserInteraction for CtapPromptBridge {
 /// Diagnostic wrapper around any Private Base [`PasskeyAuthenticator`] that captures the exact
 /// underlying CTAP2/HID [`PasskeyError`] before `PasskeyPrfKeyGate` or `device_keys` flattens it
 /// into a generic code (such as `E3000` or `E7205`), and logs non-secret diagnostics via `tracing`.
+///
+/// It also memoises [`capabilities`](privatebase::sync_engine::hosted_auth::PasskeyAuthenticator::capabilities)
+/// for [`CAPABILITIES_CACHE_TTL`]: a single unlock or enrolment asks several times (gate
+/// availability, enrolment pre-check), and each answer is a full HID enumerate. Every ceremony
+/// builds a fresh wrapper, so a key plugged in later is seen by the next attempt.
 pub struct DiagnosticPasskeyAuthenticator {
     inner: Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
     last_error: Arc<Mutex<Option<privatebase::sync_engine::hosted_auth::PasskeyError>>>,
+    capabilities: Mutex<
+        Option<(
+            Instant,
+            privatebase::sync_engine::hosted_auth::PasskeyCapabilities,
+        )>,
+    >,
 }
+
+/// How long [`DiagnosticPasskeyAuthenticator`] reuses a capability probe.
+pub const CAPABILITIES_CACHE_TTL: Duration = Duration::from_secs(5);
 
 impl std::fmt::Debug for DiagnosticPasskeyAuthenticator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -362,6 +376,7 @@ impl DiagnosticPasskeyAuthenticator {
         Self {
             inner,
             last_error: Arc::new(Mutex::new(None)),
+            capabilities: Mutex::new(None),
         }
     }
 
@@ -387,12 +402,22 @@ impl privatebase::sync_engine::hosted_auth::PasskeyAuthenticator
     for DiagnosticPasskeyAuthenticator
 {
     fn capabilities(&self) -> privatebase::sync_engine::hosted_auth::PasskeyCapabilities {
+        let mut cached = self
+            .capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, caps)) = *cached
+            && at.elapsed() < CAPABILITIES_CACHE_TTL
+        {
+            return caps;
+        }
         let caps = self.inner.capabilities();
         tracing::info!(
             available = caps.available,
             prf = ?caps.prf,
             "probed FIDO2 security key capabilities"
         );
+        *cached = Some((Instant::now(), caps));
         caps
     }
 
@@ -707,29 +732,32 @@ pub async fn run_passkey_prf_unlock(
     #[cfg(any(target_os = "macos", all(feature = "fido2", target_os = "linux")))]
     {
         let bridge_for_clear = Arc::clone(&bridge);
-        let join_res = tokio::task::spawn_blocking(move || {
-            let raw_auth = arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
-            let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
-            let gate = privatebase::PasskeyPrfKeyGate::new(
-                "arxiph-fido2",
-                "FIDO2 Hardware Security Key",
-                rp_id,
-                Arc::clone(&diag_auth)
-                    as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
-            )
-            .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
-            vault
-                .unlock_with_key_gate(&gate)
-                .map(|_| ())
-                .map_err(|err| {
-                    if let Some(auth_err) = diag_auth.take_last_error() {
-                        format_passkey_authenticator_error(&auth_err)
-                    } else {
-                        format_passkey_unlock_error(&err)
-                    }
-                })
-        })
-        .await;
+        // Never `spawn_blocking`: hidapi must stay on its one long-lived thread (see
+        // `hid_executor`).
+        let join_res = super::hid_executor::ctap_hid_executor()
+            .run(move || {
+                let raw_auth = arxiph_platform::unlock::fido2_prf_authenticator(None, bridge);
+                let diag_auth = Arc::new(DiagnosticPasskeyAuthenticator::new(raw_auth));
+                let gate = privatebase::PasskeyPrfKeyGate::new(
+                    "arxiph-fido2",
+                    "FIDO2 Hardware Security Key",
+                    rp_id,
+                    Arc::clone(&diag_auth)
+                        as Arc<dyn privatebase::sync_engine::hosted_auth::PasskeyAuthenticator>,
+                )
+                .map_err(|err| format!("failed to configure Passkey PRF gate: {err}"))?;
+                vault
+                    .unlock_with_key_gate(&gate)
+                    .map(|_| ())
+                    .map_err(|err| {
+                        if let Some(auth_err) = diag_auth.take_last_error() {
+                            format_passkey_authenticator_error(&auth_err)
+                        } else {
+                            format_passkey_unlock_error(&err)
+                        }
+                    })
+            })
+            .await;
         bridge_for_clear.clear_prompt();
         match join_res {
             Ok(inner) => inner,

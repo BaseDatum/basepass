@@ -12,6 +12,7 @@
 #[cfg(not(target_os = "ios"))]
 pub mod agent_proxy;
 pub mod ctap_prompt;
+pub mod hid_executor;
 #[cfg(target_os = "ios")]
 mod ios_stubs;
 #[cfg(not(target_os = "ios"))]

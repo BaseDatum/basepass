@@ -145,8 +145,9 @@ pub(crate) fn push_contacts_error(inbox: &WorkerInbox, err: StoreError) {
     }
 }
 
-/// Push a sign-in error, mapping unmapped Private Base hosted-auth failures to `SIGN_IN_FAILED`
-/// (§10.1) while preserving specific `62xx`, validation, and lock messages.
+/// Push a sign-in error: hosted-auth codes get their own messages from `user_message` (only
+/// `E8201` says "check your connection"); other unmapped Private Base codes fall back to
+/// `SIGN_IN_FAILED` (§10.1). The underlying cause is logged by `user_message`.
 fn push_sign_in_error(inbox: &WorkerInbox, err: StoreError) {
     let locked = matches!(
         err,
